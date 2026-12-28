@@ -60,6 +60,7 @@ func:named_after = string(string:path, string:ending) never fails {
 
 // --- what was asked for ------------------------------------------------------------------------------
 
+// How far to go, from what stops first to what stops last.
 enum:Stage = { Preprocess; Check; Assembly; Object; Program; Verify; };
 
 struct:Work = {
@@ -318,6 +319,13 @@ func:short_name = string(string:a) never fails {
     pass a + "";
 };
 
+// An option says to go no further than `stage`. Of several, the one that stops first counts, whatever
+// their order, as with GCC and Clang.
+func:stop_at = NIL(Work->:w, Stage:stage) never fails {
+    if ((stage =>! int32) < (w.stage =>! int32)) { w.stage = stage; }
+    pass NIL;
+};
+
 func:read_words = NIL(Work->:w, cstring[]:argv) {
     int64:i = 1i64;
     bool:typed = false;         // the program is what's typed in, and nothing says that it's C
@@ -327,10 +335,10 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         if (!(raw starts(a, "-")) || raw a.eq("-")) {
             if (raw a.eq("-") && w.language.len == 0i64) { typed = true; }
             drop list_push(@w.files, a + ""); drop list_push(@w.kinds, w.language + ""); drop list_push(@w.link, move(a)); continue; }
-        if (raw a.eq("-c")) { w.stage = Stage.Object; }
-        else if (raw a.eq("-S")) { w.stage = Stage.Assembly; }
-        else if (raw a.eq("-E")) { w.stage = Stage.Preprocess; drop list_push(@w.core, move(a)); }
-        else if (raw a.eq("-fsyntax-only")) { w.stage = Stage.Check; drop list_push(@w.core, move(a)); }
+        if (raw a.eq("-c")) { drop stop_at(w, Stage.Object); }
+        else if (raw a.eq("-S")) { drop stop_at(w, Stage.Assembly); }
+        else if (raw a.eq("-E")) { drop stop_at(w, Stage.Preprocess); drop list_push(@w.core, move(a)); }
+        else if (raw a.eq("-fsyntax-only")) { drop stop_at(w, Stage.Check); drop list_push(@w.core, move(a)); }
         else if (raw a.eq("-emit-llvm")) { w.llvm_text = true; }
         else if (raw a.eq("-v")) { w.show = true; }
         else if (raw a.eq("-###")) { w.show = true; w.only_told = true; }
@@ -350,11 +358,17 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("-x")) { w.language = relay next_word(argv, @i, a); }
         else if (raw starts(a, "-x")) { w.language = raw part(a, 2i64, a.len); }
         else if (raw a.eq("--keep")) { w.keep = relay next_word(argv, @i, a); }
-        else if (raw a.eq("--nikos-verify")) { w.stage = Stage.Verify; w.level = "0"; w.llvm_text = true; drop list_push(@w.core, "-g"); }
+        else if (raw a.eq("--nikos-verify")) {
+            // Where there's no code, there's nothing for NIKOS to read.
+            if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { w.stage = Stage.Verify; }
+            w.level = "0";
+            w.llvm_text = true;
+            drop list_push(@w.core, "-g");
+        }
         else if (raw a.eq("--nikos-entry")) { w.entry = relay next_word(argv, @i, a); }
         else if (raw a.eq("--sarif")) { w.sarif = relay next_word(argv, @i, a); }
         else if (raw a.eq("-MD") || raw a.eq("-MMD")) { w.deps = true; w.deps_own = raw a.eq("-MMD"); }
-        else if (raw a.eq("-M") || raw a.eq("-MM")) { w.deps = true; w.deps_only = true; w.deps_own = raw a.eq("-MM"); w.stage = Stage.Preprocess; }
+        else if (raw a.eq("-M") || raw a.eq("-MM")) { w.deps = true; w.deps_only = true; w.deps_own = raw a.eq("-MM"); drop stop_at(w, Stage.Preprocess); }
         else if (raw a.eq("-MP")) { w.deps_phony = true; }
         else if (raw a.eq("-MF")) { w.deps_file = relay next_word(argv, @i, a); }
         else if (raw a.eq("-MT") || raw a.eq("-MQ")) {

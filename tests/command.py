@@ -3,7 +3,7 @@
 
 The rules for make are compared with Clang's; the rest is what gcc and clang do.
 """
-import datetime, time, os, re, shutil, subprocess, sys, tempfile
+import datetime, itertools, time, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NPKCEE = ROOT + "/build/npkcee"
@@ -58,7 +58,8 @@ def rules(text):
 
 
 # What it's made from: the same files with the same rules in them.
-for options in ("-M", "-MM", "-MM -MP", "-M -MF x.d", "-MD -c", "-MMD -c", "-MMD -MP -c -o sub/a.o", "-MMD -MF z.d -MT foo -MQ a$b -c", "-MM -MT all", "-MMD -c -MT x.o -MT y.o", "-MD -S", "-MM -o list"):
+for options in ("-M", "-MM", "-MM -MP", "-M -MF x.d", "-MD -c", "-MMD -c", "-MMD -MP -c -o sub/a.o", "-MMD -MF z.d -MT foo -MQ a$b -c", "-MM -MT all", "-MMD -c -MT x.o -MT y.o", "-MD -S", "-MM -o list",
+                "-MM -c", "-M -S", "-MM -MP -c -o list", "-M -MF x.d -c"):
     told = []
     for compiler in (NPKCEE, "clang-20"):
         folder = fresh()
@@ -125,6 +126,23 @@ for options, code, files, says in MADE:
         got, out, err = run(folder, "./" + files[0])
         check(options + ", run", (got, out.strip()) == (0, says), f"{got} {out!r}")
     shutil.rmtree(folder)
+
+# Of two options that say how far to go, the one that stops first counts, whichever comes first.
+def made_by(compiler, *words):
+    folder = fresh()
+    code, out, err = run(folder, compiler, *words, "o.c")
+    got = code, "a rule" if rules(out).get("o.o") else "the text" if "int other" in out else out, files_in(folder)
+    shutil.rmtree(folder)
+    return got
+
+
+for words in itertools.permutations(("-c", "-S", "-fsyntax-only", "-E", "-M", "-MM"), 2):
+    told = [made_by(compiler, *words) for compiler in (NPKCEE, "gcc", "clang-20")]
+    check(" ".join(words), told[0] == told[1] == told[2] and told[0][0] == 0, f"\n  npkcee  {told[0]}\n  GCC     {told[1]}\n  Clang   {told[2]}")
+# NIKOS isn't needed where there's nothing for it to read.
+for stop in "-fsyntax-only", "-E", "-MM":
+    told = [made_by(NPKCEE, *words) for words in ([stop], [stop, "--nikos-verify"], ["--nikos-verify", stop])]
+    check(stop + " and --nikos-verify", told[0] == told[1] == told[2] and told[0][0] == 0, str(told))
 
 # What -D gives a macro, and what each -std= and -f takes for granted.
 SHOWN = [
