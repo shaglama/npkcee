@@ -6,11 +6,15 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../source/intern.npk".*;
 
-// A name as make reads it.
+// A name as make reads it. Backslashes are doubled only before a space or a tab, as with GCC:
+// anywhere else make takes them as they are. (src/npkcee.npk has the same, for -MQ.)
 func:for_make = string(string:t) never fails {
     string:r = "";
+    string:slashes = "";            // those just before this character
     for (int64:i in 0i64...t.len) {
         uint8:c = t.ptr[i];
+        if (c == 32u8 || c == 9u8) { r = r + slashes; }
+        slashes = is (c == 92u8) : slashes + "\\" : "";
         if (c == 32u8 || c == 35u8 || c == 9u8) { r = r + "\\"; }
         if (c == 36u8) { r = r + "$"; }
         r = r + (string_slice(t, i, i + 1i64) ?| "");

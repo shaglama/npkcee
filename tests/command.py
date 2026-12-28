@@ -67,6 +67,28 @@ for options in ("-M", "-MM", "-MM -MP", "-M -MF x.d", "-MD -c", "-MMD -c", "-MMD
         shutil.rmtree(folder)
     check(options, told[0] == told[1], f"\n  npkcee  {told[0]}\n  Clang   {told[1]}")
 
+# Names with backslashes in them, which Clang takes for slashes: as GCC writes them, and as make reads them.
+HARD = ["a b", "a\\b", "a\\ b", "a\\\\ b", "a\\\tb", "a\\\\\\ x\\y b", "a\\#b", "a\\$b", "a\\"]
+folder = fresh()
+with open(folder + "/hard.c", "w") as f:
+    f.write("".join(f'#include "{name}.h"\n' for name in HARD))
+for name in HARD:
+    open(f"{folder}/{name}.h", "w").close()
+told = [run(folder, compiler, "-MM", "-MP", "hard.c") for compiler in (NPKCEE, "gcc")]
+told = [(code, rules(out)) for code, out, err in told]
+check("backslashes in names", told[0] == told[1] and len(told[0][1]) == len(HARD) + 1, f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+for name in HARD:
+    told = [run(folder, compiler, "-MM", "-MQ", name, "o.c")[:2] for compiler in (NPKCEE, "gcc")]
+    check(f"-MQ {name!r}", told[0] == told[1], str(told))
+with open(folder + "/two.c", "w") as f:
+    f.write('#include "a\\ b.h"\n')
+rule = run(folder, NPKCEE, "-MM", "two.c")[1]
+with open(folder + "/Makefile", "w") as f:
+    f.write(rule + "\t@echo made\n")
+code, out, err = run(folder, "make", "-s", "two.o")
+check("make finds a header with a backslash and a space", (code, out) == (0, "made\n"), f"{rule!r} {out!r} {err!r}")
+shutil.rmtree(folder)
+
 # What's made, what it's called, and what the program says.
 MADE = [
     ("-c a.c o.c", 0, ["a.o", "o.o"], None), ("-S a.c", 0, ["a.s"], None), ("a.c o.c", 0, ["a.out"], "42"), ("a.c o.c -o p", 0, ["p"], "42"),

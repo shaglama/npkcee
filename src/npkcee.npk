@@ -410,12 +410,16 @@ func:include_words = NIL(Work->:w, List<string>->:words) never fails {
     pass NIL;
 };
 
-// A name as make reads it.
+// A name as make reads it: the same as in src/driver/dependencies.npk.
 func:for_make = string(string:t) never fails {
     string:r = "";
+    string:slashes = "";            // those just before this character
     for (int64:i in 0i64...t.len) {
-        if (t.ptr[i] == 32u8 || t.ptr[i] == 35u8 || t.ptr[i] == 9u8) { r = r + "\\"; }
-        if (t.ptr[i] == 36u8) { r = r + "$"; }
+        uint8:c = t.ptr[i];
+        if (c == 32u8 || c == 9u8) { r = r + slashes; }
+        slashes = is (c == 92u8) : slashes + "\\" : "";
+        if (c == 32u8 || c == 35u8 || c == 9u8) { r = r + "\\"; }
+        if (c == 36u8) { r = r + "$"; }
         r = r + raw part(t, i, i + 1i64);
     }
     pass r;
