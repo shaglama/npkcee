@@ -353,6 +353,12 @@ func:push_quoted = NIL(Session->:s, string:what) never fails {
     pass NIL;
 };
 
+// What a macro says a file is called. In a directive it's the name it has here, so that `#include __FILE__` finds it.
+func:told_name = string(Session->:s, SymId:name) never fails {
+    if (s.in_directive) { pass raw name_of(s, name); }
+    pass raw mapped(@s.opt.macro_paths, raw name_of(s, name));
+};
+
 func:special_token = Token(Session->:s, Special:which, Token:name) never fails {
     // Inside a macro it's where the outermost call ends, but an argument has its own place.
     Loc:loc = is (raw is_expansion(name.loc)) : s.outer_end : name.loc;
@@ -366,16 +372,16 @@ func:special_token = Token(Session->:s, Special:which, Token:name) never fails {
             pass raw text_token(s, Tok.Number, at, name);
         },
         (Special.IncludeLevel) { drop push_number(s, s.outer.count); pass raw text_token(s, Tok.Number, at, name); },
-        (Special.File)     { drop push_quoted(s, raw name_of(s, p.name)); },
+        (Special.File)     { drop push_quoted(s, raw told_name(s, p.name)); },
         (Special.FileName) {
-            string:whole = raw name_of(s, p.name);
+            string:whole = raw told_name(s, p.name);
             int64:cut = 0i64;
             for (int64:i in 0i64...whole.len) { if (whole.ptr[i] == 47u8) { cut = i + 1i64; } }
             drop list_push(@s.text, 34u8);
             for (int64:i in cut...whole.len) { drop list_push(@s.text, whole.ptr[i]); }
             drop list_push(@s.text, 34u8);
         },
-        (Special.BaseFile) { drop push_quoted(s, raw name_of(s, s.files[s.main_file.i].name)); },
+        (Special.BaseFile) { drop push_quoted(s, raw told_name(s, s.files[s.main_file.i].name)); },
         (Special.Date)     { drop push_quoted(s, s.opt.date); },
         (Special.Time)     { drop push_quoted(s, s.opt.time); },
         (Special.Stamp)    { drop push_quoted(s, "??? ??? ?? ??:??:?? ????"); },         // what GCC has when it can't tell when a file was changed

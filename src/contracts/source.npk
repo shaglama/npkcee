@@ -44,6 +44,10 @@ pub struct:SourceFile = {
 #[derive(Copy)]
 pub struct:Passage = { Loc:loc; int64:which; };         // 0: the program's own file starts, 1: into one, 2: back to one
 
+// A file whose bytes were put in with #embed. `before` is the file it comes before in a rule for make.
+#[derive(Copy)]
+pub struct:Embedded = { SymId:path; int64:before; };
+
 // A folder that headers are looked for in.
 #[derive(Copy)]
 pub enum:RootKind = { Quote; Angle; System; };

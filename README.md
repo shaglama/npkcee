@@ -21,6 +21,8 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 
 `npkcee` takes the options that `gcc` and `clang` have for the same things: `-c -S -E -o -O0 … -O3 -g -I -D -U -L -l -MMD -std= -shared -static -fPIC -pthread` and more. So `make CC=/path/to/build/npkcee` works for many programs. With `--target=x86_64-linux-musl` it uses musl's headers and library in place of glibc's.
 
+Another linker or assembler can take the place of LLVM's: `--ld-path=`, `-fuse-ld=`, `--as-path=` and `-B`. `npkcee -print-programs` says which programs it runs, and [TOOLS.md](TOOLS.md) what each of them is given.
+
 ## What it does today
 
 | | |
@@ -59,6 +61,7 @@ The first build fetches and builds the pinned Nitpick compiler, about a minute. 
 | Assembly in C | [4,000 random `asm` statements](tests/asm_words.py) ask LLVM for the same registers, memory and constants as Clang's |
 | Names in the object file | [2,592 mixes](tests/linkage.py) of `static`, `extern`, `inline` and attributes: the same names, bound in the same way, as in Clang's or GCC's file |
 | Programs of one line | [611 of them](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for five that are marked with the reason |
+| Being stopped | INT, TERM and HUP at any moment, to npkcee alone or to all that it runs: [no folder, no program and no half of a file](tests/stopping.py) is left |
 | Broken C | 503 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
@@ -91,6 +94,7 @@ That compiles the program and has NIKOS look for reads past the end, null pointe
 - [roadmap/STAGES.md](roadmap/STAGES.md): what's done and what's next. [roadmap/CHANGES.md](roadmap/CHANGES.md): what was changed from the plan, and why.
 - [research/](research): the plan, by Gemini, and its second round.
 - [FINDINGS.md](FINDINGS.md): what npkcee found out about Nitpick, and about LLVM.
+- [TOOLS.md](TOOLS.md): the programs that npkcee runs, and with what words.
 - [WORKSPACE.md](WORKSPACE.md): the versions of everything.
 
 It's written from the C standard, the x86-64 ABI and public documentation. No code comes from another C compiler. Clang and GCC are used to compare with.

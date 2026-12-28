@@ -792,7 +792,7 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             relay count_args(s, args, 0i64, 0i64, loc);
             Place:p = raw place_of(s, loc);
             if (b == Builtin.OnLine) { pass raw int_of(s, p.line, T_INT, loc); }
-            string:t = is (b == Builtin.InFile) : raw name_of(s, p.name) + "" : is (s.fun.i != 0i64) : raw name_of(s, s.decls[s.fun.i].name) + "" : "";
+            string:t = is (b == Builtin.InFile) : raw mapped(@s.opt.macro_paths, raw name_of(s, p.name)) : is (s.fun.i != 0i64) : raw name_of(s, s.decls[s.fun.i].name) + "" : "";
             int64:at = s.bytes.count;
             for (int64:i in 0i64...t.len) { drop list_push(@s.bytes, t.ptr[i]); }
             drop list_push(@s.bytes, 0u8);

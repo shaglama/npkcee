@@ -404,6 +404,152 @@ check("__OPTIMIZE_SIZE__", ["1" in typed("__OPTIMIZE_SIZE__\n", NPKCEE, o, "-E",
 # The C library's checks of lengths stop a program that writes past the end.
 put("past.c", '#include <string.h>\n#include <stdlib.h>\nint main(int n, char **v) { char a[4]; strcpy(a, v[1]); return a[0] == 0; }\n')
 check("_FORTIFY_SOURCE", run(folder, NPKCEE, "-O2", "-D_FORTIFY_SOURCE=2", "past.c", "-o", "past")[0] == 0 and [run(folder, "./past", w)[0] for w in ("abc", "abcdefgh")] == [0, -6])
+
+# What #embed puts in belongs to what a file is made from. GCC only looks for <these> where --embed-dir says.
+put("em/e.c", """#include "h.h"
+const unsigned char a[] = {
+#embed "data.bin"
+}, b[] = {
+#embed "sub/more data.bin" limit(2)
+}, c[] = {
+#embed <far.bin>
+}, d[] = { 0,
+#embed "none.bin" if_empty(7)
+};
+#if __has_embed("asked.bin") && 0
+#embed "skipped.bin"
+#endif
+#include "h2.h"
+""")
+put("em/h.h", 'static const unsigned char h[] = {\n#embed "data.bin"\n};\n')
+put("em/h2.h", "")
+for name in "data.bin", "sub/more data.bin", "far/far.bin", "asked.bin", "skipped.bin":
+    put("em/" + name, "bytes")
+put("em/none.bin", "")
+gcc_embeds = gcc >= 15
+for options in "-MM", "-M", "-MM -MP", "-MMD -MP -c -o e.o", "-MD -c -o e.o", "-MMD -MF r.d -MT all -S -o e.s", "-MM -include far/far.h":
+    told = []
+    put("em/far/far.h", "")
+    for compiler, where in ((NPKCEE, "-isystem"), ("gcc", "--embed-dir")) if gcc_embeds else ((NPKCEE, "-isystem"),):
+        code, out, err = run(folder + "/em", compiler, "-std=c23", *options.split(), *(["-isystem", "far"] if where == "-isystem" else ["--embed-dir=far"]), "e.c")
+        for name in "e.d", "r.d":
+            if os.path.exists(folder + "/em/" + name):
+                out += open(folder + "/em/" + name).read()
+                os.remove(folder + "/em/" + name)
+        told.append((code, {t: own for t, (own, _) in rules(out).items()}))
+    first = list(told[0][1].values())[0] if told[0][1] else []
+    check("#embed and " + options, told[0] == told[-1] and [w for w in first if w != "far/far.h"] == ["e.c", "h.h", "data.bin", "sub/more\\ data.bin", "far/far.bin", "none.bin", "h2.h"], f"\n  npkcee  {told[0]}\n  GCC     {told[-1]}")
+rule = run(folder + "/em", NPKCEE, "-std=c23", "-MM", "-isystem", "far", "e.c")[1]
+put("em/Makefile", rule + "\t@echo made; touch e.o\n")
+made = []
+os.remove(folder + "/em/e.o")
+for touched in None, None, "data.bin", "sub/more data.bin", "asked.bin":
+    if touched:
+        os.utime(folder + "/em/" + touched, (time.time() + 60 + len(made),) * 2)
+    made.append(run(folder + "/em", "make", "-s", "e.o")[1])
+    os.path.exists(folder + "/em/e.o") and os.utime(folder + "/em/e.o", (time.time() + 60 + len(made) - 0.5,) * 2)
+check("make builds again when what's embedded changes", made[0] == "made\n" and made[1] == "" and made[2] == "made\n" and made[3] == "made\n" and made[4] == "", str(made))
+
+
+# Other names for the folders: the same in macros and for a debugger as with GCC 15, which cuts at the last `=`.
+def names_in(compiler, where, *words):
+    """What the macros say, and what a debugger is told the file and the folder are."""
+    code, out, err = run(where, compiler, "-g", "-c", *words, "-o", folder + "/names.o")
+    if code:
+        return "refused"
+    data = open(folder + "/names.o", "rb").read()
+    info = run(folder, "readelf", "--debug-dump=info", "names.o")[1]
+    return (sorted(set(m.decode() for m in re.findall(rb"@([ -~]+)\0", data))),
+            [m.split(": ")[-1] for m in re.findall(r"DW_AT_(?:name|comp_dir) *: (.*)", info)[:20] if ".c" in m or "/" in m][:2])
+
+
+put("map/s=1/n.c", '#include "n.h"\nconst char *a = "@" __FILE__, *b = "@" __BASE_FILE__;\n#line 7 "/else/where.c"\nconst char *c = "@" __FILE__;\n#line 5 "n.c"\nint f(void) { return 0; }\n')
+put("map/s=1/n.h", 'static const char *h __attribute__((used)) = "@" __FILE__;\n')
+os.makedirs(folder + "/map/out")
+whole = folder + "/map/s=1/n.c"
+for options in (["-ffile-prefix-map={0}=/M"], ["-fdebug-prefix-map={0}=/M"], ["-fmacro-prefix-map={0}=/M"], ["-ffile-prefix-map={0}/="], ["-ffile-prefix-map={0}/s=1=."], ["-ffile-prefix-map={0}/s=/cut"],
+                ["-ffile-prefix-map={0}=/one", "-ffile-prefix-map={0}/s=1=/two"], ["-ffile-prefix-map={0}/s=1=/two", "-ffile-prefix-map={0}=/one"], ["-fdebug-prefix-map={0}=/D", "-ffile-prefix-map={0}=/F"],
+                ["-ffile-prefix-map={0}=/F", "-fmacro-prefix-map={0}=/C"], ["-fmacro-prefix-map={0}=/C", "-fmacro-prefix-map={0}/s=/B"], ["-ffile-prefix-map={0}=/F", "-fdebug-prefix-map={0}=/D"], ["-ffile-prefix-map=/else=/E", "-ffile-prefix-map=/no/such=/x"], ["-ffile-prefix-map=nothing"], ["-fdebug-prefix-map="], ["-fmacro-prefix-map==/all"]):
+    words = [w.replace("{0}", folder + "/map") for w in options]
+    told = [names_in(compiler, folder + "/map/out", *words, whole) for compiler in (NPKCEE, "gcc")]
+    check(" ".join(options), told[0] == told[1] if gcc >= 15 else told[0] == "refused" or len(told[0][0]) == 3, f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+# A name that's in a directive is one to look for, and not one to tell.
+put("again.c", "#ifndef AGAIN\n#define AGAIN\n#include __FILE__\nconst char *n = __FILE__;\n#else\nint twice;\n#endif\n")
+code, out, err = run(folder, NPKCEE, "-E", "-P", "-ffile-prefix-map=again=/other", "again.c")
+check("#include __FILE__ with another name", code == 0 and "int twice;" in out and '"/other.c"' in out, out + err)
+put("built.c", "const char *f(void) { return __builtin_FILE(); }\n")
+code, out, err = run(folder, NPKCEE, "-S", "-ffile-prefix-map=built=/other", "built.c", "-o", "-")
+check("__builtin_FILE with another name", '"/other.c"' in out, out + err)
+# The same source in two folders gives the same files, byte for byte.
+same = []
+for where in "here", "a longer/place=2":
+    put(f"{where}/p.c", '#include <assert.h>\nint printf(const char *, ...);\nint main(int n, char **v) { assert(n); return printf("%s\\n", __FILE__) < 0; }\n')
+    at = folder + "/" + where
+    for words in (["-O0"], ["-O2"], ["-O2", "-fno-integrated-as", "--as-path=as"]):
+        for goal, name in ((["-c"], "p.o"), ([], "p")):
+            code, _, err = run(at, NPKCEE, "-g", *words, *goal, f"-ffile-prefix-map={at}=/src", at + "/p.c", "-o", name)
+            check(f"in {where}: {' '.join(words + goal)}", code == 0, err[:200])
+            same.append((where, *words, *goal, open(at + "/" + name, "rb").read() if code == 0 else b""))
+half = len(same) // 2
+check("the same files in two folders", all(a[1:] == b[1:] and folder.encode() not in a[-1] for a, b in zip(same[:half], same[half:])), str([a[1:-1] for a, b in zip(same[:half], same[half:]) if a[-1] != b[-1] or folder.encode() in a[-1]]))
+
+# Another linker, another assembler, and which programs npkcee says that it runs. TOOLS.md promises the words.
+put("told", "#!/bin/sh\nfor w; do printf '%s\\n' \"$w\"; done > \"$TOLD\"\nexec \"$REAL\" \"$@\"\n")
+put("both.c", 'int printf(const char *, ...); int other(void);\nint main(void) { return printf("%d\\n", other()) < 0; }\n')
+put("other.s", ".globl other\nother: mov $42, %eax\n ret\n.section .note.GNU-stack,\"\",@progbits\n")
+os.makedirs(folder + "/places")
+for name, real in (("places/ld", "ld"), ("places/as", "as"), ("places/ld.mine", "ld"), ("places/own-as", "as")):
+    os.symlink(shutil.which(real), folder + "/" + name)
+os.chmod(folder + "/told", 0o755)
+LLD = run(folder, NPKCEE, "-print-prog-name=ld.lld")[1].strip()
+MC = run(folder, NPKCEE, "-print-prog-name=llvm-mc")[1].strip()
+gnu = {k: shutil.which(k) for k in ("ld", "as")}
+for words, ld, assembler in (([], LLD, MC), (["-fuse-ld=lld"], LLD, MC), (["-fuse-ld=ld"], gnu["ld"], MC), (["-fuse-ld=bfd"], shutil.which("ld.bfd"), MC), (["--ld-path=ld"], gnu["ld"], MC), (["--ld-path=places/ld"], folder + "/places/ld", MC),
+                             (["--ld-path=" + gnu["ld"], "-fuse-ld=lld"], gnu["ld"], MC), (["--as-path=as"], LLD, gnu["as"]), (["-B", "places"], folder + "/places/ld", folder + "/places/as"),
+                             (["-Bplaces/"], folder + "/places/ld", folder + "/places/as"), (["-Bplaces/own-"], LLD, folder + "/places/own-as"), (["-Bplaces", "-fuse-ld=mine"], folder + "/places/ld.mine", folder + "/places/as"),
+                             (["-Bnowhere"], LLD, MC), (["--as-path=" + MC, "-fno-integrated-as"], LLD, MC), (["--as-path=as", "-fno-integrated-as", "-g", "-O2", "-fuse-ld=ld"], gnu["ld"], gnu["as"])):
+    what = " ".join(words) or "no other programs"
+    listed = dict(line.split(": ", 1) for line in run(folder, NPKCEE, *words, "-print-programs")[1].splitlines())
+    check("-print-programs, " + what, list(listed) == ["npkcee_core", "opt", "llc", "assembler", "linker"] and (listed["linker"], listed["assembler"]) == (ld, assembler) and all(os.access(p, os.X_OK) and p[0] == "/" for p in listed.values()), str(listed))
+    check("-print-prog-name, " + what, [run(folder, NPKCEE, f"-print-prog-name={n}", *words)[1].strip() for n in ("ld", "as", "npkcee_core", "opt", "llc")] == [listed.get(n) for n in ("linker", "assembler", "npkcee_core", "opt", "llc")])
+    code, out, err = run(folder, NPKCEE, "-v", *words, "both.c", "other.s", "-o", "both")
+    ran = [line.split(" ")[0] for line in err.splitlines() if line.startswith("/")]
+    check("with " + what, code == 0 and run(folder, "./both")[1] == "42\n" and set(ran) == set(listed.values()), f"{ran} {listed} {err[-300:]}")
+    if code == 0:
+        os.remove(folder + "/both")
+for words in ["--ld-path=./no-such"], ["--ld-path=no-such"], ["-fuse-ld=no-such"], ["--as-path=no-such"], ["--ld-path=" + folder]:
+    code, out, err = run(folder, NPKCEE, *words, "both.c", "other.s", "-o", "both")
+    check(" ".join(words) + " is refused", code != 0 and (words[0].split("=")[1] in err) and not os.path.exists(folder + "/both"), err)
+check("-print-programs without one of them", (lambda r: r[0] != 0 and "linker" in r[2] and r[1].count(": ") == 4)(run(folder, NPKCEE, "-print-programs", "--ld-path=no-such")))
+check("-c doesn't need a linker", run(folder, NPKCEE, "--ld-path=no-such", "-c", "both.c")[0] == 0)
+
+
+def heard(which, *words):
+    """The words that npkcee gives a program of the user's."""
+    env = dict(os.environ, TOLD=folder + "/heard", REAL=gnu[which])
+    if os.path.exists(folder + "/heard"):
+        os.remove(folder + "/heard")
+    code = subprocess.run([NPKCEE, *words], cwd=folder, env=env, capture_output=True).returncode
+    return open(folder + "/heard").read().splitlines() if code == 0 and os.path.exists(folder + "/heard") else []
+
+
+check("what an assembler is told", heard("as", "--as-path=./told", "-Wa,--noexecstack,-g", "-c", "other.s", "-o", "x.o") == ["--64", "--noexecstack", "-g", "-o", "x.o", "other.s"])
+told = heard("ld", "--ld-path=./told", "both.c", "other.s", "-o", "both")
+check("what a linker is told", told[:4] == ["--hash-style=gnu", "--eh-frame-hdr", "-m", "elf_x86_64"] and "--undefined-version" not in told and told[told.index("-o") + 1] == "both", str(told))
+# -B is for the C library's files too.
+put("start/crt1.o", "")
+shutil.copy(run(folder, NPKCEE, "-print-file-name=Scrt1.o")[1].strip(), folder + "/start/Scrt1.o")
+check("-B and where a program starts", run(folder, NPKCEE, "-B", "start", "-print-file-name=Scrt1.o")[1].strip() == folder + "/start/Scrt1.o" and folder + "/start/Scrt1.o" in run(folder, NPKCEE, "-B", "start", "-v", "both.c", "other.s", "-o", "both")[2])
+# -### shows the commands, as a shell reads them, and does nothing.
+put("odd $name.c", "int main(void) { return 0; }\n")
+before = files_in(folder)
+code, out, err = run(folder, NPKCEE, "-###", "-DX=a \"b\"", "odd $name.c", "-o", "odd")
+lines = [subprocess.run(["sh", "-c", "printf '%s\\n'" + line], capture_output=True, text=True).stdout.splitlines() for line in err.splitlines() if line.startswith(" ")]
+check("-###", code == 0 and not out and [os.path.basename(w[0]) for w in lines] == [os.path.basename(run(folder, NPKCEE, "-print-prog-name=" + n)[1].strip()) for n in ("npkcee_core", "opt", "llc", "ld")]
+      and "-DX=a \"b\"" in lines[0] and lines[0][-1] == "odd $name.c" and files_in(folder) == before, err)
+check("-### and -c", len([line for line in run(folder, NPKCEE, "-###", "-c", "both.c")[2].splitlines() if line.startswith(" ")]) == 3)
+check("-### of a program from standard input", run(folder, NPKCEE, "-###", "-xc", "-")[0] == 0 and files_in(folder) == before)
+check("-v says who it's like", "gcc version 4.2.1" in run(folder, NPKCEE, "-v")[2] and run(folder, NPKCEE, "-dumpversion")[1] == "4.2.1\n")
 shutil.rmtree(folder)
 
 for b in bad:
