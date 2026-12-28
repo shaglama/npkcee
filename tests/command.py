@@ -59,7 +59,7 @@ def rules(text):
 
 # What it's made from: the same files with the same rules in them.
 for options in ("-M", "-MM", "-MM -MP", "-M -MF x.d", "-MD -c", "-MMD -c", "-MMD -MP -c -o sub/a.o", "-MMD -MF z.d -MT foo -MQ a$b -c", "-MM -MT all", "-MMD -c -MT x.o -MT y.o", "-MD -S", "-MM -o list",
-                "-MM -c", "-M -S", "-MM -MP -c -o list", "-M -MF x.d -c"):
+                "-MM -c", "-M -S", "-MM -MP -c -o list", "-M -MF x.d -c", "-MM -MF x.d -o list"):
     told = []
     for compiler in (NPKCEE, "clang-20"):
         folder = fresh()
@@ -78,6 +78,26 @@ for words in itertools.permutations(("-M", "-MM", "-MD", "-MMD", "-Wp,-MD,w.d", 
         told.append((code, rules(out + "".join(open(folder + "/" + f).read() for f in files_in(folder) if f.endswith(".d"))).get("a.o")))
         shutil.rmtree(folder)
     check("the headers for " + " ".join(words), told[0][1] and all(t == told[0] for t in told), str(told))
+
+# -M or -MM together with -MD or -MMD: the rule goes where those put it, or where -MF says. Nothing is printed, and the file
+# after -o has nothing in it, unless the rule goes there too: as with GCC.
+for options in ("-MM -MMD -c a.c", "-MD -M -S a.c", "-MM -MD -c a.c o.c", "-MM -MD -o out a.c", "-MMD -MM -c -o sub/out.o a.c", "-MM -MMD -c -o same.d a.c", "-MM -MMD -MF x.d -c a.c", "-M -MD -MF x.d -o out a.c",
+                "-MM -MMD -MF same -o same a.c", "-MM -MMD -MF - -o out a.c", "-MM -Wp,-MMD,w.d -o out a.c", "-MM -MMD -MT all -MP -c a.c", "-MM -MMD -o out -include nothing.h a.c", "-MM -MMD -o nowhere/out a.c"):
+    told = []
+    for compiler in (NPKCEE, "gcc"):
+        folder = fresh()
+        code, out, err = run(folder, compiler, *options.split())
+        told.append((code, out == "", rules(out), {f: (text == "", rules(text)) for f in files_in(folder) for text in [open(folder + "/" + f).read()]}))
+        shutil.rmtree(folder)
+    check(options, told[0] == told[1], f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+# Without -c GCC calls it a-a.d. For npkcee and Clang it's a.d, as with -MMD alone.
+folder = fresh()
+code, out, err = run(folder, NPKCEE, "-MM", "-MMD", "a.c")
+check("-MM -MMD a.c", (code, out, files_in(folder)) == (0, "", ["a.d"]), f"{code} {out!r} {files_in(folder)}")
+for options in "-MM -MMD -o nowhere/x", "-MM -MMD -MF nowhere/x -o out", "-MMD -MF nowhere/x -c", "-MM -o nowhere/x", "-E -o nowhere/x":
+    code, out, err = run(folder, NPKCEE, *options.split(), "a.c")
+    check(options + " says what can't be written", code == 1 and err.startswith('npkcee: error: "nowhere/x" can\'t be written'), f"{code} {err!r}")
+shutil.rmtree(folder)
 
 # Names with backslashes in them, which Clang takes for slashes: as GCC writes them, and as make reads them.
 HARD = ["a b", "a\\b", "a\\ b", "a\\\\ b", "a\\\tb", "a\\\\\\ x\\y b", "a\\#b", "a\\$b", "a\\"]

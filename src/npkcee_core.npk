@@ -381,6 +381,15 @@ func:start = NIL(Session->:s, Job->:job) never fails {
     pass NIL;
 };
 
+// A file to write, or a message that it can't be written.
+func:file_for = NioW(Session->:s, string:path) {
+    Result<NioW>:r = nio_create(to_cstring(path) ?! CannotWrite, NioEnding.Lf);
+    if (!r.is_error) { pass move(r.value); }
+    drop fatal(s, NO_LOC, SRC + 3i64, `"&{path}" can't be written`);
+    nio_end(@s.err) ?! CannotWrite;
+    fail CannotWrite;
+};
+
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
     Job:job = Job{ only_pp: false, only_macros: false, only_check: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", deps_own: false, deps_phony: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
@@ -416,21 +425,28 @@ func:main = int32(cstring[]:argv) {
         // Whatever has no meaning has had its error.
         if (s.first_bad.v != 0i64 && s.errors == 0i64) { drop fatal(@s, s.first_bad, GEN + 2i64, "npkcee can't make sense of this, and doesn't say why: that's a mistake in npkcee"); }
     }
+    // Where only the rule is wanted, the file after -o has nothing in it, as with GCC.
+    string:emptied = is (job.deps_only) : job.output + "" : "";
+    if (job.deps_only) { job.output = "/dev/null"; }
     if (job.only_pp || !job.only_check && s.errors == 0i64) {
         // Only now: a file with a mistake in it leaves no output behind.
-        if (job.deps_only) { job.output = "/dev/null"; }
-        NioW:out = is (job.output.len == 0i64 || raw job.output.eq("-")) : raw nio_stdout() : nio_create(to_cstring(job.output) ?! CannotWrite, NioEnding.Lf) ?! CannotWrite;
+        NioW:out = is (job.output.len == 0i64 || raw job.output.eq("-")) : raw nio_stdout() : file_for(@s, job.output) ?! CannotWrite;
         out.mode = NioMode.Full;
         if (job.only_pp && job.only_macros) { emit_macros(@s, @out) ?! CannotWrite; }
         else if (job.only_pp) { emit_preprocessed(@s, @out, job.marks) ?! CannotWrite; } else { write_module(@s, @out) ?! CannotWrite; }
         nio_end(@out) ?! CannotWrite;
     }
     if (job.careful.len > 0i64 && s.careful_registers && s.errors == 0i64) {
-        NioW:to = nio_create(to_cstring(job.careful) ?! CannotWrite, NioEnding.Lf) ?! CannotWrite;
+        NioW:to = file_for(@s, job.careful) ?! CannotWrite;
         nio_end(@to) ?! CannotWrite;
     }
     if (job.deps.len > 0i64 && s.errors == 0i64) {
-        NioW:to = is (raw job.deps.eq("-")) : raw nio_stdout() : nio_create(to_cstring(job.deps) ?! CannotWrite, NioEnding.Lf) ?! CannotWrite;
+        // That one is made first, since the rule can go in the same file.
+        if (emptied.len > 0i64 && !(raw emptied.eq("-"))) {
+            NioW:none = file_for(@s, emptied) ?! CannotWrite;
+            nio_end(@none) ?! CannotWrite;
+        }
+        NioW:to = is (raw job.deps.eq("-")) : raw nio_stdout() : file_for(@s, job.deps) ?! CannotWrite;
         nio_put(@to, raw dependencies(@s, job.deps_for, job.deps_own, job.deps_phony)) ?! CannotWrite;
         nio_end(@to) ?! CannotWrite;
     }
