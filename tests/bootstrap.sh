@@ -12,6 +12,7 @@ N=$PWD/build/npkcee
 P=$PWD/build/projects/bootstrap
 bad=0
 for O in -O0 -O2; do
+    rm -rf "$P$O"               # git's files can't be written over, and an old .o would hide a failure
     mkdir -p "$P$O"
     cp -r build/suites/chibicc/. "$P$O/"
     (

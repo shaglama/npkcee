@@ -4,9 +4,11 @@
     tests/lines.py [-j N] [-v]
 
 tests/lines/taken.txt has right ones and wrong ones: npkcee has to take what both of the others take, and to
-refuse what both refuse. tests/lines/values.txt has variables with what they start with: npkcee's have to have
-the same bytes as Clang's or GCC's. tests/lines/runs.txt has what a program does: each P( ) prints a
-number, at -O0 and at -O2. ⏎ is a new line.
+refuse what both refuse. What GCC 13 only warns of, as npkcee does, and GCC 14 and later refuse unless told
+otherwise (a number for a pointer, `return;` where a value is due), counts as taken by GCC.
+tests/lines/values.txt has variables with what they start with: npkcee's have to have the same bytes as
+Clang's or GCC's. tests/lines/runs.txt has what a program does: each P( ) prints a number, at -O0 and at -O2.
+⏎ is a new line.
 
 A line that ends in `//! why` goes another way in npkcee on purpose, or for now. -v shows where the others differ.
 """
@@ -14,6 +16,8 @@ import argparse, concurrent.futures, os, struct, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COMPILERS = [ROOT + "/build/npkcee", "clang-20", "gcc"]
+GCC_VERSION = int(subprocess.run(["gcc", "-dumpversion"], capture_output=True, text=True, check=True).stdout.split(".")[0])
+LENIENT = ["-fpermissive"] if GCC_VERSION >= 14 else []        # GCC 13 has it for C++ only
 
 
 def objects(path):
@@ -69,7 +73,7 @@ def compiled(compiler, text, standard, values, folder, number):
     source = f"{folder}/{number}.c"
     out = f"{folder}/{number}.{os.path.basename(compiler)}.o"
     open(source, "w").write(text)
-    r = subprocess.run([compiler, "-w", "-std=" + standard, "-fno-common", "-c", source, "-o", out], capture_output=True, text=True, errors="replace", timeout=60)
+    r = subprocess.run([compiler, "-w", "-std=" + standard, "-fno-common", "-c", source, "-o", out] + LENIENT * (compiler == "gcc"), capture_output=True, text=True, errors="replace", timeout=60)
     if r.returncode not in (0, 1):
         return "status %d" % r.returncode
     if r.returncode:

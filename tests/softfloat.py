@@ -204,4 +204,5 @@ def main():
     return 1 if wrong or done < count else 0
 
 
-sys.exit(main())
+if __name__ == "__main__":        # the pool's processes read this file too
+    sys.exit(main())
