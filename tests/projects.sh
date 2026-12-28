@@ -7,8 +7,10 @@
 #     tests/projects.sh large            mbedtls cpython git: an hour
 #
 # scripts/suites.sh fetches them, and with --more the others. Everything goes in build/projects.
+# Mbed TLS makes some of its files with Python, and needs its jsonschema and jinja2.
 set -u
 cd "$(dirname "$0")/.."
+unset SSH_AUTH_SOCK             # git's tests have put their keys in the agent of whoever ran them
 N=$PWD/build/npkcee
 S=$PWD/build/suites
 bad=0
@@ -127,9 +129,9 @@ one() {         # NAME -O0 or -O2
                 # Clang's as well, so some tests of deep recursion need more than the usual 8 MB of stack.
         copied && (cd "$P/source" && ./configure CC="$P/cc" && make -j4) > "$P/log" 2>&1 && grep -q "0 failed on import" "$P/log" &&
         passes "CPython $O" "^Result: SUCCESS" alone_with_signals "$P/source" sh -c 'ulimit -s 524288; exec ./python -m test -j3 --timeout 600 -x test_socket' ;;
-    git)
+    git)        # t7528.2 can't work with OpenSSH 10, whoever builds git: the agent's socket is in a folder with a space in its name.
         copied && make -C "$P/source" -j4 CC="$P/cc" $NO all > "$P/log" 2>&1 &&
-        passes "git $O" "^failed *0\$" sh -c 'cd "$1/t" && make -j4 $2 test; make aggregate-results' - "$P/source" "$NO" ;;
+        passes "git $O" "^failed *0\$" sh -c 'cd "$1/t" && GIT_SKIP_TESTS=t7528.2 make -j4 $2 test; make aggregate-results' - "$P/source" "$NO" ;;
     redis)      # Its tests are run by the Tcl that npkcee made.
         L=$PWD/build/projects/tcl$O/source
         [ -x "$L/unix/tclsh" ] || { echo "redis $O: needs tcl $O, which goes first"; return 1; }

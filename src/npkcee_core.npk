@@ -23,7 +23,7 @@ use "./source/source_map.npk".*;
 
 error:CannotWrite;
 
-fixed string:USAGE = "usage: npkcee_core [-E | -fsyntax-only] [-o FILE] [-std=c17|gnu17|c23|gnu23] [-I DIR] [-iquote DIR] [-isystem DIR]\n                [-D NAME[=VALUE]] [-U NAME] [-include FILE] [-w] [-Werror] [-g] [-O] [-fwrapv] [-ffreestanding]\n                [-fno-builtin] [-fno-pic] [-fno-pie] [-trigraphs] FILE.c\nWrites LLVM IR for x86-64 Linux to FILE, or to standard output.";
+fixed string:USAGE = "usage: npkcee_core [-E | -fsyntax-only] [-o FILE] [-std=c17|gnu17|c23|gnu23] [-I DIR] [-iquote DIR] [-isystem DIR]\n                [-D NAME[=VALUE]] [-U NAME] [-include FILE] [-w] [-Werror] [-fpermissive] [-g] [-O] [-fwrapv] [-ffreestanding]\n                [-fno-builtin] [-fno-pic] [-fno-pie] [-trigraphs] FILE.c\nWrites LLVM IR for x86-64 Linux to FILE, or to standard output.";
 
 struct:Job = {
     bool:only_pp;
@@ -158,12 +158,41 @@ func:has_name = bool(string:list, string:name) never fails {
 
 // Is `a` an option that there's nothing to do about?
 func:is_harmless = bool(string:a) never fails {
-    if (raw starts(a, "-W") || raw a.eq("-pedantic") || raw a.eq("-pedantic-errors") || raw a.eq("-pipe")) { pass true; }
+    if (raw a.eq("-pedantic") || raw a.eq("-pedantic-errors") || raw a.eq("-pipe")) { pass true; }
     if (raw starts(a, "-m")) { pass raw has_name(HARMLESS_M, raw part(a, is (raw starts(a, "-mno-")) : 5i64 : 2i64, a.len)); }
     if (!(raw starts(a, "-f"))) { pass false; }
     int64:stop = 2i64;
     while (stop < a.len && a.ptr[stop] != 61u8) decreases a.len - stop { stop += 1i64; }                // up to a `=`
     pass raw has_name(HARMLESS_F, raw part(a, is (raw starts(a, "-fno-")) : 5i64 : 2i64, stop));
+};
+
+// Is `kind`, one of the old mistakes, among what GCC or Clang calls `name`?
+func:is_called = bool(int64:kind, string:name) never fails {
+    if (raw name.eq("everything")) { pass true; }
+    pick (kind) {
+        (OLD_CALL) { pass raw name.eq("implicit-function-declaration") || raw name.eq("implicit") || raw name.eq("all"); },
+        (OLD_INT) { pass raw name.eq("implicit-int") || raw name.eq("implicit") || raw name.eq("all"); },
+        (OLD_NUMBER) { pass raw name.eq("int-conversion"); },
+        (OLD_RETURN) { pass raw name.eq("return-mismatch") || raw name.eq("return-type"); },
+        (OLD_POINTER) { pass raw name.eq("incompatible-function-pointer-types") || raw name.eq("incompatible-pointer-types"); },
+        (*) { pass raw name.eq("declaration-missing-parameter-type"); }
+    }
+};
+
+// What an option that starts with -W says of the old mistakes. There's nothing to do about any other.
+func:say_of_old = NIL(Session->:s, string:a) never fails {
+    Said:now = Said.Nothing;
+    int64:from = 2i64;
+    if (raw starts(a, "-Wno-error=")) { now = Said.Warning; from = 11i64; }
+    else if (raw starts(a, "-Werror=")) { now = Said.Error; from = 8i64; }
+    else if (raw starts(a, "-Wno-")) { now = Said.Off; from = 5i64; }
+    string:name = raw part(a, from, a.len);
+    for (int64:kind in 0i64...6i64) {
+        if (!(raw is_called(kind, name))) { continue; }
+        // -WNAME only takes -Wno-NAME back.
+        if (now != Said.Nothing || s.opt.habits[kind] == Said.Off) { s.opt.habits[kind] = now; }
+    }
+    pass NIL;
 };
 
 func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
@@ -218,6 +247,9 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-fsyntax-only")) { job.only_check = true; }
         else if (raw a.eq("-w")) { s.opt.quiet = true; }
         else if (raw a.eq("-Werror")) { s.opt.strict = true; }
+        else if (raw starts(a, "-W")) { drop say_of_old(s, a); }
+        else if (raw a.eq("-fpermissive")) { s.opt.permissive = true; }
+        else if (raw a.eq("-fno-permissive")) { s.opt.permissive = false; }
         else if (raw a.eq("-g0")) { s.opt.debug = false; }
         else if (raw starts(a, "-g")) { s.opt.debug = true; }
         else if (raw starts(a, "-fdebug-compilation-dir=")) { s.opt.folder = raw part(a, 24i64, a.len); }

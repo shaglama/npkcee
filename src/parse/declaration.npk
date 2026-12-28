@@ -347,7 +347,9 @@ func:old_ones = NIL(Session->:s, DOp:op) {
     }
     for (int64:i in 0i64...op.count) {
         DeclId:v = s.pdecls[op.first + i];
-        if (s.decls[v.i].ty.t.i == 0i64) { s.decls[v.i].ty = raw plain(T_INT); }        // C had that too
+        if (s.decls[v.i].ty.t.i != 0i64) { continue; }
+        s.decls[v.i].ty = raw plain(T_INT);
+        if (!s.opt.c89) { drop old_mistake(s, s.decls[v.i].loc, OLD_INT, SYN + 15i64, `nothing says what "&{raw name_of(s, s.decls[v.i].name)}" is, so it's "int"`); }
     }
     pass NIL;
 };

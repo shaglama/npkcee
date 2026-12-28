@@ -15,7 +15,7 @@ double d;
 void tests(int n, register int r)
 {
     n = missing;                //~ error TYP-101
-    n = missing2(1);            //~ warning TYP-100
+    n = missing2(1);            //~ error TYP-100
     n = 1 / 0;                  //~ warning TYP-010
     n = 1 % 0;                  //~ warning TYP-010
     n = n << 40;                //~ warning TYP-011
@@ -63,8 +63,8 @@ void tests(int n, register int r)
     t = s;                      //~ error TYP-002
     ip = &k;                    //~ warning TYP-003
     ip = cp;                    //~ warning TYP-004
-    ip = 5;                     //~ warning TYP-005
-    n = ip;                     //~ warning TYP-006
+    ip = 5;                     //~ error TYP-005
+    n = ip;                     //~ error TYP-006
     ip = 0;
     ip = vp;
     n = nothing();              //~ error TYP-002

@@ -105,9 +105,17 @@ func:array_suffix = NIL(Session->:s) {
     pass NIL;
 };
 
+func:no_bare_names = NIL(Session->:s, int64:at) never fails {
+    if (s.dops[at].names_only) { drop old_mistake(s, s.dops[at].loc, OLD_NAMES, SYN + 95i64, "these parameters have names and no types"); }
+    pass NIL;
+};
+
 // `[static 3]` and `[const]` are for the outermost array of a parameter, which is a pointer: C17 6.7.6.2p1.
 pub func:no_words = NIL(Session->:s, int64:from, int64:count) never fails {
     for (int64:i in from...from + count) {
+        // `f(a, b)` only belongs where a function's body, or what its parameters are, comes next.
+        bool:defines = s.scope == 0i64 && i == from && (raw at(s, Tok.LBrace) || raw starts_declaration(s, s.tok));
+        if (!defines) { drop no_bare_names(s, i); }
         if (s.dops[i].kind == DOpKind.Array && s.dops[i].worded) {
             drop err(s, s.dops[i].loc, SYN + 25i64, `"static" and "const" and such in brackets are for the outermost ones of a parameter`);
         }
@@ -135,6 +143,7 @@ func:parameter = DeclId(Session->:s) {
     Declared:d = relay declarator(s, p.ty, p.written, false, @a);
     relay attributes(s, @a);
     int64:q = 0i64;
+    if (d.op_count > 0i64) { drop no_bare_names(s, first); }
     if (d.op_count > 1i64) { drop no_words(s, first + 1i64, d.op_count - 1i64); }
     if (d.op_count > 0i64 && s.dops[first].kind == DOpKind.Array) { q = s.dops[first].q; }
     drop list_truncate(@s.dops, first);

@@ -15,7 +15,7 @@ TESTS = ROOT + "/build/suites/gcc-tests/gcc/testsuite/gcc.c-torture/compile"
 def one(path):
     for words in (["-O0", "-g"], ["-O2"]):
         try:
-            r = subprocess.run([ROOT + "/build/npkcee", "-w", "-std=gnu17", "-c", path, "-o", "/dev/null"] + words, capture_output=True, text=True, errors="replace", timeout=300)
+            r = subprocess.run([ROOT + "/build/npkcee", "-w", "-std=gnu17", "-fpermissive", "-c", path, "-o", "/dev/null"] + words, capture_output=True, text=True, errors="replace", timeout=300)
         except subprocess.TimeoutExpired:
             return path, " ".join(words) + " takes more than 5 minutes"
         if r.returncode:

@@ -268,3 +268,58 @@ int x = 1 << 40;
 int x = 0 && 1 / 0;
 int x[2147483647 + 1];
 __attribute__((used)) inline int f(void) { return 1; } inline int f(void);
+const; volatile; extern; int main(void) { const; register; return 0; }
+struct s { const; int a; };
+struct s { const x; int a; };
+const x;
+int f(const);
+int f(const a);
+int f(a) { return a; }
+int f(a, b) int b; { return a + b; }
+int f(a, b);
+int f(a, b) int a, b; { return a + b; }
+typedef int g(a);
+int f(int g(a), int b);
+void f(void) { int g(a); }
+int f(void) { return h(); }
+int f(void) { return (int)strlen("abc"); }
+int f(void) { return abs(-1); }
+int f(void) { return h; }
+int f(void) { return __builtin_abs(-1); }
+void h(void); void f(void) { return h(); }
+void h(void); int f(void) { return h(); }
+_Bool f(int *p) { return p; }
+int *f(void) { return 0; }
+int *f(void) { return 1 - 1; }
+int *f(void) { return (char)0; }
+int f(void) { return (void *)0; }
+enum e { A }; int *f(void) { return A; }
+long f(int *p) { return p; }
+double f(int *p) { return p; }
+int *p = 5;
+int x = "a";
+int *a[] = { 0, 1 };
+struct s { int *p; int n; }; struct s s = { .n = 1, .p = 2 };
+int f(int c, int *p) { return c ? c : p; }
+void f(int *p, long q) { p = q; }
+int f(int c, int *p) { return p == c; }
+void g(int (*)(int)); int h(int); void f(void) { g(h); g(&h); g(0); }
+void g(int (*)(int)); int h(long); void f(void) { g(h); }
+void g(int (*)()); int h(int); void f(void) { g(h); }
+void g(int (*)(int)); int h(); void f(void) { g(h); }
+void g(void (*)(void *)); void h(char *); void f(void) { g(h); }
+void g(void (*)(const char *)); void h(char *); void f(void) { g(h); }
+void g(void (*)(int *)); void h(unsigned *); void f(void) { g(h); }
+void g(void (*)(int)); enum e { A }; void h(enum e); void f(void) { g(h); }
+void g(void (*)(unsigned)); enum e { A }; void h(enum e); void f(void) { g(h); }
+void g(void (*)(int)); _Noreturn void h(int); void f(void) { g(h); }
+void g(void (*)(int)); void h(const int); void f(void) { g(h); }
+void g(void *); void h(int); void f(void) { g(h); }
+void g(void (*)(int)); void f(void *p) { g(p); }
+void (*p)(void); int (*q)(void); void f(void) { p = q; }
+void (*p)(void); int (*q)(void); int f(void) { return p == q; }
+int f(int c, void (*p)(void), int (*q)(void)) { return (c ? p : q) != 0; }
+void f(int *p, long *q) { p = q; }
+int *f(int *p) { __atomic_store_n(&p, 0, 0); return __atomic_exchange_n(&p, (int *)0, 0); }
+int *f(int **p) { return __sync_val_compare_and_swap(p, 0, 0); }
+void f(int **p) { __sync_lock_test_and_set(p, 0); __sync_lock_release(p); }
