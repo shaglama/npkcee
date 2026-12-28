@@ -82,6 +82,7 @@ struct:Work = {
     bool:deps;                      // -MD, or what -M and -MM ask for
     bool:deps_only;
     bool:deps_own;                  // -MMD and -MM
+    int64:deps_weight;              // how much the option counts that said so
     bool:deps_phony;                // -MP
     string:deps_file;               // -MF
     string:deps_for;                // -MT and -MQ
@@ -326,6 +327,14 @@ func:stop_at = NIL(Work->:w, Stage:stage) never fails {
     pass NIL;
 };
 
+// `option` asks for the rule. The one with the most `weight` says which headers are in it, whatever
+// their order, and of those that weigh the same the last: as with GCC.
+func:rule_by = NIL(Work->:w, string:option, int64:weight) never fails {
+    w.deps = true;
+    if (weight >= w.deps_weight) { w.deps_weight = weight; w.deps_own = raw option.eq("-MM") || raw option.eq("-MMD"); }
+    pass NIL;
+};
+
 func:read_words = NIL(Work->:w, cstring[]:argv) {
     int64:i = 1i64;
     bool:typed = false;         // the program is what's typed in, and nothing says that it's C
@@ -367,8 +376,9 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         }
         else if (raw a.eq("--nikos-entry")) { w.entry = relay next_word(argv, @i, a); }
         else if (raw a.eq("--sarif")) { w.sarif = relay next_word(argv, @i, a); }
-        else if (raw a.eq("-MD") || raw a.eq("-MMD")) { w.deps = true; w.deps_own = raw a.eq("-MMD"); }
-        else if (raw a.eq("-M") || raw a.eq("-MM")) { w.deps = true; w.deps_only = true; w.deps_own = raw a.eq("-MM"); drop stop_at(w, Stage.Preprocess); }
+        else if (raw a.eq("-MD")) { drop rule_by(w, a, 1i64); }
+        else if (raw a.eq("-MMD")) { drop rule_by(w, a, 2i64); }
+        else if (raw a.eq("-M") || raw a.eq("-MM")) { drop rule_by(w, a, is (raw a.eq("-M")) : 3i64 : 4i64); w.deps_only = true; drop stop_at(w, Stage.Preprocess); }
         else if (raw a.eq("-MP")) { w.deps_phony = true; }
         else if (raw a.eq("-MF")) { w.deps_file = relay next_word(argv, @i, a); }
         else if (raw a.eq("-MT") || raw a.eq("-MQ")) {
@@ -405,7 +415,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             bool:is_file = false;
             for (int64:k in 0i64...words.count) {
                 if (is_file) { w.deps_file = words[k] + ""; is_file = false; }
-                else if (raw words[k].eq("-MD") || raw words[k].eq("-MMD")) { w.deps = true; w.deps_own = raw words[k].eq("-MMD"); is_file = true; }
+                else if (raw words[k].eq("-MD") || raw words[k].eq("-MMD")) { drop rule_by(w, words[k], 5i64); is_file = true; }
                 else { drop list_push(@w.core, words[k] + ""); }
             }
         }
@@ -928,7 +938,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "", entry: "main", sarif: "", deps: false, deps_only: false, deps_own: false, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "", entry: "main", sarif: "", deps: false, deps_only: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

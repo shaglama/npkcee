@@ -68,6 +68,17 @@ for options in ("-M", "-MM", "-MM -MP", "-M -MF x.d", "-MD -c", "-MMD -c", "-MMD
         shutil.rmtree(folder)
     check(options, told[0] == told[1], f"\n  npkcee  {told[0]}\n  Clang   {told[1]}")
 
+# Of several that ask for a rule, -MM says which headers are in it, or else -M, then -MMD, then -MD, whatever their order.
+# What -Wp, hands on counts more than those with GCC, and the same as those with Clang.
+for words in itertools.permutations(("-M", "-MM", "-MD", "-MMD", "-Wp,-MD,w.d", "-Wp,-MMD,w.d"), 2):
+    told = []
+    for compiler in (NPKCEE, "gcc", "clang-20")[:2 if "-Wp" in "".join(words) else 3]:
+        folder = fresh()
+        code, out, err = run(folder, compiler, *words, "-c", "a.c")
+        told.append((code, rules(out + "".join(open(folder + "/" + f).read() for f in files_in(folder) if f.endswith(".d"))).get("a.o")))
+        shutil.rmtree(folder)
+    check("the headers for " + " ".join(words), told[0][1] and all(t == told[0] for t in told), str(told))
+
 # Names with backslashes in them, which Clang takes for slashes: as GCC writes them, and as make reads them.
 HARD = ["a b", "a\\b", "a\\ b", "a\\\\ b", "a\\\tb", "a\\\\\\ x\\y b", "a\\#b", "a\\$b", "a\\"]
 folder = fresh()
