@@ -80,7 +80,8 @@ struct:Work = {
     string:entry;                   // where NIKOS starts
     string:sarif;
     bool:deps;                      // -MD, or what -M and -MM ask for
-    bool:deps_only;
+    bool:deps_only;                 // -M and -MM
+    bool:deps_beside;               // -MD and -MMD: in a file beside what's made
     bool:deps_own;                  // -MMD and -MM
     int64:deps_weight;              // how much the option counts that said so
     bool:deps_phony;                // -MP
@@ -331,6 +332,7 @@ func:stop_at = NIL(Work->:w, Stage:stage) never fails {
 // their order, and of those that weigh the same the last: as with GCC.
 func:rule_by = NIL(Work->:w, string:option, int64:weight) never fails {
     w.deps = true;
+    if (raw option.eq("-M") || raw option.eq("-MM")) { w.deps_only = true; } else { w.deps_beside = true; }
     if (weight >= w.deps_weight) { w.deps_weight = weight; w.deps_own = raw option.eq("-MM") || raw option.eq("-MMD"); }
     pass NIL;
 };
@@ -378,7 +380,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("--sarif")) { w.sarif = relay next_word(argv, @i, a); }
         else if (raw a.eq("-MD")) { drop rule_by(w, a, 1i64); }
         else if (raw a.eq("-MMD")) { drop rule_by(w, a, 2i64); }
-        else if (raw a.eq("-M") || raw a.eq("-MM")) { drop rule_by(w, a, is (raw a.eq("-M")) : 3i64 : 4i64); w.deps_only = true; drop stop_at(w, Stage.Preprocess); }
+        else if (raw a.eq("-M") || raw a.eq("-MM")) { drop rule_by(w, a, is (raw a.eq("-M")) : 3i64 : 4i64); drop stop_at(w, Stage.Preprocess); }
         else if (raw a.eq("-MP")) { w.deps_phony = true; }
         else if (raw a.eq("-MF")) { w.deps_file = relay next_word(argv, @i, a); }
         else if (raw a.eq("-MT") || raw a.eq("-MQ")) {
@@ -548,13 +550,13 @@ func:front = NIL(Work->:w, string:path, string:to) {
     }
     if (w.deps) {
         // The rule is for what comes of the file, and it goes beside that.
-        string:made = raw named_after(path, ".o");
-        bool:named = w.output.len > 0i64 && !w.deps_only && w.files.count == 1i64;
-        if (named) { made = w.output + ""; }
+        bool:named = w.output.len > 0i64 && w.files.count == 1i64;
+        string:made = is (named && !w.deps_only) : w.output + "" : raw named_after(path, ".o");
         string:rule = w.deps_file + "";
         if (rule.len == 0i64) {
-            if (w.deps_only) { rule = is (w.output.len > 0i64) : w.output + "" : "-"; }
-            else if (named) { rule = raw folder_of(made) + "/" + raw named_after(made, ".d"); }
+            // -M and -MM alone make nothing else, so it goes where that would.
+            if (!w.deps_beside) { rule = is (w.output.len > 0i64) : w.output + "" : "-"; }
+            else if (named) { rule = raw folder_of(w.output) + "/" + raw named_after(w.output, ".d"); }
             else { rule = raw named_after(path, ".d"); }
         }
         drop list_push(@words, "--deps=" + rule);
@@ -568,7 +570,8 @@ func:front = NIL(Work->:w, string:path, string:to) {
     if (raw w.level.eq("0") && w.stage != Stage.Verify) { drop list_push(@words, "--direct"); }
     if (w.shared && !w.pic) { drop list_push(@words, "-fPIC"); }
     if (!w.pie && !w.pic && !w.shared) { drop list_push(@words, "-fno-pic"); }
-    if (to.len > 0i64) { drop list_push(@words, "-o"); drop list_push(@words, to + ""); }
+    // With -M or -MM alone there's only the rule, and it's said already where that goes.
+    if (to.len > 0i64 && (!w.deps_only || w.deps_beside)) { drop list_push(@words, "-o"); drop list_push(@words, to + ""); }
     drop list_push(@words, move(from));
     pass relay run(w, raw core_program(w), @words, to);
 };
@@ -938,7 +941,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "", entry: "main", sarif: "", deps: false, deps_only: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }
