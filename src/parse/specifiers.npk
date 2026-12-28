@@ -553,8 +553,9 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
             p.ty = QT{ t: NO_TYPE, q: q };
             pass p;
         }
-        if (s.opt.std >= 23i64 || !storage && q == 0i64) { drop err(s, p.loc, SYN + 15i64, "there's no type here"); }
-        else { drop warn(s, p.loc, SYN + 15i64, `there's no type here, so it's "int"`); }
+        if (raw at(s, Tok.Semi) && (storage || q != 0i64)) { drop warn(s, p.loc, SYN + 15i64, "this declares nothing"); }          // `const;`
+        else if (s.opt.std >= 23i64 || !storage && q == 0i64) { drop err(s, p.loc, SYN + 15i64, "there's no type here"); }
+        else { drop old_mistake(s, p.loc, OLD_INT, SYN + 15i64, `there's no type here, so it's "int"`); }
         p.ty = raw plain(T_INT);
     }
     if (p.at.mode != 0i64) { p.ty = raw of_mode(s, p.ty, p.at.mode); }

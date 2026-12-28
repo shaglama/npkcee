@@ -5,9 +5,9 @@ int f2(struct later x) { return 0; } //~ error TYP-142
 int f3(void) { return 0; }
 int f3(void) { return 0; }      //~ error TYP-150
 int f4(int) { return 0; }
-int f5(a, b) int a; int c; { return a; } //~ error TYP-149
-void f6(void) { return 1; }     //~ warning TYP-134
-int f7(void) { return; }        //~ warning TYP-135
+int f5(a, b) int a; int c; { return a; } //~ error TYP-149 error SYN-015
+void f6(void) { return 1; }     //~ error TYP-134
+int f7(void) { return; }        //~ error TYP-135
 int f8(int n) { static int a[n]; return a[0]; } //~ error TYP-144
 int f9(int n) { int a[n] = { 1 }; return a[0]; } //~ error TYP-147
 int f10(void) { extern int x = 1; return x; } //~ error TYP-143

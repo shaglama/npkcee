@@ -113,6 +113,25 @@ pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fail
     pass NIL;
 };
 
+// A mistake that C had room for once: one of session.npk's OLD_ kinds. It's an error, whatever -w says, but
+// for C89, with -fpermissive, or where an option names it.
+pub func:old_mistake = NIL(Session->:s, Loc:loc, int64:kind, int64:code, string:message) never fails {
+    Said:how = s.opt.habits[kind];
+    s.said = false;
+    if (how == Said.Off) { pass NIL; }
+    if (how == Said.Nothing && (s.opt.c89 || s.opt.permissive)) { pass raw warn(s, loc, code, message); }
+    if (how == Said.Warning) {
+        bool:strict = s.opt.strict;
+        s.opt.strict = false;                   // -Wno-error=NAME is stronger than -Werror
+        drop warn(s, loc, code, message);
+        s.opt.strict = strict;
+        pass NIL;
+    }
+    if (loc.v != 0i64 && s.files[(raw place_of(s, loc)).file.i].system) { pass NIL; }
+    s.said = !s.stopped;
+    pass raw err(s, loc, code, message);
+};
+
 pub func:note = NIL(Session->:s, Loc:loc, string:message) never fails {
     if (s.stopped) { pass NIL; }
     drop say(s, Severity.Note, loc, 0i64, message);

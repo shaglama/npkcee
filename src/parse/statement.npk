@@ -230,12 +230,12 @@ func:return_statement = StmtId(Session->:s, Loc:loc) {
     if (!(raw at(s, Tok.Semi))) {
         ExprId:e = raw value_of(s, relay expression(s));
         if (raw is_void(s, ret)) {
-            if (!(raw is_void(s, raw type_of(s, e))) && !(raw is_bad_expr(s, e))) { drop warn(s, loc, TYP + 134i64, "this function returns nothing, and this has a value"); }
+            if (!(raw is_void(s, raw type_of(s, e))) && !(raw is_bad_expr(s, e))) { drop old_mistake(s, loc, OLD_RETURN, TYP + 134i64, "this function returns nothing, and this has a value"); }
             st.a = raw cast_to(s, e, raw plain(T_VOID));
         }
         else { st.a = raw assign_to(s, e, ret, "what's returned"); }
     }
-    else if (!(raw is_void(s, ret))) { drop warn(s, loc, TYP + 135i64, `this function returns a "&{raw type_text(s, ret)}", and there's nothing here`); }
+    else if (!(raw is_void(s, ret))) { drop old_mistake(s, loc, OLD_RETURN, TYP + 135i64, `this function returns a "&{raw type_text(s, ret)}", and there's nothing here`); }
     relay expect(s, Tok.Semi, `";"`);
     pass raw add_stmt(s, st);
 };

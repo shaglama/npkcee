@@ -32,7 +32,7 @@ def main():
     files = [f for f in files if "/builtins/" not in f][k - 1::n]
     failed, bad = 0, 0
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
-        for path, verdict, text in pool.map(lambda f: programs.one(f, ["-std=gnu17", "-ferror-limit=3"] + a.options.split(), False, True), files):
+        for path, verdict, text in pool.map(lambda f: programs.one(f, ["-std=gnu17", "-fpermissive", "-ferror-limit=3"] + a.options.split(), False, True), files):
             name = os.path.relpath(path, TESTS)
             failed += verdict != "right"
             if (verdict == "right") == (name in known):

@@ -432,17 +432,19 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
                 drop warn(s, x.loc, TYP + 3i64, `&{what} goes &{raw both(s, x.ty, to)}, which loses a qualifier`);
             }
             else if (!(raw is_void(s, p)) && !(raw is_void(s, q)) && !(raw compatible(s, raw unqual(p), raw unqual(q))) && !(raw differ_in_sign(s, p, q))) {
-                drop warn(s, x.loc, TYP + 4i64, `&{what} goes &{raw both(s, x.ty, to)}, and those point at different types`);
+                string:message = `&{what} goes &{raw both(s, x.ty, to)}, and those point at different types`;
+                if (raw is_function(s, p) && raw is_function(s, q)) { drop old_mistake(s, x.loc, OLD_POINTER, TYP + 4i64, message); }
+                else { drop warn(s, x.loc, TYP + 4i64, message); }
             }
             pass raw cast_to(s, e, to);
         }
         if (t == TKind.Pointer && raw is_integer(s, x.ty)) {
-            drop warn(s, x.loc, TYP + 5i64, `&{what} goes &{raw both(s, x.ty, to)}: it makes a pointer of a number`);
+            drop old_mistake(s, x.loc, OLD_NUMBER, TYP + 5i64, `&{what} goes &{raw both(s, x.ty, to)}: it makes a pointer of a number`);
             pass raw cast_to(s, e, to);
         }
     }
     if (from_pointer && raw is_integer(s, to)) {
-        drop warn(s, x.loc, TYP + 6i64, `&{what} goes &{raw both(s, x.ty, to)}: it makes a number of a pointer`);
+        drop old_mistake(s, x.loc, OLD_NUMBER, TYP + 6i64, `&{what} goes &{raw both(s, x.ty, to)}: it makes a number of a pointer`);
         pass raw cast_to(s, e, to);
     }
     drop err(s, x.loc, TYP + 2i64, `&{what} can't go &{raw both(s, x.ty, to)}`);

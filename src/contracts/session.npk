@@ -19,6 +19,17 @@ use "./c_ast.npk".*;
 use "./cir.npk".*;
 use "./debug_state.npk".*;
 
+// Mistakes that C had room for once, and that GCC 14 and Clang 16 began to refuse: each has a name for
+// -Wno-NAME, -Wno-error=NAME and -Werror=NAME.
+pub fixed int64:OLD_CALL = 0i64;        // implicit-function-declaration
+pub fixed int64:OLD_INT = 1i64;         // implicit-int
+pub fixed int64:OLD_NUMBER = 2i64;      // int-conversion: a pointer from a number, or a number from a pointer
+pub fixed int64:OLD_RETURN = 3i64;      // return-mismatch
+pub fixed int64:OLD_POINTER = 4i64;     // incompatible-function-pointer-types, which GCC counts among incompatible-pointer-types
+pub fixed int64:OLD_NAMES = 5i64;       // declaration-missing-parameter-type
+
+pub enum:Said = { Nothing; Off; Warning; Error; };         // what the options say of one of those
+
 pub struct:Options = {
     int64:std;                  // 17 or 23
     bool:gnu;                   // gnu17 rather than c17
@@ -28,6 +39,8 @@ pub struct:Options = {
     bool:show_columns;
     bool:quiet;                 // no warnings
     bool:strict;                // a warning is an error
+    bool:permissive;            // -fpermissive: old mistakes are warnings
+    Said[6]:habits;              // and what's said of each of them, by the numbers above
     bool:keep_pragmas;          // -E passes them on
     int64:max_errors;
     int64:max_steps;            // how many macros may be expanded
@@ -193,7 +206,7 @@ pub struct:Session = {
 
 pub func:new_options = Options() never fails {
     pass Options{
-        std: 17i64, gnu: true, assembly: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, keep_pragmas: false,
+        std: 17i64, gnu: true, assembly: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, permissive: false, habits: [ Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing ], keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
         wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, folder: "/", no_builtin: false, rounding: false, direct: false, keep_defines: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, date: "Jan  1 1970", time: "00:00:00"
     };

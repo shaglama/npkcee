@@ -12,8 +12,8 @@ struct p p2 = { .z = 1 };       //~ error TYP-030
 struct p p3 = { 1, 2, 3 };      //~ warning TYP-121
 int i1 = { 1, 2 };              //~ warning TYP-121
 int i2 = { };                   //~ warning TYP-124
-int i3 = "abc";                 //~ error CEV-003 warning TYP-006
-int *i4 = 5;                    //~ warning TYP-005
+int i3 = "abc";                 //~ error CEV-003 error TYP-006
+int *i4 = 5;                    //~ error TYP-005
 struct p p4 = { 1, .x = 2, .y = 3 };
 struct { int a : 3; } b1 = { 9 }; //~ warning TYP-122
 struct later l1 = { 1 };        //~ error TYP-142

@@ -89,6 +89,23 @@ code, out, err = run(folder, "make", "-s", "two.o")
 check("make finds a header with a backslash and a space", (code, out) == (0, "made\n"), f"{rule!r} {out!r} {err!r}")
 shutil.rmtree(folder)
 
+# What the options say of an old mistake: E is refused, w is told of, and . is neither. The last one counts.
+OLD = [("", "E"), ("-w", "E"), ("-Wno-error", "E"), ("-Wall", "E"), ("-Wno-int-conversion", "."), ("-Wno-error=int-conversion", "w"), ("-Wno-int-conversion -Wint-conversion", "E"),
+       ("-Wno-error=int-conversion -Werror=int-conversion", "E"), ("-Werror=int-conversion -Wno-error=int-conversion", "w"), ("-Wno-error=int-conversion -Wint-conversion", "w"),
+       ("-Wno-error=int-conversion -Werror", "w"), ("-Wno-int-conversion -Werror", "."), ("-Wno-error=int-conversion -w", "."), ("-Wno-implicit", "E"), ("-fpermissive", "w"),
+       ("-fpermissive -w", "."), ("-fpermissive -Werror", "E"), ("-fpermissive -fno-permissive", "E"), ("-fpermissive -Werror=int-conversion", "E"), ("-std=c89", "w"), ("-ansi", "w"),
+       ("-std=gnu89 -Werror=int-conversion", "E"), ("-std=gnu23", "E")]
+folder = fresh()
+with open(folder + "/five.c", "w") as f:
+    f.write("int *five = 5;\n")
+gcc = int(run(folder, "gcc", "-dumpversion")[1].split(".")[0])
+for options, says in OLD:
+    for compiler in (NPKCEE, "gcc")[:2 if gcc >= 14 else 1]:
+        code, out, err = run(folder, compiler, *options.split(), "-c", "five.c")
+        got = "E" if code else "w" if "warning:" in err else "."
+        check(f"{os.path.basename(compiler)} {options} with an old mistake", got == says, f"{got} and not {says}: {err[:200]}")
+shutil.rmtree(folder)
+
 # What's made, what it's called, and what the program says.
 MADE = [
     ("-c a.c o.c", 0, ["a.o", "o.o"], None), ("-S a.c", 0, ["a.s"], None), ("a.c o.c", 0, ["a.out"], "42"), ("a.c o.c -o p", 0, ["p"], "42"),
