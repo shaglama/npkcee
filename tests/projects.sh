@@ -72,7 +72,7 @@ one() {         # NAME -O0 or -O2
         cp -r $S/lua/testes "$P/" &&
         passes "lua $O" "final OK" sh -c 'cd "$1/testes" && ulimit -s unlimited && exec ../lua -e"_U=true" all.lua' - "$P" ;;
     chibicc)    # a C compiler: npkcee builds it, it builds itself, and both have to pass its tests
-        cp -r $S/chibicc/. "$P/" &&
+        rm -rf "$P/.git" && cp -r $S/chibicc/. "$P/" &&         # git's files can't be written over
         passes "chibicc $O" "stage2/test/vla.exe" make -C "$P" -j4 CC="$N -w $O" test-all ;;
     sqlite)
         "$N" -w $O $with "$Q/sqlite3.c" "$Q/shell.c" -lm -o "$P/sqlite" &&

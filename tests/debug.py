@@ -76,6 +76,10 @@ def one_list(tmp, source):
             return ""                   # it needs options, or something that one of them doesn't have
         told.append(variables(out))
     lost = {x for x in told[1] - told[0] if x[0] and not x[0].startswith("__") and not x[1].startswith("__vla_expr")}       # those are from the compilers' own headers, and what stands outside of functions can be left out
+    # Newer glibc's <math.h> has macros with variables in them (`__u`) for Clang, where others get __builtin_isless.
+    with open(source) as f:
+        written = set(re.findall(r"\w+", f.read()))
+    lost = {x for x in lost if not x[1].startswith("__") or x[1] in written}
     return f"{source}, -O2: gdb hears nothing of {sorted(lost)[:5]}" if lost else ""
 
 
