@@ -1,0 +1,103 @@
+# The programs that npkcee runs
+
+`npkcee` is only the command. Others do the work, and this is what each of them is given, for whoever writes one to take its place, and for whoever has to know what a build depends on.
+
+```sh
+npkcee -print-programs            # which ones, with the options beside it, and where they are
+npkcee -### file.c -o program     # every command, in quotes for a shell, without running any
+npkcee -v file.c -o program       # every command while it's run
+```
+
+`-print-programs` writes a line for each, always these five and in this order. Without one of them it writes the others, says on standard error which is missing, and gives 1.
+
+```
+npkcee_core: /path/to/build/npkcee_core
+opt: /usr/bin/opt-20
+llc: /usr/bin/llc-20
+assembler: /usr/bin/llvm-mc-20
+linker: /usr/bin/ld.lld-20
+```
+
+These are the names that npkcee starts, which can be links to the files themselves. `-print-prog-name=NAME` gives one of them, for `npkcee_core`, `opt`, `llc`, `as` and `ld`.
+
+A program is made in these steps, and stops at the first that doesn't give 0:
+
+| | From | To |
+|---|---|---|
+| `npkcee_core` | C | LLVM IR |
+| `opt` | LLVM IR | better LLVM IR |
+| `llc` | that | an object file, or assembly |
+| the assembler | `.s`, and `.S` after `npkcee_core -E`. With `-fno-integrated-as`, what `llc` writes too | an object file |
+| the linker | object files and libraries | a program or a library |
+
+## Which ones
+
+| Option | What it does |
+|---|---|
+| `--ld-path=PROGRAM` | the linker: a path, or a name to look for on `$PATH`. It counts more than the next two |
+| `-fuse-ld=NAME` | `ld.NAME`, or else `NAME`, in `-B`'s folders and then on `$PATH`. `-fuse-ld=lld` is LLVM 20's |
+| `-B DIR` | `ld` and `as` from DIR, if they're there. The C library's and GCC's files that a program starts and ends with too, and DIR is looked in for libraries before the system's folders. More than one can be given, and as with GCC, DIR can also be what the names start with |
+| `--as-path=PROGRAM` | the assembler: a path, or a name to look for on `$PATH`. GCC and Clang don't have this one |
+| `-fno-integrated-as` | C goes by way of the assembler too, where `llc` would write the object file itself |
+| `$NPKCEE_LLVM` | the folder that `opt`, `llc`, `llvm-mc` and `ld.lld` are in |
+| `$NPKCEE_HOME` | the folder that `npkcee_core` is in |
+
+A program that's asked for and isn't there is an error when it's needed, and not before.
+
+## What an assembler is given
+
+```
+AS --64 [what -Wa, says] -o OUT.o IN.s
+```
+
+That's as GCC has it for GNU's `as`. An assembler whose name starts with `llvm-mc` is LLVM's, which has other words, and gets nothing of what `-Wa,` says:
+
+```
+llvm-mc -filetype=obj -triple=x86_64-linux-gnu IN.s -o OUT.o
+```
+
+IN.s is one file in AT&T's syntax, without macros of C's. When someone wrote it by hand, anything that GNU's `as` knows can be in it. When it's from C, by way of `-fno-integrated-as`, it's what `llc --no-integrated-as` writes. In the 1,132 files that come of `tests/run` and c-testsuite, there's nothing in that but:
+
+- `.text` `.data` `.bss` `.section` `.pushsection` `.type` `.size` `.globl` `.local` `.weak` `.comm` `.set` `.file` `.ident` `.p2align`
+- `.byte` `.short` `.long` `.quad` `.zero` `.ascii` `.asciz`
+- `.cfi_…`: `startproc`, `endproc`, `def_cfa`, `def_cfa_offset`, `def_cfa_register`, `offset`, `adjust_cfa_offset`, `restore`
+- with `-g`: `.loc`, `.uleb128`, `.file` with a number, and the sections `.debug_abbrev`, `_info`, `_str`, `_str_offsets`, `_addr`, `_line`, `_loclists` and `_rnglists`, all of DWARF 5
+- `@PLT`, `@GOTPCREL`, `@TPOFF`, `@TLSLD` and `@DTPOFF` after names
+- sections with `"a"`, `"aw"`, `"awT"`, and `"aM"` and `"aMS"` with a size, and of the types `@progbits`, `@nobits`, `@init_array` and `@fini_array`
+
+And whatever the program itself has in its `asm`. Larger programs can have more, such as `@TLSGD` for a thread's variables in a library.
+
+## What a linker is given
+
+```
+LD [--undefined-version] --hash-style=gnu --eh-frame-hdr -m elf_x86_64 KIND -o OUT
+   START  WHAT WAS GIVEN  -L…  LIBRARIES  END
+```
+
+`--undefined-version` is only for a linker whose name starts with `ld.lld`. It's for version scripts that name what the program doesn't have. To GNU's linker that's no mistake, and it shouldn't be to another one.
+
+KIND, with the files that a program starts and ends with (from the C library's folder, and `crtbegin` and `crtend` from GCC's):
+
+| | KIND | START | END |
+|---|---|---|---|
+| a program that can be anywhere, as usual | `-pie -dynamic-linker /lib64/ld-linux-x86-64.so.2` | `Scrt1.o crti.o crtbeginS.o` | `crtendS.o crtn.o` |
+| `-no-pie` | `-dynamic-linker /lib64/ld-linux-x86-64.so.2` | `crt1.o crti.o crtbegin.o` | `crtend.o crtn.o` |
+| `-static` | `-static` | `crt1.o crti.o crtbeginT.o` | `crtend.o crtn.o` |
+| `-static-pie` | `-static -pie --no-dynamic-linker -z text` | `rcrt1.o crti.o crtbeginS.o` | `crtendS.o crtn.o` |
+| `-shared` | `-shared` | `crti.o crtbeginS.o` | `crtendS.o crtn.o` |
+
+`-r` is another matter: `LD -m elf_x86_64 -r -o OUT FILES -L…`, and nothing else.
+
+WHAT WAS GIVEN is in the order it was given in: object files, `.a`, `.so` and linker scripts by name, `-lNAME`, `-LDIR`, the words of `-Wl,` and `-Xlinker` as they are, `-u NAME`, `-z WORD`, `-T FILE`, `--export-dynamic` for `-rdynamic` and `--strip-all` for `-s`. A `-L` counts for every `-l`, whichever comes first.
+
+LIBRARIES is `-lgcc --as-needed -lgcc_s --no-as-needed -lc -lgcc`, and for a static program, for musl and with `-static-libgcc` it's `--start-group -lgcc -lgcc_eh -lc --end-group`. `-nostdlib`, `-nodefaultlibs` and `-nostartfiles` leave out what they say. The C library's `libc.so` is itself a script, with `OUTPUT_FORMAT`, `GROUP` and `AS_NEEDED` in it.
+
+The object files that npkcee makes of the same programs have these relocations: `R_X86_64_64`, `_32`, `_PC32`, `_PLT32`, `_GOTPCREL`, `_REX_GOTPCRELX`, `_TPOFF32`, `_TLSLD`, `_DTPOFF32` and `_DTPOFF64`. The C library's own files have more.
+
+## What each of them is expected to do
+
+- It gives 0 when all went well, and anything else when it didn't. Then npkcee goes no further, and gives 1.
+- What it writes on standard output and standard error comes out of npkcee's, when it's done. It has no standard input.
+- It writes to the name after `-o`, and nowhere else but in `$TMPDIR`.
+- When npkcee is sent INT, TERM, HUP or PIPE, it sends TERM to the program that's running. That has two seconds to end, and after them it's killed. Half a file under the name after `-o` is removed by npkcee if the program hasn't done so.
+- When npkcee itself is killed, Linux kills the program too.

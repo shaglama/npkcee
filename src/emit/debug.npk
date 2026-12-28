@@ -90,7 +90,7 @@ func:file_node = int64(Session->:s, SymId:name) never fails {
     }
     int64:n = raw new_node(s);
     drop list_push(@s.dbg.files, NamedNode{ name: name, node: n });
-    drop shared(s, n, `!DIFile(filename: &{raw in_quotes(raw name_of(s, name))}, directory: &{raw in_quotes(s.opt.folder)})`);
+    drop shared(s, n, `!DIFile(filename: &{raw in_quotes(raw mapped(@s.opt.debug_paths, raw name_of(s, name)))}, directory: &{raw in_quotes(raw mapped(@s.opt.debug_paths, s.opt.folder))})`);
     pass n;
 };
 

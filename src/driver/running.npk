@@ -1,0 +1,274 @@
+// Running one program after another, and stopping when someone says so.
+//
+// Whoever stops npkcee (Ctrl-C, make, a closed terminal) sends a signal, which would end it on the
+// spot and leave its folder behind. So the signals are held back, and npkcee looks for them wherever
+// it waits. When one has come, the program that's running is told to stop, the caller clears up, and
+// `unwatch` lets the signal through: npkcee ends by it, as the one who sent it expects.
+//
+// What's held back stays so in every program that's started, and they'd be deaf to being told to
+// stop. So npkcee starts itself, as `npkcee --then-run`, and that lets the signals through again and
+// then becomes the program. Nothing can come in between, which there would be if npkcee let them
+// through itself for the moment it takes to start one.
+
+mod:running;
+
+use "../../.nitpick/lib/nproc.npk".*;
+use "../../.nitpick/lib/nsys.npk".*;
+
+fixed int64:PIECE = 65536i64;
+fixed int64:PATIENCE = 2000000000i64;       // how long a program has to stop by itself, in ns
+
+pub struct:Watch = {
+    int64:seen;             // where the signals show, or -1
+    int64:mine;             // those that npkcee holds back, a bit for each
+    int64:before;           // those that whoever started it did
+    bool:stopped;           // one has come
+};
+
+pub fixed Watch:NO_WATCH = Watch{ seen: -1i64, mine: 0i64, before: 0i64, stopped: false };
+
+// Linux's names for its calls.
+fixed int64:SYS_READ = 0i64;
+fixed int64:SYS_WRITE = 1i64;
+fixed int64:SYS_POLL = 7i64;
+fixed int64:SYS_SIGACTION = 13i64;
+fixed int64:SYS_SIGPROCMASK = 14i64;
+fixed int64:SYS_EXECVE = 59i64;
+fixed int64:SYS_UNLINK = 87i64;
+fixed int64:SYS_FSTATAT = 262i64;
+fixed int64:SYS_SIGNALFD4 = 289i64;
+
+// HUP, INT, PIPE and TERM, as with GCC, but for those that are ignored (`nohup`, or `&` in a script)
+// or held back already: they mean nothing to npkcee.
+//
+// The ignored ones are held back in the programs that it runs. LLVM's take notice of a signal even
+// when it's ignored: they remove what they've made, go on, and say that all went well.
+pub func:watch = Watch() never fails {
+    Watch:w = NO_WATCH;
+    wild int8->:room = calloc(8i64, 8i64);
+    defer { dalloc(room); }
+    wild int64->:words = room =>! wild int64->;
+    Result<int64>:was = sys(SYS_SIGPROCMASK, 0i64, 0i64, room, 8i64);
+    if (was.is_error) { pass w; }
+    w.before = words[0i64];
+    int64[4]:wanted = [ 1i64, 2i64, 13i64, 15i64 ];
+    int64:mine = 0i64;
+    int64:ignored = 0i64;
+    for (int64:i in 0i64...4i64) {
+        int64:bit = 1i64 << (wanted[i] - 1i64);
+        Result<int64>:r = sys(SYS_SIGACTION, wanted[i], 0i64, room, 8i64);
+        if (r.is_error || (w.before & bit) != 0i64) { continue; }
+        if (words[0i64] == 1i64) { ignored |= bit; } else { mine |= bit; }          // 1 is SIG_IGN
+    }
+    words[0i64] = mine;
+    Result<int64>:f = sys(SYS_SIGNALFD4, -1i64, room, 8i64, 526336i64);         // closed in other programs, and never waits
+    if (f.is_error) { pass w; }
+    words[0i64] = mine | ignored;
+    Result<int64>:b = sys(SYS_SIGPROCMASK, 0i64, room, 0i64, 8i64);
+    if (b.is_error) { pass w; }
+    w.seen = f.value;
+    w.mine = mine;
+    pass w;
+};
+
+// Lets them through again. If one has come, npkcee ends here.
+pub func:unwatch = NIL(Watch->:w) never fails {
+    if (w.seen < 0i64) { pass NIL; }
+    wild int8->:room = calloc(8i64, 1i64);
+    defer { dalloc(room); }
+    wild int64->:words = room =>! wild int64->;
+    words[0i64] = w.before;
+    discard(sys(SYS_SIGPROCMASK, 2i64, room, 0i64, 8i64) ?| 0i64);
+    pass NIL;
+};
+
+// Waits until something can be done with one of three files, or a signal comes, or `most` milliseconds
+// are over (-1: never). A bit for each that's ready: 1, 2 and 4, and 8 for a signal. -1 is no file.
+func:ready = int64(Watch->:w, int64:a, int64:b, int64:c, bool:to_write, int64:most) never fails {
+    wild int8->:room = calloc(4i64, 8i64);
+    defer { dalloc(room); }
+    wild int64->:words = room =>! wild int64->;
+    int64[4]:all = [ a, b, c, is (w.stopped) : -1i64 : w.seen ];
+    for (int64:i in 0i64...4i64) { words[i] = (all[i] & 4294967295i64) + ((is (to_write && i < 3i64) : 4i64 : 1i64) << 32i64); }
+    Result<int64>:r = sys(SYS_POLL, room, 4i64, most);
+    int64:found = 0i64;
+    if (r.is_error) { pass 0i64; }
+    for (int64:i in 0i64...4i64) { if (((words[i] >> 48i64) & 65535i64) != 0i64) { found |= 1i64 << i; } }
+    pass found;
+};
+
+// --- bytes that come in pieces ------------------------------------------------------------------------
+
+struct:Gathered = { wild int8->:at; int64:len; int64:room; };
+
+func:nothing_yet = Gathered() never fails { pass Gathered{ at: alloc(PIECE), len: 0i64, room: PIECE }; };
+
+// What's there now. False at the end, and when it can't be read.
+func:gather = bool(Gathered->:g, int64:from) never fails {
+    if (g.room - g.len < PIECE) { g.room = g.room * 2i64; g.at = ralloc(g.at, g.room); }
+    Result<int64>:r = sys(SYS_READ, from, #ptr_add<int8>(g.at, g.len), PIECE);
+    if (r.is_error) { pass r.err == WouldBlock || r.err == Interrupted; }
+    g.len += r.value;
+    pass r.value > 0i64;
+};
+
+func:all_of = string(Gathered->:g) never fails { pass string_concat(string_from_bytes(g.at, g.len), ""); };
+
+// Standard input to its end, or to where a signal comes.
+pub func:read_typed = string(Watch->:w) never fails {
+    Gathered:g = raw nothing_yet();
+    defer { dalloc(g.at); }
+    while (true) unbounded {                // to the end of what's typed
+        int64:now = raw ready(w, 0i64, -1i64, -1i64, false, -1i64);
+        if ((now & 8i64) != 0i64) { w.stopped = true; break; }
+        if ((now & 1i64) != 0i64 && !(raw gather(@g, 0i64))) { break; }
+    }
+    pass raw all_of(@g);
+};
+
+// Writes `t`, but doesn't wait for a reader that has stopped reading when a signal comes. False when not all of it could be written.
+pub func:pour = bool(Watch->:w, int64:to, string:t) never fails {
+    // A pipe that has room has it for 4096 bytes at least.
+    wild int8->:piece = alloc(4096i64);
+    defer { dalloc(piece); }
+    int64:at = 0i64;
+    while (at < t.len) unbounded {          // as long as someone reads
+        int64:now = raw ready(w, to, -1i64, -1i64, true, -1i64);
+        if ((now & 8i64) != 0i64) { w.stopped = true; pass false; }
+        if ((now & 1i64) == 0i64) { continue; }
+        int64:n = is (t.len - at < 4096i64) : t.len - at : 4096i64;
+        for (int64:i in 0i64...n) { piece[i] = t.ptr[at + i] =>! int8; }
+        Result<int64>:r = sys(SYS_WRITE, to, piece, n);
+        if (r.is_error) { if (r.err == WouldBlock || r.err == Interrupted) { continue; } pass false; }
+        at += r.value;
+    }
+    pass true;
+};
+
+// --- one program ----------------------------------------------------------------------------------------
+
+pub struct:Ending = {
+    bool:started;
+    bool:exited;            // `status` is what it said, and otherwise the signal that ended it
+    int64:status;
+    string:out;
+    string:err;
+};
+
+pub func:run_program = Ending(Watch->:w, string:exe, List<string>->:words, List<string>->:env) {
+    Ending:x = Ending{ started: false, exited: false, status: 0i64, out: "", err: "" };
+    ProcArgs:a = raw args_init();
+    defer { drop args_free(@a); }
+    ProcArgs:e = raw args_init();
+    defer { drop args_free(@e); }
+    relay args_push(@a, "npkcee");
+    relay args_push(@a, "--then-run");
+    relay args_push(@a, `&{w.mine}`);
+    relay args_push(@a, exe);
+    for (int64:i in 0i64...words.count) { relay args_push(@a, (<-words)[i]); }
+    for (int64:i in 0i64...env.count) { relay args_push(@e, (<-env)[i]); }
+    Result<Proc>:child = proc_spawn(relay path_parse("/proc/self/exe"), @a, @e);
+    if (child.is_error) { pass x; }
+    Proc:p = move(child.value);
+    x.started = true;
+    int64:out = (p.out.value) => int64;
+    int64:err = (p.err.value) => int64;
+    int64:self = (p.pidfd.value) => int64;
+    Gathered:said = raw nothing_yet();
+    Gathered:told = raw nothing_yet();
+    defer { dalloc(said.at); dalloc(told.at); }
+    int64:until = 0i64;
+    // Until it has ended and both pipes are closed. Once a signal has come, its end is enough.
+    while (self >= 0i64 || !w.stopped && (out >= 0i64 || err >= 0i64)) unbounded {
+        int64:most = -1i64;
+        if (w.stopped) {
+            most = (until - (mono_now())) / 1000000i64;
+            if (most <= 0i64) { break; }
+        }
+        int64:now = raw ready(w, out, err, self, false, most);
+        if ((now & 1i64) != 0i64 && !(raw gather(@said, out))) { out = -1i64; }
+        if ((now & 2i64) != 0i64 && !(raw gather(@told, err))) { err = -1i64; }
+        if ((now & 4i64) != 0i64) { self = -1i64; }
+        if ((now & 8i64) != 0i64) {
+            w.stopped = true;
+            until = (mono_now()) + PATIENCE;
+            // LLVM's programs take away what they haven't finished when they're told like this.
+            if (self >= 0i64) { discard(sys(raw SYS_PIDFD_SEND_SIGNAL(), self, raw SIGTERM(), 0i64, 0i64) ?| 0i64); }
+        }
+    }
+    if (self >= 0i64) { drop proc_reap(@p); pass x; }               // it didn't want to, so it had to
+    wild int8->:how = calloc(1i64, 128i64);
+    defer { dalloc(how); }
+    Result<int64>:r = sys(raw SYS_WAITID(), raw P_PIDFD(), (p.pidfd.value) => int64, how, raw WEXITED(), 0i64);
+    if (r.is_error) { drop proc_reap(@p); pass x; }
+    p.reaped = true;
+    driver_retire(p.reg_slot);
+    x.exited = (<-(#ptr_add<int32>(how, raw SI_CODE_IDX()))) => int64 == raw CLD_EXITED();
+    x.status = (<-(#ptr_add<int32>(how, raw SI_STATUS_IDX()))) => int64;
+    x.out = raw all_of(@said);
+    x.err = raw all_of(@told);
+    pass x;
+};
+
+// npkcee --then-run SIGNALS PROGRAM ARGUMENT...: becomes PROGRAM. It only comes back when that can't be done.
+pub func:then_run = NIL(cstring[]:argv) {
+    if (argv.len < 4i64) { pass NIL; }
+    int64:mine = 0i64;
+    for (int64:i in 0i64...argv[2i64].len) {
+        uint8:c = argv[2i64].ptr[i] =>! uint8;
+        if (c < 48u8 || c > 57u8 || mine > 99999999i64) { pass NIL; }
+        mine = mine * 10i64 + ((c - 48u8) => int64);
+    }
+    ProcArgs:a = raw args_init();
+    defer { drop args_free(@a); }
+    ProcArgs:e = raw args_init();
+    defer { drop args_free(@e); }
+    for (int64:i in 3i64...argv.len) { relay args_push_cstring(@a, argv[i]); }
+    cstring[]:env = environ();
+    for (int64:i in 0i64...env.len) { relay args_push_cstring(@e, env[i]); }
+    wild int8->:room = calloc(8i64, 1i64);
+    defer { dalloc(room); }
+    wild int64->:words = room =>! wild int64->;
+    words[0i64] = mine;
+    discard(sys(SYS_SIGPROCMASK, 1i64, room, 0i64, 8i64) ?| 0i64);
+    wild int8->->:slots = a.ptrs =>! wild int8->->;
+    discard(sys(SYS_EXECVE, slots[0i64], a.ptrs, e.ptrs) ?| 0i64);
+    pass NIL;
+};
+
+// --- what a program that was stopped leaves behind ------------------------------------------------------
+
+#[derive(Copy)]
+pub struct:Mark = { bool:plain; int64:node; int64:size; int64:seconds; int64:rest; };
+
+// What there is to tell from outside whether a file has been written to. `plain` is false for what
+// isn't there, and for what isn't a file, such as /dev/null.
+pub func:mark_of = Mark(string:path) never fails {
+    Mark:m = Mark{ plain: false, node: 0i64, size: 0i64, seconds: 0i64, rest: 0i64 };
+    Result<cstring>:c = to_cstring(path);
+    if (c.is_error) { pass m; }
+    if (path.len == 0i64) { pass m; }
+    uint8->:name = c.value.ptr =>! uint8->;
+    wild int8->:room = calloc(18i64, 8i64);                         // struct stat
+    defer { dalloc(room); }
+    wild int64->:words = room =>! wild int64->;
+    Result<int64>:r = sys(SYS_FSTATAT, raw AT_FDCWD(), name, room, 0i64);
+    if (r.is_error) { pass m; }
+    m.plain = (words[3i64] & 61440i64) == 32768i64;
+    m.node = words[1i64];
+    m.size = words[6i64];
+    m.seconds = words[11i64];
+    m.rest = words[12i64];
+    pass m;
+};
+
+// Takes a file away that isn't as it was: half of an object file mustn't look like one to make.
+pub func:remove_changed = NIL(string:path, Mark:was) never fails {
+    Mark:m = raw mark_of(path);
+    if (!m.plain || was.plain && m.node == was.node && m.size == was.size && m.seconds == was.seconds && m.rest == was.rest) { pass NIL; }
+    Result<cstring>:c = to_cstring(path);
+    if (c.is_error) { pass NIL; }
+    uint8->:name = c.value.ptr =>! uint8->;
+    discard(sys(SYS_UNLINK, name) ?| 0i64);
+    pass NIL;
+};

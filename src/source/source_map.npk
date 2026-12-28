@@ -92,6 +92,20 @@ pub func:add_file = FileId(Session->:s, SymId:name, SymId:path, string:content, 
     pass FileId{ i: id };
 };
 
+// `path` as the last of `maps` that fits has it. It's the letters that count, as with GCC: `/a=/b` makes `/bc` of `/ac`.
+pub func:mapped = string(List<PathMap>->:maps, string:path) never fails {
+    int64:k = maps.count;
+    while (k > 0i64) decreases k {
+        k -= 1i64;
+        int64:n = (<-maps)[k].was.len;
+        if (path.len < n) { continue; }
+        bool:same = true;
+        for (int64:i in 0i64...n) { if (path.ptr[i] != (<-maps)[k].was.ptr[i]) { same = false; break; } }
+        if (same) { pass (<-maps)[k].now + (string_slice(path, n, path.len) ?| ""); }
+    }
+    pass path + "";
+};
+
 // --- from a place to a line -------------------------------------------------------------------
 
 // Where the outermost macro was used that put this here.

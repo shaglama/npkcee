@@ -33,6 +33,7 @@ alone "build the number tests" scripts/build.sh tests/tools/softfloat_bits.npk
 [ -e "$out/bad" ] && { rm -r "$out"; exit 1; }
 step "npkcee's own programs" tests/programs.py tests/run/*.c
 step "the command" tests/command.py
+step "npkcee stopped half way" tests/stopping.py $(pick 6 40)
 step "mistakes in C" tests/errors.py
 step "programs of one line, against Clang and GCC" tests/lines.py
 step "the headers on this machine" tests/headers.py $(pick 1/40 1/1)

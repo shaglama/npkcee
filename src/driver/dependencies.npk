@@ -4,6 +4,7 @@ mod:dependencies;
 
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
 use "../source/intern.npk".*;
 
 // A name as make reads it. Backslashes are doubled only before a space or a tab, as with GCC:
@@ -22,31 +23,44 @@ func:for_make = string(string:t) never fails {
     pass r;
 };
 
+// The rule while it's written.
+struct:Rule = {
+    string:t;
+    string:rest;                // the rules of the headers' own, for `phony`
+    int64:column;
+    bool:phony;
+    List<int64>:seen;
+};
+
+// One more file, unless it's there already.
+func:add = NIL(Session->:s, Rule->:r, SymId:path) never fails {
+    string:name = raw name_of(s, path);
+    if (raw name.eq("<built-in>") || raw name.eq("<command line>") || raw name.eq("<stdin>")) { pass NIL; }
+    for (int64:j in 0i64...r.seen.count) { if (r.seen[j] == path.i) { pass NIL; } }
+    drop list_push(@r.seen, path.i);
+    string:word = raw for_make(name);
+    if (r.column + word.len > 76i64) { r.t = r.t + " \\\n "; r.column = 1i64; }
+    r.t = r.t + " " + word;
+    r.column += word.len + 1i64;
+    if (r.phony && path.i != s.files[s.main_file.i].path.i) { r.rest = r.rest + "\n" + word + ":\n"; }
+    pass NIL;
+};
+
 // `target` is written as it is. With `own`, the system's headers are left out. With `phony`,
 // each header has a rule of its own with nothing in it, so that make doesn't stop when one is
-// deleted.
+// deleted. What #embed put in is there too, whichever folder it's from, and as with GCC a file that
+// only __has_embed asked about isn't.
 pub func:dependencies = string(Session->:s, string:target, bool:own, bool:phony) never fails {
-    string:t = target + ":";
-    string:rest = "";
-    int64:column = t.len;
-    List<int64>:seen = raw list_init::<int64>(16i64);
-    int64:main = s.files[s.main_file.i].path.i;
-    for (int64:k in -1i64...s.files.count) {
-        // The file itself comes first, whatever `-include` put before it.
-        int64:i = is (k < 0i64) : s.main_file.i : k;
-        if (i == 0i64 || own && s.files[i].system) { continue; }
-        int64:path = s.files[i].path.i;
-        string:name = raw name_of(s, s.files[i].path);
-        if (raw name.eq("<built-in>") || raw name.eq("<command line>") || raw name.eq("<stdin>")) { continue; }
-        bool:again = false;
-        for (int64:j in 0i64...seen.count) { if (seen[j] == path) { again = true; } }
-        if (again) { continue; }
-        drop list_push(@seen, path);
-        string:word = raw for_make(name);
-        if (column + word.len > 76i64) { t = t + " \\\n "; column = 1i64; }
-        t = t + " " + word;
-        column += word.len + 1i64;
-        if (phony && path != main) { rest = rest + "\n" + word + ":\n"; }
+    Rule:r = Rule{ t: target + ":", rest: "", column: target.len + 1i64, phony: phony, seen: raw list_init::<int64>(16i64) };
+    int64:next = 0i64;
+    // The file itself comes first, whatever `-include` put before it.
+    drop add(s, @r, s.files[s.main_file.i].path);
+    for (int64:i in 1i64..s.files.count) {
+        while (next < s.embedded.count && s.embedded[next].before <= i) decreases s.embedded.count - next {
+            drop add(s, @r, s.embedded[next].path);
+            next += 1i64;
+        }
+        if (i < s.files.count && !(own && s.files[i].system)) { drop add(s, @r, s.files[i].path); }
     }
-    pass t + "\n" + rest;
+    pass r.t + "\n" + r.rest;
 };

@@ -95,6 +95,7 @@ pub func:embed = Token(Session->:s, Token:hash) never fails {
         drop fatal(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" in the folders for headers`);
         pass none;
     }
+    drop list_push(@s.embedded, Embedded{ path: raw intern(s, f.path), before: s.files.count });
     int64:len = f.content.len;
     if (w.limited && w.most < (len =>! uint64)) { len = w.most =>! int64; }
     if (s.text.count + len > MAX_TEXT) { drop fatal(s, hash.loc, SRC + 1i64, "this is more source text than npkcee can hold: 1 GiB"); pass none; }
