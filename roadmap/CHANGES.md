@@ -125,3 +125,7 @@ The documents in [research/](../research) are the plan as it was written, and st
     - **Another linker and assembler:** `--ld-path=`, `-fuse-ld=` and `-B` as with GCC and Clang, and `--as-path=`, which is npkcee's own. `-fno-integrated-as` was taken and did nothing; now C goes by way of the assembler. All of npkcee's own programs and c-testsuite's do the same by way of GNU's `as` and `ld`.
     - **Which programs run:** `-print-programs`, `-###`, and `-print-prog-name=as` gives the assembler that's really used, where it gave GNU's. [TOOLS.md](../TOOLS.md) has the words for each.
     - **`-v` says "Compatible with gcc version 4.2.1"**, the version that `__GNUC__` gives. zlib's `configure` looks for "gcc" there, and without it linked with another compiler and no `-fPIC`. Now zlib's own way of building it works.
+89. **Options that say how far to go, in any order.** `npkcee -MM -c m.c` failed, and `npkcee -c -MM m.c` didn't. Of `-c`, `-S`, `-E`, `-fsyntax-only`, `-M` and `-MM` the last one counted, so npkcee wrote the rule for make and then had LLVM read a file that nobody had made. Now the one that stops first counts, whatever the order, as with GCC and Clang.
+    - *Quiet until now:* `-S -c` made an object file, and with `-o m.s` one that was called that. It's assembly now.
+    - `--nikos-verify` after `-E`, `-fsyntax-only`, `-M` or `-MM` failed in the same way, and does nothing there now. After `-c` or `-S` it still has NIKOS look at the program.
+    - `tests/command.py` has each two of them in both orders, with GCC and Clang beside it.
