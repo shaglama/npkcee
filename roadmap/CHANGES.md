@@ -160,3 +160,5 @@ The documents in [research/](../research) are the plan as it was written, and st
     - Fine now as well: `-fsyntax-only -o x a.c b.c`, where nothing comes of either, and `-MM -o x a.c b.s`, where only one has a rule.
     - `-c -o other.o m.c other.o` is refused, as with GCC (see 94). Clang writes over it.
     - `tests/command.py` has 90 more checks, more than half of them beside GCC, and one is a makefile. With the npkcee before, 62 fail. 936 commands with such files and without them do the same, but for the warning.
+96. **The real programs are built from nothing each time.** From the second run on, `tests/projects.sh` found the object files of Brotli, Expat, Jansson and PCRE2 where it had left them, so `make` compiled nothing, and the tests ran what an earlier npkcee had made. With an npkcee that can't compile at all these four passed, and cJSON said so too, from results that were left there. Now each program's folder is emptied first, and all 21 that are quick to build fail with such an npkcee.
+    - A name that isn't one of the programs is an error. `tests/projects.sh janson` did nothing and gave 0.
