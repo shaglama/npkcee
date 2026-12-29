@@ -43,11 +43,22 @@ A program is made in these steps, and stops at the first that doesn't give 0:
 | `-B DIR` | `ld` and `as` from DIR, if they're there. The C library's and GCC's files that a program starts and ends with too, and DIR is looked in for libraries before the system's folders. More than one can be given, and as with GCC, DIR can also be what the names start with |
 | `--as-path=PROGRAM` | the assembler: a path, or a name to look for on `$PATH`. GCC and Clang don't have this one |
 | `-fno-integrated-as` | C goes by way of the assembler too, where `llc` would write the object file itself |
+| `$COMPILER_PATH` | more folders for `ld` and `as`, with a `:` between them, after those of `-B` |
 | `$NPKCEE_LLVM` | the folder that `opt`, `llc`, `llvm-mc` and `ld.lld` are in |
 | `$NPKCEE_HOME` | the folder that `npkcee_core` is in |
 | `$TMPDIR` | the folder for what goes from one to the next. Where nothing can be made in it, it's `$TMP`, `$TEMP`, `/tmp` or `/var/tmp`, as with GCC |
 
 A program that's asked for and isn't there is an error when it's needed, and not before.
+
+Three more variables name folders for what's in a program, and mean what they do with GCC:
+
+| | |
+|---|---|
+| `$CPATH` | folders for headers, as if there were a `-I` for each after the ones that are given |
+| `$C_INCLUDE_PATH` | the same as `-isystem`, after the ones that are given and before the system's |
+| `$LIBRARY_PATH` | folders for `-l`, after the system's own |
+
+In these, nothing before or after a `:` is the current folder.
 
 ## What an assembler is given
 
@@ -112,6 +123,8 @@ And whatever the program itself has in its `asm`. Larger programs can have more,
 LD [--no-mmap-output-file --undefined-version] --hash-style=gnu --eh-frame-hdr -m elf_x86_64 KIND [--compress-debug-sections=…] [--sysroot=DIR] -o OUT
    START  WHAT WAS GIVEN  -L…  LIBRARIES  END
 ```
+
+The `-L…` are the folders of `-B`, GCC's, the system's and those of `$LIBRARY_PATH`.
 
 The first two are only for a linker whose name starts with `ld.lld`. Without `--no-mmap-output-file` a full disk kills it before it can say what's wrong. `--undefined-version` is for version scripts that name what the program doesn't have. To GNU's linker that's no mistake, and it shouldn't be to another one.
 

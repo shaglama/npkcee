@@ -582,6 +582,34 @@ def each(files, lines, *compilers):
             yield line, *(told[line, compiler].result() for compiler in compilers)
 
 
+# What GCC's variables name: more folders for headers, after the ones in options, for libraries, after the system's, and for the assembler and the linker, after those of -B.
+NAMED = {f"{place}/w.h": f"int from_{place.strip('=')};\n#define TWICE 1\n#define TWICE 2\n" for place in ("given", "system", "last", "one", "two", "=odd")}
+NAMED.update({"w.h": "int from_here;\n", "m.c": "#include <w.h>\nint main(void) { return 0; }\n", "u.S": "#include <w.h>\n", "l.c": "int which(void);\nint main(void) { return which(); }\n", "bin/as": '#!/bin/sh\necho "their as" >&2\nexec as "$@"\n', "bin/ld": '#!/bin/sh\necho "their ld" >&2\nexec ld "$@"\n',
+              "bin/ld.bfd": '#!/bin/sh\necho "their ld.bfd" >&2\nexec ld.bfd "$@"\n', "none.c": "int main(void) { return 0; }\n"})
+FOR_HEADERS = [f"{names} $CC {options}" for names, given in (("CPATH=one:two", ("", "-I given", "-isystem system", "-isystem one", "-I two", "-nostdinc", "-iquote given", "-idirafter last", "--sysroot=/")), ("C_INCLUDE_PATH=one:two", ("", "-I given", "-isystem system", "-isystem two", "-I one", "-nostdinc", "-idirafter last", "-idirafter one")),
+               ("CPATH=one C_INCLUDE_PATH=two", ("", "-isystem system", "-I given -isystem system")), ("CPATH=one C_INCLUDE_PATH=one", ("",)), ("CPATH=", ("", "-I given")), ("CPATH=:", ("",)), ("CPATH=:one", ("",)), ("CPATH=one:", ("",)), ("CPATH=no/such:one", ("",)), ("CPATH=no/such:", ("",)), ("C_INCLUDE_PATH=:", ("",)), ("C_INCLUDE_PATH=no:one", ("",)),
+               ("CPLUS_INCLUDE_PATH=one OBJC_INCLUDE_PATH=two", ("", "-I given")), ("CPATH==odd", ("", "-isysroot given")), ("CPATH=$PWD/two", ("",)), ("C_INCLUDE_PATH=/usr/include:two", ("",))) for options in given]
+for line, *told in each(NAMED, [f"{ways} {what}" for ways in FOR_HEADERS for what in ("-E -P m.c", "-c m.c", "-MM m.c", "-E -P u.S")], NPKCEE, "gcc", "clang-20"):
+    nowhere = (line.startswith("CPATH= ") or "CPLUS" in line) and "given" not in line
+    told = told[:2 if "-isysroot" in line or nowhere else 3]                          # Clang goes on after it has said that a header isn't there, and takes the "w.h" beside the file
+    came = [(t[0], re.findall(r"from_\w+", t[1]), t[2].count(" warning: "), {n: w[0] for n, w in rules(t[1]).items()} if "-MM" in line and t[0] == 0 else None) for t in told]
+    check(line, all(c == came[0] for c in came) and (came[0][0] == 0) == (not nowhere or "-MM" in line), f"\n  npkcee  {came[0]} {told[0][2]}\n  others  {came[1:]}")
+# A rule has no ./ in front of a file, as with both; GCC has a file twice that's included by two names.
+for line, *told in each({"w.h": "", "sub/x.h": "", "r.c": '#include <w.h>\n#include "./sub/x.h"\n#include ".//sub/x.h"\n'}, [f"$CC {options} -MP {name}" for options in ("-I. -MM", "-I ./ -MM", "-I .//. -M", "-I ./sub/.. -MMD -MF - -c") for name in ("r.c", "./r.c", ".//./r.c", "sub/../r.c")], NPKCEE, "clang-20", "gcc"):
+    told = [(code, rules(out)) for code, out, *_ in told]
+    check(line, told[0] == told[1] and told[0][0] == 0 and {target: set(own) for target, (own, _) in told[0][1].items()} == {target: set(own) for target, (own, _) in told[2][1].items()}, f"\n  npkcee  {told[0]}\n  Clang   {told[1]}\n  GCC     {told[2]}")
+MAKE = "for n in 1 2 3; do mkdir -p lib$n; echo \"int which(void) { return $n; }\" > w$n.c; gcc -c w$n.c && ar rcs lib$n/libw.a w$n.o; done; gcc -c w3.c && ar rcs lib3/libm.a w3.o; "
+FOR_LIBRARIES = ["LIBRARY_PATH=lib1:lib2 $CC l.c -lw", "LIBRARY_PATH=lib1:lib2 $CC l.c -L lib3 -lw", "LIBRARY_PATH=lib1:lib2 $CC l.c -lw -Llib3", "LIBRARY_PATH=$PWD/lib2 $CC l.c -lw", "LIBRARY_PATH=no/such:lib2 $CC l.c -lw", "cd lib2; LIBRARY_PATH=: $CC ../l.c -lw", "cd lib2; LIBRARY_PATH=:../lib1 $CC ../l.c -lw", "cd lib2; LIBRARY_PATH=../lib1: $CC ../l.c -lw",
+                 "LIBRARY_PATH=lib1 $CC -static l.c -lw", "LIBRARY_PATH=lib1 $CC l.c", "$CC l.c -lw", "LIBRARY_PATH=lib3 $CC l.c -lm", "LIBRARY_PATH=lib1 $CC -fuse-ld=bfd l.c -lw", "LIBRARY_PATH=lib2 $CC -shared -fPIC l.c -lw -o p.so && gcc -c none.c && ld -r none.o -o p", "LIBRARY_PATH=lib1:lib2 $CC -B lib3 l.c -lw"]
+for line, *told in each(NAMED, [MAKE + line + ' -o p > said 2>&1; n=$?; [ $n = 0 ] && { ./p; echo "ends with $?"; }; exit $n' if "-shared" not in line else MAKE + line + " > said 2>&1; nm p.so | grep -c ' T which'" for line in FOR_LIBRARIES], NPKCEE, "gcc", "clang-20"):
+    check(line[len(MAKE):], told[0][:2] == told[1][:2] and (told[0][:2] == told[2][:2] or "-B lib3" in line), f"\n  npkcee  {told[0][:3]} {told[0][3].get('said')}\n  others  {told[1][:3]} {told[2][:3]}")
+for line, *told in each(NAMED, [f"chmod +x bin/*; COMPILER_PATH={where} $CC {options}none.c -o p" for where in ("bin", "$PWD/bin", "no/such:bin", "no/such", "") for options in ("", "-fuse-ld=bfd ", "-B no/such ", "-c ")] + ["chmod +x bin/*; mkdir other; cp bin/ld other; sed -i s/their/own/ other/ld; COMPILER_PATH=bin $CC -B other none.c -o p"], NPKCEE, "clang-20"):
+    check(line, told[0][0] == told[1][0] == 0 and told[0][2] == told[1][2] and ("their" in told[0][2] or "no/such " in line or "PATH= " in line or "-c" in line or "own ld" in told[0][2]), f"\n  npkcee  {told[0][:3]}\n  Clang   {told[1][:3]}")
+for line, *told in each(NAMED, ["chmod +x bin/*; COMPILER_PATH=bin $CC " + options + "none.c -o p" for options in ("", "-c ", "-fuse-ld=bfd ")], NPKCEE + " -fno-integrated-as", "gcc"):
+    check("with an assembler: " + line, told[0][0] == told[1][0] == 0 and told[0][2] == told[1][2] and "their as" in told[0][2], f"\n  npkcee  {told[0][:3]}\n  GCC     {told[1][:3]}")
+for line, *told in each(NAMED, [MAKE + line for line in ("LIBRARY_PATH=lib1:lib2 $CC -print-file-name=libw.a", "LIBRARY_PATH=no/such:$PWD/lib2 $CC -print-file-name=libw.a", "chmod +x bin/*; COMPILER_PATH=$PWD/bin $CC -print-prog-name=ld", "chmod +x bin/*; COMPILER_PATH=$PWD/bin $CC -print-prog-name=as")], NPKCEE, "gcc"):
+    check(line[len(MAKE):], told[0][:2] == told[1][:2] and told[0][0] == 0, f"\n  npkcee  {told[0][:3]}\n  GCC     {told[1][:3]}")
+
 # Folders for headers that come after the system's own, and those of another system: the same headers are found as with GCC and Clang.
 PLACES = {f"{place}/{name}.h": f"int {place.split('/')[0]}_{name};\n" for place, names in
           (("first", ("which", "next")), ("after", ("which", "next", "alone", "string")), ("other/usr/include", ("which",)), ("root/usr/include", ("which", "string", "stdio")), ("root/usr/local/include", ("local", "which")),

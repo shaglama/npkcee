@@ -259,3 +259,10 @@ The documents in [research/](../research) are the plan as it was written, and st
     - An `__asm__` name that comes after a use, or a `__builtin_` one, works. It ended in one of LLVM's own messages, and so did aliases in a circle and an alias of what's only `inline`. An alias of a thread's own variable can be linked.
     - `tests/linkage.py` has random mixes of all this: of 3,600, npkcee makes the same names as GCC or Clang in each. With the npkcee before, 129 of the first 500 are wrong. `tests/command.py` has 108 more checks, all beside GCC or Clang, and 93 fail with the npkcee before.
     - `tests/planted.py` gave `tests/command.py` a minute, which it needs more than, and so it counted every mistake that got that far as noticed.
+112. **Folders that variables name.** *Quiet until now:* npkcee didn't look at `$CPATH`, `$C_INCLUDE_PATH`, `$LIBRARY_PATH` and `$COMPILER_PATH`, so a header or library was missing that GCC finds, or it was another one. They mean what they do with GCC now: see [TOOLS.md](../TOOLS.md).
+    - **`$CPATH`** is more of `-I`, and **`$C_INCLUDE_PATH`** more of `-isystem`, each after the folders that are given as options. They count with `-nostdinc`, for `-MM` and in a `.S` as well. Nothing before or after a `:` is the current folder.
+    - **`$LIBRARY_PATH`** comes after the system's own folders, as with GCC and Clang. `-print-file-name=` and `-print-search-dirs` know of it.
+    - **`$COMPILER_PATH`** has `ld` and `as`, and comes after `-B`.
+    - An empty `$LIBRARY_PATH` is nothing, as with Clang. GCC takes the current folder then.
+    - **In a rule for make a file's name no longer starts with `./`**, as with GCC and Clang, so that a file isn't there twice.
+    - `tests/command.py` has 203 more checks, all beside GCC or Clang. With the npkcee before, 133 fail.
