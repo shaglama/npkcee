@@ -155,9 +155,10 @@ pub struct:Sig = {
     int64:ext;          // a narrow result: 1 when it was zero-extended, 2 when sign-extended
     bool:noreturn;
     bool:returns_twice;
+    bool:real;          // the function that the name means, though this file has a body for calls of its own (emit/function_text.npk)
 };
 
-pub fixed Sig:NO_SIG = Sig{ variadic: false, fixed_count: 0i64, ext: 0i64, noreturn: false, returns_twice: false };
+pub fixed Sig:NO_SIG = Sig{ variadic: false, fixed_count: 0i64, ext: 0i64, noreturn: false, returns_twice: false, real: false };
 
 pub fixed Ins:BLANK_INS = Ins{
     op: IOp.None, ty: 0i64, ty2: 0i64, a: 0i64, b: 0i64, c: 0i64, n: 0i64, m: 0i64, count: 0i64, v: 0u128, test: Test.None,

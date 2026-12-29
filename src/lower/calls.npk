@@ -9,6 +9,7 @@ use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../sema/room.npk".*;
 use "../sema/types.npk".*;
 use "../source/intern.npk".*;
 use "./build.npk".*;
@@ -77,6 +78,26 @@ func:is_fabs = bool(Session->:s, int64:f, Pass:a, int64:back) never fails {
     pass back == M_F64 && raw sym_reads(s, d.name, "fabs") || back == M_F32 && raw sym_reads(s, d.name, "fabsf") || back == M_F80 && raw sym_reads(s, d.name, "fabsl");
 };
 
+// Is the library's own function meant, as in __builtin_strcpy(a, b)?
+func:is_real = bool(Session->:s, ExprId:callee) never fails {
+    Expr:f = s.exprs[callee.i];
+    pass f.op == EOp.AddrOf && s.exprs[f.a.i].op == EOp.Fun && s.exprs[f.a.i].count == 1i64;
+};
+
+// The C library's checks are in functions such as
+//
+//     extern inline char *strcpy(char *to, const char *from) { return __strcpy_chk(to, from, __builtin_object_size(to, 1)); }
+//
+// which has to say how large the member is that `to` points into. Only a call shows that, `strcpy(s.name, t)`, and LLVM doesn't know of
+// members when it puts the two together. So a call has the answer as one argument more. Clang wants it to be asked for, with an
+// attribute that glibc has for Clang alone.
+func:push_rooms = NIL(Session->:s, List<Pass>->:to, Expr:x, int64:asked) never fails {
+    for (int64:i in 0i64...x.count) {
+        if (i < 62i64 && ((asked >> i) & 1i64) == 1i64) { drop list_push(to, raw pass_of(raw number_m(s, M_I64, (raw room_at(s, s.elist[x.n + i])).part), M_I64)); }
+    }
+    pass NIL;
+};
+
 pub func:call = int64(Session->:s, Expr:x) never fails {
     QT:fty = raw elem_of(s, s.exprs[x.a.i].ty);
     TypeDesc:d = raw desc(s, fty);
@@ -102,6 +123,10 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         How:h = raw take(@left, raw how(s, s.exprs[e.i].ty, false));
         drop push_argument(s, @args, v, h);
     }
+    c.sig.real = raw is_real(s, x.a);
+    int64:whom = is (s.cir.ins[f].op == IOp.Global && !c.sig.real && s.cir.ins[f].n != s.fun.i) : s.cir.ins[f].n : 0i64;
+    bool:has_own = whom != 0i64 && s.decls[whom].beside == 1i64;           // it goes to a body that this file has for it
+    if (has_own) { drop push_rooms(s, @args, x, s.decls[whom].rooms); }
     if (x.count <= d.count) { c.sig.fixed_count = args.count; }
     if (d.proto == Proto.Open) { c.sig.fixed_count = is (back.way == Way.Memory) : 1i64 : 0i64; }
     c.sig.variadic = d.proto != Proto.Fixed;
@@ -111,7 +136,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         c.sig.returns_twice = s.decls[s.cir.ins[f].n].returns_twice;
     }
     if (args.count == 1i64 && back.way == Way.Plain && raw is_fabs(s, f, args[0i64], back.t1)) { pass raw intrinsic(s, Intrin.Fabs, back.t1, args[0i64].val, 0i64, 0i64); }
-    if (args.count == 3i64 && back.way == Way.Plain && back.t1 == M_PTR) {
+    if (args.count == 3i64 && back.way == Way.Plain && back.t1 == M_PTR && !has_own) {
         IOp:how = raw known_copy(s, f, args[0i64...3i64]);
         if (how != IOp.Call) {
             Ins:k = raw step(how, M_NONE, args[0i64].val, args[1i64].val);

@@ -11,6 +11,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../emit/debug.npk".*;
 use "../emit/function_text.npk".*;
+use "../sema/room.npk".*;
 use "../sema/types.npk".*;
 use "../source/intern.npk".*;
 use "./build.npk".*;
@@ -71,6 +72,22 @@ func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fai
     pass NIL;
 };
 
+// A call says how large the member is that these parameters point into: see push_rooms. All calls have to be ones that npkcee makes, so it's
+// only for a body that's this file's alone. If the function is there for other files in the end, that goes by another one (emit/module_text.npk).
+func:receive_rooms = NIL(Session->:s, int64:f) never fails {
+    s.decls[f].rooms = 0i64;
+    Decl:d = s.decls[f];
+    if (!d.inline_always || !(raw only_here_too(s, d)) || (raw desc(s, d.ty)).proto != Proto.Fixed) { pass NIL; }
+    for (int64:i in 0i64...s.param_count) {
+        int64:p = s.pdecls[s.first_param + i].i;
+        if (i >= 62i64 || !s.decls[p].measured || !(raw stays(s, p))) { continue; }
+        int64:room = raw new_param(s, M_I64);
+        s.decls[p].room = room;
+        s.decls[f].rooms = s.decls[f].rooms | (1i64 << i);
+    }
+    pass NIL;
+};
+
 pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     drop fresh_code(s);
     int64:notes = s.dbg.own.count;
@@ -104,7 +121,10 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
             if (h.way == Way.Pieces && h.t2 != M_NONE) { discard(raw new_param(s, h.t2)); }
         }
     }
-    else { for (int64:i in 0i64...s.param_count) { drop receive(s, s.pdecls[s.first_param + i], @left, s.decls[f.i].old_style); } }
+    else {
+        for (int64:i in 0i64...s.param_count) { drop receive(s, s.pdecls[s.first_param + i], @left, s.decls[f.i].old_style); }
+        drop receive_rooms(s, f.i);
+    }
     drop prepare_labels(s, body);
     drop statements(s, body);
     // Off the end: main returns 0, and for others there's no telling, so it's 0 too.

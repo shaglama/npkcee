@@ -183,6 +183,7 @@ func:keep = NIL(Decl->:to, Decl:from) never fails {
     if (from.section.i != 0i64) { to.section = from.section; }
     if (from.alias.i != 0i64) { to.alias = from.alias; to.chosen = from.chosen; }
     to.unprotected = to.unprotected || from.unprotected;
+    if (from.room_by != 0i64) { to.room_by = from.room_by; to.room_times = from.room_times; }
     pass NIL;
 };
 

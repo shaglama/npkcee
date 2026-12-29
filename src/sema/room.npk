@@ -1,0 +1,163 @@
+// How many bytes there are where a pointer points, for __builtin_object_size. The C library's checks go by it: with _FORTIFY_SOURCE,
+// strcpy and its like stop a program that would write past the end.
+
+mod:room;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "./convert.npk".*;
+use "./types.npk".*;
+
+// Up to the end of the variable, and up to the end of the member that it points into. -1 is for what the program's text doesn't tell.
+#[derive(Copy)]
+pub struct:Room = {
+    int64:all;
+    int64:part;
+    int64:least;        // and the member again, also where there may be more of it than it says
+};
+
+pub fixed Room:NO_ROOM_KNOWN = Room{ all: -1i64, part: -1i64, least: -1i64 };
+
+func:up_to = int64(int64:size, int64:offset) pure never fails { pass is (offset < 0i64 || offset > size) : 0i64 : size - offset; };
+
+// The same for a member. `(char *)&s.len - 4` is a way to what comes before it, and there's as much room as the member is long, as GCC has it.
+func:left_in = int64(int64:size, int64:offset) pure never fails { pass is (offset < 0i64) : size : raw up_to(size, offset); };
+
+// Old programs write `char a[1];` at the end of a struct, and take as much memory as they want for it. -fstrict-flex-arrays says which
+// lengths can be meant like that: any, 0 and 1, 0, or only `char a[]`.
+func:may_be_longer = bool(Session->:s, QT:t) never fails {
+    int64:len = (raw desc(s, t)).len;
+    if (len < 0i64) { pass true; }
+    pass s.opt.strict_ends < (is (len == 0i64) : 3i64 : (is (len == 1i64) : 2i64 : 1i64));
+};
+
+// Is what this points at, an array, one of another array's?
+func:is_row = bool(Session->:s, ExprId:pointer) never fails {
+    Expr:x = s.exprs[pointer.i];
+    if (x.op == EOp.PtrAdd) { x = s.exprs[x.a.i]; }
+    pass x.op == EOp.AddrOf && raw is_array(s, s.exprs[x.a.i].ty) || x.op == EOp.Cast && x.count > 0i64;
+};
+
+// Does this cast lay another type over what's there, as in `((struct sockaddr *)&un)->sa_data`? An array that becomes a pointer doesn't.
+func:lays_over = bool(Session->:s, Expr:cast) never fails {
+    QT:there = raw elem_of(s, raw type_of(s, cast.a));
+    if (cast.count > 0i64) { there = raw elem_of(s, there); }
+    pass !(raw same(raw unqual(raw elem_of(s, cast.ty)), raw unqual(there)));
+};
+
+// It goes from the pointer to what that's made of, up to a variable or to a pointer that could be anything.
+pub func:room_at = Room(Session->:s, ExprId:e) never fails {
+    ExprId:p = e;
+    int64:offset = 0i64;
+    bool:is_place = false;
+    bool:in_member = false;             // the innermost member has been seen, and this is about what it's in
+    bool:open = false;                  // it's an array, and nothing comes after it
+    bool:over = false;                  // it's in a struct that a cast lays over something else, and then only the end of that counts
+    bool:somewhere = false;             // in an array with that member, at a place that isn't known
+    bool:of_element = false;            // it's the address of an array's element, and that array is what it's in
+    int64:row = 0i64;                   // the size of the innermost row that it's in, of an array of arrays
+    bool:early = false;                 // and that isn't the last one
+    int64:structs = 0i64;               // how many that member is in, one in another. Unions don't count
+    int64:least = -1i64;
+    int64:left = s.exprs[e.i].height + 1i64;
+    while (left > 0i64) decreases left {
+        left -= 1i64;
+        Expr:x = s.exprs[p.i];
+        Room:from_pointer = Room{ all: -1i64, part: is (open) : -1i64 : least, least: least };
+        pick (x.op) {
+            (EOp.Cast) {
+                if (is_place || !(raw is_pointer(s, raw type_of(s, x.a)))) { pass from_pointer; }
+                // With `char v[3][5]` there are 3 bytes for &v[1][2]. But v[1] + 2 is taken for &v[1] and 2 more, as GCC has it, so there are 8.
+                if (!in_member && x.count > 0i64) {
+                    QT:ty = raw elem_of(s, raw type_of(s, x.a));
+                    int64:size = is (raw is_variable(s, ty)) : 0i64 : raw size_of(s, ty);
+                    if (row == 0i64) { row = size; }
+                    if ((of_element || x.count == 2i64) && size > 0i64 && raw is_row(s, x.a)) { in_member = true; least = raw left_in(size, offset); }
+                    of_element = true;
+                }
+                over = over || in_member && raw lays_over(s, x);
+                p = x.a;
+            },
+            (EOp.PtrAdd) {
+                int64:by = is (raw is_int(s, x.b) && x.c.i == 0i64) : raw small_value(s, x.b) : 1048577i64;
+                bool:known = by >= -1048576i64 && by <= 1048576i64 && x.n <= 1048576i64;
+                if (is_place || !known && !in_member) { pass from_pointer; }
+                if (x.count == 1i64) { of_element = true; }
+                if (known) { offset += by * x.n; } else { somewhere = true; }
+                p = x.a;
+            },
+            (EOp.AddrOf) {
+                is_place = true;
+                p = x.a;
+                // One of an array of structs isn't the end of it all, as GCC has it.
+                if (in_member && !over && raw is_array(s, s.exprs[p.i].ty)) { open = false; }
+            },
+            (EOp.Deref) { is_place = false; p = x.a; },
+            (EOp.Comma, EOp.StmtExpr) {
+                ExprId:worth = is (x.op == EOp.Comma) : x.b : x.a;
+                if (is_place || worth.i == 0i64) { pass from_pointer; }
+                p = worth;
+            },
+            (EOp.Member) {
+                if (!is_place) { pass from_pointer; }
+                Record:r = s.records[(raw desc(s, raw type_of(s, x.a))).rec.i];
+                bool:last = r.is_union || x.n == r.first + r.count - 1i64;
+                if (!r.is_union) { structs += 1i64; }
+                if (!in_member) {
+                    in_member = true;
+                    if (raw is_complete(s, x.ty) && !(raw is_variable(s, x.ty))) { least = raw left_in(raw size_of(s, x.ty), offset); }
+                    open = raw is_array(s, x.ty) && last && raw may_be_longer(s, x.ty);
+                    early = row > 0i64 && offset + row < raw size_of(s, x.ty);
+                }
+                // For GCC there's only one more struct around an array that may be longer, and for Clang nothing comes after it, not even a row.
+                else if (!over && (!last || early && structs > 1i64)) { open = false; }
+                offset += s.members[x.n].offset;
+                p = x.a;
+            },
+            (EOp.Var, EOp.Compound, EOp.Str) {
+                if (!is_place || !(raw is_complete(s, x.ty)) || raw is_variable(s, x.ty)) { pass from_pointer; }
+                if (somewhere) { pass Room{ all: -1i64, part: is (over && open) : -1i64 : least, least: least }; }
+                int64:size = raw size_of(s, x.ty);
+                // What a flexible member has comes after the rest.
+                if (x.op != EOp.Str && raw is_record(s, x.ty) && s.decls[x.n].image != 0i64 && s.inits[s.decls[x.n].image].len > size) { size = s.inits[s.decls[x.n].image].len; }
+                int64:all = raw up_to(size, offset);
+                if (least < 0i64 || least > all || over) { least = all; }
+                pass Room{ all: all, part: least, least: least };
+            },
+            (*) { pass from_pointer; }
+        }
+    }
+    pass NO_ROOM_KNOWN;
+};
+
+// Which parameter it is that a pointer has the value of, or 0.
+pub func:parameter_in = int64(Session->:s, ExprId:e) never fails {
+    ExprId:p = e;
+    int64:left = s.exprs[e.i].height;
+    while (left > 0i64 && s.exprs[p.i].op == EOp.Cast && raw is_pointer(s, raw type_of(s, s.exprs[p.i].a))) decreases left {
+        left -= 1i64;
+        p = s.exprs[p.i].a;
+    }
+    Expr:x = s.exprs[p.i];
+    if (x.op != EOp.Load || s.exprs[x.a.i].op != EOp.Var) { pass 0i64; }
+    int64:d = s.exprs[x.a.i].n;
+    pass is (s.decls[d].param) : d : 0i64;
+};
+
+// Does the parameter `d` keep the value that it came with, all through the function whose tree this is? Something could change it if
+// it's there for anything but to be read.
+pub func:stays = bool(Session->:s, int64:d) never fails {
+    for (int64:i in 1i64...s.exprs.count) {
+        Expr:x = s.exprs[i];
+        if (x.op == EOp.Load) { continue; }
+        ExprId[3]:under = [ x.a, x.b, x.c ];
+        for (int64:k in 0i64...3i64) { if (raw is_that(s, under[k], d)) { pass false; } }
+    }
+    for (int64:i in 0i64...s.elist.count) { if (raw is_that(s, s.elist[i], d)) { pass false; } }
+    for (int64:i in 0i64...s.asm_operands.count) { if (raw is_that(s, s.asm_operands[i].e, d)) { pass false; } }
+    pass true;
+};
+
+func:is_that = bool(Session->:s, ExprId:e, int64:d) never fails { pass s.exprs[e.i].op == EOp.Var && s.exprs[e.i].n == d; };

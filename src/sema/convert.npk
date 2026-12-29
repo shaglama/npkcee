@@ -272,9 +272,10 @@ pub func:cast_to = ExprId(Session->:s, ExprId:e, QT:want) never fails {
         pass raw loosened(s, raw int_of(s, is (raw truth_of(s, e) == Truth.Yes) : 1i64 : 0i64, ty.t, x.loc), true);
     }
     // From pointer to pointer, only the last cast counts.
-    ExprId:from = e;
-    if (x.op == EOp.Cast && raw is_pointer(s, ty) && raw is_pointer(s, x.ty) && raw is_pointer(s, s.exprs[x.a.i].ty)) { from = x.a; }
-    pass raw add_expr(s, raw node(EOp.Cast, ty, from, NO_EXPR, x.loc));
+    bool:again = x.op == EOp.Cast && raw is_pointer(s, ty) && raw is_pointer(s, x.ty) && raw is_pointer(s, s.exprs[x.a.i].ty);
+    Expr:c = raw node(EOp.Cast, ty, is (again) : x.a : e, NO_EXPR, x.loc);
+    if (again) { c.count = x.count; }
+    pass raw add_expr(s, c);
 };
 
 // --- from a thing to its value: C17 6.3.2.1 -------------------------------------------------------------------
@@ -302,7 +303,11 @@ pub func:address_as = ExprId(Session->:s, ExprId:e, QT:ty, Loc:loc) never fails 
 pub func:value_of = ExprId(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     pick (raw kind_of(s, x.ty)) {
-        (TKind.Array) { pass raw address_as(s, e, raw pointer_to(s, raw elem_of(s, x.ty)), x.loc); },
+        (TKind.Array) {
+            ExprId:first = raw address_as(s, e, raw pointer_to(s, raw elem_of(s, x.ty)), x.loc);
+            if (x.op == EOp.Deref && s.exprs[first.i].op == EOp.Cast) { s.exprs[first.i].count = 1i64; }
+            pass first;
+        },
         (TKind.Function) { pass raw address_as(s, e, raw pointer_to(s, x.ty), x.loc); },
         (*) { }
     }

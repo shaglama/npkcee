@@ -183,7 +183,7 @@ func:call_text = string(Session->:s, Ins:x) never fails {
         t = t + "...) ";
     }
     Ins:whom = s.cir.ins[x.a];
-    if (whom.op == IOp.Global && whom.n != s.fun.i && s.decls[whom.n].beside != 0i64) {
+    if (whom.op == IOp.Global && whom.n != s.fun.i && s.decls[whom.n].beside != 0i64 && !x.sig.real) {
         drop names(s, false, whom.n);
         string:name = raw global_name(s, whom.n);
         drop put(s, t + (string_slice(name, 0i64, name.len - 1i64) ?| "") + `.inline"`);
@@ -267,7 +267,7 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
     pick (x.which) {
         (Intrin.VaStart) { pass `call void @llvm.va_start.p0(&{a})`; },
         (Intrin.VaEnd) { pass `call void @llvm.va_end.p0(&{a})`; },
-        (Intrin.ObjectSize) { pass `call i64 @llvm.objectsize.i64.p0(&{a}, i1 &{x.c == 1i64}, i1 true, i1 false)`; },
+        (Intrin.ObjectSize) { pass `call i64 @llvm.objectsize.i64.p0(&{a}, i1 &{x.n == 1i64}, i1 true, i1 &{x.m == 1i64})`; },
         (Intrin.IsConstant) { pass `call i1 @llvm.is.constant.&{is (raw is_float_m(s.cir.ins[x.a].ty)) : raw float_suffix(s.cir.ins[x.a].ty) : (is (s.cir.ins[x.a].ty == M_PTR) : "p0" : raw machine_name(s.cir.ins[x.a].ty))}(&{a})`; },
         (Intrin.Setjmp) { pass `call i32 @llvm.eh.sjlj.setjmp(&{a}) returns_twice`; },
         (Intrin.Longjmp) { pass `call void @llvm.eh.sjlj.longjmp(&{a})`; },
@@ -464,7 +464,7 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
     pass raw put(s, "\n");
 };
 
-func:place_words = string(Session->:s, Decl:d) never fails {
+pub func:place_words = string(Session->:s, Decl:d) never fails {
     string:t = "";
     if (d.section.i != 0i64) { t = t + ` section "&{raw quoted(raw name_of(s, d.section))}"`; }
     if (d.align > 0i64) { t = t + ` align &{d.align}`; }
@@ -475,6 +475,28 @@ func:place_words = string(Session->:s, Decl:d) never fails {
 pub func:not_called_words = string(Session->:s, Decl:d) never fails {
     if (d.not_called.i == 0i64 || !s.opt.optimize || d.disliked && s.opt.quiet) { pass ""; }
     pass ` "dontcall-&{is (d.disliked) : "warn" : "error"}"="&{raw quoted(raw name_of(s, d.not_called))}"`;
+};
+
+// Where LLVM has the parameter `i` of a function: a struct before it can be two of LLVM's. -1 if it isn't one whole number there.
+func:place_of = int64(Session->:s, QT:ty, int64:i) never fails {
+    TypeDesc:d = raw desc(s, ty);
+    Left:left = raw all_registers(false);
+    int64:at = 0i64;
+    for (int64:k in 0i64...d.count) {
+        How:h = raw take(@left, raw how(s, s.params[d.first + k], false));
+        if (k == i) { pass is (h.way == Way.Plain && h.t1 <= M_I64) : at : -1i64; }
+        at += is (h.way == Way.Nothing) : 0i64 : (is (h.way == Way.Pieces && h.t2 != M_NONE) : 2i64 : 1i64);
+    }
+    pass -1i64;
+};
+
+// What alloc_size says of a function, in LLVM's words. It goes by it for how much there is where the returned pointer points.
+pub func:room_words = string(Session->:s, Decl:d) never fails {
+    if (d.room_by == 0i64) { pass ""; }
+    int64:by = raw place_of(s, d.ty, d.room_by - 1i64);
+    int64:times = is (d.room_times != 0i64) : raw place_of(s, d.ty, d.room_times - 1i64) : 0i64;
+    if (by < 0i64 || times < 0i64) { pass ""; }
+    pass is (d.room_times != 0i64) : ` allocsize(&{by}, &{times})` : ` allocsize(&{by})`;
 };
 
 // Everything after `define` and its linkage.
@@ -519,6 +541,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (d.naked) { drop put(s, " naked"); }
     if (!d.naked && d.is_inline && !d.inline_always && !d.inline_never) { drop put(s, " inlinehint"); }
     if (d.noreturn) { drop put(s, " noreturn"); }
+    drop put(s, raw room_words(s, d));
     if (!d.unprotected && !d.naked) { drop put(s, s.opt.protector); }
     drop put(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp #1" : " #0") + raw place_words(s, d) + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
     for (int64:k in 0i64...s.cir.order.count) {

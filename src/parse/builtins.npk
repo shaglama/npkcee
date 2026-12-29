@@ -12,6 +12,7 @@ use "../contracts/session.npk".*;
 use "../sema/complex_ops.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/room.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
@@ -135,7 +136,7 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "finite", Builtin.IsFinite); drop name_it(s, "finitef", Builtin.IsFinite); drop name_it(s, "finitel", Builtin.IsFinite);
     drop name_it(s, "setjmp", Builtin.Setjmp); drop name_it(s, "longjmp", Builtin.Longjmp);
     drop name_it(s, "alloca", Builtin.Alloca); drop name_it(s, "alloca_with_align", Builtin.AllocaAligned); drop name_it(s, "frame_address", Builtin.FrameAddress); drop name_it(s, "return_address", Builtin.ReturnAddress);
-    drop name_it(s, "object_size", Builtin.ObjectSize); drop name_it(s, "dynamic_object_size", Builtin.ObjectSize);
+    drop name_it(s, "object_size", Builtin.ObjectSize); drop name_it(s, "dynamic_object_size", Builtin.DynamicObjectSize);
     drop name_it(s, "stack_save", Builtin.StackSave); drop name_it(s, "stack_restore", Builtin.StackRestore);
     drop name_it(s, "extract_return_addr", Builtin.ReturnPlace); drop name_it(s, "frob_return_addr", Builtin.ReturnPlace);
     drop name_it(s, "prefetch", Builtin.Prefetch); drop name_it(s, "classify_type", Builtin.ClassifyType); drop name_it(s, "assume_aligned", Builtin.AssumeAligned);
@@ -287,6 +288,13 @@ func:library_function = DeclId(Session->:s, SymId:builtin, Loc:loc) never fails 
     pass NO_DECL;
 };
 
+// __builtin_strcpy is the library's own, and not what this file may have under the name `strcpy`.
+func:library_node = ExprId(Session->:s, SymId:builtin, Loc:loc) never fails {
+    ExprId:e = raw function_node(s, raw library_function(s, builtin, loc), loc);
+    s.exprs[e.i].count = 1i64;
+    pass e;
+};
+
 // --- the rest ------------------------------------------------------------------------------------------------
 
 func:call_builtin = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, QT:ty, TypeId:of, Loc:loc) never fails {
@@ -409,62 +417,6 @@ func:not_a_number = ExprId(Session->:s, List<ExprId>->:args, TypeId:ty, bool:qui
         r.sig = whole | (v << ((128i64 - p) =>! uint128));
     }
     pass raw float_expr(s, r, raw plain(ty), loc);
-};
-
-// How many bytes there are from where a pointer points to the end of the variable it's in, `all`, and
-// to the end of the member that it's in, `part`. Or -1.
-struct:Room = { int64:all; int64:part; };
-
-fixed Room:NO_ROOM_KNOWN = Room{ all: -1i64, part: -1i64 };
-
-func:up_to = int64(int64:size, int64:offset) pure never fails { pass is (offset < 0i64 || offset > size) : 0i64 : size - offset; };
-
-func:room_at = Room(Session->:s, ExprId:e) never fails {
-    ExprId:p = e;
-    int64:offset = 0i64;
-    bool:is_place = false;
-    int64:part = -1i64;
-    bool:in_member = false;             // the nearest member has been seen
-    bool:may_go_on = false;             // it's an array at the end of its struct, as old programs write a longer one
-    int64:left = s.exprs[e.i].height + 1i64;
-    while (left > 0i64) decreases left {
-        left -= 1i64;
-        Expr:x = s.exprs[p.i];
-        Room:from_pointer = Room{ all: -1i64, part: is (may_go_on) : -1i64 : part };
-        pick (x.op) {
-            (EOp.Cast) { if (is_place || !(raw is_pointer(s, raw type_of(s, x.a)))) { pass from_pointer; } p = x.a; },
-            (EOp.PtrAdd) {
-                if (is_place || !(raw is_int(s, x.b)) || x.c.i != 0i64) { pass from_pointer; }
-                int64:by = raw small_value(s, x.b);
-                if (by < -1048576i64 || by > 1048576i64 || x.n > 1048576i64) { pass from_pointer; }
-                offset += by * x.n;
-                p = x.a;
-            },
-            (EOp.AddrOf) { is_place = true; p = x.a; },
-            (EOp.Deref) { is_place = false; p = x.a; },
-            (EOp.Member) {
-                if (!is_place) { pass from_pointer; }
-                if (!in_member) {
-                    in_member = true;
-                    if (raw is_complete(s, x.ty) && !(raw is_variable(s, x.ty))) { part = raw up_to(raw size_of(s, x.ty), offset); }
-                    Record:r = s.records[(raw desc(s, raw type_of(s, x.a))).rec.i];
-                    may_go_on = raw is_array(s, x.ty) && (r.is_union || x.n == r.first + r.count - 1i64);
-                }
-                offset += s.members[x.n].offset;
-                p = x.a;
-            },
-            (EOp.Var, EOp.Compound, EOp.Str) {
-                if (!is_place || !(raw is_complete(s, x.ty)) || raw is_variable(s, x.ty)) { pass from_pointer; }
-                int64:size = raw size_of(s, x.ty);
-                // What a flexible member has comes after the rest.
-                if (x.op != EOp.Str && raw is_record(s, x.ty) && s.decls[x.n].image != 0i64 && s.inits[s.decls[x.n].image].len > size) { size = s.inits[s.decls[x.n].image].len; }
-                int64:all = raw up_to(size, offset);
-                pass Room{ all: all, part: is (part < 0i64) : all : part };
-            },
-            (*) { pass from_pointer; }
-        }
-    }
-    pass NO_ROOM_KNOWN;
 };
 
 // One that takes any kind of floating point.
@@ -907,15 +859,20 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             drop converted(s, args, 0i64, raw plain(T_INT));
             pass raw call_builtin(s, b, args, p, T_VOID, loc);
         },
-        (Builtin.ObjectSize) {
+        (Builtin.ObjectSize, Builtin.DynamicObjectSize) {
             relay count_args(s, args, 2i64, 2i64, loc);
             int64:which = raw small_value(s, (<-args)[1i64]);
+            if (!(raw is_int(s, (<-args)[1i64])) || which < 0i64 || which > 3i64) {
+                drop err(s, loc, TYP + 186i64, "which size is meant is the last argument, and that has to be 0, 1, 2 or 3");
+                fail BadArguments;
+            }
             Room:left = raw room_at(s, (<-args)[0i64]);
-            if (which == 1i64 || which == 3i64) { left.all = left.part; }
-            if (which == 2i64 && left.all < 0i64) { left.all = left.part; }         // at least that
-            if (left.all >= 0i64) { pass raw int_of(s, left.all, T_ULONG, loc); }
-            // LLVM can find out more, once it has put things together, but not about members.
-            if (s.opt.optimize && s.scope > 0i64 && which >= 0i64 && which < 3i64 && raw is_quiet(s, (<-args)[0i64]) && raw is_pointer(s, raw type_of(s, (<-args)[0i64]))) {
+            int64:n = is (which == 0i64 || which == 2i64) : left.all : (is (which == 1i64) : left.part : left.least);
+            if (n >= 0i64) { pass raw int_of(s, n, T_ULONG, loc); }
+            // LLVM can find out more, once it has put things together, but not about members. Of those the caller can say something.
+            if (s.opt.optimize && s.scope > 0i64 && which < 3i64 && raw is_quiet(s, (<-args)[0i64]) && raw is_pointer(s, raw type_of(s, (<-args)[0i64]))) {
+                int64:d = is (which == 1i64) : raw parameter_in(s, (<-args)[0i64]) : 0i64;
+                if (d != 0i64) { s.decls[d].measured = true; }
                 pass raw call_builtin(s, b, args, raw plain(T_ULONG), T_VOID, loc);
             }
             pass raw int_of(s, is (which >= 2i64) : 0i64 : -1i64, T_ULONG, loc);
@@ -1013,7 +970,7 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             pass raw int_of(s, is (n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64) : 1i64 : 0i64, T_BOOL, loc);
         },
         // __builtin_strlen("abc") is 3 before the program starts, and an array can have as many elements.
-        (Builtin.Library) { pass raw library_value(s, raw call_with(s, raw function_node(s, raw library_function(s, name, loc), loc), args, loc)); },
+        (Builtin.Library) { pass raw library_value(s, raw call_with(s, raw library_node(s, name, loc), args, loc)); },
         (Builtin.None, Builtin.ConvertVector) { fail Syntax; }
     }
     fail Syntax;
@@ -1024,7 +981,7 @@ pub func:builtin_name = ExprId(Session->:s, Token:t) {
     Builtin:b = s.syms[t.sym.i].builtin;
     if (b == Builtin.None) { b = Builtin.Alloca; }              // by its own name
     if (!(raw at(s, Tok.LParen))) {
-        if (b == Builtin.Library) { pass raw function_node(s, raw library_function(s, t.sym, t.loc), t.loc); }
+        if (b == Builtin.Library) { pass raw library_node(s, t.sym, t.loc); }
         relay wrong(s, 34i64, `"&{raw name_of(s, t.sym)}" can only be called`);
     }
     drop advance(s);

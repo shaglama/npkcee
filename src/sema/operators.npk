@@ -164,6 +164,7 @@ func:moved = ExprId(Session->:s, ExprId:p, ExprId:by, bool:back, Loc:loc) never 
         if (q.op == EOp.PtrAdd && raw is_int(s, q.b) && q.c.i == 0i64 && q.n == e.n) {
             e.a = q.a;
             e.b = raw int_expr(s, s.exprs[q.b.i].v +% s.exprs[n.i].v, raw plain(T_LONG), loc);
+            e.count = q.count;
         }
     }
     pass raw add_expr(s, e);
@@ -259,7 +260,11 @@ pub func:address = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     if (e.op == EOp.Var && s.decls[e.n].is_register) {
         drop err(s, loc, TYP + 19i64, `"&{raw name_of(s, s.decls[e.n].name)}" was declared "register", so it has no address`);
     }
-    pass raw address_as(s, x, raw pointer_to(s, e.ty), loc);
+    ExprId:a = raw address_as(s, x, raw pointer_to(s, e.ty), loc);
+    // That it's an element's address, and which array's, is for __builtin_object_size: see sema/room.npk.
+    if (e.op == EOp.Deref && s.exprs[a.i].op == EOp.PtrAdd) { s.exprs[a.i].count = 1i64; }
+    if (e.op == EOp.Deref && s.exprs[a.i].op == EOp.Cast && s.exprs[a.i].count == 1i64) { s.exprs[a.i].count = 2i64; }
+    pass a;
 };
 
 // --- two operands ------------------------------------------------------------------------------------------------
