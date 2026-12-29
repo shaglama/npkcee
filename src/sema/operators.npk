@@ -250,6 +250,13 @@ pub func:target = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     pass raw add_expr(s, e);
 };
 
+// a[b]
+pub func:indexed = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
+    ExprId:e = raw target(s, raw binary(s, EOp.Add, a, b, loc), loc);
+    if (s.exprs[e.i].op == EOp.Deref) { s.exprs[s.exprs[e.i].a.i].indexed = true; }
+    pass e;
+};
+
 pub func:address = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     Expr:e = s.exprs[x.i];
     if (raw is_bad(e.ty)) { pass x; }

@@ -62,6 +62,7 @@ pub struct:Expr = {
     bool:lval;
     bool:paren;         // it was in parentheses
     bool:loose;         // its value is known, but by the letter of C17 6.6 it's no integer constant expression, so a 0 is no null
+    bool:indexed;       // a pointer to what v[2] is, written with an index and not with a *
     ExprId:a;
     ExprId:b;
     ExprId:c;
@@ -75,7 +76,7 @@ pub struct:Expr = {
 };
 
 pub fixed Expr:BLANK_EXPR = Expr{
-    op: EOp.Bad, op2: EOp.Bad, ty: QT{ t: T_BAD, q: 0i64 }, lval: false, paren: false, loose: false, a: NO_EXPR, b: NO_EXPR, c: NO_EXPR, n: 0i64, count: 0i64,
+    op: EOp.Bad, op2: EOp.Bad, ty: QT{ t: T_BAD, q: 0i64 }, lval: false, paren: false, loose: false, indexed: false, a: NO_EXPR, b: NO_EXPR, c: NO_EXPR, n: 0i64, count: 0i64,
     v: 0u128, ty2: NO_TYPE, bi: Builtin.None, height: 1i64, loc: NO_LOC
 };
 

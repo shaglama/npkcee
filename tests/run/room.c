@@ -38,6 +38,8 @@ int main(void)
     printf("%ld %ld %ld %ld\n", B(p->a, 1), B(&p->b, 1), B(p->t, 1), B(p->t, 0));
     // An array of arrays: up to the end of the row with &v[1][2], and of them all with v[1] + 2.
     P(&v[1][2]); P(v[1] + 2); P(&v[1]);
+    // It's the same place as a pointer to anything else.
+    P((void *)&v[1][2]); P((void *)&v[1][0]); P((const void *)&cube[1][2][0]); P((struct S *)&cube[0][1][0]); P((void *)v[1]); P((void *)*v);
     P(&v[0][2]); P(&cube[1][0][1]); P(&cube[0][0][1]); P(cube[0][1]); P(&cube[0][1]); P(etext);
     static long most = __builtin_object_size((char *)q, 0), none = __builtin_object_size((char *)q, 2);          // it has to be known now, and it isn't
     printf("%ld %ld\n", most, none);
