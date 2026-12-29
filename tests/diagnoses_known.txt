@@ -43,7 +43,6 @@ array-const-3
 atomic-fetch-bool
 atomic-invalid
 attr-assume-2
-attr-ifunc-2
 binary-constants-3
 bitfld-21
 c11-anon-struct-3
@@ -320,7 +319,6 @@ pr82389
 pr86928
 pr88568
 pr89410-1
-pragma-re-1
 simd-7
 simd-8
 sso-11
@@ -720,10 +718,6 @@ builtin-object-size-8
 c90-hexfloat-2
 c99-func-3
 fshort-wchar
-pr101836
-pr101836_1
-pr101836_2
-pr101836_3
 pr30957-1
 pr61441
 pr83100-2

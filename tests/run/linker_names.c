@@ -45,6 +45,14 @@ int which(void) __attribute__((alias("swapped")));
 extern int declared_only(void) __asm__("real");
 int which_real(void) __attribute__((alias("real")));
 
+// A body counts, whatever is said beside it: as with GCC that does nothing then.
+static int (*choose(void))(void) { return real; }
+__attribute__((alias("real"))) int with_body(void) { return 13; }
+static __attribute__((weakref("real"))) int no_ref(void) { return 14; }
+__attribute__((ifunc("choose"))) int not_chosen(void) { return 15; }
+__attribute__((weak, alias("real"))) int old_body(a) int a; { return a; }
+int no_function __attribute__((ifunc("choose"))) = 17;
+
 int main(void) {
     printf("%d %d %d %d\n", used_before(), used_after(), table[0](3), *where);
     printf("%d %d %d %d\n", told_before(), by_that_name(), told_twice, by_its_name);
@@ -53,5 +61,6 @@ int main(void) {
     also_own++;
     printf("%d %d %d %d\n", also_real(), value, own, also_real == real);
     printf("%d %d %d\n", which(), which_real(), declared_only());
+    printf("%d %d %d %d %d\n", with_body(), no_ref(), not_chosen(), old_body(16), no_function);
     return 0;
 }
