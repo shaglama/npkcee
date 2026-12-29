@@ -57,6 +57,25 @@ int has_new_name(void) __asm__("new_name");
 int has_new_name(void) { return 1; }
 int by_the_old(void) __attribute__((alias("has_new_name")));    //~ error TYP-161
 int by_the_new(void) __attribute__((alias("new_name")));
+
+__attribute__((symver("v@V1"))) int twice_a_version(void) { return 1; }
+__attribute__((symver("v@V2"), symver("v@V1"))) int the_other(void) { return 2; }               //~ error TYP-187
+__attribute__((symver("v@@V1"))) int isnt_the_same(void) { return 3; }
+__attribute__((symver("s@V1"))) static int only_here(void) { return 1; }                        //~ error TYP-187
+__attribute__((symver("h@V1"), visibility("hidden"))) int is_hidden(void) { return 1; }         //~ error TYP-187
+__attribute__((symver("p@V1"), visibility("protected"))) int is_protected;                      //~ error TYP-187
+#pragma GCC visibility push(hidden)
+__attribute__((symver("d@V1"))) int is_hidden_too(void) { return 1; }                           //~ error TYP-187
+__attribute__((symver("e@V1"), visibility("default"))) int isnt_hidden(void) { return 1; }
+#pragma GCC visibility pop
+__attribute__((symver("n"))) int no_version(void) { return 1; }                                 //~ error TYP-187
+__attribute__((symver("n@@@V1"))) int three_at(void) { return 1; }                              //~ error TYP-187
+__attribute__((symver("n@V1@V2"))) int two_versions(void) { return 1; }                         //~ error TYP-187
+__attribute__((symver("@V1"))) int no_name(void) { return 1; }                                  //~ error TYP-187
+__attribute__((symver("n m@V1"))) int two_words(void) { return 1; }                             //~ error TYP-187
+__attribute__((symver("n@"), symver("n@@V.1_$"))) int is_fine(void) { return 1; }
+__attribute__((symver())) int no_string(void) { return 1; }                                     //~ error SYN-004
+
 const int weak_later = 6;
 #pragma weak weak_later
 int starts_with = weak_later;                           //~ error CEV-003

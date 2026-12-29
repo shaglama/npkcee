@@ -1589,6 +1589,17 @@ with open(folder + "/versions.map", "w") as f:
     f.write("V_1 { global: f; g; local: *; };\nV_2 { } V_1;\n")
 said = run(folder, NPKCEE, "-shared", "-fPIC", "versions.c", "-Wl,--version-script=versions.map", "-o", "versions.so")
 check("symver, and a version for what isn't there", said[0] == 0 and {"f@V_1", "f@@V_2"} <= set(run(folder, "nm", "-D", "versions.so")[1].split()), said[2])
+# As many versions as are asked for, wherever that's said.
+version = lambda *names: f"__attribute__(({', '.join(f'symver({chr(34)}{n}{chr(34)})' for n in names)})) "
+for text in (version("f@V1") + version("f@V2") + "int f_new(void) { return 2; }", version("f@V1", "f@@V2") + "int f_new(void) { return 2; }", version("f@V1", "f@@V2") + "int f(void) { return 2; }\nint g(void) { return f(); }",
+             version("f@V1") + "int f_new(void);\n" + version("f@V2") + "int f_new(void) { return 2; }\n" + version("f@@V3") + "int f_new(void);", version("f@V1") + "int f_new(void);\n" + version("f@V1") + "int f_new(void) { return 2; }",
+             "int real(void) { return 1; }\n" + version("f@V1", "f@@V2") + '__attribute__((alias("real"))) int f_new(void);', version("v@V1", "v@@V2") + "int v_new = 5;", version("v@", "v@@V2") + "int v_new;",
+             version("f@V1", "f@V2") + "__attribute__((weak)) int f_new(void) { return 2; }", version("f@V1", "f@V2") + 'int f_new(void) __asm__("its_name");\nint f_new(void) { return 2; }', version("\u00e9@V1") + "int \u00e9(void) { return 2; }",
+             "inline " + version("f@V1") + "int f_new(void) { return 2; }\nint g(void) { return f_new(); }", version("f@V1") + "int f_new(void);\nint g(void) { return 1; }", version("f@V1") + "int a(void), b(void);\nint a(void) { return 1; }"):
+    for level in "-O0", "-O2":
+        told = [(typed(text + "\n", k, level, "-fPIC", "-c", "-x", "c", "-", "-o", k + ".v.o" if k == "gcc" else "v.o")[::2], sorted(line[17:] for line in run(folder, "nm", k + ".v.o" if k == "gcc" else "v.o")[1].split("\n"))) for k in (NPKCEE, "gcc")]
+        check(f"the versions in {text!r} with {level}", told[0] == told[1] and told[0][0] == (0, ""), str(told))
+check("a version, with -fcommon", typed(version("v@V1") + "int v;\n", NPKCEE, "-fcommon", "-c", "-x", "c", "-", "-o", "v.o")[0] == 0 and " B v@V1\n" in run(folder, "nm", "v.o")[1])
 # A function that's an error to call is one only if a call is left when the optimizer is done.
 marked = 'void bad(void) __attribute__((error("no such size"))), meh(void) __attribute__((__warning__("rather not")));\nvoid f(int n) { if (sizeof n != %d) bad(); if (n) meh(); }\n'
 said = [typed(marked % n, NPKCEE, *words, "-c", "-x", "c", "-", "-o", "marked.o") for n, *words in ((4, "-O2"), (4, "-O2", "-w"), (8, "-O2"), (4, "-O0"))]
