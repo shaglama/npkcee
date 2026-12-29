@@ -282,7 +282,7 @@ def check(seed, folder):
             return [f"{seed}: {' '.join(options)} npkcee fails\n{p.stderr[:1500]}"], 0, 0
         if p.returncode:        # GCC 15 divides by zero for one of them
             return [], 0, 0
-        p = subprocess.run([exe], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=300)
+        p = subprocess.run([exe], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, errors="replace", timeout=300)
         if p.returncode:
             return [f"{seed}: the program that {name} made ends with {p.returncode}"], 0, 0
         out[name] = p.stdout.splitlines()

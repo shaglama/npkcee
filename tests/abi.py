@@ -282,7 +282,9 @@ def check(seed, other, keep):
             with open(os.path.join(folder, name), "w") as f:
                 f.write(text)
         level = ["-O0", "-O2"][seed % 2]
-        for who, command in (("npkcee", [NPKCEE, "-w", level]), ("other", [other, "-w", "-std=gnu17", level])):
+        # Some builds of GCC are for a newer processor if nothing is said, and pass vectors of 32 bytes in one register.
+        plain = ["-march=x86-64"] if "gcc" in other else []
+        for who, command in (("npkcee", [NPKCEE, "-w", level]), ("other", [other, "-w", "-std=gnu17", level, *plain])):
             for half in "ab":
                 r = subprocess.run(command + ["-c", half + ".c", "-o", "%s-%s.o" % (who, half)], cwd=folder, capture_output=True, timeout=120)
                 if r.returncode != 0:
