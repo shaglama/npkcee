@@ -44,13 +44,19 @@ pub struct:SourceFile = {
 #[derive(Copy)]
 pub struct:Passage = { Loc:loc; int64:which; };         // 0: the program's own file starts, 1: into one, 2: back to one
 
-// A file whose bytes were put in with #embed. `before` is the file it comes before in a rule for make.
+// A file whose bytes were put in with #embed, or a header that isn't there and that make can make. `before` is the file it comes
+// before in a rule for make.
 #[derive(Copy)]
 pub struct:Embedded = { SymId:path; int64:before; };
 
+// What it is when a header isn't there. A mistake, or with -MM one if it isn't the system's. With -MG it's in the rule for make, and
+// with -MM as well only if it isn't the system's.
+#[derive(Copy)]
+pub enum:Missing = { Wrong; WrongIfOwn; ToldIfOwn; Told; };
+
 // A folder that headers are looked for in.
 #[derive(Copy)]
-pub enum:RootKind = { Quote; Angle; System; };
+pub enum:RootKind = { Quote; Angle; System; After; };
 
 pub struct:Root = { string:path; RootKind:kind; };
 
