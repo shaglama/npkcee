@@ -81,7 +81,7 @@ pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
             file = p.file;
         }
         drop list_clear(@s.passages);
-        if (t.kind == Tok.Eof) { break; }
+        if (t.kind == Tok.Eof || s.stopped) { break; }
         if ((t.flags & AT_BOL) != 0i64 || t.kind == Tok.PragmaLine) {
             Place:p = raw place_of(s, t.loc);
             if (!fresh) { relay nio_put(out, "\n"); line += 1i64; }

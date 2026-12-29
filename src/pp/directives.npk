@@ -202,20 +202,23 @@ func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
         while (more.kind != Tok.Newline && more.kind != Tok.Eof) unbounded { more = raw pp_next(s); }
     }
     s.in_directive = false;
-    if (s.outer.count >= MAX_INCLUDES) {
-        pass raw fatal(s, hash.loc, PP + 4i64, `files include each other more than &{MAX_INCLUDES} deep`);
+    if (s.outer.count >= MAX_INCLUDES && !s.endless) {
+        drop fatal(s, hash.loc, PP + 4i64, `files include each other more than &{MAX_INCLUDES} deep`);
+        if (raw reads_no_more(s)) { pass NIL; }
+        // The rule for make has the files that are still new. The others aren't gone into again, so this ends.
+        s.endless = true;
     }
     FoundFile:f = raw find_header(s, h.name, h.quoted, next);
-    if (!f.found) { pass raw fatal(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" in the folders for headers`); }
+    if (!f.found) { pass raw unreadable(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" in the folders for headers`); }
     SymId:path = raw intern(s, f.path);
     FileId:id = raw file_at(s, path);
     if (id.i == 0i64) {
-        if (s.text.count + f.content.len > MAX_TEXT) { pass raw fatal(s, hash.loc, SRC + 1i64, "this is more source text than npkcee can hold: 1 GiB"); }
+        if (s.text.count + f.content.len > MAX_TEXT) { pass raw unreadable(s, hash.loc, SRC + 1i64, "this is more source text than npkcee can hold: 1 GiB"); }
         id = raw add_file(s, path, path, f.content, f.root, f.system, hash.loc);
         if (raw same_as_once(s, id)) { s.files[id.i].once = true; pass NIL; }
     }
     else {
-        if (s.files[id.i].once || once) { s.files[id.i].once = true; pass NIL; }
+        if (s.files[id.i].once || once || s.endless) { s.files[id.i].once = true; pass NIL; }
         SymId:guard = s.files[id.i].guard;
         if (guard.i != 0i64 && s.syms[guard.i].macro_id.i != 0i64) { pass NIL; }
         s.files[id.i].included_at = hash.loc;
@@ -806,7 +809,7 @@ func:guarded_by = SymId(Session->:s, Word:w) never fails {
 // The next token from the text, once every directive before it has been followed.
 pub func:next_from_file = Token(Session->:s) never fails {
     while (true) unbounded {                    // each turn reads a token, a line or the end of a file
-        if (s.stopped) { pass raw nothing_more(NO_LOC); }
+        if (raw reads_no_more(s)) { pass raw nothing_more(NO_LOC); }
         Token:t = raw lex(s);
         if (s.in_directive) { pass t; }
         if (t.kind == Tok.Eof) {

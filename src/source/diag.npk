@@ -100,6 +100,16 @@ pub func:fatal = NIL(Session->:s, Loc:loc, int64:code, string:message) never fai
     pass NIL;
 };
 
+// The same, where the files can't be read to their end either: nobody knows what else is in them.
+pub func:unreadable = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
+    drop fatal(s, loc, code, message);
+    s.cut_short = true;
+    pass NIL;
+};
+
+// Is it no use to read on? After an error that ends it all, only the rule for make still wants to know the headers.
+pub func:reads_no_more = bool(Session->:s) never fails { pass s.cut_short || s.stopped && !s.opt.reads_all; };
+
 // `said` is whether it was shown, so that a note can follow it.
 pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
     s.said = false;

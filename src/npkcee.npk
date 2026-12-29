@@ -548,11 +548,12 @@ func:front = NIL(Work->:w, string:path, string:to) {
         }
         drop list_push(@words, "--called=<stdin>");
     }
+    string:rule = "";               // the file that it goes in
     if (w.deps) {
         // The rule is for what comes of the file, and it goes beside that.
         bool:named = w.output.len > 0i64 && w.files.count == 1i64;
         string:made = is (named && !w.deps_only) : w.output + "" : raw named_after(path, ".o");
-        string:rule = w.deps_file + "";
+        rule = w.deps_file + "";
         if (rule.len == 0i64) {
             // -M and -MM alone make nothing else, so it goes where that would.
             if (!w.deps_beside) { rule = is (w.output.len > 0i64) : w.output + "" : "-"; }
@@ -570,10 +571,18 @@ func:front = NIL(Work->:w, string:path, string:to) {
     if (raw w.level.eq("0") && w.stage != Stage.Verify) { drop list_push(@words, "--direct"); }
     if (w.shared && !w.pic) { drop list_push(@words, "-fPIC"); }
     if (!w.pie && !w.pic && !w.shared) { drop list_push(@words, "-fno-pic"); }
-    // With -M or -MM alone there's only the rule, and it's said already where that goes.
-    if (to.len > 0i64 && (!w.deps_only || w.deps_beside)) { drop list_push(@words, "-o"); drop list_push(@words, to + ""); }
+    // With -M or -MM alone there's only the rule, and it can be that nothing goes in this one.
+    if (to.len > 0i64 && (!w.deps_only || w.deps_beside || raw rule.eq(to))) { drop list_push(@words, "-o"); drop list_push(@words, to + ""); }
     drop list_push(@words, move(from));
-    pass relay run(w, raw core_program(w), @words, to);
+    Mark:was = raw mark_of(to);
+    bool:itself = was.plain && was.node == (raw mark_of(path)).node;
+    Result<NIL>:r = run(w, raw core_program(w), @words, to);
+    if (r.is_error) {
+        // What -E writes before it comes to a mistake mustn't look finished to make. Nobody wants the program itself to go.
+        if (!itself) { drop remove_changed(to, was); }
+        fail Failed;
+    }
+    pass NIL;
 };
 
 func:back = NIL(Work->:w, string:from, string:to, bool:assembly) {

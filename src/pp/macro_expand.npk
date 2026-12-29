@@ -199,7 +199,7 @@ func:expand_argument = NIL(Session->:s, int64:i) never fails {
     int64:count = s.args[i].count;
     if (count == 0i64) { pass NIL; }
     if (s.depth >= MAX_ARGUMENT_DEPTH) {
-        drop fatal(s, s.outer_end, PP + 14i64, `macros in the arguments of macros go more than &{MAX_ARGUMENT_DEPTH} deep`);
+        drop unreadable(s, s.outer_end, PP + 14i64, `macros in the arguments of macros go more than &{MAX_ARGUMENT_DEPTH} deep`);
         pass NIL;
     }
     s.depth += 1i64;
@@ -230,7 +230,7 @@ func:arg_number = int64(Token:b) pure never fails { pass b.flags >> 8i64; };
 
 func:put_from_pool = NIL(Session->:s, int64:first, int64:count) never fails {
     if (s.pool.count + s.out.count + count > MAX_HELD) {
-        if (!s.stopped) { drop fatal(s, s.outer_end, PP + 35i64, `this comes to more than &{MAX_HELD} tokens`); }
+        if (!s.cut_short) { drop unreadable(s, s.outer_end, PP + 35i64, `this comes to more than &{MAX_HELD} tokens`); }
         pass NIL;
     }
     for (int64:i in first...first + count) { drop list_push(@s.out, s.pool[i]); }
@@ -401,10 +401,10 @@ func:enter = bool(Session->:s, MacroId:m, Token:name) never fails {
         s.has_unread = true;
         pass true;
     }
-    if (s.stopped) { pass false; }
+    if (raw reads_no_more(s)) { pass false; }
     s.steps += 1i64;
     if (s.steps > s.opt.max_steps) {
-        drop fatal(s, name.loc, PP + 15i64, `more than &{s.opt.max_steps} macros were expanded, which is the most that --max-expansions allows`);
+        drop unreadable(s, name.loc, PP + 15i64, `more than &{s.opt.max_steps} macros were expanded, which is the most that --max-expansions allows`);
         pass false;
     }
     int64:args = s.args.count;
@@ -472,7 +472,7 @@ func:pragma_operator = Token(Session->:s, Token:name) never fails {
 // The next token, with all macros expanded.
 pub func:pp_next = Token(Session->:s) never fails {
     while (true) unbounded {                    // each turn reads a token
-        if (s.stopped) { pass raw nothing_more(NO_LOC); }
+        if (raw reads_no_more(s)) { pass raw nothing_more(NO_LOC); }
         Token:t = raw next_plain(s);
         if (t.kind != Tok.Ident) { pass t; }
         MacroId:m = s.syms[t.sym.i].macro_id;
