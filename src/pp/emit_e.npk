@@ -20,7 +20,7 @@ func:mark_line = NIL(Session->:s, NioW->:out, Place:p, string:which) {
 };
 
 // Would these two be read as something else with nothing between them?
-func:would_join = bool(Session->:s, Token:a, Token:b) never fails {
+pub func:would_join = bool(Session->:s, Token:a, Token:b) never fails {
     if (a.len == 0i64 || b.len == 0i64) { pass false; }
     if (a.at + a.len == b.at) { pass false; }               // that's how they were written, and they're two
     uint8:x = s.text[a.at + a.len - 1i64];

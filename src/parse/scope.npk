@@ -9,6 +9,7 @@ use "../contracts/c_types.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../sema/linker_names.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
@@ -205,6 +206,7 @@ pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
         s.syms[new.name.i].shared = id;
         drop list_push(@s.globals, id);
         drop bind(s, new.name, id);
+        drop heed(s, id, new.loc);
         pass id;
     }
     Decl:o = s.decls[was.i];
@@ -245,7 +247,8 @@ pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
         drop err(s, new.loc, TYP + 46i64, `"&{name}" belongs to each thread in one of its declarations, and not in the other`);
     }
     drop keep(@s.decls[was.i], new);
-    if (new.link_name.i != 0i64) { s.decls[was.i].link_name = new.link_name; }
+    if (new.link_name.i != 0i64) { drop give_name(s, was, new.link_name, new.loc, TYP + 181i64); }
+    drop heed(s, was, new.loc);
     if (new.tentative) { s.decls[was.i].tentative = true; }
     if (s.syms[new.name.i].decl.i != was.i || s.scope > 0i64 && !(raw shared_here(s, new.name))) { drop bind(s, new.name, was); }
     pass was;

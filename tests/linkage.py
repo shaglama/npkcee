@@ -6,7 +6,9 @@
 First every mix of declaration, definition and another declaration of a function with C99's `inline` and GNU's
 (1,092 of them): is the function in the file, or left for another one? Then COUNT groups of random declarations of
 one name, with `static`, `extern`, `_Thread_local` and attributes: how it's bound, who sees it, its size, and the
-section that it's in. npkcee has to say what one of the two says, where they differ.
+section that it's in. As many are about two names, and have #pragma weak, #pragma redefine_extname, __asm__ names and
+aliases before, between and after the declarations and what uses them. npkcee has to say what one of the two says,
+where they differ.
 Last, the way that code goes to names from elsewhere, with -fPIC, -fPIE and neither: by an address that's known, by a
 table, or by the thread's own place.
 """
@@ -47,6 +49,42 @@ def group(seed):
     return [r.choice(["-fcommon", "-fno-common", "-fPIC"])], "\n".join(lines) + "\n"
 
 
+def told(seed):
+    """What's said to the linker of f and g, which are both functions or both variables."""
+    r = random.Random(seed)
+    function, lines, known, defined, count = r.random() < .5, [], set(), set(), 0
+    old = r.random() < .3           # in C89 a call declares the function
+    # A name is renamed or it's weak: of both together GCC and Clang make something else each. And both refuse some orders of an alias
+    # and something else about it, without which it's as clear what's meant.
+    part = {n: r.choice(["renamed", "renamed", "weak", "weak", "alias", "alias by pragma"]) for n in "fg"}
+    for k in range(r.randint(2, 8)):
+        n = r.choice("fg")
+        other, what = "g" if n == "f" else "f", r.random()
+        uses = f"int u{len(lines)}(void) {{ return {n}{'()' if function else ''}; }}"
+        if what < .3:
+            name = f' __asm__("{n}_asm")' if part[n] == "renamed" and n not in defined and r.random() < .3 else ""
+            about = f' __attribute__((alias("{other}")))' if part[n] == "alias" and n not in known else r.choice(["", "", " __attribute__((weak))"]) if part[n] == "weak" else ""
+            lines.append(f"extern int {n}{'(void)' if function else ''}{name}{about};")
+            known.add(n)
+        elif what < .5 and n not in defined and "alias" not in part[n] and (n in known or part[n] == "weak"):     # GCC doesn't rename what's defined at once
+            static = n not in known and r.random() < .15
+            lines.append(f"{'static ' * static}int {n}(void) {{ return 1; }}" if function else f"{'static ' * static}int {n}{r.choice(['', ' = 5'])};")
+            if static:
+                lines.append(uses)
+            known.add(n)
+            defined.add(n)
+        elif what < .65 and (n in known or function and old):
+            lines.append(uses if n not in known or r.random() < .5 else f"void *u{len(lines)} = (void *)&{n};")
+            known.add(n)
+        elif part[n] == "renamed":
+            if n not in defined:                    # and after that GCC renames it or doesn't, by what else there is
+                lines.append(f"#pragma redefine_extname {n} {n}_{r.choice(['new', 'new', 'newer'])}")
+        elif part[n] != "alias":
+            alias = part[n] == "alias by pragma" and f"#pragma weak {n} = {other}" not in lines and r.random() < .7
+            lines.append(f"#pragma weak {n}{' = ' + other if alias else ''}")
+    return [r.choice(["-fcommon", "-fno-common", "-fPIC"]), *["-std=gnu89"] * old], "\n".join(lines) + "\n"
+
+
 def names(compiler, options, text):
     with tempfile.TemporaryDirectory() as d:
         if subprocess.run([compiler, "-w", "-O0", *options, "-x", "c", "-", "-c", "-o", d + "/o"], input=text, capture_output=True, text=True, timeout=60).returncode:
@@ -56,9 +94,9 @@ def names(compiler, options, text):
     found = []
     for line in listed.splitlines():
         p = line.split()
-        if len(p) >= 8 and p[7] in ("f", "g", "u"):
+        if len(p) >= 8 and re.fullmatch(r"[fg](_\w+)?|u\d*", p[7]):
             number, value, size, kind, bound, seen, section = p[:7]
-            at = "common, " + value.lstrip("0") if section == "COM" else re.sub(r"^\.t(data|bss)$", ".tdata", sections.get(section, section))
+            at = "common, " + value.lstrip("0") if section == "COM" else re.sub(r"^\.t(data|bss)$", ".tdata", re.sub(r"\.data\.rel(\.local)?$", ".data", sections.get(section, section)))
             found.append((p[7], kind, bound, seen, size if kind != "FUNC" else "", at))
     return sorted(found)
 
@@ -85,7 +123,7 @@ def main():
     p.add_argument("first", nargs="?", type=int, default=1)
     p.add_argument("-j", type=int, default=os.cpu_count())
     a = p.parse_args()
-    asked = list(inlines()) + [group(s) for s in range(a.first, a.first + a.count)]
+    asked = list(inlines()) + [mix(s) for mix in (group, told) for s in range(a.first, a.first + a.count)]
     bad = 0
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
         for (options, text), (mine, clang, gcc) in zip(asked, pool.map(lambda q: [names(c, *q) for c in (NPKCEE, "clang-20", "gcc")], asked)):

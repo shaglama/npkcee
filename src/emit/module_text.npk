@@ -15,6 +15,7 @@ use "../contracts/cir.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../sema/linker_names.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
@@ -53,16 +54,41 @@ func:stands_for = int64(Session->:s, int64:n) never fails {
 };
 
 pub func:end_of_file = NIL(Session->:s) never fails {
+    drop declare_aliases(s);
     for (int64:i in 0i64...s.globals.count) { drop settle_variable(s, s.globals[i].i); }
     for (int64:i in 0i64...s.globals.count) {
         Decl:v = s.decls[s.globals[i].i];
-        if (v.weak && v.linkage == Linkage.Internal) { drop err(s, v.loc, TYP + 178i64, `"&{raw name_of(s, v.name)}" is "static", so no other file can have a stronger one: it can't be weak`); }
+        if (v.weak && v.linkage == Linkage.Internal) {
+            drop err(s, v.loc, TYP + 178i64, `"&{raw name_of(s, v.name)}" is "static", so no other file can have a stronger one: it can't be weak`);
+            continue;
+        }
         if (v.alias.i == 0i64) { continue; }
-        DeclId:to = s.syms[v.alias.i].shared;
-        // The other one can go by the name the linker knows.
-        for (int64:k in 0i64...s.globals.count) { if (to.i == 0i64 && s.decls[s.globals[k].i].link_name.i == v.alias.i) { to = s.globals[k]; } }
-        if (to.i == 0i64 || !s.decls[to.i].defined && s.decls[to.i].alias.i == 0i64) { drop err(s, v.loc, TYP + 161i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", which isn't defined here`); }
+        if (v.kind == DKind.Func && v.defined && !(raw only_here_too(s, v))) {
+            drop err(s, v.loc, TYP + 182i64, `"&{raw name_of(s, v.name)}" is defined here, so it can't stand for "&{raw name_of(s, v.alias)}" as well`);
+        }
+        // `int f;` is nothing of its own when something else says what it is. A value that's lost is worth a word, which GCC doesn't have.
+        if (v.kind == DKind.Var && v.init != 0i64) {
+            drop warn(s, v.loc, TYP + 185i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", so its value here is ignored`);
+        }
+        DeclId:to = raw named_so(s, v.alias);
+        if (to.i == 0i64 || !s.decls[to.i].defined && s.decls[to.i].alias.i == 0i64) {
+            Decl:c = s.decls[(s.syms[v.alias.i].shared).i];
+            string:why = is (c.defined && c.link_name.i != v.alias.i) : `but the linker calls that "&{raw name_of(s, c.link_name)}"` : "which isn't defined here" + "";
+            drop err(s, v.loc, TYP + 161i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", &{why}`);
+        }
+        else if (s.decls[to.i].alias.i == 0i64 && raw only_here_too(s, s.decls[to.i])) {
+            drop err(s, v.loc, TYP + 161i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", which is only "inline" here, so it's another file that defines it`);
+        }
         else { s.decls[s.globals[i].i].slot = to.i; }
+        if (to.i != 0i64 && s.decls[to.i].kind != v.kind) {
+            drop err(s, v.loc, TYP + 183i64, `"&{raw name_of(s, v.name)}" and "&{raw name_of(s, v.alias)}" can't be the same: one is a function, and the other a variable`);
+        }
+    }
+    for (int64:i in 0i64...s.globals.count) {
+        int64:n = s.globals[i].i;
+        if (s.decls[n].slot != 0i64 && s.decls[n].alias.i != 0i64 && s.decls[raw stands_for(s, n)].alias.i != 0i64) {
+            drop err(s, s.decls[n].loc, TYP + 184i64, `"&{raw name_of(s, s.decls[n].name)}" stands for itself in the end, and nothing says what it is`);
+        }
     }
     pass NIL;
 };
@@ -119,6 +145,7 @@ func:mark_needed = NIL(Session->:s) never fails {
         int64:n = s.globals[i].i;
         Decl:d = s.decls[n];
         bool:here = is (d.kind == DKind.Func) : d.body != 0i64 && !(raw only_here_too(s, d)) : d.defined;
+        if (d.weak && d.is_inline && d.only_inline && !d.by_gnu) { here = false; }              // there if something here needs it, as with Clang
         if (d.alias.i != 0i64) { here = true; }
         if (here && (d.linkage != Linkage.Internal || d.used || d.ctor != 0i64 || d.dtor != 0i64)) { drop need(s, @left, n); }
     }
@@ -239,16 +266,36 @@ func:write_pool = NIL(NioW->:out, List<uint8>->:pool, int64:from, int64:len) {
     pass NIL;
 };
 
-func:write_code = NIL(Session->:s, NioW->:out, Body:b) {
-    int64:at = b.at;
-    while (at < b.at + b.len) decreases b.at + b.len - at {
-        int64:stop = is (at + 65536i64 < b.at + b.len) : at + 65536i64 : b.at + b.len;
-        uint8[]:view = s.code[at...stop];
-        string:lent = string_from_bytes(view.ptr, view.len);
-        relay nio_put(out, lent);
-        at = stop;
+// What the linker has another name for since `b` was written, if that's called `name` there; or 0.
+func:renamed_since = int64(Session->:s, Body:b, string:name) never fails {
+    for (int64:i in 0i64...s.renamed.count) {
+        Renamed:r = s.renamed[i];
+        if (b.at >= r.before || !(raw (raw quoted(raw name_of(s, r.was))).eq(name))) { continue; }
+        for (int64:k in b.first...b.first + b.count) { if (!s.refs[k].is_str && s.refs[k].n == r.decl.i) { pass r.decl.i; } }
     }
-    pass NIL;
+    pass 0i64;
+};
+
+func:write_code = NIL(Session->:s, NioW->:out, Body:b) {
+    int64:from = b.at;
+    int64:stop = b.at + b.len;
+    int64:i = is (s.renamed.count > 0i64) : b.at + 1i64 : stop;
+    while (i < stop) decreases stop - i {
+        i += 1i64;
+        if (s.code[i - 2i64] != 64u8 || s.code[i - 1i64] != 34u8) { continue; }
+        int64:n = 0i64;
+        while (i + n < stop && s.code[i + n] != 34u8) decreases stop - i - n { n += 1i64; }         // a name in @"..." has no other quote in it
+        uint8[]:view = s.code[i...i + n];
+        string:lent = string_from_bytes(view.ptr, view.len);
+        int64:d = raw renamed_since(s, b, lent);
+        if (d != 0i64) {
+            relay write_pool(out, @s.code, from, i - 2i64 - from);
+            relay nio_put(out, raw global_name(s, d));
+            from = i + n + 1i64;
+        }
+        i += n;
+    }
+    pass relay write_pool(out, @s.code, from, stop - from);
 };
 
 // --- the lists that LLVM wants ------------------------------------------------------------------------------------
@@ -312,7 +359,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         if (d.alias.i != 0i64) {
             string:kind = is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "");
             string:ty = is (d.kind == DKind.Func) : "void ()" : `[&{raw size_of(s, d.ty)} x i8]`;
-            relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}&{is (d.chosen) : "ifunc" : "alias"} &{ty}, ptr &{raw global_name(s, raw stands_for(s, d.slot))}` + "\n");
+            relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}&{is (d.tls) : "thread_local " : ""}&{is (d.chosen) : "ifunc" : "alias"} &{ty}, ptr &{raw global_name(s, raw stands_for(s, d.slot))}` + "\n");
         }
         else if (d.kind == DKind.Var) { relay write_variable(s, out, n); }
     }

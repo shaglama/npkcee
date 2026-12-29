@@ -1,0 +1,54 @@
+/* npkcee: -std=gnu17 */
+// Names that the linker can't have for something, or not any more.
+int twice(void) __asm__("first");
+int twice(void) __asm__("second");                      //~ warning TYP-181
+int twice(void) __asm__("first");
+int has_a_body(void) { return 1; }
+int has_a_body(void) __asm__("too_late");               //~ warning TYP-181
+#pragma redefine_extname has_a_body too_late            //~ warning PP-031
+int has_a_value = 1;
+#pragma redefine_extname has_a_value too_late           //~ warning PP-031
+#pragma redefine_extname not_yet declared
+#pragma redefine_extname not_yet said_twice             //~ warning PP-031
+#pragma redefine_extname not_yet declared
+int not_yet(void);
+#pragma redefine_extname not_yet said_twice             //~ warning PP-031
+#pragma redefine_extname has_one another
+int has_one(void) __asm__("its_own");                   //~ warning PP-031
+typedef int type;
+enum { CONSTANT };
+#pragma weak type                                       //~ warning PP-031
+#pragma weak CONSTANT                                   //~ warning PP-031
+static int mine(void);                                  //~ error TYP-178
+#pragma weak mine
+#pragma weak said_before
+static int said_before(void);
+
+int real(void) { return 1; }
+int value = 2;
+int has_both(void) __attribute__((alias("real")));
+int has_both(void) { return 3; }                        //~ error TYP-182
+int by_pragma(void) { return 3; }                       //~ error TYP-182
+#pragma weak by_pragma = real
+extern int no_function __attribute__((alias("real")));  //~ error TYP-183
+#pragma weak a_function = value
+int a_function(void);                                   //~ error TYP-183
+int round(void) __attribute__((alias("and_round")));    //~ error TYP-184
+int and_round(void) __attribute__((alias("round")));    //~ error TYP-184
+int itself(void) __attribute__((alias("itself")));      //~ error TYP-184
+int loses_it = 5;                                       //~ warning TYP-185
+extern int loses_it __attribute__((alias("value")));
+int only_tentative;
+extern int only_tentative __attribute__((alias("value")));
+int of_nothing(void) __attribute__((alias("nothing"))); //~ error TYP-161
+#pragma weak of_nothing_too = nothing                   //~ error TYP-161
+int nothing(void);
+inline int is_inline(void) { return 1; }
+int elsewhere(void) __attribute__((alias("is_inline")));        //~ error TYP-161
+int has_new_name(void) __asm__("new_name");
+int has_new_name(void) { return 1; }
+int by_the_old(void) __attribute__((alias("has_new_name")));    //~ error TYP-161
+int by_the_new(void) __attribute__((alias("new_name")));
+const int weak_later = 6;
+#pragma weak weak_later
+int starts_with = weak_later;                           //~ error CEV-003

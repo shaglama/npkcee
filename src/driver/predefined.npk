@@ -53,7 +53,7 @@ pub func:predefined = string(Session->:s) never fails {
     if (!s.opt.c89) { t = t + raw def("__STDC_VERSION__", is (s.opt.std >= 23i64) : "202311L" : (is (s.opt.std >= 17i64) : "201710L" : (is (s.opt.std >= 11i64) : "201112L" : "199901L"))); }
     t = t + raw def("__GNUC__", "4") + raw def("__GNUC_MINOR__", "2") + raw def("__GNUC_PATCHLEVEL__", "1");
     t = t + raw ones(is (s.opt.gnu_inline) : "__GNUC_GNU_INLINE__" : "__GNUC_STDC_INLINE__");
-    t = t + raw def("__VERSION__", `"4.2.1 Compatible npkcee"`) + raw def("__USER_LABEL_PREFIX__", "") + raw def("__REGISTER_PREFIX__", "");
+    t = t + raw def("__VERSION__", `"4.2.1 Compatible npkcee"`) + raw def("__USER_LABEL_PREFIX__", "") + raw def("__REGISTER_PREFIX__", "") + raw def("__PRAGMA_REDEFINE_EXTNAME", "1");
     t = t + raw def("__CHAR_BIT__", "8") + raw def("__BIGGEST_ALIGNMENT__", "16") + raw def("__FLT_EVAL_METHOD__", "0") + raw def("__FLT_RADIX__", "2") + raw def("__DECIMAL_DIG__", "21");
     t = t + raw def("__ORDER_LITTLE_ENDIAN__", "1234") + raw def("__ORDER_BIG_ENDIAN__", "4321") + raw def("__ORDER_PDP_ENDIAN__", "3412");
     t = t + raw def("__BYTE_ORDER__", "__ORDER_LITTLE_ENDIAN__") + raw def("__FLOAT_WORD_ORDER__", "__ORDER_LITTLE_ENDIAN__") + raw def("__LITTLE_ENDIAN__", "1");

@@ -79,11 +79,12 @@ pub func:body_name = string(Session->:s, int64:d) never fails {
 };
 
 // Is the definition only for this file's use, with the real one somewhere else? C17 6.7.4p7,
-// and GNU's older rule, by which `extern inline` says so.
+// and GNU's older rule, by which `extern inline` says so. A weak one is there if no other is, as with Clang: C's rule doesn't have
+// those, and without it such a function could be missing with nobody saying so.
 pub func:only_here_too = bool(Session->:s, Decl:d) never fails {
     if (d.kind != DKind.Func || d.linkage == Linkage.Internal || !d.is_inline) { pass false; }
     if (d.by_gnu) { pass d.copy_only && !d.inline_alone; }
-    pass d.only_inline;
+    pass d.only_inline && !d.weak;
 };
 
 // The C library's headers have functions such as

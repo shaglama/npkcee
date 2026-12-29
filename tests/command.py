@@ -816,6 +816,72 @@ for line, *told in each(WHOSE, [f"$CC {WHERE} -E {more}{name}.c" for more in (""
             at += 1
     check(line, whose[0] == whose[1] == whose[2] and len(whose[0]) > 0, f"\n  npkcee  {whose[0]}\n  GCC     {whose[1]}\n  Clang   {whose[2]}")
 
+# What a #pragma says to whoever compiles: a message, which is no warning, a warning or an error, and names that nobody can use from there on. They're as GCC's: which come, where, and what they say.
+SAYING = {
+    "say.c": '#pragma message "hello"\n#pragma message("one" " two")\n#define TEXT "from a macro"\n#pragma message(TEXT " and " "more")\n#define STR2(x) #x\n#define STR(x) STR2(x)\n#pragma message("line " STR(__LINE__))\n#pragma message "a\\tb\\\\c\\"d\\x41 %s"\n#pragma message "\\u00e9 é \\xc3\\xa9 \\U0001F600"\n'
+             '#pragma message("")\n_Pragma("message(\\"from _Pragma\\")") int a;\nint f(void) {\n#pragma message "inside"\n  return 1;\n}\n#if 0\n#pragma message "no"\n#pragma GCC error "no"\n#pragma GCC poison a\n#endif\n',
+    "warn.c": '#pragma GCC warning "careful"\nint a;\n#pragma GCC warning "a\\tb\\\\c\\"d\\x41 %s"\n#include <s.h>\n#include "own.h"\n', "sys/s.h": '#pragma message "the system\'s"\n#pragma GCC warning "nobody hears it"\n#pragma GCC poison zap\n',
+    "own.h": '#pragma once\n#pragma GCC warning "in a header"\n_Pragma("GCC warning \\"from _Pragma\\"") int b;\n', "err.c": '#pragma GCC error "no"\nint a;\n_Pragma("GCC error \\"nor this\\"") int b = 1;\n', "syserr.c": "#include <e.h>\nint a;\n", "sys/e.h": '#pragma GCC error "the system\'s"\n',
+    "say.S": '#pragma message "in assembly"\n#pragma GCC warning "careful"\n#pragma GCC poison gets\n#pragma weak f\n#pragma redefine_extname f g\n.globl f\nf: ret\n.section .note.GNU-stack\n', "err.S": '#pragma GCC error "no"\nf: ret\n', "names.S": "#pragma GCC poison gets\ngets: ret\n#ifdef gets\n#endif\n",
+    "more.c": '#define TEXT "from a macro"\n#pragma GCC warning "one" " two"\n#pragma GCC warning("brackets")\n#pragma GCC warning TEXT\nint a;\n', "worse.c": '#pragma GCC error "one" " two"\n#pragma GCC error("brackets")\nint a;\n',
+    "form.c": '#pragma message\n#pragma message hello\n#pragma message()\n#pragma message("a"\n#pragma message "a" "b" x\n#pragma message ("a") x\n#pragma message(L"wide")\n#pragma message 5\nint a;\n', "form2.c": "#pragma GCC warning\n#pragma GCC warning hello\n#pragma GCC error\n#pragma GCC error hello\nint a;\n",
+    "used.c": "#pragma GCC poison gets never goto\nint a;\nint gets;\nint b = sizeof(never);\nstruct s { int gets; };\nint f(struct s *p) { goto x; x: return p->gets; }\n#define gets 1\n#undef gets\n#ifdef gets\n#endif\n#ifndef never\n#endif\n#if defined(gets) || defined never\n#endif\n#if gets\n#endif\n",
+    "was.c": "int bad;\n#define OLD 1\n#define USES bad\n#pragma GCC poison OLD bad\nint f(void) { return USES; }\nint b = OLD;\n#define AFTER bad\n", "twice.c": "#pragma GCC poison a b\n#pragma GCC poison a\n#pragma GCC poison\n#pragma GCC poison 5\n#pragma GCC poison c, d\nint e;\nint d;\nint a;\n",
+    "fine.c": '#pragma GCC poison bad pack\n#if 0\nint bad;\n#define bad\n#endif\n#ifdef X\nbad\n#endif\n#define S(x) #x\nchar *s = "bad";\n#pragma pack(1)\nstruct s { char c; int i; };\n_Static_assert(sizeof(struct s) == 5, "packed");\n/* bad */ // bad\n',
+    "made.c": "#pragma GCC poison bad\n#define P(x, y) x##y\nint P(b, ad);\n#define S(x) #x\nchar *t = S(bad);\n", "sysuse.c": "#pragma GCC poison zap\n#include <z.h>\nint a;\n", "sys/z.h": "int zap;\n", "after.c": "#include <s.h>\nint zap;\n",
+    "pack.c": "#define N 1\n" + "".join(f"#pragma pack{p}\n" for p in ("(N)", "", " 1", "(", "(1", "(1) x", "(1, 2)", "(1, push)", "(,1)", "(2,)", "(3)", "(32)", "(-1)", "(push, a, b)", "(push, 1, 2)", "(push 1)", "(push,)", "(push, 3)", "(show)", "(push, N)", "(pop, none)", "(pop)")) + "int a;\n",
+    "own.c": '#define M 1\n#pragma push_macro("M")\n#undef M\n#pragma GCC poison M\n#pragma pop_macro("M")\n_Pragma("GCC poison worse") int a;\nint worse;\n'}
+
+
+def said_by(told):
+    """The messages: where each is, what kind it is, and the text where that's the program's own."""
+    found = []
+    for name, line, kind, text in re.findall(r"^(?:\./)?([^\s:]+):(\d+):\d+: (?:fatal )?(note|warning|error): (.*)$", told[2], re.M):
+        text = re.sub(r" \[(NPKCEE-|-W).*\]$", "", re.sub("[‘’']", "", text))
+        if "in expansion of macro" not in text:
+            found.append((name, int(line), kind, text))
+    return found
+
+
+SAYS = [f"$CC {options}{name}" for options in ("-c ", "-E -o x.i ", "-MM ", "-fsyntax-only ") for name in ("say.c", "-isystem sys warn.c", "-isystem sys err.c", "say.S", "err.S") if options != "-MM " or "err.c" not in name]
+SAYS += [f"$CC {options} -isystem sys -c {name}" for options in ("-w", "-Werror", "-Wno-cpp", "-Werror -Wno-error=cpp") for name in ("say.c", "warn.c", "syserr.c", "say.S")] + ["$CC -isystem sys -c syserr.c", "$CC -E say.c -o x.i 2> /dev/null; $CC -c x.i", "$CC -isystem sys -E warn.c -o x.i 2> /dev/null; $CC -c x.i"]
+for line, *told in each(SAYING, SAYS, NPKCEE, "gcc"):
+    mine, theirs = map(said_by, told)
+    check(line, mine == theirs and told[0][0] == told[1][0] and sorted(told[0][3]) == sorted(told[1][3]) and (mine or "-MM" in line or "x.i" in line or "-w " in line), f"\n  npkcee  {told[0][0]} {mine}\n  GCC     {told[1][0]} {theirs}")
+# Clang takes these for a warning and an error too. For GCC they're wrong ones.
+for line, *told in each(SAYING, ["$CC -c more.c", "$CC -c worse.c", "$CC -E more.c -o x.i", "$CC -E worse.c -o x.i"], NPKCEE, "clang-20"):
+    check(line, said_by(told[0]) == said_by(told[1]) != [] and told[0][0] == told[1][0], f"\n  npkcee  {told[0][:3]}\n  Clang   {told[1][:3]}")
+# What's wrong with one, and names that can't be used. The words are npkcee's own, and the places are GCC's.
+for line, *told in each(SAYING, [f"$CC {options}{name}" for options in ("-c -isystem sys ", "-E -o x.i -isystem sys ") for name in ("form.c", "form2.c", "pack.c", "used.c", "was.c", "twice.c", "fine.c", "made.c", "sysuse.c", "after.c", "own.c", "names.S")], NPKCEE, "gcc"):
+    mine, theirs = ([(name, line, kind) for name, line, kind, _ in said_by(t)] for t in told)
+    check(line, sorted(mine) == sorted(theirs) and told[0][0] == told[1][0] and (mine or "fine" in line or "-E" in line), f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+# What's passed on with -E: the macros in it are gone, as with GCC, since nobody who reads it has them.
+for line, *told in each({**SAYING, "names.c": "#define OLD old\n#define NEW(x) new_##x\n#pragma redefine_extname OLD NEW(1)\n#pragma weak OLD\n#pragma weak f = OLD\n#pragma GCC poison bad\n#pragma other OLD\nint old(void);\n"}, [f"$CC -E {more}{name}.c 2> /dev/null" for more in ("", "-P ") for name in ("say", "form", "names")], NPKCEE, "gcc"):
+    mine, theirs = (["".join(l.split()) for l in t[1].split("\n") if l.startswith("#pragma")] for t in told)
+    check(line, mine == theirs != [], f"\n  npkcee  {mine}\n  GCC     {theirs}")
+
+# What's said to the linker: other names, and what may be missing or be another file's. It's the same whether it comes before the name is used or after, and by way of a .i or a .s. (With -O2 GCC uses
+# a constant's value even when it's weak. npkcee doesn't.)
+LINKED = {
+    "names.c": '#include <stdio.h>\nextern int shared;\nextern int early(int);\nstatic int use(void) { return early(1) + shared; }\nint (*table[])(int) = { early };\nint *where = &shared;\n#pragma redefine_extname early late_early\nextern int shared __asm__("late_shared");\n#pragma weak maybe\n'
+               'extern int maybe(void);\nextern int later(void);\n#pragma weak later\n__attribute__((noinline)) int again(void) { return early(2) + shared + (maybe ? maybe() : 100) + (later ? later() : 1000); }\nint main(void) { printf("%d %d %d %d\\n", use(), again(), table[0](3), *where); return 0; }\n',
+    "other.c": "int late_early(int n) { return n * 10; }\nint late_shared = 5;\n", "later.c": "int later(void) { return 7; }\n",
+    "const.c": "const int c = 5; extern const int c __attribute__((weak));\nint f(void) { return c; }\nconst int d = 6;\n#pragma weak d\nint g(void) { return d; }\n#pragma weak h\nint h(void) { return 7; }\nint i(void) { return h(); }\n#pragma weak e = d\nextern const int e;\nint j(void) { return e; }\n",
+    "main.c": '#include <stdio.h>\nint f(void), g(void), i(void), j(void);\nint main(void) { printf("%d %d %d %d\\n", f(), g(), i(), j()); return 0; }\n', "strong.c": "const int c = 1, d = 2, e = 3;\nint h(void) { return 4; }\n",
+    "inline.c": '#include <stdio.h>\n#pragma weak a\ninline int a(void) { return 1; }\ninline int b(void) __attribute__((weak));\ninline int b(void) { return 2; }\nint main(void) { printf("%d %d\\n", a(), b()); return 0; }\n', "ab.c": "int a(void) { return 3; }\nint b(void) { return 4; }\n"}
+WAYS_TO = ["$CC {0}{1} -o p", "$CC -E {1} -o x.i && $CC {0}x.i {2} -o p", "$CC -S {0}{1} && $CC *.s {2} -o p", "$CC -save-temps {0}{1} {2} -o p"]
+for line, *told in each(LINKED, [way.format(options, name, others) + " && ./p" for options in ("", "-O2 ", "-g ", "-O2 -g -fPIC ") for way, name, others in [(WAYS_TO[0], files, "") for files in ("names.c other.c", "names.c later.c other.c", "const.c main.c", "const.c strong.c main.c") if "strong" not in files or "-O2" not in options] + [(way, "names.c", "other.c") for way in WAYS_TO[1:]]], NPKCEE, "gcc"):
+    check(line, told[0][:2] == told[1][:2] and told[0][0] == 0 and told[0][1], f"\n  npkcee  {told[0][:3]}\n  GCC     {told[1][:3]}")
+# An inline function that's weak is there unless another file has it, as with Clang. At -O0 npkcee had none, and called nothing.
+for line, *told in each(LINKED, [f"$CC {options} inline.c {more}-o p && ./p" for options in ("-O0", "-O2") for more in ("", "ab.c ")], NPKCEE, "clang-20"):
+    check(line, told[0][:2] == told[1][:2] and told[0][:2] == (0, "3 4\n" if "ab.c" in line else "1 2\n"), f"\n  npkcee  {told[0][:3]}\n  Clang   {told[1][:3]}")
+
+# What's said of a function of the library that only a __builtin_ name has asked for waits until it's declared, as with GCC.
+USES, DECLARES = "int g(char *s) { return __builtin_puts(s); }\n", "extern int puts(const char *);\nint h(char *s) { return puts(s); }\n"
+WAITING = ["#pragma weak puts\n" + USES, "#pragma redefine_extname puts my_puts\n" + USES, USES + "#pragma weak puts\n", USES + "#pragma redefine_extname puts my_puts\n", USES + "#pragma weak puts\n" + DECLARES, USES + DECLARES.replace(";", ' __asm__("my_puts");', 1)]
+for line, *told in each({f"{n}.c": text for n, text in enumerate(WAITING)}, [f"$CC -c {n}.c && nm {n}.o | cut -c18-" for n in range(len(WAITING))], NPKCEE, "gcc"):
+    check(WAITING[int(line.split()[2][0])] + line, told[0][:2] == told[1][:2] and "puts" in told[0][1], f"\n  npkcee  {told[0][:3]}\n  GCC     {told[1][:3]}")
+
 # Assembly, when no object file is wanted. -S has its text, and with -fsyntax-only an assembler looks for the mistakes.
 ASSEMBLY = {
     "t.S": '#include "t.inc"\n#define G g\n.globl G\nG: ret\n', "t.inc": ".set k, 1\n", "u.S": "u: ret\n", "s.s": "s: ret\n", "bad.S": '#include "t.inc"\n#define N nosuch\n\nf: N\n', "bad.s": "f:\n nosuch\n",
