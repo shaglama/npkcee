@@ -17,6 +17,7 @@ use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
+use "../lower/copies.npk".*;
 use "../lower/functions.npk".*;
 use "./attributes.npk".*;
 use "./declarator.npk".*;
@@ -490,6 +491,9 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
     int64:nest = s.nest;
     bool:rounds = s.rounds;
     s.rounds_somewhere = rounds;
+    s.passes_on = false;
+    s.packs = 0i64;
+    s.decls[f.i].tree = 0i64;
     drop advance(s);
     Result<StmtId>:r = block_items(s);
     s.rounds = rounds;
@@ -497,7 +501,9 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
     if (!r.is_error) {
         drop link(s, @c, r ?! Syntax);
         drop check_labels(s);
-        if (s.errors == 0i64) { drop lower_function(s, f, c.first); }
+        if (s.packs > 0i64 && s.errors == errors) { drop misplaced_pack(s, s.pack_loc); }
+        if (s.errors == 0i64 && s.passes_on) { drop keep_tree(s, f, c.first); }
+        else if (s.errors == 0i64) { drop lower_function(s, f, c.first); drop lower_copies(s); }
     }
     s.fun = NO_DECL;
     s.nest = nest;

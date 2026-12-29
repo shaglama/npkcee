@@ -379,7 +379,7 @@ pub func:open_function = int64(Session->:s, DeclId:f) never fails {
     Decl:d = s.decls[f.i];
     Place:p = raw place_of(s, d.loc);
     int64:file = raw file_node(s, p.name);
-    int64:ty = raw written_node(s, d.written, d.ty);
+    int64:ty = raw written_node(s, d.written, is (d.copy_of != 0i64) : s.decls[d.copy_of].ty : d.ty);         // a copy is what it's a copy of
     int64:none = raw new_node(s);
     drop list_truncate(@s.dbg.kept, 0i64);
     s.dbg.kept_node = none;

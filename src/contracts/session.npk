@@ -31,6 +31,49 @@ pub struct:Wish = { Said:what; SymId:name; };
 #[derive(Copy)]
 pub struct:Change = { int64:from; Wish:wish; int64:back; };
 
+// A function that passes on its `...`, with all that the session's lists have of its tree: see lower/copies.npk.
+pub struct:Tree = {
+    int64:of;                   // a DeclId's
+    StmtId:body;
+    Loc:stop;                   // the last }
+    int64:first_param;
+    int64:param_count;
+    int64:asked;                // the parameters, a bit for each, that __builtin_constant_p asks about, and that nothing changes
+    int64:last_copy;            // in the session's `copies`, or -1
+    bool:rounds;
+    bool:goes_wrong;            // it can call something that GNU's error("...") is said of
+    List<Expr>:exprs;
+    List<Stmt>:stmts;
+    List<Case>:cases;
+    List<Label>:labels;
+    List<Item>:items;
+    List<ExprId>:elist;
+    List<DeclId>:pdecls;
+    List<AsmStmt>:asms;
+    List<AsmOperand>:asm_operands;
+    List<SymId>:asm_clobbers;
+    List<LabelId>:asm_labels;
+};
+
+// A copy of one, for calls with arguments of these types.
+#[derive(Copy)]
+pub struct:TreeCopy = {
+    int64:tree;
+    int64:before;               // the last one that was made of the same tree before, or -1
+    int64:decl;                 // which has the types
+    int64:known;                // where its parameters are in the session's `known_args`: what's known of those that are asked about
+    bool:made;                  // its code is there
+    int64:depth;                // then: 1 for one that a function calls, 2 for one that such a copy calls, and so on
+    Loc:loc;                    // the call that it's for, if there can be something wrong with that
+};
+
+#[derive(Copy)]
+pub struct:KnownArg = { bool:fine; uint128:v; };
+
+// A call of a copy, from this block of the function that's being lowered. That's a copy too if `from` isn't -1.
+#[derive(Copy)]
+pub struct:CopyCall = { int64:copy; int64:from; int64:block; Loc:loc; bool:reached; };
+
 // Paths that start with `was` start with `now` in what's made.
 pub struct:PathMap = { string:was; string:now; };
 
@@ -214,6 +257,17 @@ pub struct:Session = {
     List<DeclId>:pdecls;
     List<StmtId>:sizes;         // sizes of variable length that have to be worked out before what's being read
     List<StmtId>:param_sizes;
+    // functions that pass on their `...`
+    bool:passes_on;             // the one that's being read does
+    int64:packs;                // how many __builtin_va_arg_pack() no call has taken yet, and where the last was
+    Loc:pack_loc;
+    List<Tree>:trees;           // the first is none
+    List<TreeCopy>:copies;
+    List<KnownArg>:known_args;
+    List<CopyCall>:copy_calls;
+    int64:copying;              // the copy that's being lowered, or -1
+    Loc:asked_at;               // for this call, or NO_LOC
+    int64:markers;              // how many calls there are that LLVM has to leave out
     // things that stay
     List<uint8>:bytes;
     List<StrLit>:strs;
@@ -255,6 +309,15 @@ pub func:fresh_tree = NIL(Session->:s) never fails {
     pass NIL;
 };
 
+pub func:blank_tree = Tree(int64:of, StmtId:body) never fails {
+    pass Tree{
+        of: of, body: body, stop: NO_LOC, first_param: 0i64, param_count: 0i64, asked: 0i64, last_copy: -1i64, rounds: false, goes_wrong: false,
+        exprs: raw list_init::<Expr>(32i64), stmts: raw list_init::<Stmt>(16i64), cases: raw list_init::<Case>(2i64), labels: raw list_init::<Label>(2i64), items: raw list_init::<Item>(2i64),
+        elist: raw list_init::<ExprId>(16i64), pdecls: raw list_init::<DeclId>(8i64), asms: raw list_init::<AsmStmt>(1i64), asm_operands: raw list_init::<AsmOperand>(1i64),
+        asm_clobbers: raw list_init::<SymId>(1i64), asm_labels: raw list_init::<LabelId>(1i64)
+    };
+};
+
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
         opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, endless: false, broken_output: false, defect: false, careful_registers: false, big_atomics: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
@@ -281,6 +344,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         asms: raw list_init::<AsmStmt>(4i64), asm_operands: raw list_init::<AsmOperand>(4i64), asm_clobbers: raw list_init::<SymId>(4i64),
         asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, in_list: false, switches: 0i64, loops: 0i64, breaks: 0i64,
         dops: raw list_init::<DOp>(32i64), pdecls: raw list_init::<DeclId>(64i64), sizes: raw list_init::<StmtId>(4i64), param_sizes: raw list_init::<StmtId>(4i64),
+        passes_on: false, packs: 0i64, pack_loc: NO_LOC, trees: raw list_init::<Tree>(16i64), copies: raw list_init::<TreeCopy>(16i64), known_args: raw list_init::<KnownArg>(16i64), copy_calls: raw list_init::<CopyCall>(8i64), copying: -1i64, asked_at: NO_LOC, markers: 0i64,
         bytes: raw list_init::<uint8>(4096i64), strs: raw list_init::<StrLit>(64i64), inits: raw list_init::<Init>(64i64),
         relocs: raw list_init::<Reloc>(64i64), globals: raw list_init::<DeclId>(256i64), unnamed: 0i64,
         file_asm: raw list_init::<SymId>(4i64), library: raw list_init::<Library>(64i64), va_tag: NO_TYPE,
@@ -310,6 +374,7 @@ pub func:new_session = Session(move Options:opt) never fails {
     drop list_push(@s.inits, Init{ at: 0i64, len: 0i64, first: 0i64, count: 0i64 });
     drop list_push(@s.bodies, BLANK_BODY);
     drop fresh_tree(@s);
+    drop list_push(@s.trees, raw blank_tree(0i64, NO_STMT));
     for (int64:i in 0i64...8192i64) { drop list_push(@s.sym_slots, 0i32); }
     pass s;
 };

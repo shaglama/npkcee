@@ -1855,6 +1855,99 @@ for line, wanted in (("-E -P f.c", "int level = 3;"), ("-E -P s.c", "int level =
     code, out, err, found = comes_of(HEADER, NPKCEE, f"$CC -O2 -D_FORTIFY_SOURCE=3 {line}")
     check(line, (code, "\n".join(l for l in out.splitlines() if l.startswith(("int", "unsigned"))), err.count("there's no file \"features.h\"")) == ((0, wanted, 0) if wanted is not None else (1, "", 1)), f"{code} {out[-300:]!r} {err!r}")
 check("features.h in a rule", [len(re.findall(r"\S*/features\.h", comes_of(HEADER, NPKCEE, f"$CC {how} f.c")[1])) for how in ("-M", "-MM", "-M -nostdinc -isystem /usr/include/x86_64-linux-gnu -isystem /usr/include")] == [2, 0, 1])
+# A new file needs its mode, and the C library's functions that look for that pass on their "...". Where the flags are known it's an error at the call, and otherwise the program stops.
+OPENS = [f"{name}({first}, {flags}{mode})" for name, first in (("open", '"f"'), ("open64", '"f"'), ("openat", 'AT_FDCWD, "f"'), ("openat64", 'AT_FDCWD, "f"'))
+         for flags in ("O_RDONLY", "O_CREAT | O_WRONLY", "O_TMPFILE | O_RDWR", "O_DIRECTORY", "how", "how | O_CREAT") for mode in ("", ", 0600", ", 0600, 1")]
+OPENS += [f'mq_open("/f", {flags}{mode})' for flags in ("O_RDONLY", "O_CREAT | O_RDWR", "how") for mode in ("", ", 0600", ", 0600, 0", ", 0600, 0, 1")]
+OPENED = {"o.c": "#define _GNU_SOURCE\n#include <fcntl.h>\n#include <mqueue.h>\n" + "".join(f"int f{i}(int how) {{ return {call}; }}\n" for i, call in enumerate(OPENS))
+          + "static int nobody_calls(void) { return open(\"f\", O_CREAT); }\nstatic inline int called(const char *name, int how) { return open(name, how); }\nint calls(int how) { const int new = O_CREAT; if (sizeof how == 2) return open(\"f\", O_CREAT); return called(\"f\", how) + open(\"f\", new, 0600); }\n"}
+refused = {}
+for line, mine, theirs in each(OPENED, [f"$CC -w {options} -fmax-errors=0 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={level} {how} o.c" for level, ways in ((0, ("-O2",)), (1, ("-O2",)), (2, ("-O0", "-O1", "-O2", "-Os", "-O2 -std=c99", "-O2 -std=gnu23", "-O2 -fgnu89-inline", "-O2 -g")), (3, ("-O2",))) for options in ways for how in ("-c", "-S")], NPKCEE, "gcc"):
+    refused[line] = {int(n): words for n, words in re.findall(r"^o\.c:(\d+):\d+: error: (.*?) \[NPKCEE-TYP-192\]", mine[2], re.M)}
+    wanted = {int(n): words for n, words in re.findall(r"inlined from \S+ at o\.c:(\d+):\d+:\n\S+ error: call to \S+ declared with attribute error: (.*)", theirs[2])}
+    check(line, refused[line] == wanted and mine[0] == theirs[0] == bool(wanted) and mine[2].count("error:") == len(wanted), str((mine[0], theirs[0], sorted(set(refused[line].items()) ^ set(wanted.items()))[:4], mine[2][-300:])))
+check("how many calls of open are refused at each level", [len(found) for line, found in refused.items() if " -O2 -fmax" in line and "-c" in line] == [0, 39, 39, 39] and {len(found) for line, found in refused.items() if " -O0" in line} == {0}, str({line: len(found) for line, found in refused.items()}))
+told = comes_of({"o.c": "#include <fcntl.h>\n\nint f(void)\n{\n    return open(\"f\",\n                O_CREAT);\n}\n"}, NPKCEE, "$CC -O2 -D_FORTIFY_SOURCE=1 -c o.c")
+check("where a mode is missing", told[0] == 1 and told[2].startswith("o.c:5:16: error: open with O_CREAT or O_TMPFILE in second argument needs 3 arguments") and told[2].count("error") == 1, str(told))
+# What only the running program knows, and all else that takes "..." and is checked. A struct's own printf has nothing to do with that.
+RUNNING = {"r.c": """#define _GNU_SOURCE
+#include <errno.h>
+#include <error.h>
+#include <fcntl.h>
+#include <mqueue.h>
+#include <obstack.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <syslog.h>
+#include <unistd.h>
+#include <wchar.h>
+#define obstack_chunk_alloc malloc
+#define obstack_chunk_free free
+struct printer { int (*printf)(const char *, ...), (*sprintf)(char *, const char *, ...), (*fprintf)(FILE *, const char *, ...), (*open)(const char *, int, ...); int snprintf, error; };
+static int own(const char *how, ...) { return printf("[%s]", how); }
+static int own_open(const char *name, int how, ...) { return how; }
+#define TRY(call) do { fflush(stdout); if (!fork()) { close(2); int fd = call; _exit(fd < 0 ? 1 : 2); } int how; wait(&how); printf("%d %d ", WIFSIGNALED(how) ? WTERMSIG(how) : 0, WIFEXITED(how) ? WEXITSTATUS(how) : 0); } while (0)
+int main(int argc, char **argv)
+{
+    int create = argc > 5 ? O_RDONLY : O_CREAT | O_WRONLY, plain = argc > 5 ? O_CREAT : O_RDONLY;
+    char text[40]; wchar_t wide[40]; char *made = 0; struct obstack heap; struct { char a[8], b[32]; } two;
+    TRY(open("new", create)); TRY(open("new", create, 0600)); TRY(open("new", plain)); TRY(open64("new", create)); TRY(open64("new", plain)); TRY(openat(AT_FDCWD, "new", create)); TRY(openat(AT_FDCWD, "new", plain, 0600));
+    TRY(openat64(AT_FDCWD, "new", create)); TRY(mq_open("/npkcee-no-such-queue", create)); TRY(mq_open("/npkcee-no-such-queue", plain)); TRY(open(".", (argc > 5 ? 0 : O_TMPFILE) | O_RDWR));
+    puts(""); unlink("new");
+    struct printer p = { own, sprintf, fprintf, own_open, 3, 4 }, *q = &p;
+    printf("%d %d %d\\n", p.printf("%d", 1), q->open("x", O_CREAT), p.snprintf + q->error);
+    printf("%d %s\\n", p.sprintf(text, "%d+%d", 1, 2), text);
+    p.fprintf(stdout, "%s\\n", "by a pointer");
+    (printf)("%s\\n", "as it is"); (&printf)("%s\\n", "its address"); int (*volatile f)(const char *, ...) = printf; f("%d\\n", 5);
+    printf("%d ", sprintf(text, "%s-%d-%g-%c", "a", 1, 2.5, 'z')); puts(text);
+    printf("%d ", snprintf(text, 4, "%s", "longer")); puts(text);
+    printf("%d ", swprintf(wide, 40, L"%ls %d", L"wide", 3)); printf("%ls\\n", wide);
+    printf("%d ", asprintf(&made, "%s/%Lf", "made", 1.5L)); puts(made);
+    fprintf(stdout, "%d %d %d %d %d %d %d %d\\n", 1, 2, 3, 4, 5, 6, 7, 8); fflush(stdout);
+    dprintf(1, "%s %d\\n", "straight", 1);
+    obstack_init(&heap); obstack_printf(&heap, "%d|%s", 5, "heap"); obstack_1grow(&heap, 0); puts(obstack_finish(&heap));
+    if (argc > 5) syslog(LOG_DEBUG, "%d", 1);
+    fflush(stdout); dup2(1, 2); error_print_progname = (void (*)(void))abs;
+    error(0, ENOENT, "%d", 7); error_at_line(0, 0, "f", 5, "%s", "there");
+    TRY(sprintf(two.a, "%s", argc > 5 ? "" : "more than eight")); TRY(snprintf(two.a, argc + 8, "%s", "")); TRY(printf("%d", argc)); puts("");
+    if (argc < 5) error(3, 0, "the end");
+    return 0;
+}
+""", "w.c": "#include <stdio.h>\n#include <wchar.h>\nint main(void) { wprintf(L\"%d %ls\\n\", 5, L\"wide\"); fwprintf(stdout, L\"%s\\n\", \"x\"); return 0; }\n"}
+stops = []
+for line, mine, theirs in each(RUNNING, [f"$CC -w {options} -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={level} {name}.c -o p && ./p" for name in "rw" for level, ways in ((0, ("-O2",)), (1, ("-O2",)), (2, ("-O0", "-O1", "-O2", "-Os", "-O2 -std=c99 -D_GNU_SOURCE", "-O2 -std=gnu23", "-O2 -g -fPIC")), (3, ("-O1", "-O2"))) for options in ways], NPKCEE, "gcc"):
+    check(line, mine[:3] == theirs[:3] and (mine[0], mine[1].count("\n")) == ((3, 18) if " r.c" in line else (0, 2)), str((mine[:3], theirs[:3]))[:1500])
+    stops.append(mine[1].split("\n")[0].count("6 0 "))
+check("how many calls of open stop at each level", stops[:10] == [0, 6, 0, 6, 6, 6, 6, 6, 6, 6], str(stops))
+# So it is with a program's own error("..."): each call that's left when the optimizer is done is named once, however often it was copied, and no other.
+GONE = {"e.c": """extern int gone(int) __attribute__((error("this is gone")));
+extern int old(void) __attribute__((warning("this is old")));
+static const int off = 0;
+static inline int by(int x) { return x > 5 ? gone(x) : 0; }
+int a(int x) { return gone(x); }
+int b(int x) { return off ? gone(x) : old(); }
+int c(int x) { return by(1) + by(2); }
+int d(int x) { return by(7) + by(8) + by(9); }
+int e(int x) { int n = 0; for (int i = 0; i < 3; i++) n += gone(i); return n; }
+static int nobody(int x) { return gone(x); }
+void f(int x) { if (x > 3 && x < 3) gone(x); }
+int g(int x) { return gone(x) + gone(x + 1); }
+""", "n.c": "extern int gone(int) __attribute__((error(\"this is gone\")));\nint a(int x) { return sizeof x == 2 ? gone(x) : x; }\n", "l.c": "void late(void);\nvoid f(void) { late(); }\nvoid late(void) __attribute__((error(\"too late\")));\n",
+        "m.c": "extern int gone(int) __attribute__((error(\"this is\\n\\x01gone\")));\n#define TWICE(x) gone(x)\nint a(int x) { return TWICE(x); }\n"}
+for line, mine, theirs in each(GONE, [f"$CC {how} {what} {name}.c" for name in "enl" for how in ("-O1", "-O2", "-Os", "-O3 -g") for what in ("-c", "-S")], NPKCEE, "gcc"):
+    lines = [sorted(set(re.findall(r"^e\.c:(\d+):\d+: error: ", t[2], re.M)), key=int) for t in (mine, theirs)]
+    fine = mine[0] == theirs[0] and lines[0] == lines[1] and sorted(mine[3]) == sorted(theirs[3])
+    check(line, fine and mine[2].count("this is gone") == 5 * ("e.c" in line) and mine[2].count("this is old") == ("e.c" in line) and mine[2].count("too late") == ("l.c" in line), str((mine, theirs[:3])))
+told = comes_of(GONE, NPKCEE, "$CC -O2 -c m.c")
+check("odd words of a program", told[0] == 1 and told[2] == "m.c:3:23: error: this is\n\x01gone [NPKCEE-TYP-192]\n     3 | int a(int x) { return TWICE(x); }\n       |                       ^\n  in what the macro \"TWICE\" stands for\n", str(told))
+# With whatever header comes first, and only once.
+for line, mine, theirs in each({f"{name}.c": "".join(f"#include <{h}.h>\n" for h in headers) + "int f(void) { return open(\"f\", O_CREAT); }\n" for name, headers in (("a", ("fcntl",)), ("b", ("sys/cdefs", "fcntl")), ("c", ("features", "fcntl")), ("d", ("stddef", "limits", "stdio", "fcntl", "sys/cdefs")), ("e", ("fcntl", "features", "sys/cdefs", "fcntl", "stdio")))},
+                               [f"$CC -O2 -std={std} -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={level} -c {name}.c" for name in "abcde" for level in (1, 2, 3, 4) for std in ("gnu89", "gnu23")], NPKCEE, "gcc"):
+    words = [(len(re.findall("needs 3 arguments", t[2])), len(re.findall("warning: .*treated like 3 on this platform", t[2])), t[0]) for t in (mine, theirs)]
+    check(line, words[0] == words[1] == (1, "=4" in line, 1), str((words, mine[2], theirs[2])))
 
 # How much room there is for an array at the end of a struct: -fstrict-flex-arrays says which ones can be longer than they say. It's what GCC or Clang says, and at -O0 too.
 ENDS = ["none, a", "zero, a", "one, a", "four, a", "mid, a", "in, o.a", "in2, i.o.a", "ends, o[1].a", "ends, o[i].a", "before, f.a", "rows, a[1]", "rows, a[2]", "rows, a[i]", "in_rows, r.a[1]", "in_rows, r.a[2]", "last, u.a", "four, a + 1", "rows, a[1] + 2",

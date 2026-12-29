@@ -8,12 +8,14 @@ use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/room.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
+use "../source/diag.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
 use "./values.npk".*;
@@ -447,7 +449,11 @@ func:updated_at_once = int64(Session->:s, Expr:x, Place:p, int64:b, bool:post) n
 
 pub func:built_in = int64(Session->:s, Expr:x) never fails {
     pick (x.bi) {
-        (Builtin.VaStart) { discard(raw intrinsic(s, Intrin.VaStart, M_NONE, raw arg(s, x, 0i64), 0i64, 0i64)); },
+        (Builtin.VaStart) {
+            // A copy of such a function has parameters instead: see copies.npk.
+            if (s.copying >= 0i64) { drop err(s, x.loc, TYP + 194i64, "a function that uses __builtin_va_arg_pack() or __builtin_va_arg_pack_len() can't have va_start as well"); }
+            discard(raw intrinsic(s, Intrin.VaStart, M_NONE, raw arg(s, x, 0i64), 0i64, 0i64));
+        },
         (Builtin.VaEnd) { discard(raw intrinsic(s, Intrin.VaEnd, M_NONE, raw arg(s, x, 0i64), 0i64, 0i64)); },
         (Builtin.VaCopy) {
             int64:to = raw arg(s, x, 0i64);

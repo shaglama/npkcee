@@ -1,0 +1,269 @@
+// Functions that pass on their `...`, which GNU's __builtin_va_arg_pack() stands for. The C library's checks are in such ones:
+//
+//     extern inline int printf(const char *how, ...) { return __printf_chk(1, how, __builtin_va_arg_pack()); }
+//
+// There's no code for one as it stands. A call goes to a copy, in which what's passed for the `...` are parameters like the others, and
+// all calls that pass the same types share that. __builtin_constant_p is about what's passed too, as if the body were where the call is.
+// So what's known of a parameter that it asks about makes another copy, and that's settled here: LLVM isn't asked.
+
+mod:copies;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../emit/function_text.npk".*;
+use "../parse/scope.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/room.npk".*;
+use "../sema/settled.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./functions.npk".*;
+
+// --- the tree ---------------------------------------------------------------------------------------------------
+
+func:put<T: Copy> = NIL(List<T>->:to, List<T>->:from) never fails {
+    drop list_clear(to);
+    for (int64:i in 0i64...from.count) { drop list_push(to, (<-from)[i]); }
+    pass NIL;
+};
+
+// The parser has come to the end of such a function: its tree is put away.
+pub func:keep_tree = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
+    Tree:t = raw blank_tree(f.i, body);
+    t.stop = s.tok.loc;
+    t.first_param = s.first_param;
+    t.param_count = s.param_count;
+    t.rounds = s.rounds_somewhere;
+    s.decls[f.i].rooms = 0i64;
+    for (int64:i in 0i64...s.param_count) {
+        Decl:p = s.decls[s.pdecls[s.first_param + i].i];
+        if (i >= 62i64 || !p.asked && !p.measured || !(raw stays(s, s.pdecls[s.first_param + i].i))) { continue; }
+        if (p.asked) { t.asked = t.asked | (1i64 << i); }
+        if (p.measured) { s.decls[f.i].rooms = s.decls[f.i].rooms | (1i64 << i); }
+    }
+    drop put(@t.exprs, @s.exprs); drop put(@t.stmts, @s.stmts); drop put(@t.cases, @s.cases); drop put(@t.labels, @s.labels);
+    drop put(@t.items, @s.items); drop put(@t.elist, @s.elist); drop put(@t.pdecls, @s.pdecls);
+    drop put(@t.asms, @s.asms); drop put(@t.asm_operands, @s.asm_operands); drop put(@t.asm_clobbers, @s.asm_clobbers); drop put(@t.asm_labels, @s.asm_labels);
+    for (int64:i in 0i64...s.exprs.count) {
+        if (s.exprs[i].op != EOp.Fun) { continue; }
+        Decl:d = s.decls[s.exprs[i].n];
+        if (d.not_called.i != 0i64 && !d.disliked || d.tree != 0i64 && s.trees[d.tree].goes_wrong) { t.goes_wrong = true; }
+    }
+    s.decls[f.i].tree = s.trees.count;
+    pass raw list_push(@s.trees, move(t));
+};
+
+func:bring_back = NIL(Session->:s, int64:t) never fails {
+    drop fresh_tree(s);
+    drop put(@s.exprs, @s.trees[t].exprs); drop put(@s.stmts, @s.trees[t].stmts); drop put(@s.cases, @s.trees[t].cases); drop put(@s.labels, @s.trees[t].labels);
+    drop put(@s.items, @s.trees[t].items); drop put(@s.elist, @s.trees[t].elist); drop put(@s.pdecls, @s.trees[t].pdecls);
+    drop put(@s.asms, @s.trees[t].asms); drop put(@s.asm_operands, @s.trees[t].asm_operands); drop put(@s.asm_clobbers, @s.trees[t].asm_clobbers); drop put(@s.asm_labels, @s.trees[t].asm_labels);
+    pass NIL;
+};
+
+// Is this __builtin_va_arg_pack()?
+pub func:is_pack = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.BuiltinCall && s.exprs[e.i].bi == Builtin.VaArgPack; };
+
+// --- which copy a call goes to ------------------------------------------------------------------------------------
+
+// The function type `was`, with all that the call `x` passes as parameters.
+func:type_with = QT(Session->:s, QT:was, Expr:x) never fails {
+    TypeDesc:d = raw desc(s, was);
+    for (int64:i in 0i64...x.count) {
+        QT:t = is (i < d.count) : s.params[d.first + i] : raw unqual(raw type_of(s, s.elist[x.n + i]));
+        drop list_push(@s.params, t);
+    }
+    pass raw function_of(s, d.elem, Proto.Fixed, x.count);
+};
+
+func:as_known = bool(Session->:s, int64:a, int64:b, int64:count) never fails {
+    for (int64:i in 0i64...count) {
+        if (s.known_args[a + i].fine != s.known_args[b + i].fine || s.known_args[a + i].v != s.known_args[b + i].v) { pass false; }
+    }
+    pass true;
+};
+
+// The function that the call `x` is of, or 0 if it's by a pointer, or means the C library's own.
+pub func:called = int64(Session->:s, Expr:x) never fails {
+    Expr:f = s.exprs[x.a.i];
+    pass is (f.op == EOp.AddrOf && s.exprs[f.a.i].op == EOp.Fun && s.exprs[f.a.i].count != 1i64) : s.exprs[f.a.i].n : 0i64;
+};
+
+// Where the program has a call at `loc`. What's in a copy is there where the copy is called.
+func:in_program = Loc(Session->:s, Loc:loc) never fails { pass is (s.copying >= 0i64) : s.asked_at : loc; };
+
+// Another function of this one's kind, with no body, and a name that nothing else has.
+func:one_more = Decl(Session->:s, int64:n) never fails {
+    Decl:d = s.decls[n];
+    d.link_name = raw unique_name(s, d.name, ".");
+    d.copy_of = n;
+    d.tree = 0i64;
+    d.is_extern = false; d.only_inline = false; d.gnu_inline = false; d.inline_alone = false; d.by_gnu = false; d.copy_only = false;
+    d.weak = false; d.weakref = false; d.used = false; d.alias = NO_SYM; d.symver = NO_SYM; d.ctor = 0i64; d.dtor = 0i64;
+    d.beside = 0i64; d.same = 0i64; d.needed = false; d.body = 0i64;
+    pass d;
+};
+
+// A place in the session's `copies` for the call `x` of the function `n`, or -1 if it passes nothing on. Calls share a copy, but for those
+// that can turn out to be a mistake: where that is has to be told.
+pub func:copy_for = int64(Session->:s, Expr:x, int64:n) never fails {
+    Decl:d = s.decls[n];
+    if (d.tree == 0i64 || raw only_here_too(s, d) && !s.opt.optimize && !d.inline_always) { pass -1i64; }
+    int64:count = s.trees[d.tree].param_count;
+    int64:known = s.known_args.count;
+    for (int64:i in 0i64...count) {
+        bool:asked = i < 62i64 && i < x.count && ((s.trees[d.tree].asked >> i) & 1i64) == 1i64;
+        ExprId:e = is (asked) : raw settled(s, s.elist[x.n + i], true) : NO_EXPR;
+        bool:fine = asked && raw is_int(s, e);
+        drop list_push(@s.known_args, KnownArg{ fine: fine, v: is (fine) : s.exprs[e.i].v : 0u128 });
+    }
+    QT:ty = raw type_with(s, d.ty, x);
+    Loc:loc = is (s.trees[d.tree].goes_wrong) : raw in_program(s, x.loc) : NO_LOC;
+    int64:k = s.trees[d.tree].last_copy;
+    while (k >= 0i64) decreases k + 1i64 {
+        TreeCopy:c = s.copies[k];
+        if (s.decls[c.decl].ty.t.i == ty.t.i && c.loc.v == loc.v && raw as_known(s, c.known, known, count)) { drop list_truncate(@s.known_args, known); pass k; }
+        k = c.before;
+    }
+    int64:tree = d.tree;
+    d = raw one_more(s, n);
+    d.ty = ty;
+    d.linkage = Linkage.Internal;
+    DeclId:id = raw add_decl(s, d);
+    drop list_push(@s.globals, id);
+    drop list_push(@s.copies, TreeCopy{ tree: tree, before: s.trees[tree].last_copy, decl: id.i, known: known, made: false, depth: 0i64, loc: loc });
+    s.trees[tree].last_copy = s.copies.count - 1i64;
+    pass s.copies.count - 1i64;
+};
+
+// The step of a call of a copy has just been made.
+pub func:calls_copy = NIL(Session->:s, int64:copy, Loc:loc) never fails {
+    pass raw list_push(@s.copy_calls, CopyCall{ copy: copy, from: s.copying, block: s.cir.now, loc: raw in_program(s, loc), reached: false });
+};
+
+// GNU's error("...") is said of a function that nobody may call. The call is a mistake if it's still there when LLVM has done its work, and then
+// LLVM says so, but not where. So each call of the function `n` is of another one, that has npkcee's own words for this place: see
+// src/driver/leftover.npk.
+pub func:marker = int64(Session->:s, int64:n, Loc:loc) never fails {
+    Decl:d = s.decls[n];
+    if (d.not_called.i == 0i64 || d.disliked || d.body != 0i64 || !s.opt.optimize) { pass n; }
+    string:all = raw message_text(s, Severity.Error, raw in_program(s, loc), TYP + 192i64, raw name_of(s, d.not_called) + "");
+    s.markers += 1i64;
+    d = raw one_more(s, n);
+    d.linkage = Linkage.External;
+    d.not_called = raw intern(s, "\x01" + `&{s.markers}:&{all.len}:&{all}`);
+    DeclId:id = raw add_decl(s, d);
+    drop list_push(@s.globals, id);
+    pass id.i;
+};
+
+// A copy can call another one. This is how far that can go.
+fixed int64:MAX_COPIES = 64i64;
+
+// --- its code -------------------------------------------------------------------------------------------------------
+
+func:make_number = NIL(Session->:s, int64:e, int64:v) never fails {
+    s.exprs[e].op = EOp.Int;
+    s.exprs[e].bi = Builtin.None;
+    s.exprs[e].v = v =>! uint128;
+    pass NIL;
+};
+
+// What was passed for the `...` is in `count` parameters from `first`. So the places that stand for that can say what it is.
+func:fill_in = NIL(Session->:s, int64:first, int64:count) never fails {
+    int64:all = s.exprs.count;
+    for (int64:i in 1i64...all) {
+        Expr:x = s.exprs[i];
+        if (x.op == EOp.BuiltinCall && x.bi == Builtin.VaArgPackLen) { drop make_number(s, i, count); }
+        if (x.op == EOp.BuiltinCall && x.bi == Builtin.ConstantP) {
+            int64:d = raw parameter_in(s, s.elist[x.n]);
+            if (d != 0i64) { drop make_number(s, i, is (s.decls[d].given) : 1i64 : 0i64); }
+        }
+        if (x.op != EOp.Call || x.count == 0i64 || !(raw is_pack(s, s.elist[x.n + x.count - 1i64]))) { continue; }
+        s.exprs[i].n = s.elist.count;
+        s.exprs[i].count = x.count - 1i64 + count;
+        for (int64:k in 0i64...x.count - 1i64) { ExprId:e = s.elist[x.n + k]; drop list_push(@s.elist, e); }
+        for (int64:k in 0i64...count) {
+            DeclId:d = s.pdecls[first + k];
+            Expr:v = raw node(EOp.Var, s.decls[d.i].ty, NO_EXPR, NO_EXPR, x.loc);
+            v.n = d.i;
+            v.lval = true;
+            drop list_push(@s.elist, raw value_of(s, raw add_expr(s, v)));
+        }
+    }
+    pass NIL;
+};
+
+func:make_copy = NIL(Session->:s, CopyCall:call) never fails {
+    int64:n = call.copy;
+    TreeCopy:c = s.copies[n];
+    s.copies[n].made = true;
+    s.copies[n].depth = is (call.from >= 0i64) : s.copies[call.from].depth + 1i64 : 1i64;
+    if (s.copies[n].depth > MAX_COPIES) {
+        pass raw err(s, call.loc, TYP + 193i64, `"&{raw name_of(s, s.decls[c.decl].name)}" calls itself with other arguments each time, and there's no end to that`);
+    }
+    drop bring_back(s, c.tree);
+    int64:own = s.trees[c.tree].param_count;
+    int64:first = s.pdecls.count;
+    for (int64:i in 0i64...own) {
+        DeclId:p = s.pdecls[s.trees[c.tree].first_param + i];
+        drop list_push(@s.pdecls, p);
+        s.decls[p.i].given = s.known_args[c.known + i].fine;
+        s.decls[p.i].v = s.known_args[c.known + i].v;
+    }
+    TypeDesc:d = raw desc(s, s.decls[c.decl].ty);
+    for (int64:i in own...d.count) {
+        Decl:p = BLANK_DECL;
+        p.kind = DKind.Var;
+        p.ty = s.params[d.first + i];
+        p.loc = s.decls[c.decl].loc;
+        p.depth = 1i64;
+        p.param = true;
+        drop list_push(@s.pdecls, raw add_decl(s, p));
+    }
+    int64:all = s.pdecls.count - first;
+    drop fill_in(s, first + own, all - own);
+    Loc:was = s.tok.loc;
+    s.tok.loc = s.trees[c.tree].stop;
+    s.fun = DeclId{ i: c.decl };
+    s.fun_count += 1i64;
+    s.first_param = first;
+    s.param_count = all;
+    s.rounds_somewhere = s.trees[c.tree].rounds;
+    s.copying = n;
+    s.asked_at = call.loc;
+    drop lower_function(s, s.fun, s.trees[c.tree].body);
+    s.copying = -1i64;
+    s.asked_at = NO_LOC;
+    s.tok.loc = was;
+    for (int64:i in 0i64...own) { s.decls[s.pdecls[first + i].i].given = false; }
+    pass NIL;
+};
+
+// The calls from `from` on are in the function that has just been lowered. The ones that nothing leads to need no copy.
+func:look_who_calls = NIL(Session->:s, int64:from) never fails {
+    for (int64:i in from...s.copy_calls.count) { s.copy_calls[i].reached = s.cir.blocks[s.copy_calls[i].block].reached; }
+    pass NIL;
+};
+
+// Makes the copies that a function needs, once that's written, and the ones that they need.
+pub func:lower_copies = NIL(Session->:s) never fails {
+    int64:i = 0i64;
+    if (!s.stopped) { drop look_who_calls(s, 0i64); }
+    while (i < s.copy_calls.count && !s.stopped) unbounded {            // each copy is made once
+        CopyCall:c = s.copy_calls[i];
+        i += 1i64;
+        if (!c.reached || s.copies[c.copy].made) { continue; }
+        int64:from = s.copy_calls.count;
+        drop make_copy(s, c);
+        if (!s.stopped) { drop look_who_calls(s, from); }
+    }
+    pass raw list_clear(@s.copy_calls);
+};

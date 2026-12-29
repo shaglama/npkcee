@@ -12,6 +12,7 @@ use "../.nitpick/lib/nio.npk".*;
 use "../.nitpick/lib/nsys.npk".sys_cwd;
 use "./contracts/debug_words.npk".*;
 use "./driver/assembling.npk".*;
+use "./driver/leftover.npk".*;
 use "./driver/running.npk".*;
 use "./driver/writing.npk".*;
 use "./source/clock.npk".seconds_now;
@@ -612,6 +613,7 @@ func:run_through = NIL(Work->:w, string:exe, List<string>->:words) {
     if (!x.started) { drop say(`npkcee: "&{exe}" can't be run`); fail Failed; }
     if (w.watch.stopped) { fail Failed; }
     if (x.exited && x.status <= w.unheard) { x.err = ""; }
+    if (!(raw stops(exe, "/npkcee_core"))) { x.err = raw in_own_words(x.err); }
     // Where what it said can't be passed on, there's nobody to tell. It counts all the same, as with GCC.
     Result<NIL>:heard = pour(@w.watch, 2i64, x.err);
     if (heard.is_error) { }
