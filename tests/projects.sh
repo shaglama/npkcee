@@ -45,11 +45,12 @@ os.execvpe(sys.argv[1], sys.argv[1:], {"PATH": os.environ["PATH"], "HOME": os.en
 }
 NO="NO_CURL=1 NO_EXPAT=1 NO_GETTEXT=1 NO_TCLTK=1 NO_OPENSSL=1"           # what git can do without
 
-copied() { rm -rf "$P/source" && cp -r $S/$name "$P/source"; }
+copied() { cp -r $S/$name "$P/source"; }
 
 one() {         # NAME -O0 or -O2
     local name=$1 O=$2 bad=0
     P=$PWD/build/projects/$name$O
+    rm -rf "$P"                 # what an earlier npkcee made would pass for this one's
     mkdir -p "$P"
     # A compiler for others' makefiles: the last -O is the one that counts.
     printf '#!/bin/sh\nexec "%s" -w "$@" %s\n' "$N" $O > "$P/cc" && chmod +x "$P/cc"
@@ -74,7 +75,7 @@ one() {         # NAME -O0 or -O2
         cp -r $S/lua/testes "$P/" &&
         passes "lua $O" "final OK" sh -c 'cd "$1/testes" && ulimit -s unlimited && exec ../lua -e"_U=true" all.lua' - "$P" ;;
     chibicc)    # a C compiler: npkcee builds it, it builds itself, and both have to pass its tests
-        rm -rf "$P/.git" && cp -r $S/chibicc/. "$P/" &&         # git's files can't be written over
+        cp -r $S/chibicc/. "$P/" &&
         passes "chibicc $O" "stage2/test/vla.exe" make -C "$P" -j4 CC="$N -w $O" test-all ;;
     sqlite)
         "$N" -w $O $with "$Q/sqlite3.c" "$Q/shell.c" -lm -o "$P/sqlite" &&
@@ -144,9 +145,11 @@ one() {         # NAME -O0 or -O2
     return $bad
 }
 
-[ "$*" = large ] && set -- mbedtls cpython git
-[ "$*" = more ] && set -- zlib zstd brotli cjson jansson expat pcre2 libpng libtommath quickjs janet wren tinycc tcl redis
-for name in ${@:-qoi xxhash lz4 lua chibicc sqlite}; do
+FEW="qoi xxhash lz4 lua chibicc sqlite" LARGE="mbedtls cpython git"
+MORE="zlib zstd brotli cjson jansson expat pcre2 libpng libtommath quickjs janet wren tinycc tcl redis"
+case "$*" in "") set -- $FEW ;; more) set -- $MORE ;; large) set -- $LARGE ;; esac
+for name; do
+    [[ " $FEW $MORE $LARGE " = *" $name "* ]] || { echo "$name isn't one of the programs here"; bad=1; continue; }
     if [ $name = sqlite ]; then     # what both of its builds need
         Q=$PWD/build/projects/sqlite-source
         mkdir -p "$Q"
