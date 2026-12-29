@@ -284,7 +284,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-fdebug-prefix-map=")) { drop map_paths(s, a, @s.opt.debug_paths); }
         else if (raw a.eq("-ansi")) { drop set_standard(s, "ansi"); }
         else if (raw starts(a, "-std=")) { drop set_standard(s, raw part(a, 5i64, a.len)); }
-        else if (raw starts(a, "-O")) { s.opt.optimize = !(raw a.eq("-O0")); s.opt.small = is (raw a.eq("-Os")) : 1i64 : (is (raw a.eq("-Oz")) : 2i64 : 0i64); }
+        else if (raw begins(a, "-O")) { s.opt.optimize = !(raw a.eq("-O0")); s.opt.small = is (raw a.eq("-Os")) : 1i64 : (is (raw a.eq("-Oz")) : 2i64 : 0i64); }
         else if (raw a.eq("-fwrapv") || raw a.eq("-fno-strict-overflow")) { s.opt.wrapv = true; }
         else if (raw a.eq("-fno-wrapv") || raw a.eq("-fstrict-overflow")) { s.opt.wrapv = false; }
         else if (raw a.eq("-funsigned-char") || raw a.eq("-fno-signed-char")) { s.opt.plain_unsigned = true; }
