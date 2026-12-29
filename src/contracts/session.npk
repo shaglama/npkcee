@@ -112,7 +112,6 @@ pub struct:Session = {
     List<SourceFile>:files;
     List<Embedded>:embedded;
     List<int64>:lines;          // offsets in a file at which its lines start
-    List<LineNote>:notes;
     List<Root>:roots;
 
     // reading
@@ -249,8 +248,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, endless: false, broken_output: false, defect: false, careful_registers: false, big_atomics: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64), embedded: raw list_init::<Embedded>(4i64),
-        lines: raw list_init::<int64>(16384i64), notes: raw list_init::<LineNote>(16i64),
-        roots: raw list_init::<Root>(8i64),
+        lines: raw list_init::<int64>(16384i64), roots: raw list_init::<Root>(8i64),
         main_file: NO_FILE, before: 0i64,
         now: Input{ file: NO_FILE, pos: 0i64, stop: 0i64, start: 0i64, bol: true, conds: 0i64, guard: Fence.No, guard_name: NO_SYM, guard_cond: 0i64 },
         outer: raw list_init::<Input>(16i64), passages: raw list_init::<Passage>(4i64), conds: raw list_init::<Cond>(16i64), in_directive: false, keep_unknown: false,
@@ -282,7 +280,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         at: 0i64, len: 0i64, hash: 0u64, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL, bound: 0i64 });
     drop list_push(@s.files, SourceFile{
         name: NO_SYM, path: NO_SYM, folder: NO_SYM, root: -1i64, at: 0i64, len: 0i64, first_line: 0i64, line_count: 0i64,
-        guard: NO_SYM, once: false, system: false, has_notes: false, included_at: NO_LOC });
+        guard: NO_SYM, once: false, system: false, notes: raw list_init::<LineNote>(1i64), included_at: NO_LOC });
     drop list_push(@s.macros, Macro{
         name: NO_SYM, is_function: false, variadic: false, gnu_rest: false, params: 0i64, first_param: 0i64, first: 0i64, count: 0i64,
         plain: true, active: false, special: Special.Ordinary, loc: NO_LOC });

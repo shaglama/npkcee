@@ -88,7 +88,7 @@ pub func:add_file = FileId(Session->:s, SymId:name, SymId:path, string:content, 
     SymId:folder = raw intern_at(s, path_at, cut);
     drop list_push(@s.files, SourceFile{
         name: name, path: path, folder: folder, root: root, at: at, len: len, first_line: first_line,
-        line_count: s.lines.count - first_line, guard: NO_SYM, once: false, system: system, has_notes: false, included_at: from });
+        line_count: s.lines.count - first_line, guard: NO_SYM, once: false, system: system, notes: raw list_init::<LineNote>(1i64), included_at: from });
     pass FileId{ i: id };
 };
 
@@ -125,6 +125,26 @@ pub struct:Place = {
     int64:physical;     // the line in the file, from 1
     int64:column;       // from 1
     int64:line_start;   // offset in the file
+    bool:system;        // is it the system's? There are no warnings about that
+};
+
+// How many of a file's notes are for this offset, or for one before it.
+func:notes_until = int64(Session->:s, FileId:f, int64:offset) never fails {
+    int64:low = 0i64;
+    int64:high = s.files[f.i].notes.count;
+    while (low < high) decreases high - low {
+        int64:mid = low + (high - low) / 2i64;
+        if (s.files[f.i].notes[mid].offset <= offset) { low = mid + 1i64; } else { high = mid; }
+    }
+    pass low;
+};
+
+// One more. When a file is read again it's for the same place as before.
+pub func:add_note = NIL(Session->:s, FileId:f, LineNote:n) never fails {
+    int64:k = raw notes_until(s, f, n.offset);
+    if (k > 0i64 && s.files[f.i].notes[k - 1i64].offset == n.offset) { s.files[f.i].notes[k - 1i64] = n; }
+    else { drop list_insert(@s.files[f.i].notes, k, n); }
+    pass NIL;
 };
 
 pub func:place_of = Place(Session->:s, Loc:loc) never fails {
@@ -141,15 +161,13 @@ pub func:place_of = Place(Session->:s, Loc:loc) never fails {
     }
     int64:line_start = is (s.files[f.i].line_count > 0i64) : s.lines[first + low] : 0i64;
     Place:p = Place{
-        file: f, name: s.files[f.i].name, line: low + 1i64, physical: low + 1i64, column: offset - line_start + 1i64, line_start: line_start };
-    if (s.files[f.i].has_notes) {
-        for (int64:i in 0i64...s.notes.count) {
-            LineNote:n = s.notes[i];
-            if (n.file.i == f.i && n.offset <= offset) {
-                p.line = p.physical - n.physical + n.line;
-                if (n.name.i != 0i64) { p.name = n.name; }
-            }
-        }
+        file: f, name: s.files[f.i].name, line: low + 1i64, physical: low + 1i64, column: offset - line_start + 1i64, line_start: line_start, system: s.files[f.i].system };
+    int64:notes = raw notes_until(s, f, offset);
+    if (notes > 0i64) {
+        LineNote:n = s.files[f.i].notes[notes - 1i64];
+        p.line = p.physical - n.physical + n.line;
+        p.name = n.name;
+        p.system = n.system;
     }
     pass p;
 };

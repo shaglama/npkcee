@@ -35,8 +35,8 @@ pub struct:SourceFile = {
     int64:line_count;
     SymId:guard;        // the macro that guards all of it, if one does
     bool:once;
-    bool:system;
-    bool:has_notes;     // there's a #line in it
+    bool:system;        // it's from one of the system's folders, or one of the system's files asked for it
+    List<LineNote>:notes;       // in the order of their places
     Loc:included_at;
 };
 
@@ -60,8 +60,9 @@ pub enum:RootKind = { Quote; Angle; System; After; };
 
 pub struct:Root = { string:path; RootKind:kind; };
 
+// From this place in a file on, what a line of it is said to be: after #line, or when the rest counts as the system's.
 #[derive(Copy)]
-pub struct:LineNote = { FileId:file; int64:offset; int64:physical; int64:line; SymId:name; };
+pub struct:LineNote = { int64:offset; int64:physical; int64:line; SymId:name; bool:system; };
 
 // A piece of text being read.
 #[derive(Copy)]

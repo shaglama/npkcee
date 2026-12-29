@@ -115,9 +115,11 @@ func:look_at = FoundFile(string:path, int64:root, bool:system) never fails {
     pass FoundFile{ found: true, content: move(r.value), path: path + "", root: root, system: system };
 };
 
-// Is what's being read the system's? Then so is what it asks for. What -imacros says isn't, though there are no warnings about it.
+// Is what's being read the system's? Then so is what it asks for, wherever that is. What -imacros says isn't, though there are no
+// warnings about it.
 func:in_system = bool(Session->:s) never fails {
-    pass s.files[s.now.file.i].system && !(raw (raw name_of(s, s.files[s.now.file.i].path)).eq(COMMAND_LINE));
+    FileId:f = s.now.file;
+    pass (raw place_of(s, raw loc_in_file(f, s.now.pos - s.files[f.i].at))).system && !(raw (raw name_of(s, s.files[f.i].path)).eq(COMMAND_LINE));
 };
 
 // The file that `"name"` or `<name>` is, as C17 6.10.2 leaves it to us: the folder of the
@@ -125,7 +127,8 @@ func:in_system = bool(Session->:s) never fails {
 pub func:find_header = FoundFile(Session->:s, string:name, bool:quoted, bool:after) never fails {
     // The program's own file wasn't found in a folder that another could come after.
     bool:next = after && s.now.file.i != s.main_file.i;
-    if (name.len > 0i64 && name.ptr[0i64] == 47u8) { pass raw look_at(name, -1i64, false); }
+    bool:system = raw in_system(s);
+    if (name.len > 0i64 && name.ptr[0i64] == 47u8) { pass raw look_at(name, -1i64, system); }
     SymId:folder = s.files[s.now.file.i].folder;
     int64:from = is (next) : s.files[s.now.file.i].root + 1i64 : 0i64;
     if (quoted && !next) {
@@ -134,20 +137,21 @@ pub func:find_header = FoundFile(Session->:s, string:name, bool:quoted, bool:aft
             FoundFile:f = raw look_at(name, -1i64, false);
             if (f.found) { pass f; }
         }
-        FoundFile:f = raw look_at(raw name_of(s, folder) + name, s.files[s.now.file.i].root, raw in_system(s));
+        FoundFile:f = raw look_at(raw name_of(s, folder) + name, s.files[s.now.file.i].root, system);
         if (f.found) { pass f; }
     }
     for (int64:i in from...s.roots.count) {
         RootKind:kind = s.roots[i].kind;
         if (kind == RootKind.Quote && !quoted) { continue; }
-        FoundFile:f = raw look_at(s.roots[i].path + "/" + name, i, kind == RootKind.System || kind == RootKind.After);
+        FoundFile:f = raw look_at(s.roots[i].path + "/" + name, i, system || kind == RootKind.System || kind == RootKind.After);
         if (f.found) { pass f; }
     }
     pass raw not_found();
 };
 
-func:file_at = FileId(Session->:s, SymId:path) never fails {
-    for (int64:i in 1i64...s.files.count) { if (s.files[i].path.i == path.i) { pass FileId{ i: i }; } }
+// A file that the program's own files and the system's ask for is there twice, since it counts as the system's only for those.
+func:file_at = FileId(Session->:s, SymId:path, bool:system) never fails {
+    for (int64:i in 1i64...s.files.count) { if (s.files[i].path.i == path.i && s.files[i].system == system) { pass FileId{ i: i }; } }
     pass NO_FILE;
 };
 
@@ -228,18 +232,18 @@ func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
     if (!f.found && raw can_miss(s, h)) { pass NIL; }
     if (!f.found) { pass raw unreadable(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" in the folders for headers`); }
     SymId:path = raw intern(s, f.path);
-    FileId:id = raw file_at(s, path);
+    FileId:id = raw file_at(s, path, f.system);
+    FileId:twin = raw file_at(s, path, !f.system);
+    bool:known = id.i != 0i64 || twin.i != 0i64;
     if (id.i == 0i64) {
         if (s.text.count + f.content.len > MAX_TEXT) { pass raw unreadable(s, hash.loc, SRC + 1i64, "this is more source text than npkcee can hold: 1 GiB"); }
         id = raw add_file(s, path, path, f.content, f.root, f.system, hash.loc);
-        if (raw same_as_once(s, id)) { s.files[id.i].once = true; pass NIL; }
+        s.files[id.i].guard = s.files[twin.i].guard;
     }
-    else {
-        if (s.files[id.i].once || once || s.endless) { s.files[id.i].once = true; pass NIL; }
-        SymId:guard = s.files[id.i].guard;
-        if (guard.i != 0i64 && s.syms[guard.i].macro_id.i != 0i64) { pass NIL; }
-        s.files[id.i].included_at = hash.loc;
-    }
+    if (known && (once || s.endless) || s.files[id.i].once || raw same_as_once(s, id)) { s.files[id.i].once = true; pass NIL; }
+    SymId:guard = s.files[id.i].guard;
+    if (guard.i != 0i64 && s.syms[guard.i].macro_id.i != 0i64) { pass NIL; }
+    s.files[id.i].included_at = hash.loc;
     if (once) { s.files[id.i].once = true; }
     pass raw enter_file(s, id);
 };
@@ -515,6 +519,15 @@ func:visibility = NIL(Session->:s) never fails {
     pass NIL;
 };
 
+// After #pragma GCC system_header the rest of this header counts as the system's.
+func:system_from_here = NIL(Session->:s, Loc:loc) never fails {
+    FileId:f = s.now.file;
+    if (f.i == s.main_file.i) { pass raw warn(s, loc, PP + 31i64, "#pragma GCC system_header is only for headers, and is ignored"); }
+    int64:offset = s.now.pos - s.files[f.i].at;
+    Place:p = raw place_of(s, raw loc_in_file(f, offset));
+    pass raw add_note(s, f, LineNote{ offset: offset, physical: p.physical, line: p.line, name: p.name, system: true });
+};
+
 // A #pragma, after that word. What isn't known is ignored, as C17 6.10.6 has it.
 func:pragma = NIL(Session->:s) never fails {
     Token:t = raw lex(s);
@@ -531,7 +544,8 @@ func:pragma = NIL(Session->:s) never fails {
         },
         (Word.Gcc) {
             Word:w = raw word_of(s, raw lex(s));
-            if (w == Word.SystemHeader) { s.files[s.now.file.i].system = true; }
+            // Where it's from _Pragma, pragma_text sees to it.
+            if (w == Word.SystemHeader) { if (s.now.file.i == NO_FILE.i) { s.files[NO_FILE.i].system = true; } else { drop system_from_here(s, t.loc); } }
             if (w == Word.Visibility) { drop visibility(s); }
         },
         (*) { if (t.kind == Tok.Ident && raw sym_reads(s, t.sym, "STDC")) { drop standard_pragma(s); } }
@@ -549,13 +563,29 @@ func:standard_pragma = NIL(Session->:s) never fails {
     pass NIL;
 };
 
+// Is the #pragma that comes next for the preprocessor alone, and does -E pass it on? What's for it alone is followed there too, and
+// isn't passed on, as with GCC and Clang. Only with -dD the reader still has to know what becomes of a macro.
+#[derive(Copy)]
+struct:Whose = { bool:ours; bool:passed; };
+
+func:whose = Whose(Session->:s) never fails {
+    Input:was = s.now;
+    s.keep_unknown = true;                  // it's read again
+    Word:w = raw word_of(s, raw lex(s));
+    bool:marks = w == Word.Gcc && (raw word_of(s, raw lex(s))) == Word.SystemHeader;
+    s.keep_unknown = false;
+    s.now = was;
+    bool:of_macros = w == Word.PushMacro || w == Word.PopMacro;
+    bool:ours = w == Word.Once || marks || of_macros;
+    pass Whose{ ours: ours, passed: s.opt.keep_pragmas && (!ours || of_macros && s.opt.keep_defines) };
+};
+
 func:pragma_line = Token(int64:at, int64:len, Loc:loc) never fails {
     pass Token{ kind: Tok.PragmaLine, flags: AT_BOL, sym: NO_SYM, at: at, len: len, loc: loc };
 };
 
 // The same from _Pragma: its text has been put in the session's, with a line's end after it.
 pub func:pragma_text = Token(Session->:s, int64:at, int64:len, Token:name) never fails {
-    if (s.opt.keep_pragmas) { pass raw pragma_line(at, len, name.loc); }
     Input:was = s.now;
     FileId:file = s.now.file;
     s.now.pos = at;
@@ -565,11 +595,14 @@ pub func:pragma_text = Token(Session->:s, int64:at, int64:len, Token:name) never
     s.now.file = NO_FILE;
     Loc:end_was = s.outer_end;
     s.outer_end = raw in_file(s, name.loc);
-    drop pragma(s);
+    Whose:way = raw whose(s);
+    if (way.ours || !way.passed) { drop pragma(s); }
     s.in_directive = false;
     s.outer_end = end_was;
     s.now = was;
     if (s.files[NO_FILE.i].once) { s.files[NO_FILE.i].once = false; s.files[file.i].once = true; }
+    if (s.files[NO_FILE.i].system) { s.files[NO_FILE.i].system = false; drop system_from_here(s, name.loc); }
+    if (way.passed) { pass raw pragma_line(at, len, name.loc); }
     pass raw nothing_more(name.loc);
 };
 
@@ -597,7 +630,8 @@ func:name_in_quotes = SymId(Session->:s, Token:t) never fails {
     pass name;
 };
 
-func:line = NIL(Session->:s, Token:first) never fails {
+// `#line 5 "m.y"`, or with `marker` the `# 5 "m.y"` of what's preprocessed. `first` is the token before the name.
+func:line = NIL(Session->:s, Token:first, bool:marker) never fails {
     Token:t = first;
     if (t.kind == Tok.Ident) { s.unread = t; s.has_unread = true; t = raw pp_next(s); }
     IntText:n = raw read_decimal(s, t.at, t.len);
@@ -611,17 +645,22 @@ func:line = NIL(Session->:s, Token:first) never fails {
     else if (name.kind != Tok.Newline) {
         drop err(s, name.loc, PP + 9i64, `a file's name in quotes belongs here, not "&{raw spelling(s, name)}"`);
     }
+    // After the name in `# 1 "m.h" 1 3` 1 is for a file that's gone into, 2 for one that's come back to, 3 for the system's, and 4 for C++.
+    bool:says = marker && name.kind == Tok.Str;
+    bool:system = false;
+    if (says) {
+        name = raw lex(s);
+        while (name.kind == Tok.Number) unbounded { if (raw (raw spelling(s, name)).eq("3")) { system = true; } name = raw lex(s); }       // the line has an end
+    }
     if (name.kind != Tok.Newline) { drop finish_line(s); }
     // From the next line on.
     int64:next = s.now.pos + 1i64 - s.files[s.now.file.i].at;
     Place:p = raw place_of(s, raw loc_in_file(s.now.file, next));
     if (file.i == 0i64) { file = p.name; }
     // `# 1 "m.c"` at the start of what's preprocessed says what it was made of, and that's its name for a debugger too. GCC writes 0.
-    bool:at_start = first.kind == Tok.Number && n.value < 2u64 && s.now.file.i == s.main_file.i && first.at == s.files[s.main_file.i].at + 2i64;
+    bool:at_start = marker && n.value < 2u64 && s.now.file.i == s.main_file.i && first.at == s.files[s.main_file.i].at + 2i64;
     if (s.opt.preprocessed && at_start) { s.files[s.main_file.i].name = file; }
-    s.files[s.now.file.i].has_notes = true;
-    drop list_push(@s.notes, LineNote{ file: s.now.file, offset: next, physical: p.physical, line: n.value =>! int64, name: file });
-    pass NIL;
+    pass raw add_note(s, s.now.file, LineNote{ offset: next, physical: p.physical, line: n.value =>! int64, name: file, system: is (says) : system : p.system });
 };
 
 // --- conditions -----------------------------------------------------------------------------------------------------
@@ -784,23 +823,21 @@ func:directive = Token(Session->:s, Token:hash) never fails {
             if (s.conds.count <= s.now.conds) { drop err(s, hash.loc, PP + 11i64, "there's no #if for this #endif"); drop finish_line(s); }
             else { drop close_cond(s, hash); }
         },
-        (Word.Line)  { drop line(s, raw lex(s)); },
+        (Word.Line)  { drop line(s, raw lex(s), false); },
         (Word.Err)   { drop err(s, hash.loc, PP + 17i64, "#error " + raw rest_of_line(s)); },
         (Word.Warn)  { drop tell(s, hash.loc, PP + 19i64, "#warning " + raw rest_of_line(s)); },
         (Word.Pragma) {
-            if (s.opt.keep_pragmas) {
-                int64:at = s.now.pos;
-                // `once` is ours: the file that comes out has no includes.
-                if (raw word_of(s, raw lex(s)) == Word.Once) { s.files[s.now.file.i].once = true; drop finish_line(s); }
-                else {
-                    while (s.text[at] == 32u8 || s.text[at] == 9u8) unbounded { at += 1i64; }      // the line has an end
-                    if (raw next_char_is(s, 10u8)) { } else { drop finish_line(s); }
-                    s.in_directive = false;
-                    s.now.bol = true;
-                    pass raw pragma_line(at, s.now.pos - at, hash.loc);
-                }
+            int64:at = s.now.pos;
+            while (s.text[at] == 32u8 || s.text[at] == 9u8) unbounded { at += 1i64; }      // the line has an end
+            Whose:way = raw whose(s);
+            if (way.ours || !way.passed) { drop pragma(s); }
+            else { discard(raw lex(s)); }                       // it can have a quote that isn't closed
+            drop finish_line(s);
+            if (way.passed) {
+                s.in_directive = false;
+                s.now.bol = true;
+                pass raw pragma_line(at, s.now.pos - at, hash.loc);
             }
-            else { drop pragma(s); drop finish_line(s); }
         },
         (Word.Embed) {
             Token:made = raw embed(s, hash);
@@ -811,7 +848,7 @@ func:directive = Token(Session->:s, Token:hash) never fails {
         (Word.Ident) { drop finish_line(s); },
         (*) {
             if (s.opt.assembly) { drop finish_line(s); }
-            else if (t.kind == Tok.Number) { drop line(s, t); }
+            else if (t.kind == Tok.Number) { drop line(s, t, true); }
             else if (t.kind != Tok.Newline) {
                 drop err(s, t.loc, PP + 29i64, `there's no directive "#&{raw spelling(s, t)}"`);
                 drop finish_line(s);

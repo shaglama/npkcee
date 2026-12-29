@@ -770,6 +770,52 @@ for first in '# 1 "sub/m.c"', '# 0 "sub/m.c"', '# 5 "sub/m.c"', '\n# 1 "sub/m.c"
         names = [[w.split()[-1] for w in t[1].splitlines()] for t in told]
         check(f"{line.split(' -o')[0]} that begins with {first!r}", told[0][0] == told[1][0] == 0 and names[0] == names[1] and len(names[0]) == 1 + ("-g" in line), str(names))
 
+# Some of what a #pragma says is for the preprocessor. So it counts with -E, for a rule and in assembly too, as with GCC and Clang. There it was only passed on, and the macros were wrong after it.
+PUSHED = {
+    "m.c": '#define N 1\n#pragma push_macro("N")\n#undef N\n#define N 2\nint a = N;\n#pragma pop_macro("N")\nint b = N;\n_Pragma("push_macro(\\"N\\")")\n#undef N\nint N = 3;\n_Pragma("pop_macro(\\"N\\")") int c = N;\nint main(void) { return a * 100 + b * 10 + c != 211; }\n',
+    "s.S": '#define R ret\n#pragma push_macro("R")\n#undef R\n#define R nop\n.globl f\nf: R\n#pragma pop_macro("R")\n R\n.section .note.GNU-stack\n',
+    "asks.c": '#define USED\n#pragma push_macro("USED")\n#undef USED\n#pragma pop_macro("USED")\n#ifdef USED\n#include "used.h"\n#else\n#include "unused.h"\n#endif\nint x;\n', "used.h": "", "unused.h": "",
+    "once.c": '#include "once.h"\n#include "once.h"\nint main(void) { return once; }\n', "once.h": '_Pragma("once")\nstatic int once = 0;\n',
+    "self.c": "int f(int n) { return n; }\n#define f(n) f(n + 1)\nint main(void) { return f(1) != 2; }\n"}
+for line, *told in each(PUSHED, ["$CC -E -P m.c", "$CC -E -P s.S", "$CC -E -P once.c", "$CC -c s.S && objdump -d --no-show-raw-insn s.o | tail -2", "$CC -MM asks.c", "$CC -MMD -c asks.c && cat asks.d", "$CC -MMD -MF asks.d -E asks.c -o x.i && cat asks.d",
+                                *(f"$CC {name}.c -o p && ./p && $CC -E {more}{name}.c -o x.i && $CC x.i -o q && ./q && $CC -save-temps {name}.c -o r && ./r" for name in ("m", "once", "self") for more in ("", "-dD ", "-dD -P "))], NPKCEE, "gcc", "clang-20"):
+    told = told[:2 if "self.c" in line else 3]                          # Clang has the macros count once more
+    came = [[own for own, _ in rules(t[1]).values()] if "asks" in line else t[1].split() for t in told]
+    check(line, all(t[0] == 0 and c == came[0] for t, c in zip(told, came)) and (came[0] or "./p" in line), str([(t[0], c, t[2]) for t, c in zip(told, came)]))
+
+# What counts as the system's: the rest of a header after #pragma GCC system_header, and what the system's headers ask for, wherever that is. There are no warnings about it, it isn't in the rules of
+# -MM and -MMD, and what's preprocessed says that it's the system's. A program's own file can't ask for that.
+WHOSE = {
+    "m.c": '#include "own.h"\n#include <sys.h>\n#include "op.h"\nint m[1] = {1, 2};\n', "op.h": '_Pragma("GCC system_header") int op[1] = {1, 2};\n',
+    "own.h": '#define TWICE 1\n#define TWICE 2\nint before[1] = {1, 2};\n#pragma GCC system_header\n#define TWICE 3\nint after[1] = {1, 2};\n#include "asked.h"\n', "asked.h": "#define ASKED 1\n#define ASKED 2\nint asked[1] = {1, 2};\n",
+    "sys/sys.h": "#line 5\n#include <far.h>\nint sys[1] = {1, 2};\n", "inc/far.h": '#define FAR 1\n#define FAR 2\nint far[1] = {1, 2};\n#include "next.h"\n', "inc/next.h": "int next[1] = {1, 2};\n",
+    "alone.c": "#pragma GCC system_header\n#define M 1\n#define M 2\nint alone[1] = {1, 2};\n",
+    "both.c": "#define NAME(x) own_##x\n#include <list.h>\n#include <both.h>\n#undef NAME\n#define NAME(x) again_##x\n#include <list.h>\n", "sys/both.h": "#undef NAME\n#define NAME(x) sys_##x\n#include <list.h>\n#include <list.h>\n", "inc/list.h": "extern int NAME(a)[];\nint NAME(a)[1] = {1, 2};\n",
+    "late.c": '#include <guards.h>\n#include "guarded.h"\n', "sys/guards.h": "#include <guarded.h>\n", "inc/guarded.h": "#ifndef GUARDED\n#define GUARDED\nint guarded[1] = {1, 2};\n#endif\n",
+    "hand.i": '# 1 "a.c"\n# 1 "/usr/include/x.h" 1 3 4\nint x[1] = {1, 2};\n# 2 "a.c" 2\nint y[1] = {1, 2};\n# 9 "z.h" 1 3\n#line 5 "w.h"\nint w[1] = {1, 2};\n# 3 "a.c" 2\nint z[1] = {1, 2};\n'}
+WHERE = "-I inc -isystem sys"
+for line, *told in each(WHOSE, [f"$CC {WHERE} {words}" for words in ("-c m.c", "-c alone.c", "-c both.c", "-c late.c", "-c hand.i", "-E m.c -o m.i", "-E alone.c -o alone.i", "-E m.c -o m.i 2> no; $CC -c m.i", "-E alone.c -o alone.i 2> no; $CC -c alone.i", "-E both.c -o both.i; $CC -c both.i",
+                                                                     "-E -dD m.c -o m.i 2> no; $CC -c m.i", "-save-temps -c m.c", "-S m.c", "-Werror -c late.c")], NPKCEE, "gcc", "clang-20"):
+    places = [(t[0], sorted(re.findall(r"^(?:\./)?([^\n:]+:\d+):\d+: warning", t[2], re.M))) for t in told]
+    check(line, places[0] in places[1:] and (places[0][1] or "late" in line), f"{places} {told[0][2]}")
+for line, *told in each(WHOSE, [f"$CC {WHERE} {ask} {name}.c -o x -MF r && cat r" for ask in ("-MM", "-M", "-c -MMD", "-E -MMD") for name in ("m", "both", "late")], NPKCEE, "gcc", "clang-20"):
+    came = [{os.path.normpath(w) for w in t[1].replace("\\\n", " ").partition(":")[2].split() if not w.startswith("/")} for t in told]
+    # Where the system asks first for what the program asks for too, GCC leaves it out.
+    check(line, came[0] == came[2] and (came[0] == came[1]) != ("late" in line and " -M " not in line), str(came))
+# In the text each thing has the name of its file, the line, and if it's the system's.
+for line, *told in each(WHOSE, [f"$CC {WHERE} -E {more}{name}.c" for more in ("", "-dD ") for name in ("m", "alone", "both", "late")], NPKCEE, "gcc", "clang-20"):
+    whose = []
+    for t in told:
+        whose.append([])
+        for l in t[1].split("\n"):
+            mark = re.match(r'# (\d+) "(.*)"([ \d]*)$', l)
+            if mark:
+                at, name, system = int(mark[1]) - 1, os.path.normpath(mark[2]), " 3" in mark[3]
+            elif "int " in l:
+                whose[-1].append((l.split("int ")[1].split("[")[0], name, at, system))
+            at += 1
+    check(line, whose[0] == whose[1] == whose[2] and len(whose[0]) > 0, f"\n  npkcee  {whose[0]}\n  GCC     {whose[1]}\n  Clang   {whose[2]}")
+
 # Assembly, when no object file is wanted. -S has its text, and with -fsyntax-only an assembler looks for the mistakes.
 ASSEMBLY = {
     "t.S": '#include "t.inc"\n#define G g\n.globl G\nG: ret\n', "t.inc": ".set k, 1\n", "u.S": "u: ret\n", "s.s": "s: ret\n", "bad.S": '#include "t.inc"\n#define N nosuch\n\nf: N\n', "bad.s": "f:\n nosuch\n",

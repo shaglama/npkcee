@@ -462,16 +462,20 @@ func:pragma_operator = Token(Session->:s, Token:name) never fails {
 
 // The next token, with all macros expanded.
 pub func:pp_next = Token(Session->:s) never fails {
+    bool:begins = false;                        // what was first on this line is a _Pragma that's done with
     while (true) unbounded {                    // each turn reads a token
         if (raw reads_no_more(s)) { pass raw nothing_more(NO_LOC); }
         Token:t = raw next_plain(s);
+        if (begins) { t.flags |= AT_BOL; }
         if (t.kind != Tok.Ident) { pass t; }
         MacroId:m = s.syms[t.sym.i].macro_id;
-        if (m.i == 0i64) {
+        // What's preprocessed has had them, and with -dD they're there all the same.
+        if (m.i == 0i64 || s.opt.preprocessed && !s.in_directive) {
             // In an argument it waits until the macro has been put together: `#x` can still want its text.
             if (s.syms[t.sym.i].word != Word.PragmaOp || s.in_directive || s.depth > 0i64) { pass t; }
             Token:line = raw pragma_operator(s, t);
             if (line.kind == Tok.PragmaLine) { pass line; }
+            begins = (t.flags & AT_BOL) != 0i64;
             continue;
         }
         if ((t.flags & NO_EXPAND) != 0i64) { pass t; }
