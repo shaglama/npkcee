@@ -1699,6 +1699,23 @@ for line, *told in each(PAST, [f"$CC -w {options} -fno-stack-protector -U_FORTIF
     check(line, [t[0] for t in told] == [0, 0] and len(gccs) == len(WRITES) and npkcees == gccs, str(told[0][2]) + str({w: (npkcees.get(w), n) for w, n in gccs.items() if npkcees.get(w) != n}))
     stops[line] = sum(n != "48" for n in npkcees.values())
 check("the levels of _FORTIFY_SOURCE", [n for line, n in stops.items() if " -O2 -fno-stack" in line] == [0, 12, 15, 26, 26], str(stops))
+# Only what has to be checked goes to a function that checks. Where a length is sure to fit, or nobody knows how much room there is, it's the plain one, as with GCC or Clang. (`made` is as long as the running program says.)
+CALLS = ("memcpy(D, f, N)|memmove(D, f, N)|mempcpy(D, f, N)|memset(D, 0, N)|explicit_bzero(D, N)|strcpy(D, f)|strcpy(D, \"abc\")|stpcpy(D, f)|strcat(D, f)|strncpy(D, f, N)|strncat(D, f, N)|strlcpy(D, f, N)|strlcat(D, f, N)|bzero(D, N)|sprintf(D, \"%d\", k)|snprintf(D, N, \"%d\", k)|vsprintf(D, f, ap)|"
+         "vsnprintf(D, N, f, ap)|fgets(D, N, st)|fgets_unlocked(D, N, st)|fread(D, 1, N, st)|fread(D, n, N, st)|fread_unlocked(D, 2, N, st)|read(0, D, N)|pread(0, D, N, 0)|readlink(f, D, N)|readlinkat(0, f, D, N)|getcwd(D, N)|confstr(0, D, N)|ttyname_r(0, D, N)|getlogin_r(D, N)|gethostname(D, N)|"
+         "getdomainname(D, N)|getgroups(N, D)|realpath(f, D)|ptsname_r(0, D, N)|wctomb(D, k)|wcstombs(D, ws, N)|mbstowcs(D, f, N)|recv(0, D, N, 0)|recvfrom(0, D, N, 0, 0, 0)|poll(D, N, 0)|ppoll(D, N, 0, 0)|wmemcpy(D, ws, N)|wmemmove(D, ws, N)|wmempcpy(D, ws, N)|wmemset(D, 0, N)|wcscpy(D, ws)|wcpcpy(D, ws)|"
+         "wcsncpy(D, ws, N)|wcpncpy(D, ws, N)|wcscat(D, ws)|wcsncat(D, ws, N)|wcslcpy(D, ws, N)|wcslcat(D, ws, N)|swprintf(D, N, L\"%d\", k)|fgetws(D, N, st)|wcrtomb(D, k, 0)|mbsrtowcs(D, &f, N, 0)|wcsrtombs(D, &ws, N, 0)|inet_ntop(AF_INET, f, D, N)|inet_pton(AF_INET, f, D)|printf(\"%d\", k)|syslog(0, f)").split("|")
+CALLS = [re.sub(r"\bN\b", n, call.replace("D", f"(void *){room}")) for call in CALLS for room in (("d", "p->a", "to", "made") if "D" in call else ("",)) for n in (("2", "65", "n") if re.search(r"\bN\b", call) else ("",))]
+CALLER = {"calls.c": "#define _GNU_SOURCE\n" + "".join(f"#include <{h}.h>\n" for h in ("arpa/inet", "poll", "stdarg", "stdio", "stdlib", "string", "strings", "sys/socket", "syslog", "unistd", "wchar")) + "char d[64]; struct { char a[64]; int last; } *p;\n"
+          + "".join(f"void f{i}(char *to, const char *f, const wchar_t *ws, FILE *st, int k, size_t n, size_t m, va_list ap) {{ char *made = malloc(m); {call}; free(made); }}\n" for i, call in enumerate(CALLS))}
+checked = []
+for level in 1, 2, 3:
+    called = []
+    for compiler in NPKCEE, "gcc", "clang-20":
+        out = comes_of(CALLER, compiler, f"$CC -w -O2 -fno-stack-protector -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={level} -c calls.c && objdump -dr --no-show-raw-insn calls.o")[1]
+        called.append([sorted(set(re.findall(r"R_X86_64_PLT32\s+(\w+)", part)) - {"malloc", "free"}) for part in re.split(r"\n[0-9a-f]+ <f\d+>:", out)[1:]])
+    check(f"what's called at level {level}", [len(c) for c in called] == [len(CALLS)] * 3 and all(mine in theirs for mine, *theirs in zip(*called)), str([(call, *c) for call, *c in zip(CALLS, *called) if c[0] not in c[1:]][:10]))
+    checked.append(sum("_chk" in name for names in called[0] for name in names))
+check("how much is checked at each level", checked[0] < checked[1] < checked[2], str(checked))
 # Of a level that there isn't, the header says that it's 3. Nothing else is said, and what a program has under such a name is its own.
 for line, *told in each({"x.c": "#include <stdio.h>\nint main(void) { char a[4]; return !fgets(a, sizeof a, stdin); }\n", "own/features.h": "#ifndef MINE\n#define MINE 1\n#include_next <features.h>\n#endif\n", "alone/features.h": "#define MINE 2\n",
                          "y.c": "#include <features.h>\n#include <limits.h>\nint x[] = { MINE, __USE_FORTIFY_LEVEL + 0 };\n", "z.c": "#include <features.h>\nint x[] = { MINE };\n"},
