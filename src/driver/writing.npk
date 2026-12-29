@@ -16,3 +16,57 @@ pub func:new_writer = NioW(string:path) {
     w.mode = NioMode.Full;
     pass move(w);
 };
+
+// Lets go of a writer that couldn't write. Without this its memory would be missed when the program ends.
+func:give_up = NIL(NioW->:w) never fails {
+    if (w.cap == 0i64) { pass NIL; }                    // nio_end came as far as closing it
+    dalloc(w.buf =>! wild int8->);
+    w.buf = NULL;
+    w.cap = 0i64;
+    w.len = 0i64;
+    if (w.owned) { discard(close(w.sink) ?| NIL); }
+    pass NIL;
+};
+
+// The end of what's written to `w`, where `so_far` is how it went until now. Whatever failed is the system's error.
+pub func:finish = NIL(NioW->:w, Result<NIL>:so_far) {
+    if (so_far.is_error) { drop give_up(w); fail so_far.err; }
+    Result<NIL>:r = nio_end(w);
+    if (r.is_error) { drop give_up(w); fail r.err; }
+    pass NIL;
+};
+
+// A writer for a file, or for standard output when that's `-`.
+pub func:writer_to = NioW(string:path) {
+    if (!(raw path.eq("-"))) { pass relay new_writer(path); }
+    NioW:w = raw nio_stdout();
+    w.mode = NioMode.Full;
+    pass move(w);
+};
+
+// A file with `text` in it, and nothing else.
+pub func:write_text = NIL(string:path, string:text) {
+    NioW:w = relay writer_to(path);
+    Result<NIL>:r = nio_put(@w, text);
+    pass relay finish(@w, r);
+};
+
+fixed int64[25]:NUMBERS = [ 1i64, 2i64, 4i64, 5i64, 6i64, 9i64, 11i64, 12i64, 13i64, 16i64, 17i64, 20i64, 21i64, 22i64, 23i64, 24i64, 26i64, 27i64, 28i64, 30i64, 32i64, 36i64, 40i64, 116i64, 122i64 ];
+fixed string[25]:WORDS = [ "Operation not permitted", "No such file or directory", "Interrupted system call", "Input/output error", "No such device or address", "Bad file descriptor",
+    "Resource temporarily unavailable", "Cannot allocate memory", "Permission denied", "Device or resource busy", "File exists", "Not a directory", "Is a directory", "Invalid argument",
+    "Too many open files in system", "Too many open files", "Text file busy", "File too large", "No space left on device", "Read-only file system", "Broken pipe", "File name too long",
+    "Too many levels of symbolic links", "Stale file handle", "Disk quota exceeded" ];
+
+// The system's number for one of its errors. Nitpick only has names for five of them, and no way to ask for the number. But that's
+// what an `Error` of the system's is, in four bytes and with a minus before it.
+pub func:number_of = int64(Error:why) never fails {
+    wild int32->:bytes = (@why) =>! wild int32->;
+    pass 0i64 - (bytes[0i64] => int64);
+};
+
+// `: ` and why the system couldn't do it, in the words that every program has for it. Nothing for an error that isn't the system's.
+pub func:because = string(Error:why) never fails {
+    int64:number = raw number_of(why);
+    for (int64:i in 0i64...25i64) { if (NUMBERS[i] == number) { pass ": " + WORDS[i]; } }
+    pass is (number > 0i64 && number < 4096i64) : `: error &{number} of the system` : "";
+};

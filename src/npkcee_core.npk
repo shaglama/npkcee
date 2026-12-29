@@ -394,13 +394,57 @@ func:start = NIL(Session->:s, Job->:job) never fails {
     pass NIL;
 };
 
-// A file to write, or a message that it can't be written.
-func:file_for = NioW(Session->:s, string:path) {
-    Result<NioW>:r = new_writer(path);
-    if (!r.is_error) { pass move(r.value); }
-    drop fatal(s, NO_LOC, SRC + 3i64, `"&{path}" can't be written`);
-    nio_end(@s.err) ?! CannotWrite;
-    fail CannotWrite;
+func:whole_file = string(string:path) { pass relay read_file(relay to_cstring(path)); };
+
+// Says that it can't be written, and why.
+func:not_written = NIL(Session->:s, string:path, Error:why) never fails {
+    pass raw fatal(s, NO_LOC, SRC + 3i64, (is (raw path.eq("-")) : "standard output can't be written to" : `"&{path}" can't be written`) + raw because(why));
+};
+
+// A file with `text` in it, or a message that it can't be written.
+func:put_in = NIL(Session->:s, string:path, string:text) {
+    Result<NIL>:r = write_text(path, text);
+    if (r.is_error) { drop not_written(s, path, r.err); fail CannotWrite; }
+    pass NIL;
+};
+
+func:write_kind = NIL(Session->:s, Job->:job, NioW->:out) {
+    if (job.only_pp && job.only_macros) { pass relay emit_macros(s, out); }
+    if (job.only_pp) { pass relay emit_preprocessed(s, out, job.marks); }
+    pass relay write_module(s, out);
+};
+
+// What npkcee_core makes of the program.
+func:write_output = NIL(Session->:s, Job->:job, string:to) {
+    NioW:out = relay writer_to(to);
+    Result<NIL>:r = write_kind(s, job, @out);
+    pass relay finish(@out, r);
+};
+
+// Everything that's written, once the program is read. When it fails that has been said.
+func:make_files = NIL(Session->:s, Job->:job) {
+    // Where only the rule is wanted, the file after -o has nothing else in it, as with GCC.
+    string:emptied = is (job.deps_only && !(raw job.output.eq("-"))) : job.output + "" : "";
+    string:to = is (job.deps_only) : "/dev/null" : (is (job.output.len == 0i64) : "-" : job.output + "");
+    // Only now: a file with a mistake in it leaves no output behind.
+    if (job.only_pp || !job.only_check && s.errors == 0i64) {
+        Result<NIL>:r = write_output(s, job, to);
+        if (r.is_error) { drop not_written(s, to, r.err); fail CannotWrite; }
+    }
+    // These two are empty: that they're there says it.
+    if (job.careful.len > 0i64 && s.careful_registers && s.errors == 0i64) { relay put_in(s, job.careful, ""); }
+    if (job.outside.len > 0i64 && s.file_asm.count > 0i64 && s.errors == 0i64) { relay put_in(s, job.outside, ""); }
+    if (job.deps.len == 0i64) { pass NIL; }
+    // What comes after the last error that's shown hasn't been read yet, and it can have headers too.
+    while ((raw pp_next(s)).kind != Tok.Eof) unbounded { }             // the files end
+    bool:fine = s.errors == 0i64;
+    bool:same = raw emptied.eq(job.deps);
+    // That one is made first, since the rule can go in the same file by another name.
+    if (fine && !same && emptied.len > 0i64) { relay put_in(s, emptied, ""); }
+    // As with GCC, a program with a mistake in it has a rule all the same: the mistake can be in a header that
+    // make knows how to make again. There's none when a file is missing, and a mistake leaves nothing new after -o.
+    if (!s.cut_short && (fine || !same)) { relay put_in(s, job.deps, raw dependencies(s, job.deps_for, job.deps_own, job.deps_phony)); }
+    pass NIL;
 };
 
 func:main = int32(cstring[]:argv) {
@@ -415,13 +459,14 @@ func:main = int32(cstring[]:argv) {
     }
     if (s.stopped) { nio_end(@s.err) ?! CannotWrite; exit EXIT_USAGE; }
     drop start(@s, @job);
-    FoundFile:f = raw find_header(@s, job.input, true, false);
-    if (!f.found) {
-        drop fatal(@s, NO_LOC, SRC + 2i64, `"&{job.input}" can't be read`);
+    // Only there, and not in the folders for headers.
+    Result<string>:f = whole_file(job.input);
+    if (f.is_error) {
+        drop fatal(@s, NO_LOC, SRC + 2i64, `"&{job.input}" can't be read&{raw because(f.err)}`);
         nio_end(@s.err) ?! CannotWrite;
         exit EXIT_USAGE;
     }
-    string:content = move(f.content);
+    string:content = move(f.value);
     if (job.before.count > 0i64) {
         string:lines = "";
         for (int64:i in 0i64...job.before.count) { lines = lines + `#include "&{job.before[i]}"` + "\n"; }
@@ -440,45 +485,9 @@ func:main = int32(cstring[]:argv) {
         // Whatever has no meaning has had its error.
         if (s.first_bad.v != 0i64 && s.errors == 0i64) { drop fatal(@s, s.first_bad, GEN + 2i64, "npkcee can't make sense of this, and doesn't say why: that's a mistake in npkcee"); }
     }
-    // Where only the rule is wanted, the file after -o has nothing else in it, as with GCC.
-    string:emptied = is (job.deps_only && !(raw job.output.eq("-"))) : job.output + "" : "";
-    if (job.deps_only) { job.output = "/dev/null"; }
-    if (job.only_pp || !job.only_check && s.errors == 0i64) {
-        // Only now: a file with a mistake in it leaves no output behind.
-        NioW:out = is (job.output.len == 0i64 || raw job.output.eq("-")) : raw nio_stdout() : file_for(@s, job.output) ?! CannotWrite;
-        out.mode = NioMode.Full;
-        if (job.only_pp && job.only_macros) { emit_macros(@s, @out) ?! CannotWrite; }
-        else if (job.only_pp) { emit_preprocessed(@s, @out, job.marks) ?! CannotWrite; } else { write_module(@s, @out) ?! CannotWrite; }
-        nio_end(@out) ?! CannotWrite;
-    }
-    // These two are empty: that they're there says it.
-    if (job.careful.len > 0i64 && s.careful_registers && s.errors == 0i64) {
-        NioW:to = file_for(@s, job.careful) ?! CannotWrite;
-        nio_end(@to) ?! CannotWrite;
-    }
-    if (job.outside.len > 0i64 && s.file_asm.count > 0i64 && s.errors == 0i64) {
-        NioW:to = file_for(@s, job.outside) ?! CannotWrite;
-        nio_end(@to) ?! CannotWrite;
-    }
-    if (job.deps.len > 0i64) {
-        // What comes after the last error that's shown hasn't been read yet, and it can have headers too.
-        while ((raw pp_next(@s)).kind != Tok.Eof) unbounded { }             // the files end
-        bool:fine = s.errors == 0i64;
-        bool:same = raw emptied.eq(job.deps);
-        // That one is made first, since the rule can go in the same file by another name.
-        if (fine && !same && emptied.len > 0i64) {
-            NioW:none = file_for(@s, emptied) ?! CannotWrite;
-            nio_end(@none) ?! CannotWrite;
-        }
-        // As with GCC, a program with a mistake in it has a rule all the same: the mistake can be in a header that
-        // make knows how to make again. There's none when a file is missing, and a mistake leaves nothing new after -o.
-        if (!s.cut_short && (fine || !same)) {
-            NioW:to = is (raw job.deps.eq("-")) : raw nio_stdout() : file_for(@s, job.deps) ?! CannotWrite;
-            nio_put(@to, raw dependencies(@s, job.deps_for, job.deps_own, job.deps_phony)) ?! CannotWrite;
-            nio_end(@to) ?! CannotWrite;
-        }
-    }
+    Result<NIL>:made = make_files(@s, @job);
     nio_end(@s.err) ?! CannotWrite;
+    if (made.is_error) { exit EXIT_USAGE; }
     exit is (s.defect) : EXIT_DEFECT : is (s.errors > 0i64) : EXIT_SOURCE : EXIT_OK;
 };
 

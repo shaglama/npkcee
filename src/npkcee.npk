@@ -122,14 +122,27 @@ struct:Work = {
     string:home;                    // where npkcee is
     string:room;                    // the folder for what's in between
     int64:made;                     // how many files are in it
+    int64:status;                   // what the last program ended with, or -1 if it didn't come to that
 };
 
 func:say = NIL(string:t) never fails {
     NioW:w = raw nio_stderr();
     Result<NIL>:r = nio_line(@w, t);
-    if (r.is_error) { }
-    Result<NIL>:e = nio_end(@w);
-    if (e.is_error) { }
+    Result<NIL>:e = finish(@w, r);
+    if (e.is_error) { }                 // there's nobody left to tell
+    pass NIL;
+};
+
+// Says that it can't be written, and why. Not where the reader has gone (`| head`): that's no mistake, and GCC says nothing either.
+func:not_written = NIL(string:path, Error:why) never fails {
+    if ((raw number_of(why)) == 32i64) { pass NIL; }
+    pass raw say("npkcee: " + (is (raw path.eq("-")) : "standard output can't be written to" : `"&{path}" can't be written`) + raw because(why));
+};
+
+// A file with `text` in it, or standard output.
+func:put_in = NIL(string:path, string:text) {
+    Result<NIL>:r = write_text(path, text);
+    if (r.is_error) { drop not_written(path, r.err); fail Failed; }
     pass NIL;
 };
 
@@ -517,6 +530,28 @@ func:quoted = string(string:t) never fails {
     pass r + "\"";
 };
 
+// One program, to its end. What it says is passed on.
+func:run_through = NIL(Work->:w, string:exe, List<string>->:words) {
+    w.status = -1i64;
+    Result<Ending>:r = run_program(@w.watch, exe, words, @w.env);
+    if (r.is_error) { drop say(`npkcee: "&{exe}" can't be run`); fail Failed; }
+    Ending:x = move(r.value);
+    if (!x.started) { drop say(`npkcee: "&{exe}" can't be run`); fail Failed; }
+    if (w.watch.stopped) { fail Failed; }
+    // Where what it said can't be passed on, there's nobody to tell. It counts all the same, as with GCC.
+    Result<NIL>:heard = pour(@w.watch, 2i64, x.err);
+    if (heard.is_error) { }
+    if (w.watch.stopped) { fail Failed; }
+    Result<NIL>:shown = pour(@w.watch, 1i64, x.out);
+    if (shown.is_error) { drop not_written("-", shown.err); fail Failed; }
+    if (w.watch.stopped) { fail Failed; }
+    if (!x.exited) { drop say(`npkcee: "&{exe}" was stopped by signal &{x.status}`); fail Failed; }
+    w.status = x.status;
+    if (x.status == 3i64 && raw stops(exe, "/npkcee_core")) { drop say("npkcee: that's a mistake in npkcee itself, and not in the program"); }
+    if (x.status != 0i64) { fail Failed; }
+    pass NIL;
+};
+
 // `makes` is the file that comes of it, when that's for whoever started npkcee, and otherwise nothing.
 func:run = NIL(Work->:w, string:exe, List<string>->:words, string:makes) {
     if (w.show) {
@@ -528,17 +563,12 @@ func:run = NIL(Work->:w, string:exe, List<string>->:words, string:makes) {
     // LLVM's programs write over an old file, and an object file has to be a new one, as with GCC and Clang.
     if (w.stage == Stage.Object) { drop make_way(makes); }
     Mark:was = raw mark_of(makes);
-    Result<Ending>:r = run_program(@w.watch, exe, words, @w.env);
-    if (r.is_error) { drop say(`npkcee: "&{exe}" can't be run`); fail Failed; }
-    Ending:x = move(r.value);
-    if (!x.started) { drop say(`npkcee: "&{exe}" can't be run`); fail Failed; }
-    // What was running didn't come to its end, so neither did the file.
-    if (w.watch.stopped) { drop remove_changed(makes, was); fail Failed; }
-    if (!(raw pour(@w.watch, 2i64, x.err)) || !(raw pour(@w.watch, 1i64, x.out))) { fail Failed; }
-    if (!x.exited) { drop say(`npkcee: "&{exe}" was stopped by signal &{x.status}`); fail Failed; }
-    if (x.status == 3i64 && raw stops(exe, "/npkcee_core")) { drop say("npkcee: that's a mistake in npkcee itself, and not in the program"); }
-    if (x.status != 0i64) { fail Failed; }
-    pass NIL;
+    Result<NIL>:r = run_through(w, exe, words);
+    if (!r.is_error) { pass NIL; }
+    // What it wrote before it failed mustn't look finished to make. But when NIKOS's programs come to their end, they may mean
+    // something else by it.
+    if (w.stage != Stage.Verify || w.watch.stopped) { drop remove_changed(makes, was); }
+    fail Failed;
 };
 
 func:add = NIL(List<string>->:words, List<string>->:more) never fails {
@@ -613,11 +643,30 @@ func:look_for = NIL(string:path) {
 // Is there a rule for make for it, if one is asked for? There is for what npkcee_core reads.
 func:has_rule = bool(string:kind) never fails { pass raw kind.eq("c") || raw kind.eq("i") || raw kind.eq("S") || raw kind.eq("h") || raw kind.eq("header"); };
 
+// Why nothing can be written to `to`, or nothing if it can. An object file or a program is a new one, in the place of the
+// old one, and anything else is written over what's there.
+func:hindrance = string(Work->:w, string:to, Mark:there) never fails {
+    Result<NIL>:inside = may(to + "/.", 0i64);
+    if (!inside.is_error) { pass ": Is a directory"; }
+    bool:is_new = !there.there || there.plain && (raw links(w) || w.stage == Stage.Object && there.size > 0i64);
+    Result<NIL>:over = may(to, 2i64);
+    if (over.is_error) {
+        if (!is_new) { pass raw because(over.err); }
+        Result<NIL>:beside = may(raw folder_of(to) + "/.", 3i64);
+        if (beside.is_error) { pass raw because(beside.err); }
+    }
+    pass "";
+};
+
 // `what` is to go in `to`. It's an error where that's one of the files that were given, by whatever name:
-// `./m.c`, or a link to it. GCC only has that for -o, and lets -MF write over the program.
+// `./m.c`, or a link to it. GCC only has that for -o, and lets -MF write over the program. It's one too where nothing can be
+// written, and better before the work than after it. LLVM's programs also don't say which file it is that they can't make.
 func:spare = NIL(Work->:w, string:what, string:to) {
+    if (to.len == 0i64 || raw to.eq("-")) { pass NIL; }
     Mark:there = raw mark_of(to);
-    if (!there.plain || raw to.eq("-")) { pass NIL; }
+    string:why = is (w.only_told || w.stage == Stage.Check) : "" : raw hindrance(w, to, there);
+    if (why.len > 0i64) { drop say(`npkcee: &{what} can't go in "&{to}"&{why}`); fail Failed; }
+    if (!there.plain) { pass NIL; }
     for (int64:i in 0i64...w.files.count) {
         bool:named = raw to.eq(w.files[i]);
         if (!named && !(raw same(there, w.given[i]))) { continue; }
@@ -635,11 +684,9 @@ func:typed_in = string(Work->:w, string:ending) {
     if (w.only_told) { pass to; }
     string:text = raw read_typed(@w.watch);
     if (w.watch.stopped) { fail Failed; }
-    NioW:f = new_writer(to) ?! Failed;
     // An assembler reads such a line too, and then has this name in its messages.
-    if (raw ending.eq(".s")) { nio_put(@f, "# 1 \"<stdin>\"\n") ?! Failed; }
-    nio_put(@f, text) ?! Failed;
-    nio_end(@f) ?! Failed;
+    if (raw ending.eq(".s")) { text = "# 1 \"<stdin>\"\n" + text; }
+    relay put_in(to, text);
     pass to;
 };
 
@@ -686,11 +733,12 @@ func:front = NIL(Work->:w, string:path, string:kind, string:to) {
     // With -M or -MM alone there's only the rule, and it can be that nothing goes in this one.
     if (to.len > 0i64 && (!w.deps_only || w.deps_beside || raw rule.eq(to))) { drop list_push(@words, "-o"); drop list_push(@words, to + ""); }
     drop list_push(@words, move(from));
-    Mark:was = raw mark_of(to);
+    Mark:was = raw mark_of(rule);
     Result<NIL>:r = run(w, raw core_program(w), @words, to);
-    // What -E writes before it comes to a mistake mustn't look finished to make.
-    if (r.is_error) { drop remove_changed(to, was); fail Failed; }
-    pass NIL;
+    if (!r.is_error) { pass NIL; }
+    // The rule is all there if the mistake is in the program. If it's something else, it can be half of one.
+    if (w.status != 1i64) { drop remove_changed(rule, was); }
+    fail Failed;
 };
 
 // What the assembler is asked for, in the words of GNU's: what npkcee's own options come to, as with GCC, and then what -Wa, says.
@@ -863,6 +911,8 @@ func:link = NIL(Work->:w, List<string>->:made) {
     string[5]:always = [ "--undefined-version", "--hash-style=gnu", "--eh-frame-hdr", "-m", "elf_x86_64" ];
     // The first is only for LLVM's linker, which takes it for a mistake when a version script names what isn't there.
     bool:is_lld = raw starts(raw part(exe, (raw last_of(exe, 47u8)) + 1i64, exe.len), "ld.lld");
+    // Where the file is a piece of its memory, as it usually is there, a full disk kills it. Written like any other, it says why.
+    if (is_lld) { drop list_push(@words, "--no-mmap-output-file"); }
     for (int64:i in (is (w.only_joined) : 3i64 : (is (is_lld) : 0i64 : 1i64))...5i64) { drop list_push(@words, always[i] + ""); }
     if (w.only_joined) { drop list_push(@words, "-r"); }
     else if (w.shared) { drop list_push(@words, "-shared"); }
@@ -912,20 +962,35 @@ func:link = NIL(Work->:w, List<string>->:made) {
 
 // --- the folder in between --------------------------------------------------------------------------------
 
+// The first of these where something can be made, as with GCC.
+func:usual_room = string(Work->:w) never fails {
+    string[6]:all = [ raw setting(w, "TMPDIR"), raw setting(w, "TMP"), raw setting(w, "TEMP"), "/tmp", "/var/tmp", "." ];
+    for (int64:i in 0i64...6i64) {
+        if (all[i].len == 0i64) { continue; }
+        Result<NIL>:r = may(all[i] + "/.", 3i64);
+        if (!r.is_error) { pass is (raw starts(all[i], "/")) : all[i] + "" : raw here(w) + "/" + all[i]; }
+    }
+    pass "/tmp";                        // where it can't be done either, and then that's said
+};
+
+// Only its owner can look in it, and it's an error if it's there already.
+func:make_folder = NIL(string:folder, string:name) {
+    fd:d = relay dir_open(relay path_parse(folder));
+    Result<NIL>:r = mkdir_at_mode(d, name, S_IRUSR | S_IWUSR | S_IXUSR);
+    relay close(d);
+    if (r.is_error) { fail r.err; }
+    pass NIL;
+};
+
 func:make_room = NIL(Work->:w) {
     if (w.keep.len > 0i64) { w.room = w.keep + ""; pass NIL; }
-    string:temp = raw setting(w, "TMPDIR");
-    if (temp.len == 0i64) { temp = "/tmp"; }
+    string:temp = raw usual_room(w);
     string:tag = raw whole_file("/proc/sys/kernel/random/uuid");
     if (tag.len < 36i64) { drop say("npkcee: there's no telling what to call the temporary folder"); fail Failed; }
     string:name = "npkcee-" + raw part(tag, 0i64, 36i64);
     if (w.only_told) { w.room = temp + "/" + name; pass NIL; }
-    Path:p = path_parse(temp) ?! Failed;
-    fd:d = dir_open(p) ?! Failed;
-    // Only its owner can look in it, and it's an error if it's there already.
-    Result<NIL>:r = mkdir_at_mode(d, name, S_IRUSR | S_IWUSR | S_IXUSR);
-    close(d) ?! Failed;
-    if (r.is_error) { drop say(`npkcee: a folder can't be made in "&{temp}"`); fail Failed; }
+    Result<NIL>:r = make_folder(temp, name);
+    if (r.is_error) { drop say(`npkcee: a folder can't be made in "&{temp}"&{raw because(r.err)}`); fail Failed; }
     w.room = temp + "/" + name;
     pass NIL;
 };
@@ -1053,13 +1118,13 @@ func:answer = string(Work->:w, string:q) never fails {
 func:tell_programs = NIL(Work->:w) {
     string[5]:names = [ "npkcee_core", "opt", "llc", "assembler", "linker" ];
     string[5]:paths = [ raw core_program(w), raw find_llvm(w, "opt"), raw find_llvm(w, "llc"), raw find_assembler(w), raw find_linker(w) ];
-    NioW:o = raw nio_stdout();
+    string:told = "";
     bool:all = true;
     for (int64:i in 0i64...5i64) {
-        if (paths[i].len > 0i64 && raw exists(paths[i])) { relay nio_line(@o, names[i] + ": " + paths[i]); }
+        if (paths[i].len > 0i64 && raw exists(paths[i])) { told = told + names[i] + ": " + paths[i] + "\n"; }
         else { drop say(`npkcee: the program for "&{names[i]}" isn't there`); all = false; }
     }
-    relay nio_end(@o);
+    relay put_in("-", told);
     if (!all) { fail Failed; }
     pass NIL;
 };
@@ -1068,9 +1133,7 @@ func:reply = NIL(Work->:w) {
     if (raw w.question.eq("-print-programs")) { pass relay tell_programs(w); }
     string:t = raw answer(w, w.question);
     if (raw t.eq("?")) { drop say(`npkcee doesn't know the option "&{w.question}"`); fail Failed; }
-    NioW:o = raw nio_stdout();
-    relay nio_line(@o, t);
-    pass relay nio_end(@o);
+    pass relay put_in("-", t + "\n");
 };
 
 // Is an object file made of it? Then what -Wa, says counts.
@@ -1128,7 +1191,7 @@ async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
         output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), folder: "", hushed: false, only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
-        env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64
+        env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }
     string:first = string_from_bytes(argv[1i64].ptr, argv[1i64].len) + "";
@@ -1138,10 +1201,8 @@ async func:main = int32(cstring[]:argv) {
         exit 127i32;
     }
     if (raw first.eq("--version") || raw first.eq("--help")) {
-        NioW:o = raw nio_stdout();
-        nio_line(@o, is (raw first.eq("--version")) : VERSION + "" : USAGE + "") ?! Failed;
-        nio_end(@o) ?! Failed;
-        exit 0i32;
+        Result<NIL>:told = put_in("-", is (raw first.eq("--version")) : VERSION + "\n" : USAGE + "\n");
+        exit is (told.is_error) : 1i32 : 0i32;
     }
     drop read_settings(@w, argv);
     Result<NIL>:read = read_all_words(@w, argv);

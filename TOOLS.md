@@ -43,6 +43,7 @@ A program is made in these steps, and stops at the first that doesn't give 0:
 | `-fno-integrated-as` | C goes by way of the assembler too, where `llc` would write the object file itself |
 | `$NPKCEE_LLVM` | the folder that `opt`, `llc`, `llvm-mc` and `ld.lld` are in |
 | `$NPKCEE_HOME` | the folder that `npkcee_core` is in |
+| `$TMPDIR` | the folder for what goes from one to the next. Where nothing can be made in it, it's `$TMP`, `$TEMP`, `/tmp` or `/var/tmp`, as with GCC |
 
 A program that's asked for and isn't there is an error when it's needed, and not before.
 
@@ -106,11 +107,11 @@ And whatever the program itself has in its `asm`. Larger programs can have more,
 ## What a linker is given
 
 ```
-LD [--undefined-version] --hash-style=gnu --eh-frame-hdr -m elf_x86_64 KIND [--compress-debug-sections=…] -o OUT
+LD [--no-mmap-output-file --undefined-version] --hash-style=gnu --eh-frame-hdr -m elf_x86_64 KIND [--compress-debug-sections=…] -o OUT
    START  WHAT WAS GIVEN  -L…  LIBRARIES  END
 ```
 
-`--undefined-version` is only for a linker whose name starts with `ld.lld`. It's for version scripts that name what the program doesn't have. To GNU's linker that's no mistake, and it shouldn't be to another one.
+The first two are only for a linker whose name starts with `ld.lld`. Without `--no-mmap-output-file` a full disk kills it before it can say what's wrong. `--undefined-version` is for version scripts that name what the program doesn't have. To GNU's linker that's no mistake, and it shouldn't be to another one.
 
 KIND, with the files that a program starts and ends with (from the C library's folder, and `crtbegin` and `crtend` from GCC's):
 
@@ -124,7 +125,7 @@ KIND, with the files that a program starts and ends with (from the C library's f
 
 `--compress-debug-sections=` is for `-gz`, and has `zlib`, `zstd` or `none` after it.
 
-`-r` is another matter: `LD -m elf_x86_64 -r [--compress-debug-sections=…] -o OUT FILES -L…`, and nothing else.
+`-r` is another matter: `LD [--no-mmap-output-file] -m elf_x86_64 -r [--compress-debug-sections=…] -o OUT FILES -L…`, and nothing else.
 
 WHAT WAS GIVEN is in the order it was given in: object files, `.a`, `.so` and linker scripts by name, `-lNAME`, `-LDIR`, the words of `-Wl,` and `-Xlinker` as they are, `-u NAME`, `-z WORD`, `-T FILE`, `--export-dynamic` for `-rdynamic` and `--strip-all` for `-s`. A `-L` counts for every `-l`, whichever comes first.
 
@@ -134,7 +135,8 @@ The object files that npkcee makes of the same programs have these relocations: 
 
 ## What each of them is expected to do
 
-- It gives 0 when all went well, and anything else when it didn't. Then npkcee goes no further, and gives 1.
+- It gives 0 when all went well, and anything else when it didn't. Then npkcee goes no further, takes away what's been written after `-o`, and gives 1.
+- When it can't write that, it says why, since npkcee doesn't know.
 - What it writes on standard output and standard error comes out of npkcee's, when it's done. It has no standard input.
 - It writes to the name after `-o`, and nowhere else but in `$TMPDIR`.
 - With `-c`, npkcee takes an old object file away before the program starts, so that a copy that shares it (`cp -al`) keeps what was in it. What's still there then is to be written to: an empty file, `/dev/null`, or a file in a folder that can't be changed. A linker has to make a new file itself, since npkcee leaves the old program where it is.
