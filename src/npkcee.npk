@@ -77,7 +77,7 @@ struct:Work = {
     string:output;
     string:level;                   // 0, 1, 2, 3, s or z
     string:keep;
-    string:language;                // -x
+    string:language;                // -x, or `none`
     string:entry;                   // where NIKOS starts
     string:sarif;
     bool:deps;                      // -MD, or what -M and -MM ask for
@@ -102,6 +102,7 @@ struct:Work = {
     List<string>:core;              // options for npkcee_core
     List<string>:files;
     List<string>:kinds;             // what each of them is, as `language_of` says
+    List<string>:said;              // the word that -x had for each of them, or `none`
     int64:rules;                    // how many of them have a rule for make
     List<Mark>:given;               // the files as they were, since none of them is written over
     List<string>:link;              // files, -l and -L, in the order they were given
@@ -265,12 +266,17 @@ func:next_word = string(cstring[]:argv, int64->:i, string:option) {
 fixed string[29]:OTHERS = [ ".cc", ".cpp", ".cxx", ".c++", ".cp", ".C", ".CPP", ".ii", ".hh", ".hpp", ".hxx", ".H", ".m", ".mm", ".M", ".mi", ".mii",
     ".f", ".F", ".for", ".fpp", ".f90", ".F90", ".f95", ".F95", ".f03", ".F03", ".f08", ".F08" ];
 
-// What a file is: c, i, S, s, ll, bc, h, something for the linker, or in another language.
+// The languages that -x can name, and what a file is then. `ir` is Clang's word for LLVM's own, as text or not.
+fixed string[6]:LANGUAGES = [ "c", "c-header", "cpp-output", "assembler", "assembler-with-cpp", "ir" ];
+fixed string[6]:KINDS = [ "c", "header", "i", "s", "S", "ll" ];
+
+// What a file is: c, i, S, s, ll, bc, h or header, something for the linker, or in another language.
+// What -x `said` counts, and after `none` it's the name.
 func:language_of = string(string:path, string:said) never fails {
-    if (raw said.eq("c")) { pass "c"; }
-    if (raw said.eq("cpp-output")) { pass "i"; }
-    if (raw said.eq("assembler")) { pass "s"; }
-    if (raw said.eq("assembler-with-cpp")) { pass "S"; }
+    if (!(raw said.eq("none"))) {
+        for (int64:i in 0i64...6i64) { if (raw said.eq(LANGUAGES[i])) { pass KINDS[i] + ""; } }
+        pass "other";
+    }
     if (raw stops(path, ".c") || raw stops(path, ".i") || raw stops(path, ".S") || raw stops(path, ".s") || raw stops(path, ".ll") || raw stops(path, ".bc") || raw stops(path, ".h")) {
         pass raw part(path, (raw last_of(path, 46u8)) + 1i64, path.len);
     }
@@ -348,11 +354,13 @@ func:rule_by = NIL(Work->:w, string:option, int64:weight) never fails {
 func:read_words = NIL(Work->:w, cstring[]:argv) {
     int64:i = 1i64;
     bool:typed = false;         // the program is what's typed in, and nothing says that it's C
+    int64:before = 0i64;        // how many files there are before the last -x
     while (i < argv.len) unbounded {                        // each turn reads a word
         string:a = raw short_name(string_from_bytes(argv[i].ptr, argv[i].len));
         i += 1i64;
         if (!(raw starts(a, "-")) || raw a.eq("-")) {
-            if (raw a.eq("-") && w.language.len == 0i64) { typed = true; drop list_push(@w.kinds, "c"); } else { drop list_push(@w.kinds, raw language_of(a, w.language)); }
+            if (raw a.eq("-") && raw w.language.eq("none")) { typed = true; drop list_push(@w.kinds, "c"); } else { drop list_push(@w.kinds, raw language_of(a, w.language)); }
+            drop list_push(@w.said, w.language + "");
             drop list_push(@w.files, a + ""); drop list_push(@w.link, move(a)); continue; }
         if (raw a.eq("-c")) { drop stop_at(w, Stage.Object); }
         else if (raw a.eq("-S")) { drop stop_at(w, Stage.Assembly); }
@@ -374,8 +382,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         }
         else if (raw a.eq("-o")) { w.output = relay next_word(argv, @i, a); }
         else if (raw starts(a, "-o")) { w.output = raw part(a, 2i64, a.len); }
-        else if (raw a.eq("-x")) { w.language = relay next_word(argv, @i, a); }
-        else if (raw starts(a, "-x")) { w.language = raw part(a, 2i64, a.len); }
+        else if (raw starts(a, "-x")) { w.language = is (a.len == 2i64) : relay next_word(argv, @i, a) : raw part(a, 2i64, a.len); before = w.files.count; }
         else if (raw a.eq("--keep")) { w.keep = relay next_word(argv, @i, a); }
         else if (raw a.eq("--nikos-verify")) {
             // Where there's no code, there's nothing for NIKOS to read.
@@ -464,6 +471,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             drop list_push(@w.core, move(a));
         }
     }
+    if (before > 0i64 && before == w.files.count && !(raw w.language.eq("none")) && !w.quiet) { drop say(`npkcee: warning: "-x &{w.language}" has no effect after the last file`); }
     if (typed && w.stage != Stage.Preprocess) { drop say("npkcee: a program from standard input needs -x c before the -"); fail Failed; }
     pass NIL;
 };
@@ -542,7 +550,7 @@ func:links = bool(Work->:w) never fails { pass w.stage == Stage.Program || w.sta
 func:is_read = bool(Work->:w, int64:i) never fails { pass raw links(w) || !(raw w.kinds[i].eq("link")); };
 
 // Is there a rule for make for it, if one is asked for? There is for what npkcee_core reads.
-func:has_rule = bool(string:kind) never fails { pass raw kind.eq("c") || raw kind.eq("i") || raw kind.eq("S") || raw kind.eq("h"); };
+func:has_rule = bool(string:kind) never fails { pass raw kind.eq("c") || raw kind.eq("i") || raw kind.eq("S") || raw kind.eq("h") || raw kind.eq("header"); };
 
 // `what` is to go in `to`. It's an error where that's one of the files that were given, by whatever name:
 // `./m.c`, or a link to it. GCC only has that for -o, and lets -MF write over the program.
@@ -560,6 +568,19 @@ func:spare = NIL(Work->:w, string:what, string:to) {
     pass NIL;
 };
 
+// What's typed, in a file: what npkcee runs has no standard input.
+func:typed_in = string(Work->:w, string:ending) {
+    string:to = w.room + "/stdin" + ending;
+    if (w.only_told) { pass to; }
+    string:text = raw read_typed(@w.watch);
+    if (w.watch.stopped) { fail Failed; }
+    NioW:f = nio_create(to_cstring(to) ?! Failed, NioEnding.Lf) ?! Failed;
+    f.mode = NioMode.Full;
+    nio_put(@f, text) ?! Failed;
+    nio_end(@f) ?! Failed;
+    pass to;
+};
+
 // npkcee_core on one file.
 func:front = NIL(Work->:w, string:path, string:to) {
     List<string>:words = raw list_init::<string>(32i64);
@@ -567,19 +588,7 @@ func:front = NIL(Work->:w, string:path, string:to) {
     drop list_push(@words, "-fdebug-compilation-dir=" + raw here(w));
     drop include_words(w, @words);
     string:from = path + "";
-    if (raw path.eq("-")) {
-        // What npkcee runs has no standard input, so it's put in a file for it.
-        from = w.room + "/stdin.c";
-        if (!w.only_told) {
-            string:typed = raw read_typed(@w.watch);
-            if (w.watch.stopped) { fail Failed; }
-            NioW:f = nio_create(to_cstring(from) ?! Failed, NioEnding.Lf) ?! Failed;
-            f.mode = NioMode.Full;
-            nio_put(@f, typed) ?! Failed;
-            nio_end(@f) ?! Failed;
-        }
-        drop list_push(@words, "--called=<stdin>");
-    }
+    if (raw path.eq("-")) { from = relay typed_in(w, ".c"); drop list_push(@words, "--called=<stdin>"); }
     string:rule = "";               // the file that it goes in
     if (w.deps) {
         // The rule is for what comes of the file, and it goes beside that.
@@ -680,9 +689,15 @@ func:result_name = string(Work->:w, string:path, string:ending) {
 func:compile = string(Work->:w, int64:i) {
     string:path = w.files[i] + "";
     string:kind = w.kinds[i] + "";
-    if (raw kind.eq("other")) { drop say(`npkcee: "&{path}" is in another language, and npkcee is only for C`); fail Failed; }
-    if (raw kind.eq("h")) {
-        if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { drop say(`npkcee: "&{path}" is a header, and npkcee doesn't make anything of those in advance`); fail Failed; }
+    if (raw kind.eq("other")) {
+        if (raw w.said[i].eq("none")) { drop say(`npkcee: "&{path}" is in another language, and npkcee is only for C`); }
+        else { drop say(`npkcee: "&{path}" can't be read as "&{w.said[i]}": after -x there can be c, c-header, cpp-output, assembler, assembler-with-cpp, ir or none`); }
+        fail Failed;
+    }
+    if (raw kind.eq("h") || raw kind.eq("header")) {
+        // CMake has headers made in advance by `-x c-header -c -o NAME`, and then includes them as ever. So any file of that name does.
+        bool:will_do = raw kind.eq("header") && w.stage == Stage.Object && w.output.len > 0i64;
+        if (w.stage != Stage.Preprocess && w.stage != Stage.Check && !will_do) { drop say(`npkcee: "&{path}" is a header, and npkcee doesn't make anything of those in advance`); fail Failed; }
         kind = "c";
     }
     if (raw kind.eq("link")) {
@@ -699,10 +714,11 @@ func:compile = string(Work->:w, int64:i) {
         if (for_assembler) { drop list_truncate(@w.core, w.core.count - 2i64); }
         pass "";
     }
+    if (w.stage == Stage.Assembly && (raw kind.eq("s") || raw kind.eq("S"))) { pass ""; }
     string:object = is (w.stage == Stage.Object) : relay result_name(w, path, is (w.llvm_text) : ".bc" : ".o") : raw between(w, path, ".o");
+    // `front` has its own way with what's typed.
+    string:from = is (raw path.eq("-") && !(raw has_rule(kind))) : relay typed_in(w, "." + kind) : path + "";
     if (raw kind.eq("s") || raw kind.eq("S")) {
-        if (w.stage == Stage.Assembly) { pass ""; }
-        string:from = path + "";
         if (raw kind.eq("S")) {
             from = raw between(w, path, ".s");
             drop list_push(@w.core, "-E");
@@ -715,18 +731,17 @@ func:compile = string(Work->:w, int64:i) {
         relay assemble(w, from, object);
         pass object;
     }
-    string:code = path + "";
     if (raw kind.eq("c") || raw kind.eq("i")) {
-        code = raw between(w, path, ".ll");
-        drop list_push(@w.core, `--careful-registers=&{code}.careful`);
-        relay front(w, path, code);
+        from = raw between(w, path, ".ll");
+        drop list_push(@w.core, `--careful-registers=&{from}.careful`);
+        relay front(w, path, from);
         drop list_truncate(@w.core, w.core.count - 1i64);
     }
     if (w.stage == Stage.Assembly) {
-        relay back(w, code, relay result_name(w, path, is (w.llvm_text) : ".ll" : ".s"), true);
+        relay back(w, from, relay result_name(w, path, is (w.llvm_text) : ".ll" : ".s"), true);
         pass "";
     }
-    relay back(w, code, object, false);
+    relay back(w, from, object, false);
     pass object;
 };
 
@@ -995,7 +1010,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }
