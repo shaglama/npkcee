@@ -3,7 +3,7 @@
 
 The rules for make are compared with Clang's; the rest is what gcc and clang do.
 """
-import datetime, itertools, time, os, re, shutil, subprocess, sys, tempfile
+import concurrent.futures, datetime, itertools, time, os, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NPKCEE = ROOT + "/build/npkcee"
@@ -35,6 +35,12 @@ def fresh():
 
 def files_in(folder):
     return sorted(os.path.relpath(os.path.join(d, f), folder) for d, _, fs in os.walk(folder) for f in fs if os.path.relpath(os.path.join(d, f), folder) not in FILES)
+
+
+def put(name, text):
+    os.makedirs(os.path.dirname(folder + "/" + name), exist_ok=True)
+    with open(folder + "/" + name, "w") as f:
+        f.write(text)
 
 
 def check(what, fine, more=""):
@@ -514,6 +520,152 @@ for options in "-S -o new t.S", "-S -MMD -o new t.S", "-S -o new err.S", "-S -o 
     told = [with_assembly(compiler, options) for compiler in (NPKCEE, "clang-20")]
     check(options, told[0][0] == told[1][0] and told[0][2] == told[1][2] and (told[0][1] == told[1][1] or "o.c" in options) and (told[0][0] or told[0][4]), f"\n  npkcee  {told[0]}\n  Clang   {told[1]}")
 
+# What the assembler is asked for, with -Wa, and -Xassembler. The words are GNU's. LLVM's programs have others, and the same has to come of them.
+ASKED = {
+    "all.s": ".globl f, own\n.type f, @function\nf:\n.ifdef N\n mov $N, %eax\n.else\n mov $0, %eax\n.endif\n addps %xmm1, %xmm0\n mov away@GOTPCREL(%rip), %rcx\n.Lhere:\n dec %eax\n jne .Lhere\n call own\n ret\nown: ret\n",
+    "all.c": 'extern int away;\nint g(void) { return away; }\nfloat add(float a, float b) { asm("addps %%xmm1, %%xmm0" : : : "xmm0"); return a + b; }\n'
+             'int f(void) { int r; asm(".ifdef N\\n mov $N, %0\\n.else\\n mov $0, %0\\n.endif\\n.Lhere: nop" : "=a"(r)); return r; }\n',
+    "jumps.s": ".globl f\nf:\n" + "".join(f" cmp ${n}, %edi\n je .Lout\n" for n in range(40)) + ".Lout: ret\n",
+    "jumps.c": "int f(int n) {\n" + "".join(f"if (n == {n * n + 5}) return {n * 7 % 11};\n" for n in range(40)) + "return 0; }\n",
+    "names.c": "".join(f"struct a_long_name_for_a_struct_{n} {{ int a_long_name_for_a_member_{n}; }} a_long_name_for_a_variable_{n};\n" for n in range(40)),
+    "care.s": '.warning "careful"\ng: ret\n', "care.c": 'void g(void) { asm(".warning \\"careful\\""); }\n',
+    "in.s": '.include "k.inc"\n.incbin "k.bin"\n mov $K, %eax\n', "in.c": 'asm(".include \\"k.inc\\"\\n.data\\n.incbin \\"k.bin\\"\\n.text"); int f(void) { int r; asm("mov $K, %0" : "=a"(r)); return r; }\n',
+    "when.c": 'asm(".data\\n.globl v\\nv:\\n.if N == 1\\n.long 5\\n.else\\n.long 6\\n.endif\\n.text"); extern int v; int f(void) { return v; }\n',
+    "k/k.inc": ".set K, 7\n", "k/k.bin": "bytes", "o ther/k.inc": ".set K, 9\n", "o ther/k.bin": "other",
+    "lines.S": '#include "start.inc"\nf: START\n\n nop\n#include "more.inc"\n ret\n.section .text.two, "ax", @progbits\n nop\n', "start.inc": "#define START mov $1, %eax\n", "more.inc": " nop\n\n nop\n", "a=b/s.S": " nop\n",
+    "main.c": "int f(void); int main(void) { return f(); }\n", "more": "-Wa,--noexecstack -Xassembler -L\n"}
+ASKED["all.S"], ASKED["care.S"], ASKED["in.S"] = ASKED["all.s"], ASKED["care.s"], ASKED["in.s"]
+WITH_GNUS = NPKCEE + " --as-path=as"
+
+
+def asked_for(compiler, options, *files):
+    """For each file, whether an object file came of it, what's in that, and what was said."""
+    folder = fresh()
+    for name, text in ASKED.items():
+        os.makedirs(os.path.dirname(folder + "/" + name), exist_ok=True)
+        with open(folder + "/" + name, "w") as f:
+            f.write(text)
+    told = []
+    for name in files:
+        code, out, err = run(folder, "sh", "-c", f"{compiler} {options} -c {name} -o out.o".replace("HERE", folder))
+        read = lambda *words: run(folder, *words, "out.o")[1].replace(folder, "HERE")
+        found = None
+        if os.path.exists(folder + "/out.o"):
+            code_in, elf, about = read("objdump", "-dw"), read("readelf", "-SsrW"), read("readelf", "--debug-dump=info")
+            jumps = [(int(at, 16), len(got.split())) for at, got in re.findall(r"^ *([0-9a-f]+):\t((?:[0-9a-f]{2} )+) *\tj", code_in, re.M)]
+            found = {"N": re.findall(r"mov +\$0x([0-9a-f]+),%eax", code_in), "for its stack": ".note.GNU-stack" in elf, "labels": ".Lhere" in elf, "own": bool(re.search(r"R_X86_64_\w+ .* own ", elf)),
+                     "relocations": sorted(set(re.findall(r"R_X86_64_\w*GOTPCREL\w*", elf))), "adds": sorted(set(re.findall(r"\t(v?add[ps]s)", code_in))), "bytes": re.findall(r"bytes|other", read("strings", "-a", "-n4")), "data": re.findall(r"^ 0000 (\S+)", read("objdump", "-sj.data"), re.M),
+                     "pressed": bool(re.search(r" \.debug_str +PROGBITS .* [A-Z]*C +\d+ +\d+ +\d+$", elf, re.M)) and sorted(set(re.findall("ZLIB|ZSTD", read("readelf", "-tW")))), "across": sum(at // 32 != (at + n) // 32 for at, n in jumps),
+                     "lines": re.findall(r"^(\S+) +(\d+) +(?:0x)?[0-9a-f]+", read("readelf", "--debug-dump=decodedline"), re.M), "version": re.findall(r"Version: +(\d)", about), "folder": re.findall(r"DW_AT_comp_dir.*: (\S+)$", about, re.M), "name": re.findall(r"DW_AT_name.*: (\S+)$", about, re.M)}
+        told.append((code == 0, found, "error" if code else "warning" if "arning: careful" in err else "", err))
+        if found:
+            os.remove(folder + "/out.o")
+    shutil.rmtree(folder)
+    return told
+
+
+def same_as_gccs(options, files, which=lambda found: found, clang=False, gnus=True):
+    """With LLVM's assembler, and with GNU's, it's as with GCC, or Clang."""
+    told = [[(good, found and which(found), said) for good, found, said, err in asked_for(compiler, options, *files)] for compiler in [NPKCEE, "clang-20" if clang else "gcc"] + [WITH_GNUS] * gnus]
+    return [(f"{options} {name}" + " with GNU's" * n, told[2 * n][k] == told[1][k], f"\n  npkcee  {told[2 * n][k]}\n  {'Clang' if clang else 'GCC'}     {told[1][k]}") for n in range(1 + gnus) for k, name in enumerate(files)]
+
+
+def in_code(found):
+    return {k: found[k] for k in ("N", "for its stack", "labels", "own", "relocations", "adds", "bytes")}
+
+
+def in_lines(found):
+    return {k: found[k] for k in ("lines", "version", "folder")}
+
+
+ALL = "all.s", "all.S", "all.c"
+wanted = [(options, ALL, in_code) for options in
+          ("-fPIC", "-fPIC -Wa,", "-fPIC -Wa,--noexecstack", "-fPIC -Wa,-noexecstack", "-fPIC -Xassembler --noexecstack", "-fPIC -Wa,--defsym,N=7", "-fPIC -Wa,--defsym=N=0x10", "-fPIC -Wa,-defsym,N=010", "-fPIC -Wa,--defsym,N=-1",
+           "-fPIC -Wa,--defsym -Wa,N=9", "-fPIC -Xassembler --defsym -Xassembler N=9", "-fPIC -Wa,--defsym,N=1,--defsym,N=2", "-fPIC -Wa,--defsym,N=1,--defsym,NN=2", "-fPIC -Wa,--defsym,NN=1,--defsym,N=2", "-fPIC -Wa,-L",
+           "-fPIC -Wa,--keep-locals", "-fPIC -Wa,-mrelax-relocations=no", "-fPIC -Wa,-mrelax-relocations=yes", "-fPIC -Wa,-mrelax-relocations=no,-mrelax-relocations=yes", "-fPIC -Wa,-msse2avx",
+           "-fPIC -O2 -Wa,-msse2avx,-L,--noexecstack,--defsym,N=3 -g", "-fPIC -Wa,--defsym,N=5 @more", "-Wa,--defsym", "-Wa,--defsym,N")]
+wanted += [(options, ("jumps.s", "jumps.c"), lambda found: found["across"] == 0) for options in ("", "-Wa,-mbranches-within-32B-boundaries", "-O1 -Wa,-mbranches-within-32B-boundaries")]
+wanted += [(options, ("names.c",), lambda found: found["pressed"]) for options in ("-g", "-g -Wa,--compress-debug-sections", "-g -Wa,--compress-debug-sections=zlib", "-g -Wa,--compress-debug-sections=zstd", "-g -Wa,--compress-debug-sections,--nocompress-debug-sections",
+           "-g -Wa,--compress-debug-sections=none")]
+wanted += [(options, ("care.s", "care.S", "care.c"), bool) for options in ("", "-w", "-Wa,-W", "-Wa,--no-warn", "-Wa,--warn", "-Wa,--fatal-warnings", "-w -Wa,--fatal-warnings", "-Wa,--fatal-warnings,-W", "-Wa,--fatal-warnings,--warn", "-w -Wa,--warn", "-Xassembler --fatal-warnings")]
+wanted += [(options, ("in.s", "in.S", "in.c"), in_code) for options in ("", "-Ik", "-I k", "-Wa,-Ik", "-Wa,-I,k", "-Xassembler -I -Xassembler k", "-iquote k", "-isystem k", "-Ik -I'o ther'", "-I'o ther' -Ik", "-Ik -Wa,-I,'o ther'", "-Wa,-I,'o ther' -Ik")]
+wanted += [(options, ("lines.S",), in_lines) for options in ("", "-g", "-g0", "-g -g0", "-g0 -g", "-g1", "-g3", "-ggdb", "-ggdb0", "-gdwarf", "-gdwarf-3", "-gdwarf-4", "-gdwarf-4 -g", "-gdwarf-4 -g0 -g", "-gdwarf-5", "-g -ffile-prefix-map=HERE=/src", "-g -fdebug-prefix-map=HERE=/src",
+           "-g -fmacro-prefix-map=HERE=/src", "-g -ffile-prefix-map=/=/a/ -ffile-prefix-map=HERE=/src", "-Wa,--gdwarf-4", "-Wa,-gdwarf-3", "-Wa,--gdwarf-5", "-Wa,--gdwarf-5,--debug-prefix-map,HERE=/src", "-g -Wa,--debug-prefix-map=HERE=/src")]
+wanted += [(f"-g -ffile-prefix-map={old}=/src", ("HERE/a=b/s.S",), lambda found: found["name"]) for old in ("HERE", "HERE/a=b")]
+wanted += [(options, ("when.c",), lambda found: found["data"]) for options in ("-Wa,--defsym,N=1", "-O2 -Wa,--defsym,N=2")]
+wanted += [("-Wa,-g", ("lines.S",), lambda found: found["lines"]), ("-Wa,--gen-debug", ("lines.S",), lambda found: found["lines"])]
+wanted += [(options, ("lines.S",), in_lines, True, False) for options in ("-g -fdebug-compilation-dir=/src", "-gdwarf-4 -fdebug-compilation-dir=/src", "-gline-tables-only")]
+wanted += [("-g -fdebug-compilation-dir=/src", ("main.c",), lambda found: found["folder"], True, False)]
+with concurrent.futures.ThreadPoolExecutor(8) as pool:
+    for one in pool.map(lambda w: same_as_gccs(*w), wanted):
+        for what, fine, more in one:
+            check(what, fine, more)
+
+# With these the object file is the same, byte for byte: what they ask for is how LLVM does it anyway, or it's nothing that shows.
+folder = fresh()
+for name in "all.s", "all.c", "main.c":
+    put(name, ASKED[name])
+plain = [run(folder, NPKCEE, "-g0", "-c", name, "-o", "plain.o")[0] == 0 and open(folder + "/plain.o", "rb").read() for name in ("all.s", "all.c")]
+SAME = """--64 --warn --info --no-info -w -q -J -X -k -n -D -f -Qy -Qn -O -O0 -O1 -O2 -Os -nocpp --divide --traditional-format --reduce-memory-overheads --no-pad-sections --size-check=error --size-check=warning --hash-size=100
+    --multibyte-handling=allow -mshared -mamd64 -msyntax=att -mmnemonic=att -msse-check=none -moperand-check=none -moperand-check=warning -mtls-check=yes -mtls-check=no --elf-stt-common=no --gsframe=no --generate-missing-build-notes=no
+    -mx86-used-note=no -momit-lock-prefix=no -mfence-as-lock-add=no -mlfence-after-load=no -mlfence-before-indirect-branch=none -mlfence-before-ret=none -march=generic64 -mtune=generic64 -mrelax-relocations=yes
+    --compress-debug-sections=none --nocompress-debug-sections""".split()
+for word in SAME:
+    code, out, err = run(folder, NPKCEE, "-c", "-Wa," + word, "all.s", "-o", "same.o")
+    check(f"-Wa,{word} changes nothing", code == 0 and not err and open(folder + "/same.o", "rb").read() == plain[0], err)
+code, out, err = run(folder, NPKCEE, "-v", "-c", "-Wa," + ",".join(SAME) + ",--noexecstack,-g,--gdwarf-4", "all.c", "-o", "same.o")
+check("nor do all of them for C", code == 0 and open(folder + "/same.o", "rb").read() == plain[1] and "llvm-mc" not in err, err)
+# What npkcee has nothing for in LLVM's words is said once, before anything is made. GNU's assembler is given it, for C too.
+before = files_in(folder)
+for word in """-adhln=x.lst -a -al --MD=x.d --execstack -R -Z --32 --x32 --mri -M --alternate -msyntax=intel -mmnemonic=intel -mnaked-reg --gstabs --statistics -v --help -o other.s @more --nosuch -nosuch --noexec --L -gdwarf-6
+        --defsyms=N=1 -mrelax-relocations=maybe -march -O9 --compress-debug-sections=lzma -malign-branch=jcc""".split():
+    code, out, err = run(folder, NPKCEE, "-c", "-Wa,-L," + word, "main.c", "all.s", "all.c")
+    check(f"-Wa,{word} is refused", code == 1 and files_in(folder) == before and err.count("\n") == 1 and f'"{word}"' in err and "--as-path=as" in err, err)
+for words, wanted in (["-Wa,--defsym"], '"--defsym"'), (["-Wa,-I"], '"-I"'), (["-Xassembler", "--debug-prefix-map"], '"--debug-prefix-map"'), (["-Wa,--defsym,N=x"], "N=x"), (["-Xassembler", "a,b"], '"a,b"'):
+    code, out, err = run(folder, NPKCEE, "-c", *words, "all.s")
+    check(" ".join(words) + " is refused", code == 1 and files_in(folder) == before and (wanted in err or "not an integer: x" in err), err)
+check("-Xassembler at the end", (lambda r: r[0] != 0 and '"-Xassembler" needs something' in r[2])(run(folder, NPKCEE, "-c", "all.s", "-Xassembler")))
+code, out, err = run(folder, NPKCEE, "-c", "--as-path=as", "-Wa,-adhln=list", "all.c")
+check("a list by GNU's assembler", code == 0 and set(files_in(folder)) - set(before) == {"all.o", "list"} and "%eax" in open(folder + "/list").read(), err)
+for word, name in ("--nosuch", "main.c"), ("--nosuch", "all.s"), ("-march=nosuch", "all.s"):
+    check(f"GNU's assembler is asked for {word}: {name}", (lambda r: r[0] == 1 and word.split("=")[-1] in r[2])(run(folder, NPKCEE, "-c", "--as-path=as", "-Wa," + word, name)))
+# Where nothing is assembled it doesn't matter, as with GCC. Only an assembler can say what's wrong with all.s.
+for options in "-S all.c", "-S all.S", "-E all.c", "-MM all.c", "-fsyntax-only all.c", "-S all.s", "-o prog main.o all.o -Wl,--defsym=away=0", "-fsyntax-only all.s", "-c all.s":
+    told = []
+    for compiler in NPKCEE, "gcc":
+        put("all.S", ASKED["all.S"])
+        run(folder, compiler, "-c", "main.c", "all.c")
+        told.append(run(folder, compiler, "-Wa,--nosuch", *options.split()))
+    check(f"-Wa,--nosuch {options}", (told[0][0] == 0) == (told[1][0] == 0) == ("all.s" not in options or "-S" in options) and ("nosuch" in told[0][2]) == (told[0][0] != 0), str(told))
+code, out, err = run(folder, NPKCEE, "-Wa,--nosuch", "-c", "-emit-llvm", "all.c")
+check("-Wa,--nosuch -c -emit-llvm all.c", code == 0 and not err, err)
+check("-S writes the same whatever the assembler is asked for", len({run(folder, NPKCEE, "-S", *words, "all.c", "-o", "-")[1] for words in ([], ["-Wa,--defsym,N=1"], ["-Wa,-L,-msse2avx"], ["-w", "-Isub"])}) == 1)
+# LLVM reads what stands in an `asm` then too, so it has to know of -I and -w.
+for name in "in.c", "care.c", "k/k.inc", "k/k.bin":
+    put(name, ASKED[name])
+for options in "-S -Ik in.c", "-S -O2 -Wa,--nosuch -I k in.c", "-S -Ik -fno-integrated-as in.c", "-S -w care.c":
+    code, out, err = run(folder, NPKCEE, *options.split(), "-o", "-")
+    check(options, code == 0 and out and not err, err)
+# C only goes by way of the assembler when it's needed.
+for words, wanted in ([], False), (["-Wa,-L"], False), (["-Wa,--fatal-warnings,--noexecstack,-march=generic64"], False), (["-Isub", "-w", "-g"], False), (["-Wa,--defsym,N=1"], True), (["-Wa,-msse2avx"], True), (["-g", "-Wa,--compress-debug-sections"], True):
+    for own in [], ["--as-path=as"]:
+        err = run(folder, NPKCEE, "-v", *own, *words, "-c", "all.c")[2]
+        check(f"{' '.join(own + words)}: does C need the assembler?", any(os.path.basename(line.split(" ")[0]).startswith("as" if own else "llvm-mc") for line in err.splitlines() if line[0] == "/") == wanted, err)
+# Which assembler it is, as with GCC: that's all then, and nothing is made.
+for words, wanted in ([], "LLVM version"), (["--as-path=as"], "GNU assembler"):
+    for name in "all.s", "all.c", "all.S":
+        code, out, err = run(folder, NPKCEE, *words, "-Wa,--version", "-c", name, "-o", "none.o")
+        check(f"{' '.join(words)} -Wa,--version {name}", code == 0 and wanted in out and not os.path.exists(folder + "/none.o"), out + err)
+# What it's mostly for: assembly that doesn't say so has GNU's linker give the whole program a stack that can be run.
+put("all.s", ASKED["all.s"])
+for words in [], ["-Wa,--noexecstack"], ["-Xassembler", "--noexecstack"]:
+    told = []
+    for compiler in [NPKCEE, "--ld-path=ld"], ["gcc"]:
+        code, out, err = run(folder, *compiler, *words, "main.c", "all.s", "-Wl,--defsym=away=0", "-o", "prog")
+        told.append((code, re.findall(r"GNU_STACK.* (R\w+) ", run(folder, "readelf", "-lW", "prog")[1])))
+    check(f"can the stack be run? {' '.join(words)}", told[0] == told[1] and (not words or told[0] == (0, ["RW"])), str(told))
+shutil.rmtree(folder)
+
 # What -E says of where each line is from: after a #line too, and whatever the file is called. Both ways, with GCC.
 folder = fresh()
 for name in "plain.c", "a b.c", "a\\b.c", "\\\\a\\.c", 'a"b.c', "a\\n\\x.c", "a\nb.c", "\u00e9.c", "a\\101.c":
@@ -774,12 +926,6 @@ check("-print-anything", run(folder, NPKCEE, "-print-anything")[0] != 0)
 check("-v and no file", (lambda r: r[0] == 0 and "Target: x86_64-linux-gnu" in r[2])(run(folder, NPKCEE, "-v")))
 
 
-def put(name, text):
-    os.makedirs(os.path.dirname(folder + "/" + name), exist_ok=True)
-    with open(folder + "/" + name, "w") as f:
-        f.write(text)
-
-
 def says(what, wanted, *words):
     """That npkcee builds a program from these words, and what it prints. GCC has to agree."""
     for compiler in "gcc", NPKCEE:
@@ -970,6 +1116,15 @@ for where in "here", "a longer/place=2":
             code, _, err = run(at, NPKCEE, "-g", *words, *goal, f"-ffile-prefix-map={at}=/src", at + "/p.c", "-o", name)
             check(f"in {where}: {' '.join(words + goal)}", code == 0, err[:200])
             same.append((where, *words, *goal, open(at + "/" + name, "rb").read() if code == 0 else b""))
+    # To an assembler the first `=` is the one between the two names, so there's none in these.
+    where = where.replace("=", " ")
+    at = folder + "/" + where
+    put(f"{where}/s.S", '#include "s.h"\n nop\n')
+    put(f"{where}/s.h", " ret\n")
+    for words in [], ["--as-path=as"]:
+        code, _, err = run(at, NPKCEE, "-g", *words, "-c", f"-ffile-prefix-map={at}=/src", at + "/s.S", "-o", "s.o")
+        check(f"in {where}: {' '.join(words)} s.S", code == 0, err[:200])
+        same.append((where, *words, "s.S", open(at + "/s.o", "rb").read() if code == 0 else b""))
 half = len(same) // 2
 check("the same files in two folders", all(a[1:] == b[1:] and folder.encode() not in a[-1] for a, b in zip(same[:half], same[half:])), str([a[1:-1] for a, b in zip(same[:half], same[half:]) if a[-1] != b[-1] or folder.encode() in a[-1]]))
 
@@ -1014,6 +1169,11 @@ def heard(which, *words):
 
 
 check("what an assembler is told", heard("as", "--as-path=./told", "-Wa,--noexecstack,-g", "-c", "other.s", "-o", "x.o") == ["--64", "--noexecstack", "-g", "-o", "x.o", "other.s"])
+WORDS = ["--as-path=./told", "-Isub", "-Wa,--noexecstack,,-L", "-I", "places", "-iquote", "start", "-g", "-w", "-ffile-prefix-map=/a=/b", "-Xassembler", "--defsym", "-Xassembler", "N=1", "-fdebug-prefix-map=/c=/d", "-c", "-o", "x.o"]
+told = heard("as", *WORDS, "other.s")
+check("and with more options", told == ["--64", "-W", "-I", "sub", "-I", "places", "--gdwarf-5", "--debug-prefix-map", "/a=/b", "--debug-prefix-map", "/c=/d", "--noexecstack", "-L", "--defsym", "N=1", "-o", "x.o", "other.s"], str(told))
+told = heard("as", *WORDS, "both.c")
+check("and for C", told[:-1] == ["--64", "-W", "-I", "sub", "-I", "places", "--noexecstack", "-L", "--defsym", "N=1", "-o", "x.o"], str(told))
 told = heard("ld", "--ld-path=./told", "both.c", "other.s", "-o", "both")
 check("what a linker is told", told[:4] == ["--hash-style=gnu", "--eh-frame-hdr", "-m", "elf_x86_64"] and "--undefined-version" not in told and told[told.index("-o") + 1] == "both", str(told))
 # -B is for the C library's files too.

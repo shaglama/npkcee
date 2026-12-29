@@ -3,9 +3,9 @@
 
     tests/debug.py
 
-For each tests/debug/NAME.c, gdb runs NAME.gdb on the program from npkcee and on the one from
-Clang, both at -O0. All that gdb says has to be the same, but for addresses and the
-compiler's name. Then every program of tests/run and tests/debug is compiled with -g at
+For each tests/debug/NAME.c, or NAME.S, gdb runs NAME.gdb on the program from npkcee and on
+the one from Clang, both at -O0. All that gdb says has to be the same, but for addresses and
+the compiler's name. Then every program of tests/run and tests/debug is compiled with -g at
 -O0 and -O2: LLVM's checker has to find nothing wrong with the DWARF.
 """
 import concurrent.futures, os, re, subprocess, sys, tempfile
@@ -31,7 +31,7 @@ def talk(tmp, compiler, source, script):
 
 
 def one_talk(tmp, name):
-    source = os.path.join(HERE, "debug", name + ".c")
+    source = next(s for s in (os.path.join(HERE, "debug", name + e) for e in (".c", ".S")) if os.path.exists(s))
     script = os.path.join(HERE, "debug", name + ".gdb")
     mine, theirs = (talk(tmp, c, source, script) for c in (NPKCEE, "clang-20"))
     if "Error in sourced command file" in theirs or theirs.count("\n") < 5:
@@ -85,11 +85,11 @@ def one_list(tmp, source):
 
 def main():
     names = sorted(f[:-4] for f in os.listdir(os.path.join(HERE, "debug")) if f.endswith(".gdb"))
-    sources = [os.path.join(HERE, d, f) for d in ("run", "debug") for f in sorted(os.listdir(os.path.join(HERE, d))) if f.endswith(".c")]
+    sources = [os.path.join(HERE, d, f) for d in ("run", "debug") for f in sorted(os.listdir(os.path.join(HERE, d))) if f.endswith((".c", ".S"))]
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         jobs = [pool.submit(one_talk, tmp, n) for n in names]
         jobs += [pool.submit(one_check, tmp, s, l) for s in sources for l in ("-O0", "-O2")]
-        jobs += [pool.submit(one_list, tmp, s) for s in sources]
+        jobs += [pool.submit(one_list, tmp, s) for s in sources if s.endswith(".c")]
         bad = [j.result() for j in jobs if j.result()]
     for b in bad:
         print(b)
