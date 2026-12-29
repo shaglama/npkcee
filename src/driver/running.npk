@@ -38,6 +38,7 @@ fixed int64:SYS_SIGPROCMASK = 14i64;
 fixed int64:SYS_EXECVE = 59i64;
 fixed int64:SYS_UNLINK = 87i64;
 fixed int64:SYS_FSTATAT = 262i64;
+fixed int64:SYS_UTIMENSAT = 280i64;
 fixed int64:SYS_SIGNALFD4 = 289i64;
 fixed int64:SYS_FACCESSAT2 = 439i64;
 fixed int64:AT_EACCESS = 512i64;
@@ -275,6 +276,22 @@ func:mark = Mark(string:path, int64:how) never fails {
     m.seconds = words[11i64];
     m.rest = words[12i64];
     pass m;
+};
+
+// Has a file say that it was written to when another one was.
+pub func:make_as_old = NIL(string:path, Mark:other) never fails {
+    Result<cstring>:c = to_cstring(path);
+    if (c.is_error) { pass NIL; }
+    if (!other.there) { pass NIL; }
+    wild int8->:room = calloc(4i64, 8i64);                          // when it was read, and when it was written to, in seconds and what's left of one
+    defer { dalloc(room); }
+    wild int64->:words = room =>! wild int64->;
+    for (int64:i in 0i64...2i64) {
+        words[2i64 * i] = other.seconds;
+        words[2i64 * i + 1i64] = other.rest;
+    }
+    discard(sys(SYS_UTIMENSAT, raw AT_FDCWD(), c.value.ptr =>! uint8->, room, 0i64) ?| 0i64);
+    pass NIL;
 };
 
 // Can it be used like this? 0 only asks if it's there, 2 is for writing to it, and 3 for making something in a folder.

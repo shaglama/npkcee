@@ -14,6 +14,7 @@ use "./contracts/debug_words.npk".*;
 use "./driver/assembling.npk".*;
 use "./driver/running.npk".*;
 use "./driver/writing.npk".*;
+use "./source/clock.npk".seconds_now;
 
 error:Failed;                       // it has been said why
 
@@ -124,7 +125,7 @@ struct:Work = {
     bool:saves_here;                // -save-temps=cwd: in the current folder, and not beside the result
     List<string>:saved;             // what's there for it already
     int64:unheard;                  // what a program says is only passed on when it ends with more than this
-    string:now;                     // what __TIME__ and __DATE__ say, in seconds since 1970 began
+    int64:now;                      // when it is, in seconds since 1970 began: the same for each time that npkcee_core runs
     Watch:watch;
     // the machine
     List<string>:env;
@@ -177,28 +178,21 @@ func:setting = string(Work->:w, string:name) never fails {
     pass "";
 };
 
-// The number that `t` has at `from`, or -1.
-func:number_at = int64(string:t, int64:from) never fails {
-    int64:n = -1i64;
-    for (int64:i in from...t.len) {
-        uint8:c = t.ptr[i];
-        if (c < 48u8 || c > 57u8 || n > 99999999999i64) { break; }
-        n = (is (n < 0i64) : 0i64 : n * 10i64) + ((c - 48u8) => int64);
-    }
-    pass n;
+func:is_set = bool(Work->:w, string:name) never fails {
+    for (int64:i in 0i64...w.env.count) { if (raw starts(w.env[i], name + "=")) { pass true; } }
+    pass false;
 };
 
-// The seconds since 1970 began, or what $SOURCE_DATE_EPOCH says that they are. Linux tells when it was started, and how long ago.
-func:clock = string(Work->:w) never fails {
-    int64:told = raw number_at(raw setting(w, "SOURCE_DATE_EPOCH"), 0i64);
-    if (told >= 0i64) { pass `&{told}`; }
-    string:all = raw whole_file("/proc/stat");
-    int64:began = -1i64;
-    for (int64:i in 0i64...all.len - 6i64) {
-        if (all.ptr[i] == 98u8 && all.ptr[i + 1i64] == 116u8 && all.ptr[i + 5i64] == 32u8 && (i == 0i64 || all.ptr[i - 1i64] == 10u8)) { began = raw number_at(all, i + 6i64); break; }         // "btime "
-    }
-    int64:since = raw number_at(raw whole_file("/proc/uptime"), 0i64);
-    pass is (began < 0i64 || since < 0i64) : "" : `&{began + since}`;
+// Where the clocks are that count, by $TZ, as the C library has it: the file of a time zone, or a rule for one. That's in the variable
+// itself, when there's no file of that name.
+func:time_zone = string(Work->:w) never fails {
+    if (!(raw is_set(w, "TZ"))) { pass "/etc/localtime"; }
+    string:t = raw setting(w, "TZ");
+    if (raw starts(t, ":")) { t = raw part(t, 1i64, t.len); }
+    if (t.len == 0i64 || raw starts(t, "/")) { pass move(t); }
+    string:folder = raw setting(w, "TZDIR");
+    string:path = (is (folder.len > 0i64) : folder + "" : "/usr/share/zoneinfo") + "/" + t;
+    pass is (raw exists(path)) : move(path) : move(t);
 };
 
 // The folders that a variable names, with a : between them. One can be empty.
@@ -846,6 +840,8 @@ func:typed_in = string(Work->:w, string:ending) {
     // An assembler reads such a line too, and then has this name in its messages.
     if (raw ending.eq(".s")) { text = "# 1 \"<stdin>\"\n" + text; }
     relay put_in(to, text);
+    // For __TIMESTAMP__ it's as old as what it was read from.
+    drop make_as_old(to, raw mark_of("/proc/self/fd/0"));
     pass to;
 };
 
@@ -856,7 +852,11 @@ func:core_words = NIL(Work->:w, string:path, List<string>->:words) never fails {
     drop list_push(words, "-fdebug-compilation-dir=" + (is (w.folder.len > 0i64) : w.folder + "" : raw here(w)));
     drop include_words(w, words);
     if (raw path.eq("-")) { drop list_push(words, "--called=<stdin>"); }
-    if (w.now.len > 0i64) { drop list_push(words, "--now=" + w.now); }
+    if (raw is_set(w, "SOURCE_DATE_EPOCH")) { drop list_push(words, "--told-time=" + raw setting(w, "SOURCE_DATE_EPOCH")); }
+    else {
+        drop list_push(words, `--now=&{w.now}`);
+        drop list_push(words, "--zone=" + raw time_zone(w));
+    }
     if (w.shared && !w.pic) { drop list_push(words, "-fPIC"); }
     if (!w.pie && !w.pic && !w.shared) { drop list_push(words, "-fno-pic"); }
     pass NIL;
@@ -1087,7 +1087,7 @@ func:compile = string(Work->:w, int64:i) {
     w.dwo = is (splits) : relay dwo_name(w, path, outcome) : "";
     // What npkcee runs has no standard input.
     string:from = is (raw path.eq("-")) : relay typed_in(w, "." + (is (by_core) : "c" : kind + "")) : path + "";
-    w.now = raw clock(w);
+    w.now = raw seconds_now();
     if (raw w.kinds[i].eq("c")) {
         string:text = relay to_save(w, path, ".i", outcome);
         if (text.len > 0i64) { relay save_text(w, path, from, text); }
@@ -1452,7 +1452,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: "", watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

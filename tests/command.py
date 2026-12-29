@@ -1436,19 +1436,34 @@ macros = """#define a(x, y...) #x y ## x  #y
 """
 told = [sorted(line.rstrip() for line in typed(macros, c, "-E", "-dM", "-")[1].split("\n") if re.match(r"#define ([a-z]\d?|A)\b", line)) for c in (NPKCEE, "clang-20")]
 check("-dM", told[0] == told[1] and len(told[0]) == 8, f"\n  npkcee  {told[0]}\n  Clang   {told[1]}")
-# When it is: now, or when $SOURCE_DATE_EPOCH says.
+# When it is: now, by the clock where this is, or when $SOURCE_DATE_EPOCH says, in Greenwich. (tests/clock.py has all the time zones.)
 def dated(epoch):
     env = {k: v for k, v in os.environ.items() if k != "SOURCE_DATE_EPOCH"}
     if epoch is not None:
         env["SOURCE_DATE_EPOCH"] = str(epoch)
     out = subprocess.run([NPKCEE, "-E", "-P", "-"], input="__DATE__ __TIME__", cwd=folder, env=env, capture_output=True, text=True).stdout.replace('"', "")
-    return datetime.datetime.strptime(out.strip(), "%b %d %Y %H:%M:%S").replace(tzinfo=datetime.timezone.utc).timestamp(), out
+    when = datetime.datetime.strptime(out.strip(), "%b %d %Y %H:%M:%S")
+    return (when.replace(tzinfo=datetime.timezone.utc) if epoch is not None else when).timestamp(), out
 
 
-for epoch in 0, 951782399, 951782400, 951868800, 1735689599, 1735689600, 4107542399, 4107542400, 13574563199:
+for epoch in 0, 951782399, 951782400, 951868800, 1735689599, 1735689600, 4107542399, 4107542400, 13574563199, 253402300799:
     check(f"the date at {epoch}", dated(epoch)[0] == epoch, dated(epoch)[1])
 check("the date's room", dated(951868800)[1].startswith("Mar  1 2000 00:00:00"), dated(951868800)[1])
 check("the date now", abs(dated(None)[0] - time.time()) < 60, dated(None)[1])
+# When the file was written to that it's in, or that the macro is used in. What's typed is as old as the file that it's from.
+DATED = {"m.c": '#include "h.h"\nmain __TIMESTAMP__ WHEN OF(1) OF(\n2)\n#line 7 "other.c"\nline __TIMESTAMP__\n', "h.h": "#define WHEN __TIMESTAMP__\n#define OF(x) x __TIMESTAMP__\nheader __TIMESTAMP__ WHEN\n", "t.c": "typed __TIMESTAMP__ WHEN\n",
+         "run.c": "#include <stdio.h>\nint main(void) { puts(__TIMESTAMP__); return 0; }\n", "old.c": "old __TIMESTAMP__\n", "now.c": "char a[] = __DATE__ __TIME__;\nchar b[] = __TIME__ __DATE__;\n", "none.c": "int x;\n"}
+WRITTEN = "touch -d '2021-07-04 12:34:56 UTC' m.c run.c; touch -d '1999-01-02 03:04:05 UTC' h.h; touch -d '2005-05-05 05:05:05 UTC' t.c; touch -d '1960-02-29 01:02:03 UTC' old.c; "
+for line, *told in each(DATED, [WRITTEN + "unset SOURCE_DATE_EPOCH; " + line for line in ("$CC -E -P m.c", "TZ=Asia/Kolkata $CC -E -P m.c", "TZ= $CC -E -P m.c", "TZ=:Europe/Berlin $CC -E -P m.c old.c", "TZ=EST5EDT,M3.2.0,M11.1.0 $CC -E -P m.c", "TZ='<+0545>-5:45' $CC -E -P m.c", "TZ=garbage $CC -E -P m.c",
+                 "TZDIR=/usr/share/zoneinfo/America TZ=New_York $CC -E -P m.c", "$CC -E -P old.c", "$CC -E -P -include h.h t.c", "$CC -E -P -imacros h.h t.c", "$CC -E -P -DWHEN=__TIMESTAMP__ t.c", "$CC -E -P -x c - < t.c", "$CC -E -P -x assembler-with-cpp t.c", "$CC run.c -o run && ./run", "$CC run.c -save-temps -o run && ./run", "$CC -E run.c -o run.i && $CC run.i -o run && ./run")], NPKCEE, "gcc"):
+    words = [re.findall(r'"[^"]*"|\w+', t[1]) for t in told]
+    check(line[len(WRITTEN):], told[0][0] == told[1][0] == 0 and words[0] == words[1] and re.search(r"[A-Z]\w\w [A-Z]\w\w [ \d]\d \d\d:\d\d:\d\d \d{4}", told[0][1]) is not None, f"\n  npkcee  {told[0][:3]}\n  GCC     {told[1][:3]}")
+# With $SOURCE_DATE_EPOCH a file is from then too, so that what's made is the same whenever it was unpacked: as with Clang. What's no such number is an error, once, and only where the time is asked for, as with GCC.
+for line, *told in each(DATED, [WRITTEN + f"SOURCE_DATE_EPOCH={epoch} TZ=Asia/Tokyo $CC -E -P m.c" for epoch in (0, 1000000000, 253402300799)], NPKCEE, "clang-20"):
+    check(line[len(WRITTEN):], told[0][0] == told[1][0] == 0 and told[0][1].split() == told[1][1].split(), f"\n  npkcee  {told[0][:3]}\n  Clang   {told[1][:3]}")
+for line, *told in each(DATED, [f"SOURCE_DATE_EPOCH='{epoch}' $CC -c {name}" for epoch in ("", "abc", "-1", "5 ", "0x10", "253402300800", "99999999999999999999999") for name in ("now.c", "none.c")], NPKCEE, "gcc"):
+    said = [(t[0], t[2].count("error: "), sorted(t[3])) for t in told]
+    check(line, said[0] == said[1] and said[0][:2] == ((1, 1) if "now" in line else (0, 0)), f"\n  npkcee  {told[0][:3]}\n  GCC     {told[1][:3]}")
 # -dD keeps the lines that make and forget macros where they were.
 kept = [[re.sub(r"/\*.*?\*/|\s", "", line) for line in typed("int before;\n" + macros + "int A = g;\n#define f3(q) \\\n q\nint f3(z);\n", c, "-E", "-dD", "-P", "-")[1].split("\n") if re.match(r"int |#undef g|#define ([a-z]\d?|A)\b", line)] for c in (NPKCEE, "clang-20")]
 check("-dD", kept[0] == kept[1] and len(kept[0]) == 14, f"\n  npkcee  {kept[0]}\n  Clang   {kept[1]}")
