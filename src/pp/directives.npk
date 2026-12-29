@@ -198,7 +198,8 @@ func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
     Token:more = raw pp_next(s);
     if (more.kind != Tok.Newline) {
         drop warn(s, more.loc, PP + 1i64, "nothing belongs after the name of the file");
-        while ((raw pp_next(s)).kind != Tok.Newline) unbounded { }              // each turn reads a token of the line
+        // Each turn reads a token of the line. When nothing more is read there's an Eof, and no end of the line.
+        while (more.kind != Tok.Newline && more.kind != Tok.Eof) unbounded { more = raw pp_next(s); }
     }
     s.in_directive = false;
     if (s.outer.count >= MAX_INCLUDES) {

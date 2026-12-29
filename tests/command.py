@@ -99,6 +99,14 @@ for options in "-MM -MMD -o nowhere/x", "-MM -MMD -MF nowhere/x -o out", "-MMD -
     check(options + " says what can't be written", code == 1 and err.startswith('npkcee: error: "nowhere/x" can\'t be written'), f"{code} {err!r}")
 shutil.rmtree(folder)
 
+# After the last message that's shown nothing more is read, and so the end of that line never comes.
+folder = fresh()
+for text in '#include "b h.h" and more\n', '#if __has_c_attribute(gnu::"abc)\n#endif\n':
+    with open(folder + "/last.c", "w") as f:
+        f.write(text)
+    check("the last error, in " + text.split("\n")[0], run(folder, NPKCEE, "-Werror", "-fmax-errors=1", "-c", "last.c")[0] == 1)
+shutil.rmtree(folder)
+
 # Names with backslashes in them, which Clang takes for slashes: as GCC writes them, and as make reads them.
 HARD = ["a b", "a\\b", "a\\ b", "a\\\\ b", "a\\\tb", "a\\\\\\ x\\y b", "a\\#b", "a\\$b", "a\\"]
 folder = fresh()

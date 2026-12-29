@@ -136,3 +136,6 @@ The documents in [research/](../research) are the plan as it was written, and st
     - GCC and Clang write the rule for a file that has a mistake in it too, such as an `#error`. npkcee doesn't yet.
     - Where GCC does otherwise in these, npkcee does as Clang: GCC empties `out` for `-MM -MF x.d -o out` as well, has the rule for `m.o` and not for `out` with `-E -MMD -o out`, calls what's typed in `-` and not `-.o`, counts `-Wp,-MMD,FILE` more than a later `-MF`, and takes several files with one `-o`, of which the last one's rule is left.
     - `tests/command.py`.
+92. **Three loops without an end**, on lines of the preprocessor's that aren't finished:
+    - `#if F(1`, where `F` is a macro and the `)` is missing, with no option at all. npkcee looked for the `)` after the end of the line, found the end of the line again each time, and took about 1 GB of memory a second until there was no more. It was the same with `#elif`, `#line`, `#include` and `#embed`. Now it says that the call has no `)`, and goes on with the next line, as GCC and Clang do. `tests/errors/unclosed_call_in_directive.c`.
+    - `#include "a.h" more` and `#if __has_c_attribute(gnu::"abc)`, where the message about them is the last one that's shown, as with `-Werror -fmax-errors=1`. `tests/command.py`.
