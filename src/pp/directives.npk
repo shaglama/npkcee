@@ -558,6 +558,28 @@ pub func:pragma_text = Token(Session->:s, int64:at, int64:len, Token:name) never
 
 // --- #line -------------------------------------------------------------------------------------------------------
 
+// The name in quotes, in which there can be escapes as in any string: -E writes some, and `# 1 "a\\b.c"` is about a\b.c.
+func:name_in_quotes = SymId(Session->:s, Token:t) never fails {
+    int64:p = t.at + 1i64;
+    int64:stop = t.at + t.len - 1i64;
+    int64:at = s.text.count;
+    while (p < stop) decreases stop - p {
+        int64:next = p + 1i64;
+        uint8:c = s.text[p];
+        if (c == 92u8) {
+            Unit:u = raw unit_at(s, p, 1i64, t.loc);
+            // One like \u00e9 stays as it's written.
+            if (u.value < 128i64 || !u.code_point) { c = (u.value & 255i64) =>! uint8; next = u.next; }
+        }
+        drop list_push(@s.text, c);
+        p = next;
+    }
+    int64:len = s.text.count - at;
+    SymId:name = raw intern_at(s, at, len);
+    if (s.syms[name.i].at != at) { drop list_truncate(@s.text, at); }
+    pass name;
+};
+
 func:line = NIL(Session->:s, Token:first) never fails {
     Token:t = first;
     if (t.kind == Tok.Ident) { s.unread = t; s.has_unread = true; t = raw pp_next(s); }
@@ -568,7 +590,7 @@ func:line = NIL(Session->:s, Token:first) never fails {
     }
     Token:name = raw pp_next(s);
     SymId:file = NO_SYM;
-    if (name.kind == Tok.Str) { file = raw intern_at(s, name.at + 1i64, name.len - 2i64); }
+    if (name.kind == Tok.Str) { file = raw name_in_quotes(s, name); }
     else if (name.kind != Tok.Newline) {
         drop err(s, name.loc, PP + 9i64, `a file's name in quotes belongs here, not "&{raw spelling(s, name)}"`);
     }

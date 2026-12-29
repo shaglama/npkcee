@@ -14,7 +14,9 @@ use "./pp_lexer.npk".*;
 
 func:mark_line = NIL(Session->:s, NioW->:out, Place:p, string:which) {
     string:system = is (s.files[p.file.i].system) : " 3" : "";
-    pass relay nio_put(out, `# &{p.line} "&{raw name_of(s, p.name)}"&{which}&{system}` + "\n");
+    // LLVM's assembler misses one that comes right after a line with a mistake in it, and an empty line is no such line.
+    if (s.opt.assembly) { relay nio_put(out, "\n"); }
+    pass relay nio_put(out, `# &{p.line} &{raw c_quoted(raw name_of(s, p.name))}&{which}&{system}` + "\n");
 };
 
 // Would these two be read as something else with nothing between them?
@@ -66,8 +68,8 @@ pub func:emit_macros = NIL(Session->:s, NioW->:out) {
 };
 
 pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
-    int64:line = 0i64;
-    FileId:file = NO_FILE;
+    SymId:name = NO_SYM;            // which file a reader takes this line to be from
+    int64:line = 0i64;              // and which line of it
     bool:fresh = true;              // nothing is on this line yet
     Token:last = NO_TOKEN;
     while (true) unbounded {                    // each turn writes a token
@@ -77,20 +79,21 @@ pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
             Place:p = raw place_of(s, way.loc);
             if (!fresh) { relay nio_put(out, "\n"); fresh = true; }
             relay mark_line(s, out, p, is (way.which == 0i64) : "" : ` &{way.which}`);
-            line = p.physical;
-            file = p.file;
+            name = p.name;
+            line = p.line;
         }
         drop list_clear(@s.passages);
         if (t.kind == Tok.Eof || s.stopped) { break; }
         if ((t.flags & AT_BOL) != 0i64 || t.kind == Tok.PragmaLine) {
             Place:p = raw place_of(s, t.loc);
             if (!fresh) { relay nio_put(out, "\n"); line += 1i64; }
-            if (p.file.i != file.i || p.physical < line || p.physical > line + 8i64) {
+            // It's what #line says that counts: the reader never sees the #line itself.
+            if (p.name.i != name.i || p.line < line || p.line > line + 8i64) {
                 if (marks) { relay mark_line(s, out, p, ""); }
-                line = p.physical;
-                file = p.file;
+                name = p.name;
+                line = p.line;
             }
-            while (line < p.physical) decreases p.physical - line { relay nio_put(out, "\n"); line += 1i64; }
+            while (line < p.line) decreases p.line - line { relay nio_put(out, "\n"); line += 1i64; }
             fresh = true;
             if (t.kind != Tok.PragmaLine) { for (int64:i in 1i64...p.column) { relay nio_put(out, " "); } }
         }

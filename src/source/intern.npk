@@ -62,6 +62,20 @@ pub func:add_text = NIL(Session->:s, string:what) never fails {
     pass NIL;
 };
 
+// A file's name as a string in C has it, as with GCC.
+pub func:c_quoted = string(string:name) never fails {
+    string:r = "\"";
+    int64:from = 0i64;
+    for (int64:i in 0i64...name.len) {
+        uint8:c = name.ptr[i];
+        if (c != 34u8 && c != 92u8 && c != 10u8) { continue; }
+        r = r + (string_slice(name, from, i) ?| "") + "\\";
+        if (c == 10u8) { r = r + "n"; }
+        from = is (c == 10u8) : i + 1i64 : i;
+    }
+    pass r + (string_slice(name, from, name.len) ?| "") + "\"";
+};
+
 pub func:intern = SymId(Session->:s, string:name) never fails {
     int64:at = s.text.count;
     drop add_text(s, name);

@@ -343,16 +343,7 @@ func:put_body = int64(Session->:s, MacroId:m, int64:args, int64:exp, int64:from,
 
 func:push_number = NIL(Session->:s, int64:n) never fails { pass raw add_text(s, `&{n}`); };
 
-func:push_quoted = NIL(Session->:s, string:what) never fails {
-    drop list_push(@s.text, 34u8);
-    for (int64:i in 0i64...what.len) {
-        uint8:c = what.ptr[i];
-        if (c == 92u8 || c == 34u8) { drop list_push(@s.text, 92u8); }
-        drop list_push(@s.text, c);
-    }
-    drop list_push(@s.text, 34u8);
-    pass NIL;
-};
+func:push_quoted = NIL(Session->:s, string:what) never fails { pass raw add_text(s, raw c_quoted(what)); };
 
 // What a macro says a file is called. In a directive it's the name it has here, so that `#include __FILE__` finds it.
 func:told_name = string(Session->:s, SymId:name) never fails {
