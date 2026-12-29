@@ -32,7 +32,7 @@ def talk(tmp, compiler, source, script, options):
     if ("split" in options) != os.path.exists(out + ".dwo"):
         return "the .dwo is wrong"
     r = run(["gdb", "-batch", "-nx", "-x", script, out], stdin=subprocess.DEVNULL)
-    t = re.sub(r"0x[0-9a-f]+", "0x", r.stdout).replace(out, "PROGRAM")
+    t = re.sub(r"0x[0-9a-f]+", "0x", r.stdout.replace(out, "PROGRAM"))          # in this order: a folder's name can have 0x1 in it
     t = re.sub(r"[^ ]*tests/debug/", "", t)             # Clang shortens some of the paths
     t = re.sub(r"(?m)^(Producer is|\[Inferior|Using host|Compilation directory|Run till).*$", r"\1", t)
     return t
