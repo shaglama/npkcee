@@ -5,15 +5,19 @@
 
 For each tests/debug/NAME.c, or NAME.S, gdb runs NAME.gdb on the program from npkcee and on
 the one from Clang, both at -O0. All that gdb says has to be the same, but for addresses and
-the compiler's name. It's the same with -gdwarf-4. Then every program of tests/run and
-tests/debug is compiled in nine ways, with -g1 and in older versions of DWARF too: LLVM's
+the compiler's name. It's the same with -gdwarf-4, and with -gsplit-dwarf for npkcee, where
+gdb has to find the rest in a .dwo file. (Clang's own can't be compared with then: gdb loses
+the size of an array of variable length in there.) Then every program of tests/run and
+tests/debug is compiled in twelve ways, with -g1 and in older versions of DWARF too: LLVM's
 checker has to find nothing wrong with it.
 """
 import concurrent.futures, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NPKCEE = os.path.join(HERE, "..", "build", "npkcee")
-LEVELS = "-g -O0", "-g -O2", "-gdwarf-4 -O0", "-gdwarf-4 -O2", "-gdwarf-3 -O0", "-gdwarf-2 -O2", "-g1 -O2", "-g -gz -O0", "-gdwarf-4 -O2 --as-path=as -fno-integrated-as"
+LEVELS = "-g -O0", "-g -O2", "-gdwarf-4 -O0", "-gdwarf-4 -O2", "-gdwarf-3 -O0", "-gdwarf-2 -O2", "-g1 -O2", "-g -gz -O0", "-gdwarf-4 -O2 --as-path=as -fno-integrated-as", \
+    "-g -gsplit-dwarf -O2", "-gdwarf-4 -gsplit-dwarf -O0", "-g -gsplit-dwarf -gz -O2 --as-path=as -fno-integrated-as"
+TALKS = "-g", "-gdwarf-4", "-g -gsplit-dwarf", "-gdwarf-4 -gsplit-dwarf", "-g -gsplit-dwarf --as-path=as -fno-integrated-as"
 
 
 def run(words, **more):
@@ -21,10 +25,12 @@ def run(words, **more):
 
 
 def talk(tmp, compiler, source, script, options):
-    out = os.path.join(tmp, os.path.basename(compiler) + options + "-" + os.path.basename(source)[:-2])
-    r = run([compiler, options, "-O0", "-w", source, "-o", out, "-lm"])
+    out = os.path.join(tempfile.mkdtemp(dir=tmp), os.path.basename(source)[:-2])
+    r = run([compiler, *options.split(), "-O0", "-w", source, "-o", out, "-lm"])
     if r.returncode:
         return "doesn't compile: " + r.stdout[:500]
+    if ("split" in options) != os.path.exists(out + ".dwo"):
+        return "the .dwo is wrong"
     r = run(["gdb", "-batch", "-nx", "-x", script, out], stdin=subprocess.DEVNULL)
     t = re.sub(r"0x[0-9a-f]+", "0x", r.stdout).replace(out, "PROGRAM")
     t = re.sub(r"[^ ]*tests/debug/", "", t)             # Clang shortens some of the paths
@@ -35,7 +41,7 @@ def talk(tmp, compiler, source, script, options):
 def one_talk(tmp, name, options):
     source = next(s for s in (os.path.join(HERE, "debug", name + e) for e in (".c", ".S")) if os.path.exists(s))
     script = os.path.join(HERE, "debug", name + ".gdb")
-    mine, theirs = (talk(tmp, c, source, script, options) for c in (NPKCEE, "clang-20"))
+    mine, theirs = talk(tmp, NPKCEE, source, script, options), talk(tmp, "clang-20", source, script, options.split()[0])
     if "Error in sourced command file" in theirs or theirs.count("\n") < 5:
         return f"{name} {options}: gdb's own script doesn't work: {theirs[-200:]}"
     if mine == theirs:
@@ -52,8 +58,11 @@ def one_check(tmp, source, level):
     r = run([NPKCEE, *level.split(), "-w", "-c", source, "-o", out] + " ".join(options).split())
     if r.returncode:
         return f"{source} {level}: doesn't compile: {r.stdout[:300]}"
-    r = run(["llvm-dwarfdump-20", "--verify", out])
-    return "" if r.returncode == 0 else f"{source} {level}: {r.stdout[-400:]}"
+    for what in [out, out[:-2] + ".dwo"] if "split" in level else [out]:
+        r = run(["llvm-dwarfdump-20", "--verify", what])
+        if r.returncode:
+            return f"{source} {level}: {r.stdout[-400:]}"
+    return ""
 
 
 def variables(out):
@@ -89,13 +98,13 @@ def main():
     names = sorted(f[:-4] for f in os.listdir(os.path.join(HERE, "debug")) if f.endswith(".gdb"))
     sources = [os.path.join(HERE, d, f) for d in ("run", "debug") for f in sorted(os.listdir(os.path.join(HERE, d))) if f.endswith((".c", ".S"))]
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
-        jobs = [pool.submit(one_talk, tmp, n, o) for n in names for o in ("-g", "-gdwarf-4")]
+        jobs = [pool.submit(one_talk, tmp, n, o) for n in names for o in TALKS]
         jobs += [pool.submit(one_check, tmp, s, l) for s in sources for l in LEVELS]
         jobs += [pool.submit(one_list, tmp, s) for s in sources if s.endswith(".c")]
         bad = [j.result() for j in jobs if j.result()]
     for b in bad:
         print(b)
-    print(f"{2 * len(names)} talks with gdb and {len(LEVELS) * len(sources)} files checked, {len(bad)} wrong")
+    print(f"{len(TALKS) * len(names)} talks with gdb and {len(LEVELS) * len(sources)} files checked, {len(bad)} wrong")
     return bool(bad)
 
 

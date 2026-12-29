@@ -8,7 +8,7 @@ npkcee -### file.c -o program     # every command, in quotes for a shell, withou
 npkcee -v file.c -o program       # every command while it's run
 ```
 
-`-print-programs` writes a line for each, always these five and in this order. Without one of them it writes the others, says on standard error which is missing, and gives 1.
+`-print-programs` writes a line for each, always these five and in this order. (With `-gsplit-dwarf` and another assembler there's a sixth, `objcopy`.) Without one of them it writes the others, says on standard error which is missing, and gives 1.
 
 ```
 npkcee_core: /path/to/build/npkcee_core
@@ -33,6 +33,8 @@ A program is made in these steps, and stops at the first that doesn't give 0:
 | the linker | object files and libraries | a program or a library |
 
 `-save-temps` also leaves each file as `npkcee_core -E` has it and as assembly. Those take one more run of `npkcee_core` and of `llc`, so that what's made is the same with it and without. A `.s` that goes to the assembler anyway is the one that's left.
+
+`-gsplit-dwarf` puts most of what only a debugger needs in a `.dwo` file beside what's made. `llc` writes both files, and so does LLVM's assembler. Another assembler makes one object file with all of it, as with GCC, and then LLVM's `llvm-objcopy --split-dwo=OUT.dwo` makes two of that.
 
 ## Which ones
 
@@ -81,7 +83,7 @@ With more than one `=` in `OLD=NEW`, the last one is between the two names for n
 An assembler whose name starts with `llvm-mc` is LLVM's, which has other words for the same things:
 
 ```
-llvm-mc -filetype=obj -triple=x86_64-linux-gnu [all of that in LLVM's words] IN.s -o OUT.o
+llvm-mc -filetype=obj -triple=x86_64-linux-gnu [all of that in LLVM's words] [--split-dwarf-file=OUT.dwo] IN.s -o OUT.o
 ```
 
 | GNU's word | LLVM's | For C |
