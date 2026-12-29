@@ -333,8 +333,6 @@ vla-21
 # npkcee's own answer is another one
 bf-ms-layout-2
 bf-ms-layout-5
-builtin-dynamic-object-size-12
-builtin-object-size-12
 c90-digraph-1
 vla-24
 # Clang refuses these too
@@ -361,6 +359,7 @@ atomic-load-5
 atomic-op-5
 atomic-store-5
 atomic-store-6
+attr-alloc_size-12
 attr-copy-6
 attr-copy-7
 attr-copy-8
@@ -755,5 +754,6 @@ sso-8
 ssp-1
 ssp-2
 stackprotectexplicit1
+strict-flex-array-2
 strict-flex-array-3
 utf8-1

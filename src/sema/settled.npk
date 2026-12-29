@@ -266,7 +266,7 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
     pick (x.op) {
         (EOp.BuiltinCall) {
             if (x.bi == Builtin.ConstantP) { pass raw int_of(s, 0i64, T_INT, x.loc); }
-            if (x.bi == Builtin.ObjectSize) { pass raw int_of(s, is (raw is_int(s, s.elist[x.n + 1i64]) && s.exprs[s.elist[x.n + 1i64].i].v == 2u128) : 0i64 : -1i64, T_ULONG, x.loc); }
+            if (x.bi == Builtin.ObjectSize || x.bi == Builtin.DynamicObjectSize) { pass raw int_of(s, is (raw is_int(s, s.elist[x.n + 1i64]) && s.exprs[s.elist[x.n + 1i64].i].v == 2u128) : 0i64 : -1i64, T_ULONG, x.loc); }
         },
         (EOp.Call) { if (given && !s.opt.no_builtin) { pass raw library_value(s, e); } },
         (EOp.Load) {

@@ -123,6 +123,15 @@ func:in_system = bool(Session->:s) never fails {
     pass (raw place_of(s, raw loc_in_file(f, s.now.pos - s.files[f.i].at))).system && !(raw (raw name_of(s, s.files[f.i].path)).eq(COMMAND_LINE));
 };
 
+// npkcee's own <features.h> only adds to the C library's (include/npkcee/features.h), so without that there's none.
+func:is_nothing_alone = bool(Session->:s, string:name, int64:root) never fails {
+    string:own = "/include/npkcee";
+    int64:len = s.roots[root].path.len;
+    if (!(raw name.eq("features.h")) || len < own.len || !(raw (string_slice(s.roots[root].path, len - own.len, len) ?| "").eq(own))) { pass false; }
+    for (int64:i in (root + 1i64)...s.roots.count) { if ((raw look_at(s.roots[i].path + "/" + name, i, true)).found) { pass false; } }
+    pass true;
+};
+
 // The file that `"name"` or `<name>` is, as C17 6.10.2 leaves it to us: the folder of the
 // file that asks, for the first kind only, and then the folders of the command line.
 pub func:find_header = FoundFile(Session->:s, string:name, bool:quoted, bool:after) never fails {
@@ -145,7 +154,7 @@ pub func:find_header = FoundFile(Session->:s, string:name, bool:quoted, bool:aft
         RootKind:kind = s.roots[i].kind;
         if (kind == RootKind.Quote && !quoted) { continue; }
         FoundFile:f = raw look_at(s.roots[i].path + "/" + name, i, system || kind == RootKind.System || kind == RootKind.After);
-        if (f.found) { pass f; }
+        if (f.found && !(raw is_nothing_alone(s, name, i))) { pass f; }
     }
     pass raw not_found();
 };

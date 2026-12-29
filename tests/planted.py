@@ -77,6 +77,7 @@ TESTS = [
     ("the debugger", 60, "tests/debug.py"),
     ("names for the linker", 200, "tests/linkage.py 200 -j 2"),
     ("the clock", 60, "tests/clock.py 60"),
+    ("checks of lengths", 400, "tests/fortified.py 20 -j 2"),
     ("the command", 900, "tests/command.py"),
     ("chibicc", 200, "tests/projects.sh chibicc"),
     ("lua", 200, "tests/projects.sh lua"),

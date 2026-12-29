@@ -27,6 +27,28 @@ use "./statement.npk".*;
 use "./strings.npk".*;
 use "./tokens.npk".*;
 
+// alloc_size(1, 2) is about whole numbers that a function is given and about a pointer that it returns. As with GCC it does nothing for
+// any other. Neither does it for a pointer to a function, and that isn't said.
+func:check_room = NIL(Session->:s, Decl->:v) never fails {
+    if (v.room_by == 0i64) { pass NIL; }
+    int64[2]:which = [ v.room_by, v.room_times ];
+    string:why = "";
+    if (v.kind == DKind.Func) {
+        TypeDesc:f = raw desc(s, v.ty);
+        if (!(raw is_pointer(s, f.elem))) { why = `it returns a "&{raw type_text(s, f.elem)}"` + ""; }
+        for (int64:i in 0i64...2i64) {
+            if (which[i] == 0i64 || why.len > 0i64) { continue; }
+            if (f.proto == Proto.Open || which[i] > f.count) { why = `it has no parameter &{which[i]}` + ""; continue; }
+            QT:p = s.params[f.first + which[i] - 1i64];
+            if (!(raw is_integer(s, p)) || (raw desc(s, p)).kind == TKind.Bool) { why = `its parameter &{which[i]} is a "&{raw type_text(s, p)}"` + ""; }
+        }
+        if (why.len == 0i64) { pass NIL; }
+        drop warn(s, v.loc, TYP + 52i64, `alloc_size does nothing for "&{raw name_of(s, v.name)}": &{why}`);
+    }
+    v.room_by = 0i64;
+    pass NIL;
+};
+
 // A declaration, as far as its words and its declarator say.
 func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     int64:lanes = a.vector;
@@ -49,6 +71,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     v.is_register = p.storage == Storage.Register;
     if (v.visibility == Visibility.Unsaid && s.scope == 0i64) { v.visibility = s.shown; }
     v.transparent = a.transparent;
+    drop check_room(s, @v);
     if (a.weakref && p.storage != Storage.Static && p.storage != Storage.Typedef) { drop err(s, v.loc, TYP + 137i64, `"&{raw name_of(s, v.name)}" is a weakref, so it has to be "static"`); }
     if (a.weakref && v.alias.i != 0i64) {
         // Another name for a function that needn't be there.

@@ -225,31 +225,51 @@ func:write_variable = NIL(Session->:s, NioW->:out, int64:n) {
 
 // --- functions ---------------------------------------------------------------------------------------------------
 
-func:signature = string(Session->:s, int64:n) never fails {
+// One more in a list of parameters. Where they have names, those are %0, %1 and so on.
+func:one_more = string(int64->:count, bool:named, string:p) never fails {
+    string:t = (is (<-count > 0i64) : ", " : "") + p + (is (named) : ` %&{<-count}` : "");
+    <-count += 1i64;
+    pass t;
+};
+
+func:returned = string(How:back) never fails {
+    pass is (back.way == Way.Memory || back.way == Way.Nothing) : "void" + "" : raw pair_name(back.t1, is (back.way == Way.Pieces) : back.t2 : M_NONE);
+};
+
+// What a function called `name` takes and returns, as the type of `n` has it. `more` is for what comes after its parameters.
+func:signature = string(Session->:s, int64:n, string:name, bool:named, string:more) never fails {
     TypeDesc:d = raw desc(s, s.decls[n].ty);
     How:back = raw how(s, d.elem, true);
     string:t = "(";
     int64:count = 0i64;
-    if (back.way == Way.Memory) { t = t + `ptr sret([&{back.size} x i8]) align &{back.align}`; count = 1i64; }
+    if (back.way == Way.Memory) { t = t + raw one_more(@count, named, `ptr sret([&{back.size} x i8]) align &{back.align}`); }
     Left:left = raw all_registers(back.way == Way.Memory);
     if (d.proto != Proto.Open) {
         for (int64:i in 0i64...d.count) {
             How:h = raw take(@left, raw how(s, s.params[d.first + i], false));
-            string:one = "";
             if (h.way == Way.Nothing) { continue; }
             Pass:p = raw plain_pass(h.t1);
             p.ext = h.ext;
             if (h.way == Way.Memory) { p.ty = M_PTR; p.byval = h.size; p.align = is (h.align < 8i64) : 8i64 : h.align; }
-            one = raw pass_text(p);
-            if (h.way == Way.Pieces && h.t2 != M_NONE) { one = one + ", " + raw machine_name(h.t2); }
-            t = t + (is (count > 0i64) : ", " : "") + one;
-            count += 1i64;
+            t = t + raw one_more(@count, named, raw pass_text(p));
+            if (h.way == Way.Pieces && h.t2 != M_NONE) { t = t + raw one_more(@count, named, raw machine_name(h.t2)); }
         }
     }
     if (d.proto != Proto.Fixed) { t = t + (is (count > 0i64) : ", ..." : "..."); }
-    string:ret = is (back.way == Way.Memory || back.way == Way.Nothing) : "void" : raw pair_name(back.t1, is (back.way == Way.Pieces) : back.t2 : M_NONE);
-    if (back.ext != 0i64) { ret = (is (back.ext == 1i64) : "zeroext " : "signext ") + ret; }
-    pass ret + " " + raw global_name(s, n) + t + ")";
+    pass (is (back.ext == 1i64) : "zeroext " : (is (back.ext == 2i64) : "signext " : "")) + raw returned(back) + " " + name + t + more + ")";
+};
+
+// The body called `own` wants to know how large some members are, as in lower/calls.npk, and calls from other files don't say. This is
+// what they call. There's no telling from here.
+func:passed_on = string(Session->:s, int64:n, string:own) never fails {
+    Decl:d = s.decls[n];
+    string:ret = raw returned(raw how(s, (raw desc(s, d.ty)).elem, true));
+    bool:nothing = raw ret.eq("void");
+    string:more = "";
+    for (int64:i in 0i64...62i64) { if (((d.rooms >> i) & 1i64) == 1i64) { more = more + ", i64 -1"; } }
+    string:t = `define &{is (d.weak) : "weak " : ""}&{raw look(s, d, true)}&{raw signature(s, n, raw global_name(s, n), true, "")} #0&{raw place_words(s, d)} {` + "\n";
+    t = t + `  &{is (nothing) : "" : "%r = "}call &{raw signature(s, n, own, true, more)}` + "\n";
+    pass t + `  ret &{ret}&{is (nothing) : "" : " %r"}` + "\n}\n";
 };
 
 func:plain_pass = Pass(int64:ty) never fails { pass Pass{ val: 0i64, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64 }; };
@@ -374,14 +394,14 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
             string:own = `&{raw global_name(s, n)}`;
             if (d.beside != 0i64) { own = (string_slice(own, 0i64, own.len - 1i64) ?| "") + `.inline"`; }
             if (raw stands_beside(s, d)) {
-                if (!(raw said_elsewhere(s, n))) { relay nio_put(out, "\n" + `declare &{raw look(s, d, false)}&{raw signature(s, n)}` + "\n"); }
+                if (!(raw said_elsewhere(s, n))) { relay nio_put(out, "\n" + `declare &{raw look(s, d, false)}&{raw signature(s, n, raw global_name(s, n), false, "")}&{raw room_words(s, d)}` + "\n"); }
                 relay nio_put(out, "\ndefine internal ");
                 relay write_code(s, out, s.bodies[d.body]);
                 continue;
             }
             // It was only for this file when its body or a call to it was written, and since then a declaration or another body has come.
             if (d.beside == 1i64) {
-                relay nio_put(out, "\n" + `&{raw global_name(s, n)} = &{raw look(s, d, true)}alias void (), ptr &{own}` + "\n\ndefine internal ");
+                relay nio_put(out, "\n" + (is (d.rooms != 0i64) : raw passed_on(s, n, own) : `&{raw global_name(s, n)} = &{is (d.weak) : "weak " : ""}&{raw look(s, d, true)}alias void (), ptr &{own}` + "\n") + "\ndefine internal ");
                 relay write_code(s, out, s.bodies[d.body]);
                 continue;
             }
@@ -394,7 +414,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
             relay write_code(s, out, s.bodies[d.body]);
             continue;
         }
-        relay nio_put(out, "\n" + `declare &{is (d.weak || !d.strongly) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n)}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}&{raw not_called_words(s, d)}` + "\n");
+        relay nio_put(out, "\n" + `declare &{is (d.weak || !d.strongly) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n, raw global_name(s, n), false, "")}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}&{raw room_words(s, d)}&{raw not_called_words(s, d)}` + "\n");
     }
     if (s.big_atomics) {
         relay nio_put(out, "\ndeclare void @__atomic_load(i64, ptr, ptr, i32)\ndeclare void @__atomic_store(i64, ptr, ptr, i32)\n");

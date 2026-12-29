@@ -1640,9 +1640,158 @@ check("a few bytes cleared", [typed(few.replace("9", n), NPKCEE, "-O0", "-x", "c
 sizes = [len(re.findall(r"\n\s+(?!\.)\w", typed("int f(int *a, int n) { int s = 0; for (int i = 0; i < n; i++) s += a[i] * 7; return s; }\n", NPKCEE, o, "-x", "c", "-S", "-", "-o", "-")[1])) for o in ("-O2", "-Os", "-Oz")]
 check("-Os and -Oz are smaller", sizes[0] > sizes[1] >= sizes[2], str(sizes))
 check("__OPTIMIZE_SIZE__", ["1" in typed("__OPTIMIZE_SIZE__\n", NPKCEE, o, "-E", "-P", "-x", "c", "-", "-o", "-")[1] for o in ("-O2", "-Os", "-Oz")] == [False, True, True])
-# The C library's checks of lengths stop a program that writes past the end.
-put("past.c", '#include <string.h>\n#include <stdlib.h>\nint main(int n, char **v) { char a[4]; strcpy(a, v[1]); return a[0] == 0; }\n')
-check("_FORTIFY_SOURCE", run(folder, NPKCEE, "-O2", "-D_FORTIFY_SOURCE=2", "past.c", "-o", "past")[0] == 0 and [run(folder, "./past", w)[0] for w in ("abc", "abcdefgh")] == [0, -6])
+# The C library's checks of lengths stop a program that would write past the end, where they do with GCC. What's told here is the first length that's stopped.
+# Level 2 also minds members of structs, and level 3 lengths that only the running program knows.
+WRITES = ["char a[8]; strcpy(a, from); SEEN(a);", "char a[8]; memcpy(a, from, n); SEEN(a);", "char a[8]; memmove(a + 1, from, n); SEEN(a);", "char a[8]; memset(a, 1, n); SEEN(a);", "char a[8]; snprintf(a, n, \"x\"); SEEN(a);", "char a[8]; fgets(a, n, stdin); SEEN(a);",
+          "wchar_t a[8]; wmemcpy(a, (wchar_t *)from, n / 4); SEEN(a);", "struct two s; strcpy(s.a, from); SEEN(&s);", "struct two s; memcpy(s.a, from, n); SEEN(&s);", "struct two *p = unknown(); strcpy(p->a, from);", "struct deep d; strcpy(d.x[0].b, from); SEEN(&d);",
+          "struct deep *p = unknown(); strcpy(p->end + 1, from);", "struct deep *p = unknown(); strcpy(p->x[eight / 5].a, from);", "char *p = malloc(8); strcpy(p, from); SEEN(p);", "char *p = malloc(eight); strcpy(p, from); SEEN(p);", "char *p = malloc(eight); memset(p + 2, 1, n); SEEN(p);",
+          "char a[eight]; strcpy(a, from); SEEN(a);", "char *p = alloca(eight); strcpy(p, from); SEEN(p);", "char *p = calloc(eight, 2); memcpy(p, from, n); SEEN(p);", "char *p = realloc(malloc(4), eight); strcpy(p, from); SEEN(p);", "char *p = eight > 9 ? malloc(4) : malloc(eight); strcpy(p, from); SEEN(p);",
+          "struct tail *p = malloc(sizeof *p + eight); strcpy(p->t, from); SEEN(p);", "struct old *p = malloc(sizeof *p + eight); strcpy(p->t, from); SEEN(p);", "struct old *p = unknown(); strcpy(p->t, from);", "char *p = own(0, 2, eight / 2); strcpy(p, from);", "char *p = own(0, 3, 4); strcpy(p, from);",
+          "char *p = late(0, eight); strcpy(p, from);", "char *p = malloc(8); __builtin_strcpy(p, from); SEEN(p);", "char *p = malloc(8); __builtin_memcpy(p, from, n); SEEN(p);", "char *p = malloc(8); (strcpy)(p, from); SEEN(p);", "char *p = malloc(8), *(*volatile f)(char *, const char *) = strcpy; f(p, from); SEEN(p);"]
+PAST = {"past.c": """#include <sys/cdefs.h>
+#include <alloca.h>
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <wchar.h>
+#define SEEN(p) __asm__ volatile("" : : "r"(p) : "memory")
+struct two { char a[8], b[8]; };
+struct deep { struct two x[2]; char end[4]; int last; };
+struct tail { int n; char t[]; };
+struct old { int n; char t[8]; };
+static char room[1000];
+static __attribute__((noinline)) void *unknown(void) { void *p = room; __asm__ volatile("" : "+r"(p)); return p; }
+static __attribute__((noinline, alloc_size(3, 2))) void *own(char c, unsigned n, short m) { return unknown(); }
+static void *late(char c, int n) __attribute__((__alloc_size__(2), __noinline__));
+static void *late(char c, int n) { return unknown(); }
+static void stopped(int n) { _exit(1); }
+static void writes(int k, size_t n, int eight, const char *from)
+{
+    switch (k) {
+""" + "".join(f"    case {k}: {{ {w} break; }}\n" for k, w in enumerate(WRITES)) + """    }
+    _exit(0);
+}
+int main(int argc, char **argv)
+{
+    static char text[100];
+    signal(SIGABRT, stopped);
+    freopen("/dev/null", "w", stderr);
+    for (int k = 0; k < """ + str(len(WRITES)) + """; k++) {
+        int fits = -1, stops = 48, how;
+        while (stops - fits > 1) {
+            int n = (fits + stops) / 2;
+            memset(text, 'x', 99); text[n] = 0;
+            if (!fork()) writes(k, n, argc + 7, text);
+            wait(&how);
+            if (WIFEXITED(how) && WEXITSTATUS(how)) stops = n; else fits = n;
+        }
+        printf("%d\\n", stops);
+    }
+    return 0;
+}
+"""}
+stops = {}
+for line, *told in each(PAST, [f"$CC -w {options} -fno-stack-protector -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={level} past.c -o p && ./p < /dev/null" for level, ways in ((0, ("-O2",)), (1, ("-O2",)), (2, ("-O2", "-O1", "-O3", "-Os", "-O2 -std=c99 -D_GNU_SOURCE", "-O2 -fstrict-flex-arrays=2", "-O2 -fstrict-flex-arrays", "-O2 -g", "-O0")), (3, ("-O2", "-O1", "-O3", "-O2 -fstrict-flex-arrays", "-O2 -fPIC -g")), (4, ("-O2",))) for options in ways], NPKCEE, "gcc"):
+    npkcees, gccs = (dict(zip(WRITES, t[1].split())) for t in told)
+    check(line, [t[0] for t in told] == [0, 0] and len(gccs) == len(WRITES) and npkcees == gccs, str(told[0][2]) + str({w: (npkcees.get(w), n) for w, n in gccs.items() if npkcees.get(w) != n}))
+    stops[line] = sum(n != "48" for n in npkcees.values())
+check("the levels of _FORTIFY_SOURCE", [n for line, n in stops.items() if " -O2 -fno-stack" in line] == [0, 12, 15, 26, 26], str(stops))
+# Of a level that there isn't, the header says that it's 3. Nothing else is said, and what a program has under such a name is its own.
+for line, *told in each({"x.c": "#include <stdio.h>\nint main(void) { char a[4]; return !fgets(a, sizeof a, stdin); }\n", "own/features.h": "#ifndef MINE\n#define MINE 1\n#include_next <features.h>\n#endif\n", "alone/features.h": "#define MINE 2\n",
+                         "y.c": "#include <features.h>\n#include <limits.h>\nint x[] = { MINE, __USE_FORTIFY_LEVEL + 0 };\n", "z.c": "#include <features.h>\nint x[] = { MINE };\n"},
+                        [f"$CC -O2 {ways} -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={level} {what}" for level in (2, 3, 4) for ways, what in (("-Wall", "-c x.c"), ("-Wall -Wno-cpp -Werror", "-c x.c"), ("-Iown", "-E -P y.c"), ("-isystem own", "-E -P y.c"), ("-Ialone", "-E -P z.c"), ("-Ialone", "-MM z.c"))], NPKCEE, "gcc"):
+    told = [(t[0], t[1].splitlines()[-1:], re.findall("warning: (.*)", re.sub(r" \[[-\w=]+\]", "", t[2])), sorted(t[3])) for t in told]
+    check(line, told[0] == told[1] and told[0][0] == 0 and len(told[0][2]) == ("=4" in line and "-Wno" not in line and "alone" not in line), str(told))
+# It's one of npkcee's headers, beside the system's. A folder with no C library has none, by whatever header it's asked for. Where only the system's own is there, it's level 2.
+HEADER = {"f.c": "#include <features.h>\nint level = __USE_FORTIFY_LEVEL;\n", "s.c": "#include <sys/cdefs.h>\n#include <stddef.h>\n#include <stdio.h>\nint level = __USE_FORTIFY_LEVEL;\nunsigned long f(char *p) { return __glibc_objsize(p); }\n", "h.c": "#if __has_include(<features.h>)\nint yes;\n#endif\n", "n.c": '#include "features.h"\n', "root/usr/include/x.h": "", "with/usr/include/features.h": "#define __USE_FORTIFY_LEVEL 7\n"}
+for line, wanted in (("-E -P f.c", "int level = 3;"), ("-E -P s.c", "int level = 3;\nunsigned long f(char *p) { return __builtin_dynamic_object_size (p, 1); }"), ("-E -P h.c", "int yes;"), ("--sysroot=root -E -P h.c", ""), ("--sysroot=with -E -P h.c", "int yes;"),
+                     ("--sysroot=with -E -P f.c", "int level = 7;"), ("--sysroot=root -c f.c", None), ("--sysroot=root -c n.c", None), ("-nostdinc -E -P h.c", ""), ("-nostdinc -c f.c", None), ("-nostdinc -isystem /usr/include/x86_64-linux-gnu -isystem /usr/include -w -E -P f.c", "int level = 2;")):
+    code, out, err, found = comes_of(HEADER, NPKCEE, f"$CC -O2 -D_FORTIFY_SOURCE=3 {line}")
+    check(line, (code, "\n".join(l for l in out.splitlines() if l.startswith(("int", "unsigned"))), err.count("there's no file \"features.h\"")) == ((0, wanted, 0) if wanted is not None else (1, "", 1)), f"{code} {out[-300:]!r} {err!r}")
+check("features.h in a rule", [len(re.findall(r"\S*/features\.h", comes_of(HEADER, NPKCEE, f"$CC {how} f.c")[1])) for how in ("-M", "-MM", "-M -nostdinc -isystem /usr/include/x86_64-linux-gnu -isystem /usr/include")] == [2, 0, 1])
+
+# How much room there is for an array at the end of a struct: -fstrict-flex-arrays says which ones can be longer than they say. It's what GCC or Clang says, and at -O0 too.
+ENDS = ["none, a", "zero, a", "one, a", "four, a", "mid, a", "in, o.a", "in2, i.o.a", "ends, o[1].a", "ends, o[i].a", "before, f.a", "rows, a[1]", "rows, a[2]", "rows, a[i]", "in_rows, r.a[1]", "in_rows, r.a[2]", "last, u.a", "four, a + 1", "rows, a[1] + 2",
+        "&rows, a[1][2]", "&rows, a[2][2]", "&rows, a[i][i]", "&rows, a[1][0]", "&rows, a[1]", "&in_rows, r.a[1][2]", "&four, a[4]", "&four, a[i]", "&before, n", "&in, o", "in_rows, r.a[0] - 4", "before, f.a - 4"]
+ROOM = {"e.c": """#include <stdio.h>
+struct none { int n; char a[]; }; struct zero { int n; char a[0]; }; struct one { int n; char a[1]; }; struct four { int n; char a[4]; }; struct mid { char a[1]; int n; }; union u { long l; char a[3]; };
+struct in { int n; struct one o; }; struct in2 { struct in i; }; struct ends { struct one o[2]; }; struct before { struct four f; int n; }; struct rows { int n; char a[3][4]; }; struct in_rows { int n; struct rows r; }; struct last { int n; union u u; };
+struct two { char a[8], b[8]; } s[3]; char v[3][5];
+#define P(p, n) (long)__builtin_object_size(p, n)
+#define ALL(p) printf("%ld %ld\\n", P(p, 0), P(p, 1))
+""" + "".join("__attribute__((noinline)) void f{}(struct {} *p, int i) {{ ALL({}p->{}); }}\n".format(k, e.split(", ")[0].strip("&"), "&" * (e[0] == "&"), e.split(", ")[1]) for k, e in enumerate(ENDS)) + """
+__attribute__((noinline)) void known(int i) { ALL(s); ALL(s[1].a); ALL(s[1].a + 2); ALL(&s[1].a[2]); ALL(&s[2]); ALL(&s[2].b[8]); ALL(s[1].b - 3); ALL((char *)&s[2] - 1); ALL(v[1]); ALL(v[1] + 2); ALL(&v[1][2]); ALL(&v[1]); ALL("abc"); }
+int main(int argc, char **argv) { static long q[30]; """ + " ".join(f"f{k}((void *)q, argc);" for k in range(len(ENDS))) + """ known(argc); return 0; }
+"""}
+WAYS = {"": "", "-fno-strict-flex-arrays": "=0", "-fstrict-flex-arrays=0": "=0", "-fstrict-flex-arrays=1": "=1", "-fstrict-flex-arrays=2": "=2", "-fstrict-flex-arrays=3": "=3", "-fstrict-flex-arrays": "=3", "-fstrict-flex-arrays -fstrict-flex-arrays=1": "=1", "-fstrict-flex-arrays=2 -fno-strict-flex-arrays": "=0"}
+sizes = {}
+for (how, clangs), (line, (code, out, err, _)) in zip(WAYS.items(), each(ROOM, [f"$CC -w -O2 {how} e.c -o e && ./e && $CC -w -O0 {how} e.c -o e && ./e" for how in WAYS], NPKCEE)):
+    # Clang only has it with a number.
+    others = [comes_of(ROOM, k, f"$CC -w -O2 {o} e.c -o e && ./e")[1].splitlines() for k, o in (("gcc", how), ("clang-20", clangs and "-fstrict-flex-arrays" + clangs))]
+    sizes[how] = out.splitlines()
+    odd = [(e, n, g, c) for e, n, g, c in zip((ENDS + ["one that's known"] * 13) * 2, sizes[how], *(o * 2 for o in others)) if any(a not in b for a, *b in zip(n.split(), g.split(), c.split()))]
+    check(line, code == 0 and [len(sizes[how]), *(2 * len(o) for o in others)] == [2 * len(ENDS) + 26] * 3 and odd == [], str(odd) + err)
+check("-fstrict-flex-arrays changes something", len({tuple(s) for s in sizes.values()}) == 4)
+for how in "=4", "=-1", "=", "=x":
+    told = comes_of({"x.c": "int x;\n"}, NPKCEE, f"$CC -fstrict-flex-arrays{how} -c x.c")
+    check("-fstrict-flex-arrays" + how, (told[0], told[2].count(f"-fstrict-flex-arrays{how}\""), told[3]) == (1, 1, {}), str(told[:3]))
+
+# alloc_size is about whole numbers that a function is given, and a pointer that it returns. For anything else it does nothing, and that's said, as with GCC.
+OWN = ["void *f(size_t) A(1);", "void *f(size_t) A(2);", "void *f(size_t) A(0);", "void *f(char *) A(1);", "int f(size_t) A(1);", "void *f(size_t, int) A(1, 2);", "void *f(size_t, int) A(1, 3);", "void *f(size_t, int) A(0, 1);", "void *f() A(1);", "void *f(size_t) A();", "void *f(size_t) A(-1);",
+       "void *f(double) A(1);", "void *f(size_t, size_t, size_t) A(1, 2, 3);", "void *f(char, ...) A(2);", "void *f(char, ...) A(1);", "typedef void *f(size_t) A(1);", "void *f(unsigned __int128) A(1);", "void *f(_Bool) A(1);", "enum e { E }; void *f(enum e) A(1);", "void *f(void) A(1);", "char *f(short) A(1);", "__typeof__(sizeof 1) f(int) A(1);", "void A(1) *f(int);", "A(1) void *f(int);"]
+for text in OWN:
+    for line, *told in each({"a.c": "#include <stddef.h>\n" + re.sub(r"A(\(.*?\))(?=;| \*f| void)", r"__attribute__((alloc_size\1))", text) + "\n"}, ["$CC -c a.c", "$CC -Werror -c a.c", "$CC -w -c a.c"], NPKCEE, "gcc"):
+        said = [(t[0], len(re.findall(r"(?:warning|error): (?!all warnings)", t[2])), sorted(t[3])) for t in told]
+        check(f"{text} {line}", said[0] == said[1], f"{told[0][2]} {told[1][2]}")
+# Which size is meant has to be said, with one of four numbers.
+for which in "0", "1", "2", "3", "4", "-1", "n", "1 + 1", "'\\3'", "sizeof(int)", "0, 1":
+    for name in "__builtin_object_size", "__builtin_dynamic_object_size":
+        told = [comes_of({"a.c": f"unsigned long f(char *p, int n) {{ return {name}(p, {which}); }}\n"}, k, "$CC -c a.c") for k in (NPKCEE, "gcc")]
+        check(f"{name}(p, {which})", (told[0][0] == 0) == (told[1][0] == 0) == (which in ("0", "1", "2", "3", "1 + 1", "'\\3'")), told[0][2] + told[1][2])
+# An inline function that asks how large the member is that it was given: a call in this file says so, and other files call it with nothing more than C has.
+SHARED = {"a.c": """#include <stddef.h>
+struct big { long a, b, c; }; struct small { int a; char *p; }; struct two { char a[8], b[8]; } pair;
+#define ROOM inline __attribute__((always_inline))
+ROOM size_t room(char *p, int k) { return k ? __builtin_object_size(p, 1) : 0; }
+ROOM struct big large(struct big b, char *p, struct small s, char *q, double d, signed char c) { b.a = __builtin_object_size(p, 1); b.b = __builtin_object_size(q, 1) + s.a; b.c = d + c; return b; }
+ROOM signed char narrow(signed char c, char *p) { return c + (signed char)__builtin_object_size(p, 1); }
+ROOM void none(char *p, size_t *r) { *r = __builtin_object_size(p, 1); }
+ROOM struct small pieces(struct small s, char *p) { s.a += (int)__builtin_object_size(p, 1); return s; }
+ROOM size_t stays(char *p) { return __builtin_object_size(p, 1); }
+struct big b; struct small s; size_t r;
+void here(size_t *to) { to[0] = room(pair.a + 1, 1); to[1] = stays(pair.a + 3); to[2] = large(b, pair.a, s, pair.a + 2, 1, 1).b; to[3] = narrow(1, pair.a); none(pair.a + 4, &r); to[4] = r; to[5] = pieces(s, pair.b).a; }
+extern size_t room(char *, int); extern struct big large(struct big, char *, struct small, char *, double, signed char); extern signed char narrow(signed char, char *); extern void none(char *, size_t *); extern struct small pieces(struct small, char *);
+/* This body is only for this file, and there's another for the rest. */
+extern inline __attribute__((gnu_inline, always_inline)) size_t twice(char *p) { return __builtin_object_size(p, 1); }
+size_t first(void) { return twice(pair.a + 2); }
+size_t twice(char *p) { return 77; }
+size_t (*by_pointer)(char *) = twice;
+ROOM int weak1(void) { return 1; } extern int weak1(void) __attribute__((weak));
+ROOM int weak2(char *p) { return 1 + (int)__builtin_object_size(p, 1); } extern int weak2(char *) __attribute__((weak));
+ROOM int hidden(char *p) { return 1 + (int)__builtin_object_size(p, 1); } extern int hidden(char *) __attribute__((visibility("hidden")));
+""", "b.c": """#include <stdio.h>
+struct big { long a, b, c; }; struct small { int a; char *p; };
+extern size_t room(char *, int), first(void), twice(char *), (*by_pointer)(char *); extern struct big large(struct big, char *, struct small, char *, double, signed char); extern signed char narrow(signed char, char *);
+extern void none(char *, size_t *), here(size_t *); extern struct small pieces(struct small, char *); extern int weak1(void), weak2(char *), hidden(char *);
+int main(void)
+{
+    char x[5]; size_t r, all[6]; struct small s = { 3, x }; struct big b = { 1, 2, 3 };
+    here(all); for (int i = 0; i < 6; i++) printf("%zd ", all[i]);
+    printf("%zd %zd %zd\\n", first(), twice(x), by_pointer(x));
+    __asm__ volatile("mov $1, %%rdx; mov $1, %%rcx; mov $1, %%r8; mov $1, %%r9" : : : "rdx", "rcx", "r8", "r9");
+    printf("%zd %d ", room(x, 1), narrow(5, x)); none(x, &r); b = large(b, x, s, x, 2.5, -1); s = pieces(s, x);
+    printf("%zd %ld %ld %ld %d %d %d %d %d\\n", r, b.a, b.b, b.c, s.a, s.p == x, weak1(), weak2(x), hidden(x));
+    return 0;
+}
+""", "w.c": "int weak1(void) { return 10; }\nint weak2(char *p) { return 20; }\n"}
+for line, *told in each(SHARED, [f"$CC -w {options} a.c b.c {more} -o p && ./p" for options in ("-O2", "-O1", "-O3", "-Os", "-O2 -g", "-O2 -fPIC", "-O2 -fno-pie -no-pie", "-O2 -ffunction-sections -Wl,--gc-sections", "-O2 -fvisibility=hidden") for more in ("", "w.c")], NPKCEE, "gcc"):
+    check(line, told[0][0] == 0 and told[0][1] == told[1][1] and told[0][1].endswith("10 20 0\n" if "w.c" in line else "1 0 0\n"), str(told[0][:3]) + str(told[1][:3]))
+wanted = [comes_of(SHARED, k, "$CC -w -O2 -c a.c && nm a.o && $CC -w -O0 a.c b.c w.c -o p && ./p") for k in (NPKCEE, "gcc")]
+names = [sorted(re.findall(r"(?m)^\S+ ([A-Z]) (\w+)$", t[1])) for t in wanted]
+check("what other files see of inline functions", names[0] == names[1] != [] and wanted[0][1].splitlines()[-1] == wanted[1][1].splitlines()[-1], str(wanted))
 
 # What #embed puts in belongs to what a file is made from. GCC only looks for <these> where --embed-dir says.
 put("em/e.c", """#include "h.h"

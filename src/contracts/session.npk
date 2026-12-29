@@ -84,6 +84,7 @@ pub struct:Options = {
     bool:probes;                // -fstack-clash-protection
     bool:guards_jumps;          // -fcf-protection=branch
     bool:guards_returns;        // -fcf-protection=return
+    int64:strict_ends;          // -fstrict-flex-arrays: from 0, where any array at the end of a struct may be longer than it says, to 3, where only one without a length is
     int64:now;                  // when it is, in seconds since 1970 began
     string:zone;                // where: the file of a time zone, or a rule for one, or nothing for Greenwich
     bool:is_told;               // what $SOURCE_DATE_EPOCH says counts instead, in Greenwich, and here it is
@@ -229,7 +230,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, permissive: false, habits: [ Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing ], keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
+        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
     };
 };
 
