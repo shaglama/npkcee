@@ -240,14 +240,14 @@ pub func:then_run = NIL(cstring[]:argv) {
 // --- what a program that was stopped leaves behind ------------------------------------------------------
 
 #[derive(Copy)]
-pub struct:Mark = { bool:plain; int64:device; int64:node; int64:size; int64:seconds; int64:rest; };
+pub struct:Mark = { bool:there; bool:plain; int64:device; int64:node; int64:size; int64:seconds; int64:rest; };
 
-// What there is to tell from outside whether a file has been written to. `plain` is false for what
-// isn't there, and for what isn't a file, such as /dev/null.
+// What there is to tell from outside whether a file has been written to. `there` is false for what
+// isn't there, and `plain` for what isn't a file too, such as /dev/null.
 pub func:mark_of = Mark(string:path) never fails { pass raw mark(path, 0i64); };
 
 func:mark = Mark(string:path, int64:how) never fails {
-    Mark:m = Mark{ plain: false, device: 0i64, node: 0i64, size: 0i64, seconds: 0i64, rest: 0i64 };
+    Mark:m = Mark{ there: false, plain: false, device: 0i64, node: 0i64, size: 0i64, seconds: 0i64, rest: 0i64 };
     Result<cstring>:c = to_cstring(path);
     if (c.is_error) { pass m; }
     if (path.len == 0i64) { pass m; }
@@ -257,6 +257,7 @@ func:mark = Mark(string:path, int64:how) never fails {
     wild int64->:words = room =>! wild int64->;
     Result<int64>:r = sys(SYS_FSTATAT, raw AT_FDCWD(), name, room, how);
     if (r.is_error) { pass m; }
+    m.there = true;
     m.plain = (words[3i64] & 61440i64) == 32768i64;
     m.device = words[0i64];
     m.node = words[1i64];
