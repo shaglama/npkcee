@@ -27,6 +27,8 @@ pub fixed int64:OLD_NUMBER = 2i64;      // int-conversion: a pointer from a numb
 pub fixed int64:OLD_RETURN = 3i64;      // return-mismatch
 pub fixed int64:OLD_POINTER = 4i64;     // incompatible-function-pointer-types, which GCC counts among incompatible-pointer-types
 pub fixed int64:OLD_NAMES = 5i64;       // declaration-missing-parameter-type
+// And one that isn't a mistake: what a #warning says.
+pub fixed int64:TOLD = 6i64;            // cpp, which Clang calls #warnings too
 
 pub enum:Said = { Nothing; Off; Warning; Error; };         // what the options say of one of those
 
@@ -44,7 +46,7 @@ pub struct:Options = {
     bool:quiet;                 // no warnings
     bool:strict;                // a warning is an error
     bool:permissive;            // -fpermissive: old mistakes are warnings
-    Said[6]:habits;              // and what's said of each of them, by the numbers above
+    Said[7]:habits;             // and what's said of each of them, by the numbers above
     bool:keep_pragmas;          // -E passes them on
     int64:max_errors;
     int64:max_steps;            // how many macros may be expanded
@@ -221,7 +223,7 @@ pub struct:Session = {
 
 pub func:new_options = Options() never fails {
     pass Options{
-        std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, permissive: false, habits: [ Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing ], keep_pragmas: false,
+        std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, permissive: false, habits: [ Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing ], keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
         wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, date: "Jan  1 1970", time: "00:00:00"
     };

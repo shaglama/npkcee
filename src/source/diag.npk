@@ -123,6 +123,20 @@ pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fail
     pass NIL;
 };
 
+// What a #warning says is for whoever compiles the program, and so it's told when it stands in one of the system's headers too,
+// as with GCC and Clang: glibc has it for macros that no longer do anything. -w keeps it away, whatever else is said of it.
+// Only there it's no error with -Werror alone: some of it is for old compilers, and by its __GNUC__ npkcee is one. So what GCC
+// compiles would fail, with -D_FORTIFY_SOURCE=3 for one.
+pub func:tell = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
+    Said:how = s.opt.habits[TOLD];
+    if (s.stopped || s.opt.quiet || how == Said.Off) { pass NIL; }
+    bool:strict = s.opt.strict && !(s.files[(raw place_of(s, loc)).file.i].system);
+    if (how == Said.Error || how == Said.Nothing && strict) { pass raw err(s, loc, code, message); }
+    s.warnings += 1i64;
+    drop say(s, Severity.Warning, loc, code, message);
+    pass NIL;
+};
+
 // A mistake that C had room for once: one of session.npk's OLD_ kinds. It's an error, whatever -w says, but
 // for C89, with -fpermissive, or where an option names it.
 pub func:old_mistake = NIL(Session->:s, Loc:loc, int64:kind, int64:code, string:message) never fails {

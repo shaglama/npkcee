@@ -172,7 +172,7 @@ func:is_harmless = bool(string:a) never fails {
     pass raw has_name(HARMLESS_F, raw part(a, is (raw starts(a, "-fno-")) : 5i64 : 2i64, stop));
 };
 
-// Is `kind`, one of the old mistakes, among what GCC or Clang calls `name`?
+// Is `kind`, one of the old mistakes or TOLD, among what GCC or Clang calls `name`?
 func:is_called = bool(int64:kind, string:name) never fails {
     if (raw name.eq("everything")) { pass true; }
     pick (kind) {
@@ -181,11 +181,12 @@ func:is_called = bool(int64:kind, string:name) never fails {
         (OLD_NUMBER) { pass raw name.eq("int-conversion"); },
         (OLD_RETURN) { pass raw name.eq("return-mismatch") || raw name.eq("return-type"); },
         (OLD_POINTER) { pass raw name.eq("incompatible-function-pointer-types") || raw name.eq("incompatible-pointer-types"); },
-        (*) { pass raw name.eq("declaration-missing-parameter-type"); }
+        (OLD_NAMES) { pass raw name.eq("declaration-missing-parameter-type"); },
+        (*) { pass raw name.eq("cpp") || raw name.eq("#warnings"); }
     }
 };
 
-// What an option that starts with -W says of the old mistakes. There's nothing to do about any other.
+// What an option that starts with -W says of the old mistakes and of #warning. There's nothing to do about any other.
 func:say_of_old = NIL(Session->:s, string:a) never fails {
     Said:now = Said.Nothing;
     int64:from = 2i64;
@@ -193,7 +194,7 @@ func:say_of_old = NIL(Session->:s, string:a) never fails {
     else if (raw starts(a, "-Werror=")) { now = Said.Error; from = 8i64; }
     else if (raw starts(a, "-Wno-")) { now = Said.Off; from = 5i64; }
     string:name = raw part(a, from, a.len);
-    for (int64:kind in 0i64...6i64) {
+    for (int64:kind in 0i64...7i64) {
         if (!(raw is_called(kind, name))) { continue; }
         // -WNAME only takes -Wno-NAME back.
         if (now != Said.Nothing || s.opt.habits[kind] == Said.Off) { s.opt.habits[kind] = now; }
