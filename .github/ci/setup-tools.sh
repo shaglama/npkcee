@@ -62,6 +62,7 @@ done
 [[ "$(gdb --version)" == *" $GDB_VERSION"* ]] || die "gdb isn't $GDB_VERSION"
 [[ "$(gcc -dumpversion)" == "$GCC_MAJOR" ]] || die "gcc is version $(gcc -dumpversion) and not $GCC_MAJOR: the image has changed"
 dpkg-query -W -f '    ${Package} ${Version}\n' clang-20 llvm-20 lld-20 gdb gcc-15 libc6-dev binutils linux-libc-dev tzdata python3
+echo "    gcc compiles for $(gcc -Q --help=target | awk '$1 == "-march=" { print $2 }')"
 
 # 2. A user namespace, in which tests/command.py makes a small disk and fills it. Ubuntu lets no program do that at first.
 if ! unshare -Urm mount -t tmpfs none /mnt 2> /dev/null && [[ "$SKIP_APT" != 1 ]]; then
