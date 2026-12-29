@@ -151,7 +151,6 @@ with open(folder + "/wrong.c", "w") as f:
     f.write("#error no\nint x;\n")
 os.symlink("real", folder + "/link")
 check("a link stays there", run(folder, NPKCEE, "-E", "-o", "link", "wrong.c")[0] == 1 and os.path.islink(folder + "/link"))
-check("and so does the program", run(folder, NPKCEE, "-E", "-o", "wrong.c", "wrong.c")[0] == 1 and os.path.exists(folder + "/wrong.c"))
 # With -M and -MM there are no warnings, so -Werror has nothing to refuse.
 with open(folder + "/careful.c", "w") as f:
     f.write('#warning careful\n#include "b h.h"\n')
@@ -175,6 +174,55 @@ for compiler in NPKCEE, "gcc":
     codes += [run(folder, "make", what)[0] for what in ("m.o", "m.i")]
     check(f"make and a header that was wrong ({os.path.basename(compiler)})", codes == [2, 2, 2, 2, 0, 0], str(codes))
     shutil.rmtree(folder)
+
+# Nothing goes over a file that was given, by whatever name.
+folder = fresh()
+for words in ["gcc", "-c", "a.c", "o.c"], ["ar", "rc", "libo.a", "o.o"]:
+    run(folder, *words)
+GIVEN = {name: open(folder + "/" + name, "rb").read() for name in ("a.o", "o.o", "libo.a")}
+GIVEN |= {name: b"int odd(void) { return 1; }\n" for name in ("odd.o", "odd.d", "a.out", "-")} | {"o.ll": b"define i32 @other() {\n  ret i32 41\n}\n"}
+shutil.rmtree(folder)
+
+
+def beside(compiler, options):
+    """How it ended, what it said, and which files aren't as they were or weren't there."""
+    folder = fresh()
+    for name, content in GIVEN.items():
+        with open(folder + "/" + name, "wb") as f:
+            f.write(content)
+    os.symlink("o.c", folder + "/link.c")
+    os.symlink("sub", folder + "/way")
+    os.link(folder + "/o.c", folder + "/hard.c")
+    shutil.copy2(folder + "/o.c", folder + "/copy.c")       # another file, as long and as old
+    read = lambda: {f: open(folder + "/" + f, "rb").read() for f in files_in(folder) + list(FILES)}
+    before = read()
+    code, out, err = run(folder, compiler, *options.split())
+    after = read()
+    shutil.rmtree(folder)
+    return code, err, sorted(f for f in before.keys() | after.keys() if before.get(f) != after.get(f))
+
+
+# GCC refuses these too.
+for options in ("-c -o o.c o.c", "-S -o o.c o.c", "-E -o o.c o.c", "-fsyntax-only -o o.c o.c", "-MM -o o.c o.c", "-MMD -E -o o.c o.c", "-E -o wrong.c wrong.c", "-o a.c a.c o.c", "-c -o ./o.c o.c", "-c -o link.c o.c",
+                "-c -o o.c link.c", "-E -o way/c.h sub/c.h", "-c -o start.S start.S", "-c -o old.i old.i", "-o o.o a.o o.o", "-o libo.a a.o libo.a", "-r -o o.o o.o a.o", "-shared -o o.o o.o", "-c -o o.o o.o", "-### -c -o o.c o.c"):
+    told = [beside(compiler, options) for compiler in (NPKCEE, "gcc")]
+    check(options + " spares what's given", [(code, changed) for code, _, changed in told] == [(1, [])] * 2 and "one of the files to read" in told[0][1], str(told))
+# With most of these it writes over the program, and so does Clang.
+for options in ("-c -o hard.c o.c", "-S -o hard.c o.c", "-MMD -MF o.c -c o.c", "-MMD -MF link.c -E o.c", "-MM -MF ./o.c o.c", "-MM -MF sub/c.h sub/c.h", "-Wp,-MMD,o.c -c o.c", "-MMD -MF lib.c -c o.c lib.c", "-MMD -MF libo.a a.c libo.a",
+                "-x c -c odd.o", "-x c -MMD -c odd.d", "-x c -MMD -E odd.d", "-x c a.out", "-S -emit-llvm o.ll", "-S -emit-llvm o.c o.ll", "--nikos-verify --sarif o.c o.c"):
+    code, err, changed = beside(NPKCEE, options)
+    check(options + " spares what's given", code == 1 and "one of the files to read" in err and changed == [], f"{code} {err!r} {changed}")
+for options, said in ("-c -o ./o.c o.c", 'the result would go in "./o.c", and that\'s "o.c", one of the files to read'), ("-MMD -MF o.c -c o.c", 'the rule for make would go in "o.c", and that\'s one of the files to read'):
+    check(options + " says why", beside(NPKCEE, options)[1] == f"npkcee: {said}\n")
+folder = fresh()
+for options in "-x c -c -o o.c -", "-E -x c -o ./o.c -", "-x c -MMD -MF o.c -c -o new.o -":
+    code, out, err = run(folder, "sh", "-c", f'"{NPKCEE}" {options} < o.c')
+    check(options + " < o.c spares it", code == 1 and '"-", one of the files to read' in err and open(folder + "/o.c").read() == FILES["o.c"] and not files_in(folder), f"{code} {err!r} {files_in(folder)}")
+shutil.rmtree(folder)
+# These are fine: o.o isn't read where nothing is linked, copy.c only looks the same, and - isn't the file of that name.
+for options, made in ("-c o.c o.o", ["o.o"]), ("-c -o o.o o.c", ["o.o"]), ("-c -o copy.c o.c", ["copy.c"]), ("-o a.out a.o o.o", ["a.out"]), ("-c -x c -o /dev/null /dev/null", []), ("-E -x c -o - -", []), ("-MM -MF - o.c", []), ("-S -emit-llvm -o new.ll o.ll", ["new.ll"]):
+    told = beside(NPKCEE, options)
+    check(options + " is fine", told == (0, "", made), str(told))
 
 # Names with backslashes in them, which Clang takes for slashes: as GCC writes them, and as make reads them.
 HARD = ["a b", "a\\b", "a\\ b", "a\\\\ b", "a\\\tb", "a\\\\\\ x\\y b", "a\\#b", "a\\$b", "a\\"]
