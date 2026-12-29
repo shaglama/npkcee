@@ -168,3 +168,9 @@ The documents in [research/](../research) are the plan as it was written, and st
     - **`-x` after the last file** has no effect, and there's a warning that says so, as with GCC and Clang. `-w` keeps it away.
     - **`-x c-header`:** CMake has headers made in advance with `-x c-header -c -o all.h.gch`, for a project with `target_precompile_headers`. That still makes a file, which npkcee never reads: it reads the header again. Without a name for it, `-x c-header -c m.c` made `m.o`, and is an error now, as `-c m.h` is.
     - `tests/command.py` has 131 more checks, 52 of them beside GCC or Clang. With the npkcee before, 107 fail.
+98. **An object file is a new one each time.** *Quiet until now:* LLVM's programs write over the file that's there. So after `cp -al work backup`, where both folders share their files, the next `npkcee -c` in `work` changed the object files in `backup` too, even when it failed on a mistake in an `asm`. And where `m.o` was a link, what it leads to was written over. Now the old file is taken away first, as with GCC, and its other names keep what was in it.
+    - An object file that's only for reading is replaced, as with GCC. It was an error, as it is with Clang.
+    - An empty file is still written to, as with GCC: `mktemp` makes those, for their owner alone.
+    - A link to npkcee's own output, such as `/dev/stdout`, stays. As root, with `>> log`, GCC and Clang take `/dev/stdout` itself away.
+    - `-S`, `-E` and the rules for make still go in the file that's there, as with GCC. Clang makes a new one for the first two. Programs and libraries were new ones already.
+    - `tests/command.py` has 120 more checks, 113 of them beside GCC, and one is a makefile with a copy by `cp -al`. With the npkcee before, 39 fail.

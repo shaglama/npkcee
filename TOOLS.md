@@ -99,5 +99,6 @@ The object files that npkcee makes of the same programs have these relocations: 
 - It gives 0 when all went well, and anything else when it didn't. Then npkcee goes no further, and gives 1.
 - What it writes on standard output and standard error comes out of npkcee's, when it's done. It has no standard input.
 - It writes to the name after `-o`, and nowhere else but in `$TMPDIR`.
+- With `-c`, npkcee takes an old object file away before the program starts, so that a copy that shares it (`cp -al`) keeps what was in it. What's still there then is to be written to: an empty file, `/dev/null`, or a file in a folder that can't be changed. A linker has to make a new file itself, since npkcee leaves the old program where it is.
 - When npkcee is sent INT, TERM, HUP or PIPE, it sends TERM to the program that's running. That has two seconds to end, and after them it's killed. Half a file under the name after `-o` is removed by npkcee if the program hasn't done so.
 - When npkcee itself is killed, Linux kills the program too.

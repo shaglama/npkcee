@@ -358,6 +358,87 @@ codes = [run(folder, NPKCEE, *words.split())[0] for words in ("-Winvalid-pch -x 
 check("a header made in advance, as CMake has it", codes == [0, 0, 0] and run(folder, "./prog")[1] == "41\n" and list(rules(open(folder + "/all.h.gch.d").read())) == ["all.h.gch"], str(codes))
 shutil.rmtree(folder)
 
+
+# An object file is a new one, and what was there keeps its other names. What's in `out` before, and in `copy` if that's the same file:
+WAS = {"nothing": ":", "a file": "echo old > out", "another name of a file": "echo old > copy; ln copy out", "a link": "echo old > copy; ln -s copy out", "a link to a link": "echo old > copy; ln -s copy mid; ln -s mid out",
+       "a file that's only for reading": "echo old > copy; chmod 444 copy; ln copy out", "a program": "echo old > out; chmod 755 out", "an empty file": "(umask 077; : > out)", "another name of an empty file": ": > copy; ln copy out",
+       "a link to an empty file": ": > copy; ln -s copy out", "a link to nothing": "ln -s copy out", "a folder": "mkdir out"}
+
+
+def in_place_of(compiler, options, was):
+    """Whether it went well, what `out` is, and what's in the old file for whoever has it open, in the new one and in `copy`."""
+    folder = fresh()
+    for name, text in ("asm.c", 'int f(void) { asm("nosuch"); return 1; }\n'), ("s.s", ".globl s\ns: ret\n.section .note.GNU-stack\n"):
+        with open(folder + "/" + name, "w") as f:
+            f.write(text)
+    out, copy = folder + "/out", folder + "/copy"
+    seen = lambda f: {b"": "nothing", b"old\n": "old"}.get(f.read(), "new")
+    if run(folder, "sh", "-c", WAS[was])[0]:
+        return "not tried"
+    held = open(out, "rb") if os.path.isfile(out) else None
+    code = run(folder, compiler, *options.split())[0]
+    mode = os.lstat(out).st_mode if os.path.lexists(out) else 0
+    told = code == 0, oct(mode), seen(held) if held else None, *(seen(open(f, "rb")) if os.path.isfile(f) else None for f in (out, copy))
+    if held:
+        held.close()
+    shutil.rmtree(folder)
+    return told
+
+
+# -S, -E and -MF do write over the old file, as with GCC. Clang makes a new one for the first two. Left out, as it's not the same:
+APART = {"-S -o out o.c": ["a file that's only for reading"],                                                       # it fails, and GCC takes the old file away
+         "-E -o out o.c": ["a file that's only for reading", "nothing"],                                            # and what npkcee_core makes isn't for the group to write to
+         "-c -MMD -MF out -o new.o o.c": ["nothing"],
+         "-c -o out asm.c": ["an empty file", "another name of an empty file", "a link to an empty file", "a link to nothing"]}     # GCC leaves an empty file, and npkcee what LLVM had written
+for options in "-c -o out o.c", "-O2 -c -o out o.c", "-c -o out start.S", "-c -o out s.s", "-c -o out old.i", "-c -o out wrong.c", *APART:
+    for was in WAS:
+        if was in APART.get(options, []):
+            continue
+        told = [in_place_of(compiler, options, was) for compiler in (NPKCEE, "gcc")]
+        check(f"{options} in place of {was}", told[0] == told[1] != "not tried", f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+for options in "-c -emit-llvm -o out o.c", "-c -fno-integrated-as --as-path=as -o out o.c", "-c -x c-header -o out sub/c.h":
+    told = in_place_of(NPKCEE, options, "another name of a file")
+    check(options + " in place of another name of a file", told[0] and told[2:] == ("old", "new", "old"), str(told))
+# In a folder that can't be changed there's no new file, and the old one is written to.
+told = []
+for compiler in NPKCEE, "gcc":
+    folder = fresh()
+    told.append(run(folder, "sh", "-c", 'mkdir shut; echo old > shut/out; ln shut/out copy; chmod 555 shut; "$0" -c -o shut/out o.c; code=$?; chmod 755 shut; cmp shut/out copy; exit $code', compiler))
+    shutil.rmtree(folder)
+check("-c in a folder that can't be changed", told[0] == told[1] and told[0][0] == 0, f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+# After -o a - isn't a file of that name, and a link to standard output isn't one either, also when others write to the same log: as root, GCC would take /dev/stdout away.
+folder = fresh()
+for line, what, stays in ('"$0" -c -o - o.c > made; cat ./-', "-", "old\n"), \
+        ('(while [ ! -e done ]; do echo x; done >> log) & "$0" -c -o out o.c >> log; touch done; wait; cp log made; readlink out', "out", "/proc/self/fd/1\n"):
+    code, out, err = run(folder, "sh", "-c", f"echo old > ./-; echo old > log; ln -s /proc/self/fd/1 out; {line}", NPKCEE)
+    made = open(folder + "/made", "rb").read()
+    check(f"-c -o {what} leaves it there", (code, out) == (0, stays) and b"\x7fELF" in made and (what == "-" or made.startswith(b"old\n")), f"{code} {out!r} {err!r}")
+    os.remove(folder + "/out")
+shutil.rmtree(folder)
+# What it's all for: a copy of a whole folder that shares its files stays as it is, whatever is built after that, and also when that fails.
+for compiler in NPKCEE, "gcc":
+    folder = fresh()
+    os.mkdir(folder + "/work")
+    with open(folder + "/work/Makefile", "w") as f:
+        f.write(f"prog: a.o o.o start.o\n\t{compiler} -o $@ a.o o.o\na.o o.o: %.o: %.c\n\t{compiler} -c $<\nstart.o: start.S\n\t{compiler} -c $<\n")
+    for name in "a.c", "o.c", "start.S", "b h.h", "sub":
+        shutil.move(folder + "/" + name, folder + "/work/" + name)
+    codes = [run(folder + "/work", "make")[0], run(folder, "cp", "-al", "work", "copy")[0]]
+    was = {f: open(folder + "/copy/" + f, "rb").read() for f in ("a.o", "o.o", "start.o", "prog")}
+    for name, text in ("o.c", "int other(void) { return 98; }\n"), ("start.S", ".globl more\nmore: ret\n.section .note.GNU-stack\n"):
+        os.remove(folder + "/work/" + name)
+        with open(folder + "/work/" + name, "w") as f:
+            f.write(text)
+        os.utime(folder + "/work/" + name, (time.time() + 60,) * 2)
+    codes.append(run(folder + "/work", "make")[0])
+    says = [run(folder, f"./{which}/prog")[1] for which in ("work", "copy")]
+    with open(folder + "/work/a.c", "w") as f:
+        f.write('int main(void) { asm("nosuch"); return 0; }\n')
+    codes.append(run(folder + "/work", "make", "-B", "a.o")[0])
+    now = {f: open(folder + "/copy/" + f, "rb").read() for f in was}
+    check(f"make, and a copy by cp -al ({os.path.basename(compiler)})", codes == [0, 0, 0, 2] and says == ["99\n", "42\n"] and [f for f in was if was[f] != now[f]] == [], f"{codes} {says} {[f for f in was if was[f] != now[f]]}")
+    shutil.rmtree(folder)
+
 # Names with backslashes in them, which Clang takes for slashes: as GCC writes them, and as make reads them.
 HARD = ["a b", "a\\b", "a\\ b", "a\\\\ b", "a\\\tb", "a\\\\\\ x\\y b", "a\\#b", "a\\$b", "a\\"]
 folder = fresh()
