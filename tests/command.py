@@ -1618,7 +1618,7 @@ for more in [], ["-fvisibility=hidden"], ["-fvisibility=default"]:
         told.append(sorted((r[7], r[5]) for r in rows if len(r) == 8 and r[4] == "GLOBAL"))
     check("who sees what " + " ".join(more), len(told[0]) >= 11 and told[0] == told[1], str(told))
 # What npkcee can't do is refused, and not left out without a word.
-for option in ("-m32", "-fshort-enums", "-fexec-charset=latin1", "-mcmodel=large", "-fsanitize=address", "-fprofile-arcs", "-fpack-struct", "-ftrapv"):
+for option in ("-m32", "-fshort-enums", "-fexec-charset=latin1", "-mcmodel=large", "-fsanitize=address", "-fprofile-arcs", "-fpack-struct", "-ftrivial-auto-var-init=one", "-fzero-call-used-regs=some"):
     code, _, err = typed("int x;\n", NPKCEE, option, "-x", "c", "-c", "-", "-o", "no.o")
     check(option + " is refused", code != 0 and option in err and not os.path.exists(folder + "/no.o"), err)
 for option in ("-fexec-charset=UTF-8", "-mcmodel=small", "-march=native", "-fstack-protector-strong", "-ffunction-sections", "-O9"):
@@ -1759,6 +1759,53 @@ for words in ["-fstack-protector"], ["-fstack-protector-strong"], ["-fstack-prot
         text = typed(HARD, k, "-O2", "-fno-stack-protector", *words, "-x", "c", "-S", "-", "-o", "-")[1].replace(".addrsig_sym __stack_chk_fail", "")
         told.append([text.count(w) for w in ("endbr64", "__stack_chk_fail", "$4096", "testq", "strlen")])
     check("protection " + " ".join(words), told[0] == told[1], str(told))
+# -fhardened turns them all on, but for what the command says itself. Ubuntu's GCC has most of them without being asked, so what's right is written here.
+put("hard.c", """#include <stdio.h>
+#ifndef _FORTIFY_SOURCE
+#define _FORTIFY_SOURCE 0
+#endif
+#ifndef _GLIBCXX_ASSERTIONS
+#define _GLIBCXX_ASSERTIONS 0
+#endif
+#ifndef __SSP_STRONG__
+#define __SSP_STRONG__ 0
+#endif
+#ifndef __CET__
+#define __CET__ 0
+#endif
+static __attribute__((noinline)) void dirty(void) { volatile char a[900]; for (int i = 0; i < 900; i++) a[i] = 0x11; }
+static __attribute__((noinline)) unsigned left(int n) { volatile unsigned x[99]; return x[n + 50]; }     // in the middle, away from the other's canary
+int main(int c, char **v) { dirty(); printf("%d %d %d %d %x\\n", _FORTIFY_SOURCE, _GLIBCXX_ASSERTIONS, __SSP_STRONG__, __CET__, left(c) == 0x11111111 ? 1 : left(c)); }
+""")
+for words, wanted, at_once, told in (("-O2", "0 0 0 0 1", False, 0), ("-fhardened -O2", "3 1 3 3 0", True, 0), ("-fhardened", "0 1 3 3 0", True, 1), ("-fhardened -O2 -D_FORTIFY_SOURCE=1", "1 1 3 3 0", True, 1),
+                                     ("-D_FORTIFY_SOURCE=3 -fhardened -O2", "3 1 3 3 0", True, 0), ("-fhardened -O2 -U_FORTIFY_SOURCE -U_GLIBCXX_ASSERTIONS", "0 0 3 3 0", True, 1), ("-fhardened -O2 -no-pie", "3 1 3 3 0", False, 1),
+                                     ("-fhardened -O2 -static", "3 1 3 3 0", False, 1), ("-fhardened -O2 -Wl,-z,lazy", "3 1 3 3 0", False, 1), ("-fhardened -O2 -zlazy -w", "3 1 3 3 0", False, 0),
+                                     ("-fno-stack-protector -fhardened -O2 -fcf-protection=none -ftrivial-auto-var-init=pattern", "3 1 0 0 fefefefe", True, 3), ("-fhardened -O2 -fstack-protector-all -no-pie -Wno-hardened", "3 1 0 3 0", False, 0),
+                                     ("-fhardened -O2 -fno-stack-clash-protection -ftrivial-auto-var-init=uninitialized", "3 1 3 3 1", True, 1), ("-fhardened -O2 -fno-hardened", "0 0 0 0 1", False, 0), ("-static-pie -fhardened -O2", "3 1 3 3 0", True, 0)):
+    code, _, err = run(folder, NPKCEE, *words.split(), "hard.c", "-o", "hard")
+    is_at_once = "BIND_NOW" in run(folder, "readelf", "-d", "hard")[1]
+    check("hard.c with " + words, code == 0 and run(folder, "./hard")[1] == wanted + "\n" and is_at_once == at_once and err.count("warning: -fhardened") == told and err.count("\n") == told, run(folder, "./hard")[1] + str(is_at_once) + err)
+code, _, err = run(folder, NPKCEE, "-fhardened", "-Werror", "hard.c", "-o", "harder")
+check("-fhardened -Werror", code != 0 and "error: -fhardened" in err and not os.path.exists(folder + "/harder"), err)
+check("-fhardened and nothing to compile", run(folder, NPKCEE, "-O2", "-c", "hard.c")[0] == 0 and run(folder, NPKCEE, "-fhardened", "hard.o", "-o", "harder") == (0, "", ""))
+# A program can ask which of them there are, and assembly does: <cet.h> has the landing place for jumps, and the note without which nothing comes of the linker's part.
+for option in "-fstack-protector", "-fstack-protector-strong", "-fstack-protector-all", "-fcf-protection", "-fcf-protection=branch", "-fcf-protection=return", "-fcf-protection=none", "-fzero-call-used-regs=all", "-ftrapv":
+    told = [sorted(line for line in run(folder, k, "-fno-stack-protector", "-fcf-protection=none", option, "-dM", "-E", "-x", "c", "/dev/null")[1].splitlines() if "__SSP" in line or "__CET" in line) for k in (NPKCEE, "gcc")]
+    check("the macros of " + option, told[0] == told[1], str(told))
+put("lands.S", "#include <cet.h>\n.text\n.globl add\nadd: _CET_ENDBR\n lea (%rdi,%rsi), %eax\n ret\n.section .note.GNU-stack,\"\"\n")
+put("jumps.c", '#include <stdio.h>\nint add(int, int); int main(void) { int (*volatile f)(int, int) = add; printf("%d\\n", f(3, 4)); }\n')
+for option in "-fcf-protection", "-fcf-protection=branch", "-fcf-protection=return", "-fcf-protection=none":
+    told = []
+    for k in NPKCEE, "gcc":
+        code, _, err = run(folder, k, option, "lands.S", "jumps.c", "-o", "lands")
+        told.append((code, run(folder, "./lands")[1], re.findall("x86 feature: .*", run(folder, "readelf", "-n", "lands")[1]), run(folder, "objdump", "-d", "--disassemble=add", "lands")[1].count("endbr64")))
+    check("<cet.h> with " + option, told[0] == told[1] and told[0][1] == "7\n", str(told))
+# A sum that doesn't fit: of -fwrapv and -ftrapv the last one counts. tests/safer.py has more of them.
+put("fits.c", '#include <stdio.h>\nint main(int n, char **a) { int x = 2147483646 + n; printf("%d\\n", x + 1 < x); }\n')
+for words, wanted in (["-ftrapv"], None), (["-fwrapv", "-ftrapv"], None), (["-ftrapv", "-fwrapv"], "1\n"), (["-fno-strict-overflow", "-ftrapv", "-O2"], None), (["-ftrapv", "-fno-trapv", "-fwrapv", "-O2"], "1\n"):
+    code, _, err = run(folder, NPKCEE, *words, "fits.c", "-o", "fits")
+    said = run(folder, "./fits")
+    check("a sum that doesn't fit with " + " ".join(words), code == 0 and (said[:2] == (0, wanted) if wanted else said[0] == -6), str(said) + err)
 # Signed numbers go round when they're asked to, whichever way that's said.
 ROUND = "int f(int x) { return x + 1 > x; }\n"
 for words, goes in (["-fwrapv"], True), (["-fno-strict-overflow"], True), (["-fwrapv", "-fno-wrapv"], False), ([], False):

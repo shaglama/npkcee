@@ -89,6 +89,12 @@ pub func:predefined = string(Session->:s) never fails {
     t = t + raw floating("LDBL", "L", "18", "64", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176502e+4932", "3.36210314311209350626e-4932", "1.08420217248550443401e-19", "3.64519953188247460253e-4951") + raw def("__LDBL_DECIMAL_DIG__", "21");
     if (s.opt.pic) { t = t + raw def("__pic__", "2") + raw def("__PIC__", "2") + (is (s.opt.pie) : raw def("__pie__", "2") + raw def("__PIE__", "2") : ""); }
     if (s.opt.small > 0i64) { t = t + raw ones("__OPTIMIZE_SIZE__"); }
+    // Assembly goes by these too: with <cet.h> it has a landing place for each jump, and says that it does.
+    int64:cet = (is (s.opt.guards_jumps) : 1i64 : 0i64) + (is (s.opt.guards_returns) : 2i64 : 0i64);
+    if (cet > 0i64) { t = t + raw def("__CET__", `&{cet}`); }
+    if (raw s.opt.protector.eq(" ssp")) { t = t + raw def("__SSP__", "1"); }
+    if (raw s.opt.protector.eq(" sspreq")) { t = t + raw def("__SSP_ALL__", "2"); }
+    if (raw s.opt.protector.eq(" sspstrong")) { t = t + raw def("__SSP_STRONG__", "3"); }
     if (s.opt.optimize) { t = t + raw def("__OPTIMIZE__", "1"); } else { t = t + raw def("__NO_INLINE__", "1"); }
     pass t;
 };

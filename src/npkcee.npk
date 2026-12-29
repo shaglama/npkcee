@@ -77,6 +77,8 @@ struct:Work = {
     bool:is_static;
     bool:pie;
     bool:pic;
+    bool:hardened;                  // -fhardened
+    bool:by_hand;                   // the command says itself what kind of program it is
     bool:no_libraries;
     bool:no_start;
     string:output;
@@ -518,7 +520,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             drop list_push(@w.link, move(a));
             drop list_push(@w.link, move(value));
         }
-        else if (raw starts(a, "-T") || raw starts(a, "-u") && !(raw starts(a, "-un"))) { drop list_push(@w.link, move(a)); }
+        else if (raw starts(a, "-T") || raw starts(a, "-z") || raw starts(a, "-u") && !(raw starts(a, "-un"))) { drop list_push(@w.link, move(a)); }
         else if (raw a.eq("--param")) { string:unread = relay next_word(argv, @i, a); }                  // for GCC's own optimizer
         // About how GCC goes about it, or what npkcee does anyway.
         else if (raw starts(a, "--param=") || raw a.eq("-pass-exit-codes") || raw a.eq("-no-canonical-prefixes") || raw a.eq("-canonical-prefixes") || raw a.eq("-no-integrated-cpp") || raw a.eq("-dynamic")) { }
@@ -537,10 +539,10 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
                 else { drop list_push(@w.for_core, words[k] + ""); }
             }
         }
-        else if (raw a.eq("-shared")) { w.shared = true; }
-        else if (raw a.eq("-static")) { w.is_static = true; w.pie = false; }
-        else if (raw a.eq("-pie")) { w.pie = true; }
-        else if (raw a.eq("-no-pie") || raw a.eq("-nopie")) { w.pie = false; }
+        else if (raw a.eq("-shared")) { w.shared = true; w.by_hand = true; }
+        else if (raw a.eq("-static")) { w.is_static = true; w.pie = false; w.by_hand = true; }
+        else if (raw a.eq("-pie")) { w.pie = true; w.by_hand = true; }
+        else if (raw a.eq("-no-pie") || raw a.eq("-nopie")) { w.pie = false; w.by_hand = true; }
         else if (raw a.eq("-nostdlib")) { w.no_libraries = true; w.no_start = true; }
         else if (raw a.eq("-nodefaultlibs") || raw a.eq("-nolibc")) { w.no_libraries = true; }
         else if (raw a.eq("-nostartfiles")) { w.no_start = true; }
@@ -575,6 +577,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else {
             if (raw starts(a, "-fno-pi") || raw starts(a, "-fno-PI")) { w.pic = false; w.pie = false; }
             if (raw a.eq("-w")) { w.quiet = true; w.hushed = true; }
+            if (raw a.eq("-fhardened") || raw a.eq("-fno-hardened")) { w.hardened = raw a.eq("-fhardened"); }
             if (raw starts(a, "-I")) { drop list_push(@w.folders, raw part(a, 2i64, a.len)); }
             if (raw starts(a, "-g") && raw read_debug(@w.debug, a) == DebugWord.Gone) { drop say(`npkcee: warning: "&{a}" has no effect, since nobody makes that kind of debug information any more`); }
             if (raw starts(a, "-ffile-prefix-map=")) { drop list_push(@w.maps, raw part(a, 18i64, a.len)); }
@@ -1168,6 +1171,22 @@ func:start_file = string(Work->:w, string:folder, string:name) never fails {
     pass is (other.len > 0i64) : other + "" : folder + name;
 };
 
+// -fhardened: the addresses of what's in libraries are looked up at the start, and nobody can write over them after that. As with GCC,
+// nothing comes of it when the command says how to link. What there is for the compiler is in npkcee_core.npk.
+func:harden = NIL(Work->:w, List<string>->:words) never fails {
+    bool:by_hand = w.by_hand;
+    bool:hushed = w.quiet;
+    for (int64:i in 0i64...w.link.count) {
+        string:t = is (i > 0i64 && raw w.link[i - 1i64].eq("-z")) : "-z" + w.link[i] : w.link[i] + "";
+        if (raw t.eq("-zlazy") || raw t.eq("-znorelro")) { by_hand = true; }
+    }
+    for (int64:i in 0i64...w.core.count) { if (raw w.core[i].eq("-Wno-hardened")) { hushed = true; } }
+    string[4]:more = [ "-z", "relro", "-z", "now" ];
+    for (int64:i in 0i64...(is (by_hand) : 0i64 : 4i64)) { drop list_push(words, more[i] + ""); }
+    if (by_hand && !hushed) { drop say("npkcee: warning: -fhardened changes nothing about how it's linked, since the command says otherwise"); }
+    pass NIL;
+};
+
 func:link = NIL(Work->:w, List<string>->:made) {
     string:exe = relay linker(w);
     string:gcc = raw gcc_folder(w);
@@ -1199,6 +1218,7 @@ func:link = NIL(Work->:w, List<string>->:made) {
         drop list_push(@words, "-dynamic-linker");
         drop list_push(@words, is (w.musl) : "/lib/ld-musl-x86_64.so.1" : "/lib64/ld-linux-x86-64.so.2");
     }
+    if (w.hardened && !w.only_joined) { drop harden(w, @words); }
     if (w.debug.pressed.len > 0i64) { drop list_push(@words, "--compress-debug-sections=" + w.debug.pressed); }
     if (w.sysroot.len > 0i64) { drop list_push(@words, "--sysroot=" + w.sysroot); }
     drop list_push(@words, "-o");
@@ -1477,7 +1497,7 @@ func:all_of_it = NIL(Work->:w) {
 
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
-        stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
+        stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, no_start: false,
         output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };

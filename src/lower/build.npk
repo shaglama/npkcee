@@ -140,6 +140,18 @@ pub func:clear_bytes = NIL(Session->:s, int64:at, int64:size, int64:align, bool:
     pass NIL;
 };
 
+// -ftrivial-auto-var-init: `size` bytes at `at` that nobody has given a value, or as many as the step `count` says. They're the same as GCC's:
+// a pointer of such bytes leads nowhere, and a number is far from what anyone expects.
+pub func:fill_bytes = NIL(Session->:s, int64:at, int64:size, int64:count, int64:align, bool:is_truth) never fails {
+    if (size <= 0i64 && count == 0i64) { pass NIL; }
+    Ins:i = raw step(IOp.Clear, M_NONE, at, count);
+    i.n = size;
+    i.m = align;
+    i.v = is (s.opt.fills == 2i64 && !is_truth) : 254u128 : 0u128;
+    discard(raw add(s, i));
+    pass NIL;
+};
+
 pub func:offset_m = int64(Session->:s, int64:from, int64:by) never fails {
     if (by == 0i64) { pass from; }
     Ins:i = raw step(IOp.Offset, M_PTR, from, 0i64);
@@ -162,6 +174,12 @@ pub func:compare_m = int64(Session->:s, Test:t, int64:a, int64:b) never fails {
     int64:m = raw type_m(s, a);
     Ins:i = raw step(is (raw is_float_m(raw elem_m(m))) : IOp.FCmp : IOp.ICmp, raw vector_m(raw lanes_m(m), M_I1), a, b);
     i.test = t;
+    pass raw add(s, i);
+};
+
+pub func:select_m = int64(Session->:s, int64:c, int64:a, int64:b) never fails {
+    Ins:i = raw step(IOp.Choose, raw type_m(s, a), c, a);
+    i.c = b;
     pass raw add(s, i);
 };
 

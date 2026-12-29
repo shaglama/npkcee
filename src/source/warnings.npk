@@ -31,6 +31,7 @@ pub fixed string:PRAGMAS = " pragmas ignored-pragmas ";
 // The names of a warning with this number. Some have more than one case, and those say their names themselves.
 pub func:names_of = string(int64:code) never fails {
     pick (code) {
+        (DRV + 2i64)   { pass " hardened "; },
         (LEX + 1i64)   { pass " invalid-pp-token "; },
         (LEX + 18i64)  { pass " unknown-escape-sequence "; },
         (LEX + 20i64)  { pass " multichar "; },

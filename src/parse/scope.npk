@@ -183,6 +183,7 @@ func:keep = NIL(Session->:s, Decl->:to, Decl:from) never fails {
     if (from.section.i != 0i64) { to.section = from.section; }
     if (from.alias.i != 0i64) { to.alias = from.alias; to.chosen = from.chosen; }        // two that disagree have had their message
     to.unprotected = to.unprotected || from.unprotected;
+    if (from.clears.i != 0i64) { to.clears = from.clears; }
     if (from.room_by != 0i64) { to.room_by = from.room_by; to.room_times = from.room_times; }
     pass NIL;
 };

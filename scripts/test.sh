@@ -76,6 +76,7 @@ step "designators, against Clang and GCC" tests/designators.py $(pick 200 5000)
 step "what time it is, in time zones and by rules, against the C library" tests/clock.py $(pick 300 9999)
 step "the C library's checks of lengths, against Clang and GCC" tests/fortified.py $(pick 40 1000)
 step "warnings of calls that write past the end, against GCC and Clang" tests/overflows.py $(pick 40 400)
+step "options that make a program safer" tests/safer.py $(pick 50 1000)
 step "a compiler that builds itself" tests/bootstrap.sh
 if [ $long = yes ]; then
     step "real programs" tests/projects.sh
