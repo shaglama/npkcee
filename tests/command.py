@@ -548,11 +548,12 @@ for room in 0 4 8 12 16 24 48 128 512 1500; do
   said=$($CC WORDS m.c -o out 2>&1); echo "$room $? $(ls /mnt/t . | tr -d '\\n') $said"
 done"""
 if subprocess.run(["unshare", "-Urm", "mount", "-t", "tmpfs", "none", "/mnt"], capture_output=True).returncode == 0:
-    kinds = ["-g -c", "-g -O2", "-static", "-shared -fPIC", "-r", "-E", "-S", "-MM", "-g -O2 -fuse-ld=bfd", "-c -fno-integrated-as"]
+    kinds = ["-g -c", "-g -O2", "-static", "-shared -fPIC", "-r", "-E", "-S", "-MM", "-g -O2 -fuse-ld=bfd", "-c -fno-integrated-as", "-g -gsplit-dwarf -c", "-g -gsplit-dwarf -c --as-path=as -fno-integrated-as"]
     with concurrent.futures.ThreadPoolExecutor(5) as pool:
         for words, (code, err, new, out) in zip(kinds, pool.map(lambda words: said_of(NPKCEE, "unshare -Urm bash -c " + shlex.quote(FULL_DISK.replace("WORDS", words))), kinds)):
             steps = [line.split(" ", 3) for line in out.splitlines()]
-            check(f"{words} on a disk with little room", len(steps) == 10 and all(s[1:] == ["0", ".:m.cout/mnt/t:", ""] or s[1:3] == ["1", ".:m.c/mnt/t:"] and s[3].count(FULL) == 1 for s in steps) and steps[-1][1] == "0", f"{code} {err!r} {out}")
+            all_there = ".:m.cout" + "out.dwo" * ("split" in words) + "/mnt/t:"
+            check(f"{words} on a disk with little room", len(steps) == 10 and all(s[1:] == ["0", all_there, ""] or s[1:3] == ["1", ".:m.c/mnt/t:"] and s[3].count(FULL) == 1 for s in steps) and steps[-1][1] == "0", f"{code} {err!r} {out}")
 
 def comes_of(files, compiler, line):
     """What comes of a shell's line where $CC is the compiler, in a folder with these files: how it ends, what it prints and says, and what's new there or isn't as it was."""
@@ -797,6 +798,44 @@ for first in '# 1 "sub/m.c"', '# 0 "sub/m.c"', '# 5 "sub/m.c"', '\n# 1 "sub/m.c"
     for line, *told in each({"x.i": first + "\nint a = 1;\n", "x.c": first + "\nint a = 1;\n"}, lines, NPKCEE, "gcc"):
         names = [[w.split()[-1] for w in t[1].splitlines()] for t in told]
         check(f"{line.split(' -o')[0]} that begins with {first!r}", told[0][0] == told[1][0] == 0 and names[0] == names[1] and len(names[0]) == 1 + ("-g" in line), str(names))
+
+# -gsplit-dwarf: most of what's only for a debugger is in a .dwo beside what's made, by the name that it has with GCC, and what's made says where. It's the same by way of another assembler.
+APART = {"a.c": "#include <stdio.h>\nstruct pair { int x, y; };\nint twice(int n);\nint counter = 3;\nint main(void) { struct pair p = { 1, 2 }; return p.x + p.y + twice(counter) - 9; }\n", "b.c": "int twice(int n) { int m = n * 2; return m; }\n",
+         "sub/c.c": "int main(void) { int n = 3; return n - 3; }\n", "sub/b.c": "int thrice(int n) { int m = n * 3; return m; }\n", "a.b.c": "int main(void) { int n = 4; return n - 4; }\n", "no-ending": "int x = 1;\n", "a.i": "# 1 \"a.c\"\nint x = 2;\n", "t.s": ".globl t\nt:\n\tret\n", "u.S": ".globl u\nu:\n\tret\n",
+         "wrong.c": "int f(void) { return x; }\n"}
+def apart(told):
+    """The files, and which .dwo each of them says that the rest is in, or if there's something in it."""
+    return told[0], {name: b".debug_info.dwo" in data if name.endswith(".dwo") else sorted({re.sub(rb".*/npkcee-command-\w+/", b"HERE/", x) for x in re.findall(rb"[\w./-]+\.dwo(?=[\0\"])", data)}) for name, data in told[3].items()}
+WITH_AS = " --as-path=as -fno-integrated-as"
+SPLIT = "-c a.c|-c a.c -o x.o|-c a.c -o sub/x.o|-c sub/c.c|-c sub/c.c -o x.o|-c a.c -o x|-c a.c -o x.y.z|-c a.c b.c|a.c b.c|a.c b.c -o prog|a.c b.c -o prog.exe|a.c b.c -o prog.out|a.c b.c -o sub/prog|sub/c.c -o prog|sub/c.c|sub/c.c -o c|sub/c.c -o c.exe|-shared -fPIC b.c -o libb.so|-r a.c b.c -o r.o|" \
+        "-S a.c|-S a.c -o x.s|-S a.c -o sub/x.s|-E a.c -o x.i|-fsyntax-only a.c|-MM a.c|-MMD -c a.c|-gno-split-dwarf -c a.c|-gno-split-dwarf -gsplit-dwarf -c a.c|-gdwarf-4 -c a.c|-gdwarf-3 -c a.c|-gdwarf-2 -c a.c|-ggdb3 -c a.c|-gz -c a.c|-gz=zstd a.c b.c|-O2 -c a.c|-O2 -ffunction-sections -c a.c|" \
+        "-save-temps -c a.c|-save-temps a.c b.c -o prog|-save-temps=cwd a.c b.c -o sub/prog|-save-temps=obj a.c b.c -o sub/prog|-save-temps=cwd -c a.c -o sub/x.o|-c t.s|-c u.S|-c t.s u.S|t.s u.S sub/c.c -o prog|-c -x c no-ending|-c -x c - -o y.o < a.c|-c a.i|sub/b.c a.c -c|-c a.b.c|a.b.c b.c -o p.q|-c $PWD/a.c -o $PWD/z.o|" \
+        "-ffile-prefix-map=$PWD=/map -c $PWD/a.c -o $PWD/z.o|a.c -o prog|-c a.c -c -o x.o wrong.c|-c wrong.c|-gsplit-dwarf -c b.c -o b.o -gdwarf-5".split("|")
+for line, *told in each(APART, [f"$CC -g -gsplit-dwarf {words}" for words in SPLIT], NPKCEE, NPKCEE + WITH_AS, "gcc"):
+    found = [apart(t) for t in told]
+    check(line, found[0] == found[1] == found[2], f"\n  npkcee   {found[0]} {told[0][2][:200]}\n  with as  {found[1]} {told[1][2][:200]}\n  GCC      {found[2]}")
+# Without anything for a debugger there's no .dwo, and with only the lines there's nothing in it, as with Clang. GCC has one with nothing in it for the first, and has something to say of the second.
+for line, *told in each(APART, [f"$CC {words} a.c" for words in ("-gsplit-dwarf -c", "-g0 -gsplit-dwarf -c", "-gsplit-dwarf -g -g0 -c", "-g1 -gsplit-dwarf -c", "-gsplit-dwarf -g1 -c", "-g -gsplit-dwarf=split -c", "-g -gsplit-dwarf=split b.c -o prog")], NPKCEE, NPKCEE + WITH_AS, "clang-20"):
+    found = [apart(t) for t in told]
+    check(line, found[0] == found[1] == found[2] and found[0][0] == 0, str(found))
+# What goes nowhere has none, which GCC and Clang fail at. Two files of one name have one each, where those have the second one's twice.
+for how in "", WITH_AS:
+    check("to /dev/null" + how, apart(comes_of(APART, NPKCEE + how, "$CC -g -gsplit-dwarf -c a.c -o /dev/null")) == (0, {}))
+    told = apart(comes_of(APART, NPKCEE + how, "$CC -g -gsplit-dwarf sub/b.c a.c b.c -o prog"))
+    check("two files of one name" + how, told == (0, {"prog": [b"prog-a.dwo", b"prog-b-2.dwo", b"prog-b.dwo"], "prog-a.dwo": True, "prog-b.dwo": True, "prog-b-2.dwo": True}), str(told))
+    # Nothing goes over a file that was given, or over the object file itself.
+    for line, said in ("-c a.c -o x.dwo", 'the result and what a debugger needs would both go in "x.dwo"'), ("-c -x c b.dwo", 'what a debugger needs would go in "b.dwo", and that\'s one of the files to read'), ("-c -x c b.dwo -o ./b.o", 'what a debugger needs would go in "./b.dwo", and that\'s "b.dwo", one of the files to read'), \
+                      ("-c a.c -o no/such/x.o", 'the result can\'t go in "no/such/x.o": No such file or directory'):
+        told = comes_of({**APART, "b.dwo": APART["b.c"]}, NPKCEE + how, f"$CC -g -gsplit-dwarf {line}")
+        check(line + how, (told[0], told[2], told[3]) == (1, f"npkcee: {said}\n", {}), str(told[:3]))
+    # It's a new one each time, and what shares the old one keeps that. After a mistake in the program the old ones are still there.
+    told = comes_of(APART, NPKCEE + how, "$CC -g -gsplit-dwarf -c a.c && cp -al a.dwo copy && cp a.dwo as.it.was && sed -i s/pair/couple/ a.c && $CC -g -gsplit-dwarf -c a.c && cmp copy as.it.was && ! cmp -s copy a.dwo && cp a.dwo is.now && echo 'int f(void) { return x; }' > a.c; $CC -g -gsplit-dwarf -c a.c; cmp a.dwo is.now && ls a.o")
+    check("a new one each time" + how, told[:2] == (0, "a.o\n"), str(told[:3]))
+    # By way of -S it's the same, and -save-temps changes nothing.
+    told = comes_of(APART, NPKCEE + how, "mkdir 1 2 3; O='-g -gsplit-dwarf -O2 -fdebug-compilation-dir=/x'; cd 1; $CC $O -c ../a.c; cd ../2; $CC $O -S ../a.c && $CC -gsplit-dwarf -c a.s; cd ../3; $CC $O -c ../a.c -save-temps; cd ..; cmp 1/a.dwo 2/a.dwo && cmp 1/a.dwo 3/a.dwo && cmp 1/a.o 3/a.o && ls 3")
+    check("by way of -S, and with -save-temps" + how, told[:2] == (0, "a.dwo\na.i\na.o\na.s\n"), str(told[:3]))
+told = comes_of(APART, NPKCEE, "$CC -print-programs; $CC -print-programs -gsplit-dwarf; $CC -print-programs -gsplit-dwarf --as-path=as")
+check("-print-programs with -gsplit-dwarf", told[0] == 0 and [line.split(":")[0] for line in told[1].splitlines()] == ["npkcee_core", "opt", "llc", "assembler", "linker"] * 3 + ["objcopy"] and "llvm-objcopy" in told[1].splitlines()[-1], str(told[:3]))
 
 # Some of what a #pragma says is for the preprocessor. So it counts with -E, for a rule and in assembly too, as with GCC and Clang. There it was only passed on, and the macros were wrong after it.
 PUSHED = {

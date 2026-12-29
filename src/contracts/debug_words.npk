@@ -10,7 +10,8 @@ pub struct:DebugAsked = {
     int64:version;          // DWARF's
     bool:wide;              // its 64-bit form
     bool:strict;            // nothing in it that only later versions have
-    string:names;           // which list of the names there is, as LLVM calls it
+    string:names;           // which list of the names there is, as LLVM calls it, or nothing if that isn't said
+    bool:split;             // most of it goes in a file of its own, a .dwo
     string:pressed;         // what -gz says: zlib, zstd, none, or nothing if it isn't there
 };
 
@@ -18,9 +19,9 @@ pub enum:DebugWord = { Unknown; Known; Gone; };         // `Gone` is for what no
 
 // Nothing comes of these: they're about how GCC or Clang goes about it, or about C++. They don't ask for debug
 // information, and -gno-NAME is there as well.
-fixed string[14]:NO_MATTER = [ "column-info", "record-gcc-switches", "variable-location-views", "as-loc-support", "as-locview-support",
+fixed string[13]:NO_MATTER = [ "column-info", "record-gcc-switches", "variable-location-views", "as-loc-support", "as-locview-support",
     "statement-frontiers", "inline-points", "internal-reset-location-views", "describe-dies", "simple-template-names", "template-alias",
-    "split-dwarf", "modules", "embed-source" ];
+    "modules", "embed-source" ];
 fixed string[5]:GONE = [ "stabs", "stabs+", "coff", "xcoff", "xcoff+" ];
 
 func:starts = bool(string:t, string:with_what) never fails {
@@ -32,11 +33,15 @@ func:starts = bool(string:t, string:with_what) never fails {
 func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
 
 pub func:no_debug = DebugAsked() never fails {
-    pass DebugAsked{ level: 0i64, turned: false, version: 5i64, wide: false, strict: false, names: "None", pressed: "" };
+    pass DebugAsked{ level: 0i64, turned: false, version: 5i64, wide: false, strict: false, names: "", split: false, pressed: "" };
 };
 
 // The level that it all comes to.
 pub func:debug_level = int64(DebugAsked->:d) never fails { pass is (d.turned) : (is (d.level == 0i64) : 2i64 : 0i64) : d.level; };
+
+// The list of the names that it all comes to. A linker makes its index for gdb of GNU's, and only finds that there when the rest
+// is somewhere else.
+pub func:name_list = string(DebugAsked->:d) never fails { pass is (d.names.len > 0i64) : d.names + "" : (is (d.split) : "GNU" : "None"); };
 
 // `a` starts with -g.
 pub func:read_debug = DebugWord(DebugAsked->:d, string:a) never fails {
@@ -45,9 +50,10 @@ pub func:read_debug = DebugWord(DebugAsked->:d, string:a) never fails {
     // These two only have an opposite.
     if (raw t.eq("modules") && !no) { d.level = 2i64; pass DebugWord.Known; }
     if (raw t.eq("embed-source") && !no) { pass DebugWord.Unknown; }
-    for (int64:i in 0i64...14i64) { if (raw t.eq(NO_MATTER[i])) { pass DebugWord.Known; } }
+    for (int64:i in 0i64...13i64) { if (raw t.eq(NO_MATTER[i])) { pass DebugWord.Known; } }
     if (raw t.eq("toggle")) { d.turned = !no; pass DebugWord.Known; }
     if (raw t.eq("strict-dwarf")) { d.strict = !no; pass DebugWord.Known; }
+    if (raw t.eq("split-dwarf") || !no && raw t.eq("split-dwarf=split")) { d.split = !no; pass DebugWord.Known; }
     if (raw t.eq("pubnames")) { d.names = is (no) : "None" : "Default"; pass DebugWord.Known; }
     if (raw t.eq("gnu-pubnames")) { d.names = is (no) : "None" : "GNU"; pass DebugWord.Known; }
     if (no) { pass DebugWord.Unknown; }

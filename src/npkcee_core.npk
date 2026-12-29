@@ -344,7 +344,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.variables = raw debug_level(@debug) > 1i64;
     s.opt.dwarf = debug.version;
     s.opt.wide_dwarf = debug.wide;
-    s.opt.name_list = move(debug.names);
+    s.opt.name_list = raw name_list(@debug);
     // For macros they count more than any -fmacro-prefix-map, wherever they stand, as with GCC.
     for (int64:j in 0i64...files.count) { drop list_push(@s.opt.macro_paths, PathMap{ was: files[j].was + "", now: files[j].now + "" }); }
     // With -isysroot, `=/usr/include` is a folder in there, and so is `$SYSROOT/usr/include`.

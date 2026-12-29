@@ -20,7 +20,7 @@ error:Failed;                       // it has been said why
 fixed string:VERSION = "npkcee 0.1 (experimental), a C compiler written in Nitpick\nTarget: x86_64-linux-gnu";
 // Configure scripts look for a compiler they know in what -v says. It's the version that __GNUC__ gives.
 fixed string:LIKE_GCC = "Compatible with gcc version 4.2.1";
-fixed string:USAGE = "usage: npkcee [options] file...        (-x c - reads a program from standard input)\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess (with -dM: list the macros there are at the end)\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -idirafter DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  -fpermissive     only warn of old mistakes, such as a call of a function that isn't declared\n  --nikos-verify   what NIKOS, a static analyser, finds in the program, without running it\n  --nikos-entry F,...  the functions it starts from, when that isn't main\n  --sarif FILE     what it finds as SARIF in FILE\n  -v               show the commands\n  -###             show them, and don't run them\n  --ld-path=FILE  -fuse-ld=NAME   the linker\n  --as-path=FILE   the assembler, for .s and .S files, and with -fno-integrated-as for C too\n  -Wa,ARG,...  -Xassembler ARG   for the assembler, in the words of GNU's\n  -B DIR           where to look first for ld, as, and the C library's files\n  -print-programs  which programs npkcee runs, and where they are\n  -ffile-prefix-map=OLD=NEW   write NEW for OLD where paths start with it (-fdebug-... -fmacro-...)\n  -MD -MMD -M -MM -MF FILE -MT NAME -MP -MG   what the file is made from, for make\n  --target=x86_64-linux-musl   with musl's headers and library\n  --sysroot=DIR    the system in DIR, and its C library (-isysroot DIR: only for headers)\n  $CPATH $C_INCLUDE_PATH $LIBRARY_PATH $COMPILER_PATH   more folders, as with GCC\n  -save-temps      leave each file's .i and .s beside the result, and its .o too (=cwd: in this folder)\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
+fixed string:USAGE = "usage: npkcee [options] file...        (-x c - reads a program from standard input)\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess (with -dM: list the macros there are at the end)\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -gsplit-dwarf    most of that in a .dwo file beside the result\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -idirafter DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  -fpermissive     only warn of old mistakes, such as a call of a function that isn't declared\n  --nikos-verify   what NIKOS, a static analyser, finds in the program, without running it\n  --nikos-entry F,...  the functions it starts from, when that isn't main\n  --sarif FILE     what it finds as SARIF in FILE\n  -v               show the commands\n  -###             show them, and don't run them\n  --ld-path=FILE  -fuse-ld=NAME   the linker\n  --as-path=FILE   the assembler, for .s and .S files, and with -fno-integrated-as for C too\n  -Wa,ARG,...  -Xassembler ARG   for the assembler, in the words of GNU's\n  -B DIR           where to look first for ld, as, and the C library's files\n  -print-programs  which programs npkcee runs, and where they are\n  -ffile-prefix-map=OLD=NEW   write NEW for OLD where paths start with it (-fdebug-... -fmacro-...)\n  -MD -MMD -M -MM -MF FILE -MT NAME -MP -MG   what the file is made from, for make\n  --target=x86_64-linux-musl   with musl's headers and library\n  --sysroot=DIR    the system in DIR, and its C library (-isysroot DIR: only for headers)\n  $CPATH $C_INCLUDE_PATH $LIBRARY_PATH $COMPILER_PATH   more folders, as with GCC\n  -save-temps      leave each file's .i and .s beside the result, and its .o too (=cwd: in this folder)\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
 
 // --- text ------------------------------------------------------------------------------------------
 
@@ -107,6 +107,7 @@ struct:Work = {
     List<string>:folders;           // -I, where assembly finds what it includes too
     List<string>:maps;              // -ffile-prefix-map and -fdebug-prefix-map
     DebugAsked:debug;               // -g and the like
+    string:dwo;                     // -gsplit-dwarf: where most of what's for a debugger goes, of the file that's compiled now, or ""
     string:folder;                  // -fdebug-compilation-dir
     bool:hushed;                    // -w itself. `quiet` is also what keeps away npkcee's own warnings, and nobody else's
     string:question;                // -dumpmachine, -print-file-name=... and the like
@@ -629,6 +630,18 @@ func:run = NIL(Work->:w, string:exe, List<string>->:words, string:makes) {
     fail Failed;
 };
 
+// The same for what makes an object file, and the .dwo that belongs to it, if there's one. That's a new one too, and there's
+// none after a failure.
+func:run_for_both = NIL(Work->:w, string:exe, List<string>->:words, string:makes) {
+    if (w.dwo.len == 0i64 || w.only_told) { pass relay run(w, exe, words, makes); }
+    drop make_way(w.dwo);
+    Mark:was = raw mark_of(w.dwo);
+    Result<NIL>:r = run(w, exe, words, makes);
+    if (!r.is_error) { pass NIL; }
+    drop remove_changed(w.dwo, was);
+    fail Failed;
+};
+
 func:add = NIL(List<string>->:words, List<string>->:more) never fails {
     for (int64:i in 0i64...more.count) { drop list_push(words, (<-more)[i] + ""); }
     pass NIL;
@@ -805,6 +818,25 @@ func:to_save = string(Work->:w, string:path, string:ending, string:outcome) {
     pass to;
 };
 
+// Where the .dwo of `path` goes, by GCC's name for it, on the way to `outcome`. With -S it's only what the assembly says.
+func:dwo_name = string(Work->:w, string:path, string:outcome) {
+    string:to = raw saved_name(w, path, ".dwo");
+    if (w.stage == Stage.Assembly) { pass to; }
+    // What goes to /dev/null or down a pipe has it all in it.
+    Mark:there = raw mark_of(outcome);
+    if (there.there && !there.plain) { pass ""; }
+    // Two files of one name have one each. With GCC and Clang the second one's is written over the first one's.
+    int64:n = 1i64;
+    int64:i = 0i64;
+    while (raw links(w) && i < w.saved.count) unbounded {
+        if (raw to.eq(w.saved[i])) { n += 1i64; to = raw saved_name(w, path, `-&{n}.dwo`); i = 0i64; } else { i += 1i64; }
+    }
+    if (raw one_place(to, outcome)) { drop say(`npkcee: the result and what a debugger needs would both go in "&{to}"`); fail Failed; }
+    relay spare(w, "what a debugger needs", to);
+    drop list_push(@w.saved, to + "");
+    pass to;
+};
+
 // What's typed, in a file: what npkcee runs has no standard input.
 func:typed_in = string(Work->:w, string:ending) {
     string:to = w.room + "/stdin" + ending;
@@ -919,13 +951,18 @@ func:translate = NIL(Work->:w, string:from, bool:careful, bool:text, bool:apart,
     // GNU's assembler only reads the folder apart from the name from version 5 on.
     if (text && w.debug.version < 5i64) { drop list_push(@words, "--dwarf-directory=false"); }
     if (w.debug.strict) { drop list_push(@words, "--strict-dwarf"); }
+    if (w.dwo.len > 0i64) {
+        drop list_push(@words, "--split-dwarf-file=" + w.dwo);
+        if (!text) { drop list_push(@words, "--split-dwarf-output=" + w.dwo); }
+    }
     drop list_push(@words, "--function-sections=false");
     // LLVM's quick way to give out registers loses results of an `asm goto` that jumps.
     if (raw w.level.eq("0") && careful) { drop list_push(@words, "-optimize-regalloc"); drop list_push(@words, "-regalloc=greedy"); }
     drop list_push(@words, from + "");
     drop list_push(@words, "-o");
     drop list_push(@words, to + "");
-    pass relay run(w, llc, @words, makes);
+    if (text) { pass relay run(w, llc, @words, makes); }
+    pass relay run_for_both(w, llc, @words, makes);
 };
 
 // LLVM's programs on one file. -save-temps wants the assembly in `saved` too.
@@ -983,6 +1020,7 @@ func:assemble = NIL(Work->:w, string:from, string:to, bool:by_hand) {
             drop add(@words, @asked.by_hand);
             if (w.folder.len > 0i64) { drop list_push(@words, "--fdebug-compilation-dir=" + w.folder); }
         }
+        if (w.dwo.len > 0i64) { drop list_push(@words, "--split-dwarf-file=" + w.dwo); }
         drop list_push(@words, from + "");
         drop list_push(@words, "-o");
         drop list_push(@words, to + "");
@@ -991,10 +1029,21 @@ func:assemble = NIL(Work->:w, string:from, string:to, bool:by_hand) {
         drop list_push(@words, "--64");
         drop add(@words, @said);
         drop list_push(@words, "-o");
-        drop list_push(@words, to + "");
+        string:whole = is (w.dwo.len > 0i64) : raw between(w, from, ".o") : to + "";
+        drop list_push(@words, whole + "");
         drop list_push(@words, from + "");
+        if (w.dwo.len > 0i64) {
+            // GNU's leaves it all in one file, and GCC has it split after that.
+            string:splitter = relay llvm_program(w, "llvm-objcopy");
+            relay run(w, exe, @words, "");
+            List<string>:both = raw list_init::<string>(4i64);
+            drop list_push(@both, "--split-dwo=" + w.dwo);
+            drop list_push(@both, move(whole));
+            drop list_push(@both, (is (raw starts(to, "-")) : "./" : "") + to);
+            pass relay run_for_both(w, splitter, @both, to);
+        }
     }
-    pass relay run(w, exe, @words, to);
+    pass relay run_for_both(w, exe, @words, to);
 };
 
 func:result_name = string(Work->:w, string:path, string:ending) {
@@ -1033,6 +1082,9 @@ func:compile = string(Work->:w, int64:i) {
     string:outcome = "";
     if (!no_further && w.stage == Stage.Object) { outcome = relay result_name(w, path, is (w.llvm_text) : ".bc" : ".o"); }
     if (!no_further && w.stage == Stage.Assembly) { outcome = relay result_name(w, path, is (w.llvm_text) : ".ll" : ".s"); }
+    // Assembly can have been split already, by -S.
+    bool:splits = w.debug.split && !no_further && !w.llvm_text && w.stage != Stage.Check && w.stage != Stage.Verify && (!is_c || raw debug_level(@w.debug) > 0i64);
+    w.dwo = is (splits) : relay dwo_name(w, path, outcome) : "";
     // What npkcee runs has no standard input.
     string:from = is (raw path.eq("-")) : relay typed_in(w, "." + (is (by_core) : "c" : kind + "")) : path + "";
     w.now = raw clock(w);
@@ -1324,11 +1376,13 @@ func:answer = string(Work->:w, string:q) never fails {
 
 // Each program that npkcee runs, with these options, on a line of its own: what it's for, `: `, and where it is.
 func:tell_programs = NIL(Work->:w) {
-    string[5]:names = [ "npkcee_core", "opt", "llc", "assembler", "linker" ];
-    string[5]:paths = [ raw core_program(w), raw find_llvm(w, "opt"), raw find_llvm(w, "llc"), raw find_assembler(w), raw find_linker(w) ];
+    string[6]:names = [ "npkcee_core", "opt", "llc", "assembler", "linker", "objcopy" ];
+    string[6]:paths = [ raw core_program(w), raw find_llvm(w, "opt"), raw find_llvm(w, "llc"), raw find_assembler(w), raw find_linker(w), raw find_llvm(w, "llvm-objcopy") ];
+    // The last one is only for what another assembler has made, with -gsplit-dwarf.
+    int64:last = is (w.debug.split && !(raw is_llvms(raw named_after(paths[3], "")))) : 6i64 : 5i64;
     string:told = "";
     bool:all = true;
-    for (int64:i in 0i64...5i64) {
+    for (int64:i in 0i64...last) {
         if (paths[i].len > 0i64 && raw exists(paths[i])) { told = told + names[i] + ": " + paths[i] + "\n"; }
         else { drop say(`npkcee: the program for "&{names[i]}" isn't there`); all = false; }
     }
@@ -1398,7 +1452,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: "", watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: "", watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }
