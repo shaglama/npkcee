@@ -14,6 +14,7 @@ mod:running;
 
 use "../../.nitpick/lib/nproc.npk".*;
 use "../../.nitpick/lib/nsys.npk".*;
+use "./writing.npk".number_of;
 
 fixed int64:PIECE = 65536i64;
 fixed int64:PATIENCE = 2000000000i64;       // how long a program has to stop by itself, in ns
@@ -31,12 +32,15 @@ pub fixed Watch:NO_WATCH = Watch{ seen: -1i64, mine: 0i64, before: 0i64, stopped
 fixed int64:SYS_READ = 0i64;
 fixed int64:SYS_WRITE = 1i64;
 fixed int64:SYS_POLL = 7i64;
+fixed int64:SYS_ACCESS = 21i64;
 fixed int64:SYS_SIGACTION = 13i64;
 fixed int64:SYS_SIGPROCMASK = 14i64;
 fixed int64:SYS_EXECVE = 59i64;
 fixed int64:SYS_UNLINK = 87i64;
 fixed int64:SYS_FSTATAT = 262i64;
 fixed int64:SYS_SIGNALFD4 = 289i64;
+fixed int64:SYS_FACCESSAT2 = 439i64;
+fixed int64:AT_EACCESS = 512i64;
 fixed int64:AT_SYMLINK_NOFOLLOW = 256i64;
 
 // HUP, INT, PIPE and TERM, as with GCC, but for those that are ignored (`nohup`, or `&` in a script)
@@ -127,23 +131,29 @@ pub func:read_typed = string(Watch->:w) never fails {
     pass raw all_of(@g);
 };
 
-// Writes `t`, but doesn't wait for a reader that has stopped reading when a signal comes. False when not all of it could be written.
-pub func:pour = bool(Watch->:w, int64:to, string:t) never fails {
+// Writes `t`, but doesn't wait for a reader that has stopped reading when a signal comes. When not all of it could be written, it's the
+// system's error, or `w.stopped` says why.
+pub func:pour = NIL(Watch->:w, int64:to, string:t) {
     // A pipe that has room has it for 4096 bytes at least.
     wild int8->:piece = alloc(4096i64);
     defer { dalloc(piece); }
     int64:at = 0i64;
     while (at < t.len) unbounded {          // as long as someone reads
         int64:now = raw ready(w, to, -1i64, -1i64, true, -1i64);
-        if ((now & 8i64) != 0i64) { w.stopped = true; pass false; }
+        if ((now & 8i64) != 0i64) { w.stopped = true; pass NIL; }
         if ((now & 1i64) == 0i64) { continue; }
         int64:n = is (t.len - at < 4096i64) : t.len - at : 4096i64;
         for (int64:i in 0i64...n) { piece[i] = t.ptr[at + i] =>! int8; }
         Result<int64>:r = sys(SYS_WRITE, to, piece, n);
-        if (r.is_error) { if (r.err == WouldBlock || r.err == Interrupted) { continue; } pass false; }
+        if (r.is_error) {
+            if (r.err == WouldBlock || r.err == Interrupted) { continue; }
+            // Where the reader has gone, there's a signal as well.
+            if (((raw ready(w, -1i64, -1i64, -1i64, true, 0i64)) & 8i64) != 0i64) { w.stopped = true; pass NIL; }
+            fail r.err;
+        }
         at += r.value;
     }
-    pass true;
+    pass NIL;
 };
 
 // --- one program ----------------------------------------------------------------------------------------
@@ -265,6 +275,20 @@ func:mark = Mark(string:path, int64:how) never fails {
     m.seconds = words[11i64];
     m.rest = words[12i64];
     pass m;
+};
+
+// Can it be used like this? 0 only asks if it's there, 2 is for writing to it, and 3 for making something in a folder.
+pub func:may = NIL(string:path, int64:how) {
+    cstring:c = relay to_cstring(path);
+    Result<int64>:r = sys(SYS_FACCESSAT2, raw AT_FDCWD(), c.ptr =>! uint8->, how, AT_EACCESS);
+    if (!r.is_error) { pass NIL; }
+    // Linux has that one since 5.8, and some containers refuse what they don't know. The old one is for who started npkcee,
+    // whatever it can do itself.
+    int64:number = raw number_of(r.err);
+    if (number != 38i64 && number != 1i64) { fail r.err; }
+    Result<int64>:q = sys(SYS_ACCESS, c.ptr =>! uint8->, how);
+    if (q.is_error) { fail q.err; }
+    pass NIL;
 };
 
 // One file, whatever its names are.

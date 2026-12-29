@@ -210,3 +210,11 @@ The documents in [research/](../research) are the plan as it was written, and st
     - What `-S` writes with `-gdwarf-4` or an older version can be read by GNU's assembler too.
     - `-gsplit-dwarf` still makes no `.dwo` file: everything stays in the object file.
     - `tests/command.py` has 655 more checks, 594 of them beside GCC or Clang. With the npkcee before, 331 fail. `tests/debug.py` has gdb read version 4 as well, and LLVM's checker look at nine kinds of debug information in place of two.
+105. **When something can't be written, npkcee says why.** On a full disk most commands gave 1 without a word, such as `npkcee -E m.c > /dev/full`. Now it's `npkcee: standard output can't be written to: No space left on device`, and the same for every other reason that the system gives, on every way that npkcee writes something. GCC and Clang say it too.
+    - **Linking on a full disk.** LLVM's linker crashed there, asked for a bug report and left files like `a.out.tmp73bd07e`. Now it's asked to write the program in the ordinary way, and says what's wrong: see [FINDINGS.md](../FINDINGS.md). What a step has written before it fails is taken away, whichever step it is.
+    - **A place where nothing can go** is said before any work is done: `npkcee: the result can't go in "no/such/m.o": No such file or directory`. It was `llc: error: No such file or directory`, without a name. It's the same for a folder, and for one that can't be changed.
+    - **`$TMPDIR`** that isn't there, isn't a folder or can't be written to stopped npkcee with 2 and no message, and so did `TMPDIR=sub`. Now `$TMP`, `$TEMP`, `/tmp` and `/var/tmp` come after it, as with GCC.
+    - **Messages that can't be written**, as with `2> /dev/full`, are no reason to fail: a warning did, and nothing was made. With `-v` it was 3.
+    - A file that can't be read has its reason as well: `"m.c" can't be read: Permission denied`.
+    - *Quiet until now:* **`npkcee -c -Isub only.c`** compiled `sub/only.c` when there's no `only.c`. It's an error now, as with GCC and Clang: the folders of `-I` are for headers.
+    - `tests/command.py` has 201 more checks, 93 of them about GCC or Clang, and ten are on a small disk that gets full at each step of the way. With the npkcee before, 90 fail.

@@ -3,7 +3,7 @@
 
 The rules for make are compared with Clang's; the rest is what gcc and clang do.
 """
-import concurrent.futures, datetime, itertools, time, os, re, shutil, subprocess, sys, tempfile
+import concurrent.futures, datetime, itertools, time, os, re, shlex, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NPKCEE = ROOT + "/build/npkcee"
@@ -103,7 +103,7 @@ code, out, err = run(folder, NPKCEE, "-MM", "-MMD", "a.c")
 check("-MM -MMD a.c", (code, out, files_in(folder)) == (0, "", ["a.d"]), f"{code} {out!r} {files_in(folder)}")
 for options in "-MM -MMD -o nowhere/x", "-MM -MMD -MF nowhere/x -o out", "-MMD -MF nowhere/x -c", "-MM -o nowhere/x", "-E -o nowhere/x":
     code, out, err = run(folder, NPKCEE, *options.split(), "a.c")
-    check(options + " says what can't be written", code == 1 and err.startswith('npkcee: error: "nowhere/x" can\'t be written'), f"{code} {err!r}")
+    check(options + " says what can't be written", code == 1 and err.endswith(' can\'t go in "nowhere/x": No such file or directory\n'), f"{code} {err!r}")
 shutil.rmtree(folder)
 
 # After the last message that's shown nothing more is read, and so the end of that line never comes.
@@ -462,6 +462,97 @@ code = run(folder, "sh", "-c", 'umask 002; mkdir kept; "$0" --keep kept -o prog 
 modes = {f: oct(os.stat(folder + "/kept/" + f).st_mode & 0o777) for f in os.listdir(folder + "/kept")}
 check("who can use what --keep leaves", code == 0 and len(modes) == 9 and set(modes.values()) == {"0o664"}, f"{code} {modes}")
 shutil.rmtree(folder)
+
+# Where something can't be written, npkcee says why, once and in the system's words, and leaves nothing behind. GCC and Clang have the same reason.
+FULL, NONE, FOLDER, LOCKED, LARGE = "No space left on device", "No such file or directory", "Is a directory", "Permission denied", "File too large"
+SMALL = {"m.c": "#include <stddef.h>\nint main(void) { return 0; }\n", "careful.c": "#warning careful\nint main(void) { return 0; }\n", "s.s": ".globl g\ng: ret\n.section .note.GNU-stack\n", "S.S": "#define R ret\n.globl g\ng: R\n",
+         "big.c": "".join(f"int f_{n}(int a) {{ return a * {n} + {n}; }}\n" for n in range(3000)) + "int main(void) { return 0; }\n", "deep/only.c": "int x;\n",
+         "many.c": "".join(f'#include "deep/{n:0200}.h"\n' for n in range(50)), **{f"deep/{n:0200}.h": "" for n in range(50)}}
+
+
+def said_of(compiler, line, **settings):
+    """What comes of a shell's line where $CC is the compiler: how it ends, what it says, what's new, and what it leaves in its folder for what's in between."""
+    folder = tempfile.mkdtemp(prefix="npkcee-command-")
+    for name, text in SMALL.items():
+        os.makedirs(os.path.dirname(folder + "/" + name), exist_ok=True)
+        with open(folder + "/" + name, "w") as f:
+            f.write(text)
+    for name, mode in ("temp", 0o700), ("shut", 0o500):
+        os.mkdir(folder + "/" + name)
+        os.chmod(folder + "/" + name, mode)
+    os.close(os.open(folder + "/hidden.c", os.O_CREAT, 0))
+    listed = lambda: {os.path.relpath(d + "/" + f, folder) for d, ds, fs in os.walk(folder) for f in ds + fs}
+    before = listed()
+    env = {**{k: v for k, v in os.environ.items() if k not in ("TMPDIR", "TMP", "TEMP")}, "CC": compiler, "TMPDIR": folder + "/temp", **{k: v.replace("HERE", folder) for k, v in settings.items()}}
+    r = subprocess.run(["bash", "-c", line], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=60, env=env)
+    new = sorted(listed() - before)
+    os.chmod(folder + "/shut", 0o700)
+    shutil.rmtree(folder)
+    return r.returncode, r.stderr.replace(folder, "HERE"), new, r.stdout
+
+
+CANT = [(FULL, "$CC " + w) for w in ("-E m.c > /dev/full", "-E big.c > /dev/full", "-E S.S > /dev/full", "-E -dM m.c > /dev/full", "-M m.c > /dev/full", "-MM m.c > /dev/full", "-S m.c -o - > /dev/full", "-c m.c -o - > /dev/full", "-E m.c -o /dev/full",
+                                 "-S m.c -o /dev/full", "-c m.c -o /dev/full", "-c s.s -o /dev/full", "m.c -o /dev/full", "-M m.c -o /dev/full", "-MM -MF /dev/full m.c", "-MMD -MF /dev/full -c m.c", "-MM -MMD -MF - m.c -o none > /dev/full")]
+CANT += [(why, f"$CC {w}") for why, to in ((NONE, "no/such/out"), (FOLDER, "temp"), (LOCKED, "shut/out"), ("Not a directory", "m.c/out")) if why != LOCKED or os.geteuid()
+         for w in ("-E m.c -o " + to, "-E S.S -o " + to, "-S m.c -o " + to, "-c m.c -o " + to, "-c s.s -o " + to, "m.c -o " + to, "-shared -fPIC m.c -o " + to, "-M m.c -o " + to, "-MM -MF " + to + " m.c", "-c -MMD -MF " + to + " m.c")]
+CANT += [(LARGE, "trap '' XFSZ; ulimit -f 8; $CC " + w) for w in ("-E big.c -o out", "-S big.c -o out", "-c big.c -o out", "big.c -o out", "-MM many.c -MF out", "-c -MMD -MF out many.c -o many.o", "-MM many.c -o out")]
+CANT += [(why, "$CC " + w) for why, name in ((NONE, "nothing.c"), (LOCKED, "hidden.c")) if why != LOCKED or os.geteuid() for w in ("-E " + name, "-c " + name, "-MM " + name, "-S " + name + " -o out", "-fsyntax-only " + name)]
+# What's in a folder for headers isn't a file to compile. (`npkcee -Ideep only.c` did find it there.)
+CANT += [(NONE, "$CC " + w) for w in ("-c -Ideep only.c", "-E -Ideep only.c", "-MM -iquote deep only.c")]
+with concurrent.futures.ThreadPoolExecutor(8) as pool:
+    for (why, line), told in zip(CANT, pool.map(lambda c: [said_of(compiler, c[1]) for compiler in (NPKCEE, "gcc", "clang-20")], CANT)):
+        code, err, new, out = told[0]
+        check(f"{line} says why it can't", code == 1 and err.count(why) == 1 and new == [], f"{code} {err!r} {new}")
+        if " -o - " not in line and " -MF - " not in line:          # GCC never writes an object file there, and doesn't see that the rule isn't written
+            check(f"{line} can't be done by GCC and Clang either", all(t[0] != 0 for t in told[1:]) and any(why.lower() in t[1].lower() for t in told[1:]), str(told[1:]))
+    # That's before any work, where it shows then.
+    for line in ("$CC -v -O2 m.c -o no/such/out", "$CC -v -c m.c -o temp", "$CC -v -S m.c -o m.c/out", "$CC -v -MMD -MF no/such/out -c m.c"):
+        code, err, new, out = said_of(NPKCEE, line)
+        check(line + " says so at once", code == 1 and "npkcee_core" not in err and err.splitlines()[-1].startswith("npkcee: the r") and new == [], f"{code} {err!r} {new}")
+    # Only one of these is a mistake: with -### and -fsyntax-only nothing is written.
+    for line in "$CC -### -c m.c -o no/such/out", "$CC -fsyntax-only m.c -o no/such/out":
+        code, err, new, out = said_of(NPKCEE, line)
+        check(line + " has nothing to write", code == 0 and new == [], f"{code} {err!r} {new}")
+    # What npkcee is asked is said, or there's a reason. For GCC and Clang it's as good as said.
+    for what in "--version", "--help", "-dumpmachine", "-dumpversion", "-print-search-dirs", "-print-file-name=crt1.o", "-print-programs":
+        code, err, new, out = said_of(NPKCEE, f"$CC {what} > /dev/full")
+        check(what + " > /dev/full", code == 1 and err == f"npkcee: standard output can't be written to: {FULL}\n", f"{code} {err!r}")
+# Where messages can't be written there's nobody to tell. That's no reason not to make what can be made.
+for line in "$CC -c careful.c", "$CC -c m.c", "$CC -v -c m.c", "$CC -v -O2 -MMD m.c -o prog", "$CC -c -Wall -nosuch m.c", "$CC -E careful.c -o out", "$CC -c nothing.c":
+    told = [said_of(compiler, line + " 2> /dev/full") for compiler in (NPKCEE, "gcc")]
+    check(line + " 2> /dev/full", told[0][0] == told[1][0] and (told[0][2] == told[1][2] or "-MMD" in line and len(told[0][2]) == 2), f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+# A reader that has gone, as with `| head`: that's an error, and nothing to talk about, as with Clang. GCC has it from the signal.
+for words in ["-E", "m.c"], ["-E", "big.c"], ["-S", "-o", "-", "m.c"], ["-MM", "m.c"], ["--help"], ["-dumpversion"], ["-print-programs"]:
+    folder = tempfile.mkdtemp(prefix="npkcee-command-")
+    for name in "m.c", "big.c":
+        with open(folder + "/" + name, "w") as f:
+            f.write(SMALL[name])
+    from_here, to_there = os.pipe()
+    os.close(from_here)
+    r = subprocess.run([NPKCEE, *words], cwd=folder, stdin=subprocess.DEVNULL, stdout=to_there, stderr=subprocess.PIPE, text=True, timeout=60)
+    os.close(to_there)
+    check(" ".join(words) + " for a reader that has gone", (r.returncode, r.stderr) == (1, ""), f"{r.returncode} {r.stderr!r}")
+    shutil.rmtree(folder)
+# The folder for what's in between is the first of these where something can be made, as with GCC: $TMPDIR, $TMP, $TEMP, and then /tmp.
+for settings in ({"TMPDIR": "/no/such"}, {"TMPDIR": "temp"}, {"TMPDIR": "./temp"}, {"TMPDIR": "m.c"}, {"TMPDIR": "/dev/full"}, {"TMPDIR": ""}, {"TMPDIR": "", "TMP": "HERE/temp"}, {"TMPDIR": "no", "TMP": "HERE/temp", "TEMP": "/no/such"},
+                 {"TMPDIR": "/no", "TMP": "HERE/m.c", "TEMP": "HERE/temp"}, {"TMPDIR": "/no", "TMP": "/no", "TEMP": "/no"}, {"TMPDIR": "HERE/temp/"}) + (({"TMPDIR": "shut"}, {"TMPDIR": "HERE/shut", "TEMP": "HERE/temp"}) if os.geteuid() else ()):
+    told = []
+    for compiler, name in (NPKCEE, r"npkcee-[-0-9a-f]{36}/"), ("gcc", r"cc\w{6}\.[so]"):
+        code, err, new, out = said_of(compiler, "$CC -v m.c -o prog && ./prog", **settings)
+        told.append((code, new, {os.path.normpath(f if f.startswith(("/", "HERE")) else "HERE/" + f) for f in re.findall(r"[\s\"']([^\s\"'=]*/)" + name, err)}))
+    check(f"where it is with {settings}", told[0] == told[1] and told[0][:2] == (0, ["prog"]) and len(told[0][2]) == 1, f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+# A disk that's really full, or that gets full: at each step of the way, and with what comes of it still whole when it does fit.
+FULL_DISK = """mount -t tmpfs -o size=2m none /mnt && mkdir /mnt/t /mnt/out && cp m.c /mnt/out && cd /mnt/out && export TMPDIR=/mnt/t || exit 9
+for room in 0 4 8 12 16 24 48 128 512 1500; do
+  rm -f /mnt/fill out*; free=$(df -k --output=avail /mnt | tail -1); head -c $(( (free - room) * 1024 )) /dev/zero > /mnt/fill
+  said=$($CC WORDS m.c -o out 2>&1); echo "$room $? $(ls /mnt/t . | tr -d '\\n') $said"
+done"""
+if subprocess.run(["unshare", "-Urm", "mount", "-t", "tmpfs", "none", "/mnt"], capture_output=True).returncode == 0:
+    kinds = ["-g -c", "-g -O2", "-static", "-shared -fPIC", "-r", "-E", "-S", "-MM", "-g -O2 -fuse-ld=bfd", "-c -fno-integrated-as"]
+    with concurrent.futures.ThreadPoolExecutor(5) as pool:
+        for words, (code, err, new, out) in zip(kinds, pool.map(lambda words: said_of(NPKCEE, "unshare -Urm bash -c " + shlex.quote(FULL_DISK.replace("WORDS", words))), kinds)):
+            steps = [line.split(" ", 3) for line in out.splitlines()]
+            check(f"{words} on a disk with little room", len(steps) == 10 and all(s[1:] == ["0", ".:m.cout/mnt/t:", ""] or s[1:3] == ["1", ".:m.c/mnt/t:"] and s[3].count(FULL) == 1 for s in steps) and steps[-1][1] == "0", f"{code} {err!r} {out}")
 
 # Assembly, when no object file is wanted. -S has its text, and with -fsyntax-only an assembler looks for the mistakes.
 ASSEMBLY = {
