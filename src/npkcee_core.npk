@@ -45,6 +45,7 @@ struct:Job = {
     bool:deps_phony;
     bool:deps_missing;          // with the headers that aren't there
     bool:deps_only;             // and nothing else is wanted
+    bool:deps_beside;           // but -MD or -MMD says that something is
     string:setup;               // -D and -U, as directives
     List<string>:before;        // -include
     List<string>:macros_of;     // -imacros
@@ -272,6 +273,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("--deps-missing")) { job.deps_missing = true; }
         // -M and -MM have no warnings, whatever -Werror says, as with GCC and Clang.
         else if (raw a.eq("--deps-only")) { job.deps_only = true; job.only_pp = true; s.opt.quiet = true; }
+        else if (raw a.eq("--deps-beside")) { job.deps_beside = true; }
         else if (raw a.eq("-P")) { job.marks = false; }
         else if (raw a.eq("-fsyntax-only")) { job.only_check = true; }
         else if (raw a.eq("-w")) { s.opt.quiet = true; }
@@ -335,8 +337,9 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (job.input.len > 0i64) { drop complain(s, `one file at a time: "&{job.input}", and not "&{a}" too`); }
         else { job.input = move(a); }
     }
-    if (job.deps_missing) { s.opt.missing = is (job.deps_own) : Missing.ToldIfOwn : Missing.Told; }
-    else if (job.deps_only && job.deps_own) { s.opt.missing = Missing.WrongIfOwn; }
+    // With -MD or -MMD beside -M or -MM every header has to be there, as with GCC.
+    if (job.deps_missing && !job.deps_beside) { s.opt.missing = is (job.deps_own) : Missing.ToldIfOwn : Missing.Told; }
+    else if (job.deps_only && job.deps_own && !job.deps_beside) { s.opt.missing = Missing.WrongIfOwn; }
     s.opt.debug = raw debug_level(@debug) > 0i64;
     s.opt.variables = raw debug_level(@debug) > 1i64;
     s.opt.dwarf = debug.version;
@@ -465,7 +468,7 @@ func:make_files = NIL(Session->:s, Job->:job) {
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
     if (!s.stopped && job.only_options) { nio_end(@s.err) ?! CannotWrite; exit EXIT_OK; }
     if (!s.stopped && job.input.len == 0i64) {
