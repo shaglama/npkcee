@@ -1,0 +1,171 @@
+// Which warnings are said, and which of them are errors: what the -W options and #pragma GCC diagnostic have to say about that, by the
+// names that GCC and Clang have for them.
+
+mod:warnings;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "./intern.npk".*;
+use "./source_map.npk".*;
+
+// --- names ---------------------------------------------------------------------------------------------
+
+// Here a warning's names are in a string, with a space on each side of each: what GCC calls it, what Clang does, and then the groups
+// that GCC has it in. Where the two have one name for different things it's GCC's: so -Wno-switch says nothing of a case that can't be,
+// and -Wno-incompatible-pointer-types nothing of a lost `const`.
+
+// Mistakes that C had room for once, and that GCC 14 and Clang 16 began to refuse.
+pub fixed string:OLD_CALL = " implicit-function-declaration implicit all ";
+pub fixed string:OLD_INT = " implicit-int implicit all ";
+pub fixed string:OLD_NUMBER = " int-conversion ";                       // a pointer from a number, or a number from a pointer
+pub fixed string:OLD_RETURN = " return-mismatch return-type ";          // the second is what they called it before
+pub fixed string:OLD_POINTER = " incompatible-function-pointer-types incompatible-pointer-types ";
+pub fixed string:OLD_NAMES = " declaration-missing-parameter-type ";
+
+pub fixed string:TOLD = " cpp #warnings ";                              // what a #warning says
+pub fixed string:PRAGMAS = " pragmas ignored-pragmas ";
+
+// The names of a warning with this number. Some have more than one case, and those say their names themselves.
+pub func:names_of = string(int64:code) never fails {
+    pick (code) {
+        (LEX + 1i64)   { pass " invalid-pp-token "; },
+        (LEX + 18i64)  { pass " unknown-escape-sequence "; },
+        (LEX + 20i64)  { pass " multichar "; },
+        (LEX + 42i64)  { pass " implicitly-unsigned-literal "; },
+        (PP + 1i64)    { pass " extra-tokens "; },
+        (PP + 8i64)    { pass " macro-redefined "; },
+        (PP + 30i64, PP + 31i64, PP + 32i64, PP + 33i64) { pass PRAGMAS + ""; },
+        (PP + 36i64)   { pass " #pragma-messages "; },
+        (TYP + 3i64)   { pass " discarded-qualifiers incompatible-pointer-types-discards-qualifiers "; },
+        (TYP + 4i64)   { pass " incompatible-pointer-types "; },
+        (TYP + 10i64)  { pass " div-by-zero division-by-zero "; },
+        (TYP + 12i64)  { pass " overflow integer-overflow "; },
+        (TYP + 22i64)  { pass " pointer-integer-compare "; },
+        (TYP + 23i64)  { pass " int-conversion conditional-type-mismatch "; },
+        (TYP + 52i64)  { pass " attributes unknown-attributes ignored-attributes "; },
+        (TYP + 102i64) { pass " predefined-identifier-outside-function "; },
+        (TYP + 120i64, TYP + 121i64) { pass " excess-initializers "; },
+        (TYP + 122i64) { pass " overflow bitfield-constant-conversion "; },
+        (TYP + 124i64) { pass " pedantic c23-extensions "; },
+        (TYP + 130i64) { pass " switch-outside-range overflow "; },
+        (TYP + 160i64) { pass " tentative-definition-array "; },
+        (TYP + 170i64) { pass " vector-conversion "; },
+        (TYP + 177i64) { pass " overflow constant-conversion literal-conversion "; },
+        (*) { pass ""; }
+    }
+};
+
+// Where in `names` this one is, or -1.
+func:found_in = int64(string:names, string:name) never fails {
+    int64:from = 1i64;
+    for (int64:i in 1i64...names.len) {
+        if (names.ptr[i] != 32u8) { continue; }
+        if (raw name.eq(string_slice(names, from, i) ?| "")) { pass from; }
+        from = i + 1i64;
+    }
+    pass -1i64;
+};
+
+func:is_everything = bool(string:name) never fails { pass raw name.eq("everything"); };          // Clang's
+
+// --- what's said of them ---------------------------------------------------------------------------------------
+
+// Which of the tokens that the parser has had since the first of the session's `changes` is this about? -1 for what came before that.
+func:token_at = int64(Session->:s, Loc:loc) never fails {
+    // What the preprocessor finds is in what's being read now.
+    if (!s.parsing || loc.v == 0i64) { pass s.had.count; }
+    int64:i = s.had.count;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        if (s.had[i].v == loc.v) { pass i; }
+    }
+    // It's no token's own place. Then it's about what comes before it in the file.
+    Loc:l = raw in_file(s, loc);
+    i = s.had.count;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        Loc:t = raw in_file(s, s.had[i]);
+        if ((raw loc_file(t)).i == (raw loc_file(l)).i && raw loc_offset(t) <= raw loc_offset(l)) { pass i; }
+    }
+    pass -1i64;
+};
+
+// What the options say of a warning with these names, or `usual` if they say nothing. As with GCC,
+// - a name counts for more than a group that the warning is in, whichever comes last;
+// - -Wno-error=NAME doesn't bring back what -Wno-NAME takes away, and -Werror=NAME does.
+func:said_by_options = Said(Session->:s, string:names, Said:usual) never fails {
+    Said:how = usual;
+    bool:off = false;
+    int64:best = names.len;                     // where the name is that `off` is from
+    for (int64:i in 0i64...s.opt.wishes.count) {
+        Wish:w = s.opt.wishes[i];
+        string:name = raw name_of(s, w.name);
+        bool:all = raw is_everything(name);
+        int64:at = is (all) : 0i64 : raw found_in(names, name);
+        if (at < 0i64) { continue; }
+        if (w.what == Said.Warning || w.what == Said.Error) { how = w.what; }
+        if (w.what == Said.Warning || at > best) { continue; }
+        off = w.what == Said.Off;
+        best = is (all) : names.len : at;       // with Clang the last one counts
+    }
+    pass is (off) : Said.Off : how;
+};
+
+// How to say a warning with these names at `loc`: as the last #pragma GCC diagnostic before it has it, or the options, or else as `usual`.
+pub func:said_of = Said(Session->:s, Loc:loc, string:names, Said:usual) never fails {
+    int64:i = s.changes.count;
+    int64:token = is (i > 0i64) : raw token_at(s, loc) : 0i64;
+    while (i > 0i64) unbounded {                // each turn goes back
+        i -= 1i64;
+        Change:c = s.changes[i];
+        if (c.from > token) { continue; }
+        if (c.back >= 0i64) { i = c.back; continue; }
+        string:name = raw name_of(s, c.wish.name);
+        int64:at = is (raw is_everything(name)) : 0i64 : raw found_in(names, name);
+        // As with GCC, to ignore a group does nothing to what's in it.
+        bool:group = raw name.eq("all") || raw name.eq("implicit");
+        if (at >= 0i64 && !(group && c.wish.what == Said.Off)) { pass c.wish.what; }
+    }
+    pass raw said_by_options(s, names, usual);
+};
+
+// --- attributes that npkcee doesn't know -------------------------------------------------------------------------
+
+// `__name__` is another way to write `name`.
+func:bare = string(string:name) never fails {
+    int64:n = name.len;
+    bool:dressed = n > 4i64 && name.ptr[0] == 95u8 && name.ptr[1] == 95u8 && name.ptr[n - 2i64] == 95u8 && name.ptr[n - 1i64] == 95u8;
+    pass is (dressed) : string_slice(name, 2i64, n - 2i64) ?| "" : name + "";
+};
+
+// `list` says of which nobody wants to hear: `vendor::name` or `vendor::`, with commas between them. False if it's anything else.
+pub func:hush_attributes = bool(Session->:s, string:list) never fails {
+    int64:from = 0i64;
+    int64:colons = 0i64;
+    int64:name = 0i64;                          // where it starts, after the second colon
+    for (int64:i in 0i64..list.len) {
+        uint8:c = is (i < list.len) : list.ptr[i] : 44u8;
+        if (c == 32u8 || c == 58u8 && (i == from || colons == 1i64 && list.ptr[i - 1i64] != 58u8)) { pass false; }
+        if (c == 58u8) { colons += 1i64; name = i + 1i64; }
+        if (c != 44u8) { continue; }
+        if (colons != 2i64) { pass false; }
+        drop list_push(@s.unheard, raw intern(s, raw bare(string_slice(list, from, name - 2i64) ?| "") + "::" + raw bare(string_slice(list, name, i) ?| "")));
+        from = i + 1i64;
+        colons = 0i64;
+    }
+    pass true;
+};
+
+// An attribute in __attribute__((...)) has no vendor, and counts as one of GNU's.
+pub func:is_unheard = bool(Session->:s, SymId:vendor, SymId:name) never fails {
+    if (s.unheard.count == 0i64) { pass false; }
+    string:start = (is (vendor.i == 0i64) : "gnu" + "" : raw bare(raw name_of(s, vendor) + "")) + "::";
+    string:whole = start + raw bare(raw name_of(s, name) + "");
+    for (int64:i in 0i64...s.unheard.count) {
+        if (raw sym_reads(s, s.unheard[i], start) || raw sym_reads(s, s.unheard[i], whole)) { pass true; }
+    }
+    pass false;
+};

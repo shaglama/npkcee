@@ -58,6 +58,29 @@ const char *text = TEXT(bad) "bad";         //~ error PP-039
 #pragma pack(pop)                           //~ warning PP-033
 #pragma pack(push, a, 1) and more           //~ warning PP-001
 #pragma pack(pop, c)                        //~ warning PP-033
+#pragma GCC diagnostic                      //~ warning PP-031
+#pragma GCC diagnostic silence              //~ warning PP-031
+#pragma GCC diagnostic ignored              //~ warning PP-031
+#pragma GCC diagnostic ignored -Wcpp        //~ warning PP-031
+#pragma GCC diagnostic ignored "Wcpp"       //~ warning PP-031
+#pragma GCC diagnostic ignored "-Wno-cpp"   //~ warning PP-031
+#warning this is heard                      //~ warning PP-019
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wcpp"
+#warning nobody hears this
+#pragma GCC diagnostic error "-Wcpp"
+#warning and this is an error               //~ error PP-019
+#pragma GCC diagnostic pop
+#warning this is heard again                //~ warning PP-019
+#pragma GCC diagnostic ignored_attributes   //~ warning PP-031
+#pragma GCC diagnostic ignored_attributes "vendor"              //~ error PP-037
+#pragma GCC diagnostic ignored_attributes "vendor::x other::"   //~ error PP-037
+#pragma GCC diagnostic ignored_attributes "vendor::x"
+[[vendor::x]] int hushed;
+[[vendor::y]] int heard;                    //~ warning TYP-052
+#pragma GCC dependency                      //~ error PP-037
+#pragma GCC dependency pragmas.c            //~ error PP-037
 #if '1                                      //~ warning LEX-001 error PP-047
 #endif
 int last = nowhere;                         //~ error TYP-101
+#pragma GCC dependency "no such file"       //~ error PP-005

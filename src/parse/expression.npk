@@ -19,6 +19,7 @@ use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "./builtins.npk".*;
 use "./declarator.npk".*;
 use "./specifiers.npk".*;

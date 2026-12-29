@@ -33,7 +33,7 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | Variables of the whole program that are a register: `register long sp asm("rsp");` | not begun |
 | AVX and later | not begun. MMX, SSE to SSE4.2, AES, BMI are there |
 | `-pedantic-errors` | *quiet*: most extensions are taken without a word |
-| Warnings | few of them, and `-Wall` and the like change nothing (*quiet*). Neither does `__attribute__((unavailable))` on a type or a member: with functions and variables it's an error to use them |
+| Warnings | few of them. `-W` options and `#pragma GCC diagnostic` say what becomes of those, and `-Wall` or a name that npkcee doesn't know adds none (*quiet*). Nothing comes of `__attribute__((unavailable))` on a type or a member: with functions and variables it's an error to use them |
 | `-finstrument-functions`, `-ftrapv`, `scalar_storage_order` and `ms_struct`, `__builtin_clear_padding`, `__builtin_va_arg_pack`, and small ones that few programs use: `__builtin_addc`, `clzg`, `ctzg`, `stdc_rotate_left`, `iseqsig`, `remquo` | not there |
 | The tests in `tests/*_known.txt` | each has its reason beside it |
 

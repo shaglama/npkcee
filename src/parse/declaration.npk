@@ -16,6 +16,7 @@ use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "../lower/functions.npk".*;
 use "./attributes.npk".*;
 use "./declarator.npk".*;

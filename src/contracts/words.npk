@@ -14,7 +14,7 @@ pub enum:Word = {
     Defined; HasInclude; HasIncludeNext; HasEmbed; HasCAttribute; HasAttribute; HasBuiltin; HasFeature;
     VaArgs; VaOpt; PragmaOp; True; False;
     // #pragma
-    Once; Pack; Push; Pop; Show; PushMacro; PopMacro; Gcc; SystemHeader; Poison; Weak; Message; RedefineExtname;
+    Once; Pack; Push; Pop; Show; PushMacro; PopMacro; Gcc; SystemHeader; Poison; Weak; Message; RedefineExtname; Diagnostic; Dependency;
     // #embed
     LimitWord; Prefix; Suffix; IfEmpty;
     // __attribute__

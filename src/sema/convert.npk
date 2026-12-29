@@ -10,6 +10,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../source/diag.npk".*;
+use "../source/warnings.npk".*;
 use "./softfloat.npk".*;
 use "./types.npk".*;
 use "./vector_ops.npk".*;
@@ -445,6 +446,8 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
             else if (!(raw is_void(s, p)) && !(raw is_void(s, q)) && !(raw compatible(s, raw unqual(p), raw unqual(q))) && !(raw differ_in_sign(s, p, q))) {
                 string:message = `&{what} goes &{raw both(s, x.ty, to)}, and those point at different types`;
                 if (raw is_function(s, p) && raw is_function(s, q)) { drop old_mistake(s, x.loc, OLD_POINTER, TYP + 4i64, message); }
+                // Two arrays can differ by a qualifier alone, and that has names of its own.
+                else if (raw is_array(s, p) && raw is_array(s, q)) { drop warn_as(s, x.loc, " incompatible-pointer-types discarded-array-qualifiers incompatible-pointer-types-discards-qualifiers ", TYP + 4i64, message); }
                 else { drop warn(s, x.loc, TYP + 4i64, message); }
             }
             pass raw cast_to(s, e, to);

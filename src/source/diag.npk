@@ -14,6 +14,7 @@ use "../contracts/session.npk".*;
 use "../contracts/source.npk".*;
 use "./intern.npk".*;
 use "./source_map.npk".*;
+use "./warnings.npk".*;
 
 func:padded = string(int64:n, int64:width) never fails {
     string:t = `&{n}`;
@@ -110,50 +111,46 @@ pub func:unreadable = NIL(Session->:s, Loc:loc, int64:code, string:message) neve
 // Is it no use to read on? After an error that ends it all, only the rule for make still wants to know the headers.
 pub func:reads_no_more = bool(Session->:s) never fails { pass s.cut_short || s.stopped && !s.opt.reads_all; };
 
-// `said` is whether it was shown, so that a note can follow it.
-pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
+// As a warning or as an error. `said` is whether it was shown, so that a note can follow it.
+func:say_as = NIL(Session->:s, Said:how, Loc:loc, int64:code, string:message) never fails {
+    if (how == Said.Off || how == Said.Warning && s.opt.quiet) { pass NIL; }
+    s.said = true;
+    if (how == Said.Error) { pass raw err(s, loc, code, message); }
+    s.warnings += 1i64;
+    drop say(s, Severity.Warning, loc, code, message);
+    pass NIL;
+};
+
+// A warning with these names: see warnings.npk. -w keeps it away, whatever else is said of it.
+pub func:warn_as = NIL(Session->:s, Loc:loc, string:names, int64:code, string:message) never fails {
     s.said = false;
     if (s.stopped || s.opt.quiet) { pass NIL; }
     // Nothing is said of the system's own headers.
     if (loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
-    s.said = true;
-    if (s.opt.strict) { pass raw err(s, loc, code, message); }
-    s.warnings += 1i64;
-    drop say(s, Severity.Warning, loc, code, message);
-    pass NIL;
+    pass raw say_as(s, raw said_of(s, loc, names, is (s.opt.strict) : Said.Error : Said.Warning), loc, code, message);
+};
+
+pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
+    pass raw warn_as(s, loc, raw names_of(code), code, message);
 };
 
 // What a #warning says is for whoever compiles the program, and so it's told when it stands in one of the system's headers too,
-// as with GCC and Clang: glibc has it for macros that no longer do anything. -w keeps it away, whatever else is said of it.
+// as with GCC and Clang: glibc has it for macros that no longer do anything.
 // Only there it's no error with -Werror alone: some of it is for old compilers, and by its __GNUC__ npkcee is one. So what GCC
 // compiles could fail.
 pub func:tell = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
-    Said:how = s.opt.habits[TOLD];
-    if (s.stopped || s.opt.quiet || how == Said.Off) { pass NIL; }
+    if (s.stopped || s.opt.quiet) { pass NIL; }
     bool:strict = s.opt.strict && !((raw place_of(s, loc)).system);
-    if (how == Said.Error || how == Said.Nothing && strict) { pass raw err(s, loc, code, message); }
-    s.warnings += 1i64;
-    drop say(s, Severity.Warning, loc, code, message);
-    pass NIL;
+    pass raw say_as(s, raw said_of(s, loc, TOLD, is (strict) : Said.Error : Said.Warning), loc, code, message);
 };
 
-// A mistake that C had room for once: one of session.npk's OLD_ kinds. It's an error, whatever -w says, but
-// for C89, with -fpermissive, or where an option names it.
-pub func:old_mistake = NIL(Session->:s, Loc:loc, int64:kind, int64:code, string:message) never fails {
-    Said:how = s.opt.habits[kind];
+// A mistake that C had room for once: `names` is one of warnings.npk's OLD_ ones. It's an error, and -w doesn't keep it away, but for
+// C89, with -fpermissive, or where an option or a #pragma makes a warning of it.
+pub func:old_mistake = NIL(Session->:s, Loc:loc, string:names, int64:code, string:message) never fails {
     s.said = false;
-    if (how == Said.Off) { pass NIL; }
-    if (how == Said.Nothing && (s.opt.c89 || s.opt.permissive)) { pass raw warn(s, loc, code, message); }
-    if (how == Said.Warning) {
-        bool:strict = s.opt.strict;
-        s.opt.strict = false;                   // -Wno-error=NAME is stronger than -Werror
-        drop warn(s, loc, code, message);
-        s.opt.strict = strict;
-        pass NIL;
-    }
-    if (loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
-    s.said = !s.stopped;
-    pass raw err(s, loc, code, message);
+    if (s.stopped || loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
+    bool:allowed = (s.opt.c89 || s.opt.permissive) && !(s.opt.strict && !s.opt.quiet);
+    pass raw say_as(s, raw said_of(s, loc, names, is (allowed) : Said.Warning : Said.Error), loc, code, message);
 };
 
 pub func:note = NIL(Session->:s, Loc:loc, string:message) never fails {
