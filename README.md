@@ -92,7 +92,9 @@ That compiles the program and has NIKOS look for reads past the end, null pointe
 
 ## The tests
 
-`scripts/suites.sh` fetches the programs and test suites that aren't npkcee's own (once, about 420 MB), and `scripts/test.sh` runs everything that a commit has to pass, in two to three minutes. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
+`scripts/suites.sh` fetches the programs and test suites that aren't npkcee's own (once, about 420 MB), and `scripts/test.sh` runs everything that a commit has to pass, in 5 to 10 minutes. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
+
+GitHub runs `scripts/test.sh` for each push to `main` and each pull request ([ci.yml](.github/workflows/ci.yml)). `--long` and NIKOS are run by hand.
 
 ## More
 

@@ -14,6 +14,8 @@ What npkcee is built with, and what was found out about building it.
 
 `scripts/toolchain.sh` fetches and builds the compiler into `.nitpick/`, about a minute, once. The libraries npkcee uses (`nio`, `nfs`, `nproc`) are read from there, at the same commit, so there are no copies of them here. An upgrade of the pin is a commit of its own, with every gate run again.
 
+The CI on GitHub reads the commit from the same place as `scripts/toolchain.sh`. Its own pins are in [.github/ci/pins.env](.github/ci/pins.env): the sha256 of `npkc`, of `npkrt.o` and of each package it installs. The first two change with the commit, and as long as they don't fit, the CI stops before it builds npkcee.
+
 ## npkg can't build npkcee yet
 
 Tried on the seed on 2026-12-25, with `npkg` built from the pinned commit:
