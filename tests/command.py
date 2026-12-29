@@ -184,8 +184,7 @@ GIVEN |= {name: b"int odd(void) { return 1; }\n" for name in ("odd.o", "odd.d", 
 shutil.rmtree(folder)
 
 
-def beside(compiler, options):
-    """How it ended, what it said, and which files aren't as they were or weren't there."""
+def with_given():
     folder = fresh()
     for name, content in GIVEN.items():
         with open(folder + "/" + name, "wb") as f:
@@ -194,6 +193,12 @@ def beside(compiler, options):
     os.symlink("sub", folder + "/way")
     os.link(folder + "/o.c", folder + "/hard.c")
     shutil.copy2(folder + "/o.c", folder + "/copy.c")       # another file, as long and as old
+    return folder
+
+
+def beside(compiler, options):
+    """How it ended, what it said, and which files aren't as they were or weren't there."""
+    folder = with_given()
     read = lambda: {f: open(folder + "/" + f, "rb").read() for f in files_in(folder) + list(FILES)}
     before = read()
     code, out, err = run(folder, compiler, *options.split())
@@ -219,10 +224,85 @@ for options in "-x c -c -o o.c -", "-E -x c -o ./o.c -", "-x c -MMD -MF o.c -c -
     code, out, err = run(folder, "sh", "-c", f'"{NPKCEE}" {options} < o.c')
     check(options + " < o.c spares it", code == 1 and '"-", one of the files to read' in err and open(folder + "/o.c").read() == FILES["o.c"] and not files_in(folder), f"{code} {err!r} {files_in(folder)}")
 shutil.rmtree(folder)
-# These are fine: o.o isn't read where nothing is linked, copy.c only looks the same, and - isn't the file of that name.
-for options, made in ("-c o.c o.o", ["o.o"]), ("-c -o o.o o.c", ["o.o"]), ("-c -o copy.c o.c", ["copy.c"]), ("-o a.out a.o o.o", ["a.out"]), ("-c -x c -o /dev/null /dev/null", []), ("-E -x c -o - -", []), ("-MM -MF - o.c", []), ("-S -emit-llvm -o new.ll o.ll", ["new.ll"]):
+# These are fine: copy.c only looks the same, and - isn't the file of that name.
+for options, made in ("-c -o o.o o.c", ["o.o"]), ("-c -o copy.c o.c", ["copy.c"]), ("-o a.out a.o o.o", ["a.out"]), ("-c -x c -o /dev/null /dev/null", []), ("-E -x c -o - -", []), ("-MM -MF - o.c", []), ("-S -emit-llvm -o new.ll o.ll", ["new.ll"]):
     told = beside(NPKCEE, options)
     check(options + " is fine", told == (0, "", made), str(told))
+
+
+# What's only for the linker isn't used where nothing is linked. It's said of each, and the rest is made as if they weren't there.
+def without_linker(compiler, options):
+    """How it ended, which files it says aren't used, the rules that it prints, and what's new: the names in an object file, a rule, or something else."""
+    folder = with_given()
+    written = lambda: {f: os.stat(folder + "/" + f).st_mtime_ns for f in files_in(folder)}         # GCC can make the same o.o again
+    before = written()
+    code, out, err = run(folder, compiler, *options.split())
+    new = {}
+    for f, when in written().items():
+        if when != before.get(f):
+            data = open(folder + "/" + f, "rb").read()
+            is_object = data[:4] == b"\x7fELF" and data[16] == 1
+            new[f] = run(folder, "nm", "-g", "--format=just-symbols", f)[1].split() if is_object else rules(data.decode()) if re.match(rb"[\w./]+: ", data) else bool(data)
+    shutil.rmtree(folder)
+    return code, sorted(re.findall(r'warning: "?([^"\s]+?)"?(?:: linker input| isn)', err)), rules(out), new
+
+
+for options, unused in (("-c -o new.o o.c a.o", 1), ("-c a.o o.c -o new.o", 1), ("-c -o new.o o.c a.o libo.a o.o", 3), ("-c -o new.o o.c a.out", 1), ("-c -o new.o start.S a.o", 1), ("-c -o new.o old.i a.o", 1),
+                        ("-c -o new.o -x c odd.o -x none a.o", 1), ("-S -o new.s o.c a.o", 1), ("-E -o new.i o.c a.o", 1), ("-E -o new.i sub/c.h a.o", 1), ("-c o.c a.o", 1), ("-c o.c o.o", 1), ("-c o.c lib.c a.o", 1), ("-c o.o", 1),
+                        ("-c -o new.o o.o", 1), ("-MM o.o", 1), ("-MM -o new.d a.c o.o", 1), ("-M -MF new.d a.c libo.a", 1), ("-MM -MMD -o new a.c o.o", 1), ("-MMD -c a.c o.o", 1), ("-MMD -c -o new.o a.c o.o", 1),
+                        ("-MD -MP -c -o sub/new.o a.c o.o libo.a", 2), ("-MMD -MF new.d -S -o new.s a.c o.o", 1), ("-MMD -MF o.o -c -o new.o a.c o.o", 1), ("-MMD -fsyntax-only -o new a.c o.o", 1), ("-fsyntax-only -o new a.c o.c o.o", 1),
+                        ("-MM -o new.d a.c -x assembler odd.o -x none o.o", 1),
+                        ("-Werror -c -o new.o o.c a.o", 1), ("-shared -r -c -o new.o o.c a.o", 1), ("-c -o new.o o.c -L. -lnothing -Wl,--what", 0)):
+    told = [without_linker(compiler, options) for compiler in (NPKCEE, "gcc")]
+    check(options + " without a linker", told[0] == told[1] and told[0][0] == 0 and len(told[0][1]) == unused, f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+# Where it's all linked, one program in C has its rule beside what's made and for that, whatever else is linked.
+for options in "-MMD -o new a.c o.o", "-MD -MP -o sub/new.out a.c libo.a", "-MMD -MF new.d -o new o.o a.c", "-MMD -MT all -o new a.c o.o", "-MMD -r -o new.o a.c o.o", "-MMD -shared -fPIC -o new.so a.c -L. -lo":
+    told = [(code, [what for f, what in sorted(new.items()) if type(what) is dict], sorted(new)) for code, _, _, new in (without_linker(compiler, options) for compiler in (NPKCEE, "gcc"))]
+    check(options + ", the rule", told[0] == told[1] and told[0][0] == 0 and len(told[0][1]) == 1, f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+# These are refused, and nothing is made: there's more than one that something comes of, or -o names one that was given.
+for options in "-c -o new.o o.c lib.c", "-c -o new.o o.c lib.c a.o", "-c -o new.o o.c sub/c.h", "-S -o new.s o.c start.S", "-E -o new.i o.c lib.c a.o", "-c -o new.o -x c o.c odd.o", "-c -o a.o o.c a.o", "-c -o ./a.o o.c a.o", "-MM -o a.out o.c a.out":
+    told = [beside(compiler, options) for compiler in (NPKCEE, "gcc")]
+    check(options + " is refused", [(code, changed) for code, _, changed in told] == [(1, [])] * 2 and "isn't used" not in told[0][1], str(told))
+said = "npkcee: warning: \"a.o\" isn't used, since nothing is linked\n"
+for options, says in ("", said), ("-Werror", said), ("-w", ""), ("-Qunused-arguments", ""), ("-Wno-unused-command-line-argument", ""):
+    told = beside(NPKCEE, f"{options} -c -o new.o o.c a.o")
+    check(f"what's said of a.o with {options or 'no option'}", told == (0, says, ["new.o"]), str(told))
+# A program in another language isn't for the linker, and npkcee makes nothing of it. Without a compiler for it GCC and Clang refuse it too.
+folder = with_given()
+for ending in "cc", "cpp", "C", "hh", "m", "f90":
+    shutil.copy(folder + "/o.c", f"{folder}/other.{ending}")
+    before = files_in(folder)
+    for options in "-c", "-c -o new.o o.c", "-MM", "-o new a.o":
+        code, out, err = run(folder, NPKCEE, *options.split(), "other." + ending)
+        check(f"{options} other.{ending}", code == 1 and not out and ("in another language" in err or "one name" in err) and "isn't used" not in err and files_in(folder) == before, f"{code} {out!r} {err!r}")
+    check(f"-x c other.{ending}", run(folder, NPKCEE, "-c", "-o", "/dev/null", "-x", "c", "other." + ending)[0] == 0)
+# It's enough that a file is there, whether it can be read or not. A pipe that nobody writes to would be read for ever.
+os.mkfifo(folder + "/pipe.o")
+os.chmod(folder + "/a.o", 0)
+for name, fine in ("a.o", True), ("pipe.o", True), ("sub", True), ("none.o", False):
+    for compiler in NPKCEE, "gcc":
+        code, out, err = run(folder, "timeout", "-s", "KILL", "20", compiler, "-c", "-o", "new.o", "o.c", name)
+        check(f"-c -o new.o o.c {name} ({os.path.basename(compiler)})", (code == 0) == fine and name in err and code in (0, 1), f"{code} {err!r}")
+shutil.rmtree(folder)
+# What it's all for: a makefile that gives a library to every command. Make also has to know of the header of a program that's made at once.
+for compiler in NPKCEE, "gcc":
+    folder = fresh()
+    for name, text in ("m.c", '#include "m.h"\nint printf(const char *, ...);\nint other(void);\nint main(void) { return printf("%d\\n", M + other()) < 0; }\n'), ("m.h", "#define M 1\n"), \
+                      ("Makefile", f"prog: m.c libo.a\n\t{compiler} -MMD -o $@ $(filter-out %.h,$^)\nm.o: m.c libo.a\n\t{compiler} -MMD -c -o $@ $(filter-out %.h,$^)\n"
+                                   f"libo.a: o.c\n\t{compiler} -c o.c\n\tar rc $@ o.o\n-include prog.d m.d\n"):
+        with open(folder + "/" + name, "w") as f:
+            f.write(text)
+    codes = [run(folder, "make", "prog", "m.o")[0]]
+    old = time.time() - 1000
+    for name in os.listdir(folder):
+        os.utime(folder + "/" + name, (old, old))
+    codes.append(run(folder, "make", "-q", "prog", "m.o")[0])
+    with open(folder + "/m.h", "w") as f:
+        f.write("#define M 2\n")
+    codes += [run(folder, "make", "-q", what)[0] for what in ("prog", "m.o")] + [run(folder, "make", "prog", "m.o")[0]]
+    says = run(folder, "./prog")[1] if os.path.exists(folder + "/prog") else ""
+    check(f"make and a library for every command ({os.path.basename(compiler)})", (codes, says) == ([0, 0, 1, 1, 0], "43\n"), f"{codes} {says!r}")
+    shutil.rmtree(folder)
 
 # Names with backslashes in them, which Clang takes for slashes: as GCC writes them, and as make reads them.
 HARD = ["a b", "a\\b", "a\\ b", "a\\\\ b", "a\\\tb", "a\\\\\\ x\\y b", "a\\#b", "a\\$b", "a\\"]
