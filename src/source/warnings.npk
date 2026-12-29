@@ -54,6 +54,8 @@ pub func:names_of = string(int64:code) never fails {
         (TYP + 160i64) { pass " tentative-definition-array "; },
         (TYP + 170i64) { pass " vector-conversion "; },
         (TYP + 177i64) { pass " overflow constant-conversion literal-conversion "; },
+        (TYP + 195i64) { pass " stringop-overflow fortify-source all "; },
+        (TYP + 196i64) { pass " format-overflow fortify-source format all "; },
         (*) { pass ""; }
     }
 };
@@ -70,6 +72,14 @@ func:found_in = int64(string:names, string:name) never fails {
 };
 
 func:is_everything = bool(string:name) never fails { pass raw name.eq("everything"); };          // Clang's
+
+// GCC has some in levels, as in -Wstringop-overflow=2. With 0 it says nothing, and npkcee has only one other.
+pub func:wish_of = Wish(Session->:s, Said:what, string:name) never fails {
+    int64:n = 0i64;
+    while (n < name.len && name.ptr[n] != 61u8) decreases name.len - n { n += 1i64; }                // up to a `=`
+    bool:none = n + 2i64 == name.len && name.ptr[n + 1i64] == 48u8;
+    pass Wish{ what: is (none) : Said.Off : what, name: raw intern(s, string_slice(name, 0i64, n) ?| "") };
+};
 
 // --- what's said of them ---------------------------------------------------------------------------------------
 
@@ -126,7 +136,7 @@ pub func:said_of = Said(Session->:s, Loc:loc, string:names, Said:usual) never fa
         string:name = raw name_of(s, c.wish.name);
         int64:at = is (raw is_everything(name)) : 0i64 : raw found_in(names, name);
         // As with GCC, to ignore a group does nothing to what's in it.
-        bool:group = raw name.eq("all") || raw name.eq("implicit");
+        bool:group = raw name.eq("all") || raw name.eq("implicit") || raw name.eq("format");
         if (at >= 0i64 && !(group && c.wish.what == Said.Off)) { pass c.wish.what; }
     }
     pass raw said_by_options(s, names, usual);

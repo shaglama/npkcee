@@ -74,6 +74,28 @@ pub struct:KnownArg = { bool:fine; uint128:v; };
 #[derive(Copy)]
 pub struct:CopyCall = { int64:copy; int64:from; int64:block; Loc:loc; bool:reached; };
 
+// What a function of the library says of how much it writes: just so many bytes, or up to so many, or up to so many and one more; or it's a
+// text, or what a format makes.
+#[derive(Copy)]
+pub enum:Amount = { Just; UpTo; OneMore; Text; Printed; };
+
+// One of them, with the places of its arguments, from 0: see lower/overflows.npk.
+#[derive(Copy)]
+pub struct:Filler = {
+    SymId:name;
+    Amount:how;
+    int64:to;                   // where it writes
+    int64:size;                 // what says how much
+    int64:times;                // and how many times that, or -1
+    int64:room;                 // and how much room there is, or -1
+    bool:member;                // the end of a member is the end for it, also where the variable goes on
+    bool:own;                   // it's the C standard's, so the name means nothing else, whoever declares it
+};
+
+// A call of one, from this block of the function that's being lowered. `checked` is whether a check of the C library's goes by the member.
+#[derive(Copy)]
+pub struct:Filling = { int64:filler; Expr:call; int64:block; bool:checked; };
+
 // Paths that start with `was` start with `now` in what's made.
 pub struct:PathMap = { string:was; string:now; };
 
@@ -138,6 +160,7 @@ pub struct:Session = {
     Options:opt;
     NioW:err;
     int64:errors;
+    int64:strict_errors;        // the ones among them that are warnings, but for -Werror or a #pragma
     int64:warnings;
     bool:said;                  // the last warning was shown
     bool:stopped;               // there were too many errors, or one that nothing can follow
@@ -268,6 +291,10 @@ pub struct:Session = {
     int64:copying;              // the copy that's being lowered, or -1
     Loc:asked_at;               // for this call, or NO_LOC
     int64:markers;              // how many calls there are that LLVM has to leave out
+    // functions that write where a pointer says
+    List<Filler>:fillers;
+    List<Filling>:fillings;     // calls of them in the function that's being lowered
+    List<Loc>:told;             // the ones in copies that something has been said of
     // things that stay
     List<uint8>:bytes;
     List<StrLit>:strs;
@@ -320,7 +347,7 @@ pub func:blank_tree = Tree(int64:of, StmtId:body) never fails {
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
-        opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, endless: false, broken_output: false, defect: false, careful_registers: false, big_atomics: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, endless: false, broken_output: false, defect: false, careful_registers: false, big_atomics: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64), embedded: raw list_init::<Embedded>(4i64),
         lines: raw list_init::<int64>(16384i64), roots: raw list_init::<Root>(8i64),
@@ -345,6 +372,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, in_list: false, switches: 0i64, loops: 0i64, breaks: 0i64,
         dops: raw list_init::<DOp>(32i64), pdecls: raw list_init::<DeclId>(64i64), sizes: raw list_init::<StmtId>(4i64), param_sizes: raw list_init::<StmtId>(4i64),
         passes_on: false, packs: 0i64, pack_loc: NO_LOC, trees: raw list_init::<Tree>(16i64), copies: raw list_init::<TreeCopy>(16i64), known_args: raw list_init::<KnownArg>(16i64), copy_calls: raw list_init::<CopyCall>(8i64), copying: -1i64, asked_at: NO_LOC, markers: 0i64,
+        fillers: raw list_init::<Filler>(64i64), fillings: raw list_init::<Filling>(8i64), told: raw list_init::<Loc>(4i64),
         bytes: raw list_init::<uint8>(4096i64), strs: raw list_init::<StrLit>(64i64), inits: raw list_init::<Init>(64i64),
         relocs: raw list_init::<Reloc>(64i64), globals: raw list_init::<DeclId>(256i64), unnamed: 0i64,
         file_asm: raw list_init::<SymId>(4i64), library: raw list_init::<Library>(64i64), va_tag: NO_TYPE,

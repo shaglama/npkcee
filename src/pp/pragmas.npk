@@ -277,7 +277,7 @@ func:diagnostic = NIL(Session->:s, Loc:loc) never fails {
     if (!(raw start.eq("-W")) || raw next.eq("no-") || raw next.eq("err")) {
         pass raw warn(s, loc, PP + 31i64, `#pragma GCC diagnostic &{how} needs an option such as "-Wcpp", and not "&{name}", and is ignored`);
     }
-    new.wish.name = raw intern(s, string_slice(name, 2i64, name.len) ?| "");
+    new.wish = raw wish_of(s, new.wish.what, string_slice(name, 2i64, name.len) ?| "");
     drop list_push(@s.changes, new);
     pass NIL;
 };
