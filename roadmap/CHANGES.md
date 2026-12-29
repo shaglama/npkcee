@@ -289,3 +289,9 @@ The documents in [research/](../research) are the plan as it was written, and st
     - Where GCC and Clang disagree about a member's size, npkcee goes by one of them, most often the one that lets more through. As with Clang, a member isn't minded when a variable points into it, and what `strdup` gave isn't known. GCC knows both. In one rare case npkcee knows less than either: for one of the arrays in an array, at the end of a struct that's laid over something else, at a place that only the running program knows.
     - glibc has level 3 for compilers that say they're GCC 12 or Clang 9, and npkcee says GCC 4.2. So npkcee has a `<features.h>` of its own around the library's, and a list of `-M` has both.
     - `tests/fortified.py` is new: random programs at all levels write up to the end of 30 places each and past it, beside GCC's and Clang's. `tests/command.py` has 179 checks of this, most of them beside GCC. With the npkcee before, 102 fail.
+116. **More than one `symver`.** With `symver("f@V_1")` and `symver("f@V_2")` one function is two versions of a library's `f`. For the second npkcee wrote half a line of assembly, which LLVM refused.
+    - *Quiet until now:* of the versions in several declarations of one function only the last counted, and a function or variable that has an `alias` as well got none.
+    - *Quiet until now:* **a version that no other file can ask for** is an error, as with GCC: of what's `static`, hidden (by `-fvisibility=hidden` too) or not defined in the file. So it is when two functions have the same one. The last of them had it.
+    - *Quiet until now:* a call to a function that's only `inline` in the file went to its version, which is nowhere.
+    - With GCC only the first name counts in `symver("f@V_1", "f@V_2")`, without a word. npkcee takes both.
+    - `tests/command.py` has 29 more checks, all but one beside GCC. With the npkcee before, 22 fail.

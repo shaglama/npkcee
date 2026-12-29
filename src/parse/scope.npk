@@ -157,7 +157,7 @@ pub func:declare_here = DeclId(Session->:s, Decl:new) never fails {
     pass id;
 };
 
-func:keep = NIL(Decl->:to, Decl:from) never fails {
+func:keep = NIL(Session->:s, Decl->:to, Decl:from) never fails {
     to.is_inline = to.is_inline || from.is_inline;
     to.is_extern = to.is_extern || from.is_extern;
     to.only_inline = to.only_inline && from.only_inline;
@@ -166,7 +166,7 @@ func:keep = NIL(Decl->:to, Decl:from) never fails {
     to.noreturn = to.noreturn || from.noreturn;
     to.naked = to.naked || from.naked;
     if (from.not_called.i != 0i64) { to.not_called = from.not_called; to.disliked = from.disliked; }
-    if (from.symver.i != 0i64) { to.symver = from.symver; }
+    to.symver = raw add_versions(s, to.symver, from.symver);
     to.inline_always = to.inline_always || from.inline_always;
     to.inline_never = to.inline_never || from.inline_never;
     to.used = to.used || from.used;
@@ -247,7 +247,7 @@ pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
     if (new.tls != o.tls) {
         drop err(s, new.loc, TYP + 46i64, `"&{name}" belongs to each thread in one of its declarations, and not in the other`);
     }
-    drop keep(@s.decls[was.i], new);
+    drop keep(s, @s.decls[was.i], new);
     if (new.link_name.i != 0i64) { drop give_name(s, was, new.link_name, new.loc, TYP + 181i64); }
     drop heed(s, was, new.loc);
     if (new.tentative) { s.decls[was.i].tentative = true; }

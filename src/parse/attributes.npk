@@ -11,6 +11,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../contracts/words.npk".*;
 use "../sema/convert.npk".*;
+use "../sema/linker_names.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
@@ -130,10 +131,12 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
         (Word.Naked) { a.d.naked = true; },
         (Word.Symver) {
             relay expect(s, Tok.LParen, `"("`);
-            while (!(raw at(s, Tok.RParen))) unbounded {                // each turn reads a string
-                SymId:v = relay string_name(s);
-                a.d.symver = raw intern(s, raw name_of(s, a.d.symver) + raw name_of(s, v) + "\n");
-                discard(raw accept(s, Tok.Comma));
+            while (true) unbounded {                // each turn reads a string
+                Loc:loc = s.tok.loc;
+                string:v = raw name_of(s, relay string_name(s)) + "";
+                if (raw is_version(v)) { a.d.symver = raw add_versions(s, a.d.symver, raw intern(s, v + "\n")); }
+                else { drop err(s, loc, TYP + 187i64, `a version is NAME@VERSION, or NAME@@VERSION for the usual one, and not "&{v}"`); }
+                if (!(raw accept(s, Tok.Comma))) { break; }
             }
             a.d.used = true;
             pass relay expect(s, Tok.RParen, `")"`);
@@ -244,12 +247,12 @@ pub func:asm_name = NIL(Session->:s, Attrs->:a) {
     pass NIL;
 };
 
-pub func:merge_attrs = NIL(Attrs->:to, Attrs->:from) never fails {
+pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from) never fails {
     if (from.d.align > to.d.align) { to.d.align = from.d.align; }
     to.d.noreturn = to.d.noreturn || from.d.noreturn;
     to.d.naked = to.d.naked || from.d.naked;
     if (from.d.not_called.i != 0i64) { to.d.not_called = from.d.not_called; to.d.disliked = from.d.disliked; }
-    if (from.d.symver.i != 0i64) { to.d.symver = from.d.symver; }
+    to.d.symver = raw add_versions(s, to.d.symver, from.d.symver);
     to.d.unused = to.d.unused || from.d.unused;
     to.d.used = to.d.used || from.d.used;
     to.d.weak = to.d.weak || from.d.weak;

@@ -15,6 +15,51 @@ use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./types.npk".*;
 
+// The version that starts at `from` in what a Decl has of them, or "" after the last one.
+pub func:version_at = string(string:versions, int64:from) never fails {
+    int64:to = from;
+    while (to < versions.len && versions.ptr[to] != 10u8) decreases versions.len - to { to += 1i64; }
+    pass (string_slice(versions, from, to) ?| "") + "";
+};
+
+pub func:has_version = bool(string:versions, string:one) never fails {
+    int64:from = 0i64;
+    while (from < versions.len) decreases versions.len - from {
+        string:that = raw version_at(versions, from);
+        if (raw that.eq(one)) { pass true; }
+        from += that.len + 1i64;
+    }
+    pass false;
+};
+
+// The versions in `a`, and those in `b` that aren't there yet.
+pub func:add_versions = SymId(Session->:s, SymId:a, SymId:b) never fails {
+    if (b.i == 0i64 || a.i == b.i) { pass a; }
+    string:t = raw name_of(s, a) + "";
+    string:more = raw name_of(s, b) + "";
+    int64:from = 0i64;
+    while (from < more.len) decreases more.len - from {
+        string:one = raw version_at(more, from);
+        from += one.len + 1i64;
+        if (!(raw has_version(t, one))) { t = t + one + "\n"; }
+    }
+    pass raw intern(s, t);
+};
+
+// "f@V_1", "f@@V_2", or "f@" for what has no version: is it what a linker makes something of?
+pub func:is_version = bool(string:t) never fails {
+    int64:at = 0i64;                    // where the @ is, or the second of two
+    for (int64:i in 0i64...t.len) {
+        uint8:c = t.ptr[i];
+        if (c == 64u8) {
+            if (i == 0i64 || at != 0i64 && (at != i - 1i64 || t.ptr[at - 1i64] == 64u8)) { pass false; }
+            at = i;
+        }
+        else if (!(c >= 48u8 && c <= 57u8 || c >= 65u8 && c <= 90u8 || c >= 97u8 && c <= 122u8 || c == 95u8 || c == 46u8 || c == 36u8 || c >= 128u8)) { pass false; }
+    }
+    pass at != 0i64;
+};
+
 // The linker calls it `name` from now on. False if it has a name for good: the first other one that it was given is that, and once it
 // has a body or a value it's the one that it has then. That's so with GCC. With Clang it's enough that it has been used.
 func:rename = bool(Session->:s, DeclId:d, SymId:name) never fails {
