@@ -196,3 +196,9 @@ The documents in [research/](../research) are the plan as it was written, and st
     - **`-w`** keeps the assembler's warnings away, as with GCC.
     - Of 2,148 files of assembly, those that are right give the same code with `-g` as without it, and 1,154 files of C the same object files as before.
     - `tests/command.py` has 509 more checks, 382 of them beside GCC or Clang. With the npkcee before, 282 fail. `tests/debug.py` has one more talk with gdb, about a program in assembly.
+103. **An option that nobody knows, where nothing is C.** *Quiet until now:* `npkcee -c --nosuch start.s` and `npkcee --nosuch main.o` passed over it. Only npkcee_core knows which options there are, and it isn't run for such files. Now it's asked first, with `--only-options`, which takes a thousandth of a second. So a wrong option is an error before anything is made, and it's said once and not for each file. It's the same with `-###`.
+    - What npkcee knows and can't do, such as `-fopenmp`, `-fsanitize=address` or `-m32`, is refused there too. When a program was only put together, it was left out without a word.
+    - *Quiet until now:* **where a program starts.** `-eNAME` and `--entry=NAME` were passed over, so it started where it always does. `-e NAME` was an error. All of them count now, as with GCC, and so do `-t`, `-n`, `-N` and `-export-dynamic`.
+    - *Quiet until now:* **what `-Wp,` and `-Xpreprocessor` say comes after all the other options**, as with GCC and Clang. `-Wp,-DX=1 -DX=2` gave 2, and it's 1. Such words are only looked at when C is read, as with GCC.
+    - Fine now as well: `-no-canonical-prefixes`, `-no-integrated-cpp`, `-dynamic`, and options for libraries that nothing in C needs, such as `-static-libstdc++`.
+    - `tests/command.py` has 65 more checks, 46 of them beside GCC. With the npkcee before, 48 fail.

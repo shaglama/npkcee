@@ -108,6 +108,7 @@ struct:Work = {
     bool:hushed;                    // -w itself. `quiet` is also what keeps away npkcee's own warnings, and nobody else's
     string:question;                // -dumpmachine, -print-file-name=... and the like
     List<string>:core;              // options for npkcee_core
+    List<string>:for_core;          // -Wp and -Xpreprocessor, which come after those
     List<string>:files;
     List<string>:kinds;             // what each of them is, as `language_of` says
     List<string>:said;              // the word that -x had for each of them, or `none`
@@ -446,7 +447,8 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         }
         else if (raw starts(a, "-T") || raw starts(a, "-u") && !(raw starts(a, "-un"))) { drop list_push(@w.link, move(a)); }
         else if (raw a.eq("--param")) { string:unread = relay next_word(argv, @i, a); }                  // for GCC's own optimizer
-        else if (raw starts(a, "--param=") || raw a.eq("-pass-exit-codes")) { }
+        // About how GCC goes about it, or what npkcee does anyway.
+        else if (raw starts(a, "--param=") || raw a.eq("-pass-exit-codes") || raw a.eq("-no-canonical-prefixes") || raw a.eq("-canonical-prefixes") || raw a.eq("-no-integrated-cpp") || raw a.eq("-dynamic")) { }
         else if (raw a.eq("-Qunused-arguments") || raw a.eq("-Wno-unused-command-line-argument")) { w.quiet = true; }          // Clang's
         else if (raw starts(a, "-Wp,") || raw a.eq("-Xpreprocessor")) {
             string:all = is (raw a.eq("-Xpreprocessor")) : relay next_word(argv, @i, a) : raw part(a, 4i64, a.len);
@@ -458,7 +460,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             for (int64:k in 0i64...words.count) {
                 if (is_file) { w.deps_file = words[k] + ""; is_file = false; }
                 else if (raw words[k].eq("-MD") || raw words[k].eq("-MMD")) { drop rule_by(w, words[k], 5i64); is_file = true; }
-                else { drop list_push(@w.core, words[k] + ""); }
+                else { drop list_push(@w.for_core, words[k] + ""); }
             }
         }
         else if (raw a.eq("-shared")) { w.shared = true; }
@@ -469,7 +471,13 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("-nodefaultlibs") || raw a.eq("-nolibc")) { w.no_libraries = true; }
         else if (raw a.eq("-nostartfiles")) { w.no_start = true; }
         else if (raw a.eq("-pthread")) { drop list_push(@w.core, "-D_REENTRANT"); drop list_push(@w.link, "-lpthread"); }
-        else if (raw a.eq("-rdynamic")) { drop list_push(@w.link, "--export-dynamic"); }
+        else if (raw a.eq("-rdynamic") || raw a.eq("-export-dynamic")) { drop list_push(@w.link, "--export-dynamic"); }
+        // Where the program starts. Whatever else begins with -e is joined to the name, as with GCC.
+        else if (raw a.eq("-e") || raw a.eq("--entry")) { drop list_push(@w.link, "-e"); drop list_push(@w.link, relay next_word(argv, @i, a)); }
+        else if (raw starts(a, "--entry=") || raw starts(a, "-e")) { drop list_push(@w.link, "-e"); drop list_push(@w.link, raw part(a, is (raw starts(a, "-e")) : 2i64 : 8i64, a.len)); }
+        else if (raw a.eq("-t") || raw a.eq("-n") || raw a.eq("-N")) { drop list_push(@w.link, move(a)); }
+        // Libraries that nothing in C needs.
+        else if (raw a.eq("-static-libstdc++") || raw a.eq("-static-libasan") || raw a.eq("-static-libtsan") || raw a.eq("-static-liblsan") || raw a.eq("-static-libubsan") || raw a.eq("-nostdinc++") || raw a.eq("-nostdlib++")) { }
         else if (raw a.eq("-s")) { drop list_push(@w.link, "--strip-all"); }
         else if (raw a.eq("-L") || raw a.eq("-l")) { drop list_push(@w.link, a + relay next_word(argv, @i, a)); }
         else if (raw starts(a, "-L") || raw starts(a, "-l")) { drop list_push(@w.link, move(a)); }
@@ -539,6 +547,29 @@ func:run = NIL(Work->:w, string:exe, List<string>->:words, string:makes) {
     if (!x.exited) { drop say(`npkcee: "&{exe}" was stopped by signal &{x.status}`); fail Failed; }
     if (x.status == 3i64 && raw stops(exe, "/npkcee_core")) { drop say("npkcee: that's a mistake in npkcee itself, and not in the program"); }
     if (x.status != 0i64) { fail Failed; }
+    pass NIL;
+};
+
+func:add = NIL(List<string>->:words, List<string>->:more) never fails {
+    for (int64:i in 0i64...more.count) { drop list_push(words, (<-more)[i] + ""); }
+    pass NIL;
+};
+
+// Says so when there's an option that nobody knows. npkcee_core has the list, and it isn't started when there's no C to
+// read. What -Wp, says is only for that, as with GCC. It's no step on the way to a program, so -v doesn't show it.
+func:know_options = NIL(Work->:w) {
+    if (w.core.count == 0i64) { pass NIL; }
+    List<string>:words = raw list_init::<string>(16i64);
+    drop list_push(@words, "--only-options");
+    drop add(@words, @w.core);
+    bool:show = w.show;
+    bool:only_told = w.only_told;
+    w.show = false;
+    w.only_told = false;
+    Result<NIL>:r = run(w, raw core_program(w), @words, "");
+    w.show = show;
+    w.only_told = only_told;
+    if (r.is_error) { fail Failed; }
     pass NIL;
 };
 
@@ -624,7 +655,8 @@ func:typed_in = string(Work->:w, string:ending) {
 // npkcee_core on one file. Assembly is only preprocessed, however far it goes after that.
 func:front = NIL(Work->:w, string:path, string:kind, string:to) {
     List<string>:words = raw list_init::<string>(32i64);
-    for (int64:i in 0i64...w.core.count) { drop list_push(@words, w.core[i] + ""); }
+    drop add(@words, @w.core);
+    drop add(@words, @w.for_core);
     if (raw kind.eq("S")) {
         if (w.stage != Stage.Preprocess) { drop list_push(@words, "-E"); }
         drop list_push(@words, "-D__ASSEMBLER__");
@@ -666,11 +698,6 @@ func:front = NIL(Work->:w, string:path, string:kind, string:to) {
     Result<NIL>:r = run(w, raw core_program(w), @words, to);
     // What -E writes before it comes to a mistake mustn't look finished to make.
     if (r.is_error) { drop remove_changed(to, was); fail Failed; }
-    pass NIL;
-};
-
-func:add = NIL(List<string>->:words, List<string>->:more) never fails {
-    for (int64:i in 0i64...more.count) { drop list_push(words, (<-more)[i] + ""); }
     pass NIL;
 };
 
@@ -1059,8 +1086,13 @@ func:is_assembled = bool(Work->:w, int64:i) never fails {
 };
 
 func:all_of_it = NIL(Work->:w) {
-    if (w.show) { drop say(VERSION); drop say(LIKE_GCC); if (w.files.count == 0i64) { pass NIL; } }
-    if (w.files.count == 0i64) { drop say("npkcee: which file?"); fail Failed; }
+    if (w.show) { drop say(VERSION); drop say(LIKE_GCC); }
+    if (w.files.count == 0i64) {
+        relay know_options(w);
+        if (w.show) { pass NIL; }
+        drop say("npkcee: which file?");
+        fail Failed;
+    }
     int64:read = 0i64;
     bool:assembles = false;
     for (int64:i in 0i64...w.files.count) {
@@ -1072,6 +1104,8 @@ func:all_of_it = NIL(Work->:w) {
     }
     // With -M and -MM only rules come of them, and with -fsyntax-only nothing.
     if (w.output.len > 0i64 && (is (w.deps_only) : w.rules : read) > 1i64 && !(raw links(w)) && w.stage != Stage.Check) { drop say("npkcee: there's one name for what comes of several files"); fail Failed; }
+    // With one program in C, npkcee_core says it itself before it makes anything.
+    if (w.files.count > 1i64 || w.rules == 0i64 || w.only_told) { relay know_options(w); }
     // Before anything is made, and whatever was asked for.
     relay spare(w, "the result", is (w.output.len == 0i64 && w.stage == Stage.Program) : "a.out" : w.output + "");
     // GNU's assembler says itself what it doesn't know.
@@ -1096,7 +1130,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), lines: false, dwarf: "5", folder: "", hushed: false, only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), lines: false, dwarf: "5", folder: "", hushed: false, only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }
