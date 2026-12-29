@@ -64,6 +64,8 @@ In these, nothing before or after a `:` is the current folder.
 
 Two others say what `__DATE__`, `__TIME__` and `__TIMESTAMP__` are: `$TZ` is where the clock is, and `$SOURCE_DATE_EPOCH` a number of seconds since 1970 that counts for all three, in UTC.
 
+And two ask for a rule for make, where no option such as `-MD` does. `$DEPENDENCIES_OUTPUT` is `FILE` or `FILE TARGET`, and the rule goes in FILE, after what's there already. It's the one that `-MM` makes. `$SUNPRO_DEPENDENCIES` is the same with the system's headers, and without the `.c` file itself.
+
 ## What an assembler is given
 
 ```

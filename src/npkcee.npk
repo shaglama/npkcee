@@ -88,6 +88,8 @@ struct:Work = {
     bool:deps_only;                 // -M and -MM
     bool:deps_beside;               // -MD and -MMD: in a file beside what's made
     bool:deps_own;                  // -MMD and -MM
+    bool:deps_added;                // a variable asks for it, and not an option: after what's in the file already
+    bool:deps_rest;                 // and without the file itself
     int64:deps_weight;              // how much the option counts that said so
     bool:deps_phony;                // -MP
     bool:deps_missing;              // -MG
@@ -406,6 +408,25 @@ func:rule_by = NIL(Work->:w, string:option, int64:weight) never fails {
     w.deps = true;
     if (raw option.eq("-M") || raw option.eq("-MM")) { w.deps_only = true; } else { w.deps_beside = true; }
     if (weight >= w.deps_weight) { w.deps_weight = weight; w.deps_own = raw option.eq("-MM") || raw option.eq("-MMD"); }
+    pass NIL;
+};
+
+// $DEPENDENCIES_OUTPUT asks for the rule that -MM makes, and $SUNPRO_DEPENDENCIES for the one that -M does, but without the file itself.
+// Each says `FILE`, or `FILE TARGET`. They only count where no option asks for a rule, and the rest of the options do as well: as with GCC.
+func:rule_by_variable = NIL(Work->:w) never fails {
+    if (w.deps) { pass NIL; }
+    string:said = raw setting(w, "DEPENDENCIES_OUTPUT");
+    w.deps_own = said.len > 0i64;
+    if (said.len == 0i64) { said = raw setting(w, "SUNPRO_DEPENDENCIES"); }
+    if (said.len == 0i64) { pass NIL; }
+    w.deps = true;
+    w.deps_beside = true;
+    w.deps_added = true;
+    w.deps_rest = !w.deps_own;
+    int64:stop = 0i64;
+    while (stop < said.len && said.ptr[stop] != 32u8) decreases said.len - stop { stop += 1i64; }
+    if (w.deps_file.len == 0i64) { w.deps_file = is (stop == 0i64) : "/" : raw part(said, 0i64, stop); }           // no file has no name
+    if (stop + 1i64 < said.len) { w.deps_for = w.deps_for + (is (w.deps_for.len > 0i64) : " " : "") + raw part(said, stop + 1i64, said.len); }
     pass NIL;
 };
 
@@ -895,7 +916,7 @@ func:front = NIL(Work->:w, string:path, string:kind, string:from, string:to) {
     if (w.deps) {
         // The rule is for what comes of the file, and it goes beside that.
         bool:named = w.output.len > 0i64 && w.rules == 1i64;
-        string:made = is (named && !w.deps_only) : w.output + "" : raw named_after(path, ".o");
+        string:made = is (named && !w.deps_only && !w.deps_added) : w.output + "" : raw named_after(path, ".o");
         rule = w.deps_file + "";
         if (rule.len == 0i64) {
             // -M and -MM alone make nothing else, so it goes where that would.
@@ -911,6 +932,8 @@ func:front = NIL(Work->:w, string:path, string:kind, string:from, string:to) {
         if (w.deps_missing) { drop list_push(@words, "--deps-missing"); }
         if (w.deps_only) { drop list_push(@words, "--deps-only"); }
         if (w.deps_only && w.deps_beside) { drop list_push(@words, "--deps-beside"); }
+        if (w.deps_added) { drop list_push(@words, "--deps-added"); }
+        if (w.deps_rest) { drop list_push(@words, "--deps-rest"); }
     }
     if (w.stage == Stage.Verify) { drop list_push(@words, "-g"); }          // NIKOS has the types from there
     if (raw w.level.eq("0") && w.stage != Stage.Verify) { drop list_push(@words, "--direct"); }
@@ -921,7 +944,7 @@ func:front = NIL(Work->:w, string:path, string:kind, string:from, string:to) {
     Result<NIL>:r = run(w, raw core_program(w), @words, to);
     if (!r.is_error) { pass NIL; }
     // The rule is all there if the mistake is in the program. If it's something else, it can be half of one.
-    if (w.status != 1i64) { drop remove_changed(rule, was); }
+    if (w.status != 1i64 && !w.deps_added) { drop remove_changed(rule, was); }
     fail Failed;
 };
 
@@ -1415,6 +1438,7 @@ func:all_of_it = NIL(Work->:w) {
         drop say("npkcee: which file?");
         fail Failed;
     }
+    drop rule_by_variable(w);
     int64:read = 0i64;
     bool:assembles = false;
     for (int64:i in 0i64...w.files.count) {
@@ -1452,7 +1476,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

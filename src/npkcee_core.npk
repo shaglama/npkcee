@@ -46,6 +46,8 @@ struct:Job = {
     bool:deps_missing;          // with the headers that aren't there
     bool:deps_only;             // and nothing else is wanted
     bool:deps_beside;           // but -MD or -MMD says that something is
+    bool:deps_added;            // after what's in that file already
+    bool:deps_rest;             // without the file itself
     string:setup;               // -D and -U, as directives
     List<string>:before;        // -include
     List<string>:macros_of;     // -imacros
@@ -276,6 +278,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         // -M and -MM have no warnings, whatever -Werror says, as with GCC and Clang.
         else if (raw a.eq("--deps-only")) { job.deps_only = true; job.only_pp = true; s.opt.quiet = true; }
         else if (raw a.eq("--deps-beside")) { job.deps_beside = true; }
+        else if (raw a.eq("--deps-added")) { job.deps_added = true; }
+        else if (raw a.eq("--deps-rest")) { job.deps_rest = true; }
         else if (raw a.eq("-P")) { job.marks = false; }
         else if (raw a.eq("-fsyntax-only")) { job.only_check = true; }
         else if (raw a.eq("-w")) { s.opt.quiet = true; }
@@ -408,9 +412,9 @@ func:not_written = NIL(Session->:s, string:path, Error:why) never fails {
     pass raw fatal(s, NO_LOC, SRC + 3i64, (is (raw path.eq("-")) : "standard output can't be written to" : `"&{path}" can't be written`) + raw because(why));
 };
 
-// A file with `text` in it, or a message that it can't be written.
-func:put_in = NIL(Session->:s, string:path, string:text) {
-    Result<NIL>:r = write_text(path, text);
+// A file with `text` in it, or with `added` after what it has already, or a message that it can't be written.
+func:put_in = NIL(Session->:s, string:path, string:text, bool:added) {
+    Result<NIL>:r = is (added) : append_text(path, text) : write_text(path, text);
     if (r.is_error) { drop not_written(s, path, r.err); fail CannotWrite; }
     pass NIL;
 };
@@ -439,24 +443,24 @@ func:make_files = NIL(Session->:s, Job->:job) {
         if (r.is_error) { drop not_written(s, to, r.err); fail CannotWrite; }
     }
     // These two are empty: that they're there says it.
-    if (job.careful.len > 0i64 && s.careful_registers && s.errors == 0i64) { relay put_in(s, job.careful, ""); }
-    if (job.outside.len > 0i64 && s.file_asm.count > 0i64 && s.errors == 0i64) { relay put_in(s, job.outside, ""); }
+    if (job.careful.len > 0i64 && s.careful_registers && s.errors == 0i64) { relay put_in(s, job.careful, "", false); }
+    if (job.outside.len > 0i64 && s.file_asm.count > 0i64 && s.errors == 0i64) { relay put_in(s, job.outside, "", false); }
     if (job.deps.len == 0i64) { pass NIL; }
     // What comes after the last error that's shown hasn't been read yet, and it can have headers too.
     while ((raw pp_next(s)).kind != Tok.Eof) unbounded { }             // the files end
     bool:fine = s.errors == 0i64;
     bool:same = raw emptied.eq(job.deps);
     // That one is made first, since the rule can go in the same file by another name.
-    if (fine && !same && emptied.len > 0i64) { relay put_in(s, emptied, ""); }
+    if (fine && !same && emptied.len > 0i64) { relay put_in(s, emptied, "", false); }
     // As with GCC, a program with a mistake in it has a rule all the same: the mistake can be in a header that
     // make knows how to make again. There's none when a file is missing, and a mistake leaves nothing new after -o.
-    if (!s.cut_short && (fine || !same)) { relay put_in(s, job.deps, raw dependencies(s, job.deps_for, job.deps_own, job.deps_phony)); }
+    if (!s.cut_short && (fine || !same)) { relay put_in(s, job.deps, raw dependencies(s, job.deps_for, job.deps_own, job.deps_phony, job.deps_rest), job.deps_added); }
     pass NIL;
 };
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, deps_added: false, deps_rest: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
     if (!s.stopped && job.only_options) { nio_end(@s.err) ?! CannotWrite; exit EXIT_OK; }
     if (!s.stopped && job.input.len == 0i64) {
