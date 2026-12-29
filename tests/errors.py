@@ -8,9 +8,14 @@ any message of that part; `//~@2 ...` is about line 2. An error in npkcee's own 
 of the system's would be one that wasn't asked for. After an error npkcee goes on, so one file
 holds many. With --clang, the lines on which Clang has nothing at all to say are listed.
 """
-import glob, os, re, subprocess, sys
+import glob, os, re, resource, subprocess, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def limits():
+    """A mistake that npkcee never comes to the end of can take all the memory there is."""
+    resource.setrlimit(resource.RLIMIT_AS, (1 << 31, 1 << 31))
 
 
 def main():
@@ -32,7 +37,7 @@ def main():
                         asked += 1
         own = re.match(r"/\* npkcee: (.*?) \*/", open(path).readline())
         options = own.group(1).split() if own else []
-        r = subprocess.run([ROOT + "/build/npkcee"] + options + ["-ferror-limit=0", "-c", path, "-o", "/dev/null"], capture_output=True, text=True, timeout=60)
+        r = subprocess.run([ROOT + "/build/npkcee"] + options + ["-ferror-limit=0", "-c", path, "-o", "/dev/null"], capture_output=True, text=True, timeout=60, preexec_fn=limits)
         got = {}
         for m in re.finditer(r"^(.*?):(\d+):\d+: (error|fatal error|warning): (.*) \[NPKCEE-(\w+-\d+)\]$", r.stderr, re.M):
             line = int(m[2]) if os.path.abspath(m[1]) == os.path.abspath(path) else 0

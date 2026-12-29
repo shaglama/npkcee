@@ -113,7 +113,7 @@ func:has_name = Num(Session->:s, Reading->:r, Word:which) {
     t = raw next_plain(s);
     // __has_c_attribute(gnu::packed)
     if (t.kind == Tok.ColonColon || t.kind == Tok.Colon) {
-        while (t.kind != Tok.RParen && t.kind != Tok.Newline) unbounded { t = raw next_plain(s); }     // to the end of the line at most
+        while (t.kind != Tok.RParen && t.kind != Tok.Newline && t.kind != Tok.Eof) unbounded { t = raw next_plain(s); }     // to the end of the line at most
         v = 0i64;
     }
     if (t.kind != Tok.RParen) { relay wrong(s, t.loc, PP + 41i64, `a ) belongs here, not "&{raw spelling(s, t)}"`); }

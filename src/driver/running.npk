@@ -37,6 +37,7 @@ fixed int64:SYS_EXECVE = 59i64;
 fixed int64:SYS_UNLINK = 87i64;
 fixed int64:SYS_FSTATAT = 262i64;
 fixed int64:SYS_SIGNALFD4 = 289i64;
+fixed int64:AT_SYMLINK_NOFOLLOW = 256i64;
 
 // HUP, INT, PIPE and TERM, as with GCC, but for those that are ignored (`nohup`, or `&` in a script)
 // or held back already: they mean nothing to npkcee.
@@ -243,7 +244,9 @@ pub struct:Mark = { bool:plain; int64:node; int64:size; int64:seconds; int64:res
 
 // What there is to tell from outside whether a file has been written to. `plain` is false for what
 // isn't there, and for what isn't a file, such as /dev/null.
-pub func:mark_of = Mark(string:path) never fails {
+pub func:mark_of = Mark(string:path) never fails { pass raw mark(path, 0i64); };
+
+func:mark = Mark(string:path, int64:how) never fails {
     Mark:m = Mark{ plain: false, node: 0i64, size: 0i64, seconds: 0i64, rest: 0i64 };
     Result<cstring>:c = to_cstring(path);
     if (c.is_error) { pass m; }
@@ -252,7 +255,7 @@ pub func:mark_of = Mark(string:path) never fails {
     wild int8->:room = calloc(18i64, 8i64);                         // struct stat
     defer { dalloc(room); }
     wild int64->:words = room =>! wild int64->;
-    Result<int64>:r = sys(SYS_FSTATAT, raw AT_FDCWD(), name, room, 0i64);
+    Result<int64>:r = sys(SYS_FSTATAT, raw AT_FDCWD(), name, room, how);
     if (r.is_error) { pass m; }
     m.plain = (words[3i64] & 61440i64) == 32768i64;
     m.node = words[1i64];
@@ -263,7 +266,9 @@ pub func:mark_of = Mark(string:path) never fails {
 };
 
 // Takes a file away that isn't as it was: half of an object file mustn't look like one to make.
+// A link stays, since that isn't what was written: it could be /dev/stdout.
 pub func:remove_changed = NIL(string:path, Mark:was) never fails {
+    if (!(raw mark(path, AT_SYMLINK_NOFOLLOW)).plain) { pass NIL; }
     Mark:m = raw mark_of(path);
     if (!m.plain || was.plain && m.node == was.node && m.size == was.size && m.seconds == was.seconds && m.rest == was.rest) { pass NIL; }
     Result<cstring>:c = to_cstring(path);

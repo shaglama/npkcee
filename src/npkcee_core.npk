@@ -16,6 +16,7 @@ use "./parse/declaration.npk".*;
 use "./parse/tokens.npk".*;
 use "./pp/directives.npk".*;
 use "./pp/emit_e.npk".*;
+use "./pp/macro_expand.npk".*;
 use "./sema/types.npk".*;
 use "./source/diag.npk".*;
 use "./source/intern.npk".*;
@@ -255,7 +256,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "--deps-for=")) { job.deps_for = raw part(a, 11i64, a.len); }
         else if (raw a.eq("--deps-own")) { job.deps_own = true; }
         else if (raw a.eq("--deps-phony")) { job.deps_phony = true; }
-        else if (raw a.eq("--deps-only")) { job.deps_only = true; job.only_pp = true; }
+        // -M and -MM have no warnings, whatever -Werror says, as with GCC and Clang.
+        else if (raw a.eq("--deps-only")) { job.deps_only = true; job.only_pp = true; s.opt.quiet = true; }
         else if (raw a.eq("-P")) { job.marks = false; }
         else if (raw a.eq("-fsyntax-only")) { job.only_check = true; }
         else if (raw a.eq("-w")) { s.opt.quiet = true; }
@@ -418,6 +420,7 @@ func:main = int32(cstring[]:argv) {
     for (int64:i in 0i64...job.macros_of.count) { drop read_setup(@s, "<command line>", `#include "&{job.macros_of[i]}"` + "\n"); }
     SymId:name = raw intern(@s, is (job.called.len > 0i64) : job.called + "" : job.input + "");
     s.opt.keep_pragmas = job.only_pp;
+    s.opt.reads_all = job.deps.len > 0i64;
     drop start_main(@s, raw add_file(@s, name, name, content, -1i64, false, NO_LOC));
     if (!job.only_pp) {
         drop translation_unit(@s);
@@ -425,8 +428,8 @@ func:main = int32(cstring[]:argv) {
         // Whatever has no meaning has had its error.
         if (s.first_bad.v != 0i64 && s.errors == 0i64) { drop fatal(@s, s.first_bad, GEN + 2i64, "npkcee can't make sense of this, and doesn't say why: that's a mistake in npkcee"); }
     }
-    // Where only the rule is wanted, the file after -o has nothing in it, as with GCC.
-    string:emptied = is (job.deps_only) : job.output + "" : "";
+    // Where only the rule is wanted, the file after -o has nothing else in it, as with GCC.
+    string:emptied = is (job.deps_only && !(raw job.output.eq("-"))) : job.output + "" : "";
     if (job.deps_only) { job.output = "/dev/null"; }
     if (job.only_pp || !job.only_check && s.errors == 0i64) {
         // Only now: a file with a mistake in it leaves no output behind.
@@ -440,15 +443,23 @@ func:main = int32(cstring[]:argv) {
         NioW:to = file_for(@s, job.careful) ?! CannotWrite;
         nio_end(@to) ?! CannotWrite;
     }
-    if (job.deps.len > 0i64 && s.errors == 0i64) {
-        // That one is made first, since the rule can go in the same file.
-        if (emptied.len > 0i64 && !(raw emptied.eq("-"))) {
+    if (job.deps.len > 0i64) {
+        // What comes after the last error that's shown hasn't been read yet, and it can have headers too.
+        while ((raw pp_next(@s)).kind != Tok.Eof) unbounded { }             // the files end
+        bool:fine = s.errors == 0i64;
+        bool:same = raw emptied.eq(job.deps);
+        // That one is made first, since the rule can go in the same file by another name.
+        if (fine && !same && emptied.len > 0i64) {
             NioW:none = file_for(@s, emptied) ?! CannotWrite;
             nio_end(@none) ?! CannotWrite;
         }
-        NioW:to = is (raw job.deps.eq("-")) : raw nio_stdout() : file_for(@s, job.deps) ?! CannotWrite;
-        nio_put(@to, raw dependencies(@s, job.deps_for, job.deps_own, job.deps_phony)) ?! CannotWrite;
-        nio_end(@to) ?! CannotWrite;
+        // As with GCC, a program with a mistake in it has a rule all the same: the mistake can be in a header that
+        // make knows how to make again. There's none when a file is missing, and a mistake leaves nothing new after -o.
+        if (!s.cut_short && (fine || !same)) {
+            NioW:to = is (raw job.deps.eq("-")) : raw nio_stdout() : file_for(@s, job.deps) ?! CannotWrite;
+            nio_put(@to, raw dependencies(@s, job.deps_for, job.deps_own, job.deps_phony)) ?! CannotWrite;
+            nio_end(@to) ?! CannotWrite;
+        }
     }
     nio_end(@s.err) ?! CannotWrite;
     exit is (s.defect) : EXIT_DEFECT : is (s.errors > 0i64) : EXIT_SOURCE : EXIT_OK;

@@ -6,7 +6,8 @@
 Takes npkcee's own test programs and c-testsuite's, and damages them: pieces of text dropped,
 doubled, swapped or put in from another file, characters changed, brackets and numbers
 made extreme. npkcee_core has to return 0 or 1. Anything else, or taking more than 20 seconds
-or 1 GiB, is a mistake in npkcee.
+or 1 GiB, is a mistake in npkcee. For every other one it writes a rule for make as well, and reads on for
+the headers after the last error that's shown.
 """
 import argparse, concurrent.futures, glob, os, random, re, resource, subprocess, sys, tempfile
 
@@ -64,7 +65,7 @@ def one(seed):
         f.write(text)
         f.flush()
         try:
-            run = subprocess.run([ROOT + "/build/npkcee_core", "-I" + ROOT + "/include", "-isystem", "/usr/include/x86_64-linux-gnu", "-isystem", "/usr/include", f.name, "-o", "/dev/null"],
+            run = subprocess.run([ROOT + "/build/npkcee_core", "-I" + ROOT + "/include", "-isystem", "/usr/include/x86_64-linux-gnu", "-isystem", "/usr/include", f.name, "-o", "/dev/null", *["--deps=/dev/null"] * (seed % 2)],
                                  capture_output=True, timeout=20, preexec_fn=limits)
         except subprocess.TimeoutExpired:
             return seed, "takes too long", text, 0

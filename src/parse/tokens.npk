@@ -42,6 +42,8 @@ func:from_blob = Token(Session->:s) never fails {
 };
 
 func:fetch = Token(Session->:s) never fails {
+    // After a message that ends it all, there's nothing more.
+    if (s.stopped) { pass NO_TOKEN; }
     if (s.blob_at < s.blob_stop) { pass raw from_blob(s); }
     Token:t = raw pp_next(s);
     if (t.kind == Tok.Blob) {
@@ -58,7 +60,7 @@ func:fetch = Token(Session->:s) never fails {
 pub func:advance = NIL(Session->:s) never fails {
     if (s.ahead.count > 0i64) { s.tok = raw list_pop(@s.ahead); }
     else { s.tok = raw fetch(s); }
-    // After a message that ends it all, there's nothing more.
+    // The message can have come just now.
     if (s.stopped) { s.tok = NO_TOKEN; }
     pass NIL;
 };

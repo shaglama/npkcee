@@ -99,6 +99,83 @@ for options in "-MM -MMD -o nowhere/x", "-MM -MMD -MF nowhere/x -o out", "-MMD -
     check(options + " says what can't be written", code == 1 and err.startswith('npkcee: error: "nowhere/x" can\'t be written'), f"{code} {err!r}")
 shutil.rmtree(folder)
 
+# After the last message that's shown nothing more is read, and so the end of that line never comes.
+folder = fresh()
+for text in '#include "b h.h" and more\n', '#if __has_c_attribute(gnu::"abc)\n#endif\n':
+    with open(folder + "/last.c", "w") as f:
+        f.write(text)
+    check("the last error, in " + text.split("\n")[0], run(folder, NPKCEE, "-Werror", "-fmax-errors=1", "-c", "last.c")[0] == 1)
+shutil.rmtree(folder)
+
+# A file with a mistake in it has its rule all the same, and the headers after the mistake are in it too: as with GCC.
+# npkcee stops at the 20th error, and at a header that's in itself. The rule goes on.
+WRONG = {"#error": "#error no", "grammar": "int f( { ; ] }", "a name": "int f(void) { return nothing; }", "a condition": "#if 1 +\n#endif", "a call without an end": "#define F(x) x\n#if F(1\n#endif", "no #endif": "#if 1",
+         "30 times #error": "#error no\n" * 30, "30 names": "int f(void) { return nothing; }\n" * 30, "itself": '#include "itself.h"'}
+
+
+def left(compiler, options, text, before=()):
+    """How it ended, the rule that's printed, and what's in each file that's there: rules, or the text."""
+    folder = fresh()
+    for name, content in (("wrong.c", text), *before):
+        with open(folder + "/" + name, "w") as f:
+            f.write(content)
+    code, out, err = run(folder, compiler, *options.split(), "wrong.c")
+    headers = lambda t: {target: sorted(set(own)) for target, (own, _) in rules(t).items()}
+    files = {f: headers(text) or text for f in files_in(folder) if f != "wrong.c" for text in [open(folder + "/" + f, errors="replace").read()]}
+    shutil.rmtree(folder)
+    return code, headers(out), files
+
+
+for what, mistake in WRONG.items():
+    for options in "-MM", "-MMD -MP -c", "-MMD -E", "-MMD -S -o out.s", "-MMD -MF x.d -fsyntax-only", "-MM -MMD -MF x.d", "-MMD -MF - -c":
+        told = [left(compiler, options, f'#include "sub/c.h"\n{mistake}\n#include "b h.h"\n', [("itself.h", '#include "itself.h"\n')]) for compiler in (NPKCEE, "gcc")]
+        # What's wrong in the C itself is only found where it's compiled.
+        found = "#" in mistake or not {"-MM", "-E"} & set(options.split())
+        check(f"{options} and {what}", told[0] == told[1] and told[0][0] == found and " h.h" in str(told[0]), f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+# Without one of the files nobody knows what else there is, so there's no rule, and the one from before stays.
+for text in '#include "none.h"\n', "#error no\n" * 30 + '#include "none.h"\n':
+    for options in "-MM", "-MMD -c", "-MMD -E", "-MM -MF wrong.d":
+        told = [left(compiler, options, text, [("wrong.d", "as it was")]) for compiler in (NPKCEE, "gcc")]
+        check(f"{options} and no file", told[0] == told[1] == (1, {}, {"wrong.d": "as it was"}), f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+# npkcee gives up on these brackets, and GCC doesn't. The rule is the same.
+told = [left(compiler, "-MMD -c", "int x = " + "(" * 500 + "1" + ")" * 500 + ';\n#include "b h.h"\n') for compiler in (NPKCEE, "gcc")]
+check("the rule past a limit", told[0][0] == 1 and told[0][2].get("wrong.d") == told[1][2]["wrong.d"], str(told))
+# After a mistake there's nothing new where -o says: make would take it for finished.
+for options, there in ("-MM", []), ("-M -MF out", []), ("-MM -MMD", ["out.d"]), ("-E", []), ("-E -MMD", ["out.d"]), ("-E -dM", []), ("-MMD -c", ["out.d"]), ("-MMD -S", ["out.d"]):
+    told = [left(compiler, options + " -o out", '#error no\n#include "b h.h"\n') for compiler in (NPKCEE, "gcc")]
+    check(f"{options} -o out and a mistake", [sorted(t[2]) for t in told] == [there, there], str(told))
+    was = left(NPKCEE, options + " -o out", '#error no\n', [("out", "as it was")])[2].get("out")
+    check(f"{options} -o out and a mistake, where there was one", was == (None if "-E" in options else "as it was"), str(was))
+folder = fresh()
+with open(folder + "/wrong.c", "w") as f:
+    f.write("#error no\nint x;\n")
+os.symlink("real", folder + "/link")
+check("a link stays there", run(folder, NPKCEE, "-E", "-o", "link", "wrong.c")[0] == 1 and os.path.islink(folder + "/link"))
+check("and so does the program", run(folder, NPKCEE, "-E", "-o", "wrong.c", "wrong.c")[0] == 1 and os.path.exists(folder + "/wrong.c"))
+# With -M and -MM there are no warnings, so -Werror has nothing to refuse.
+with open(folder + "/careful.c", "w") as f:
+    f.write('#warning careful\n#include "b h.h"\n')
+for options in "-MM", "-Werror -MM", "-M -Wall -Werror", "-Werror -MM -MMD -MF -", "-Werror -MMD -MF - -c":
+    told = [(code, bool(err), rules(out)["careful.o"][0]) for code, out, err in (run(folder, compiler, *options.split(), "careful.c") for compiler in (NPKCEE, "gcc"))]
+    check(f"{options} and a warning", told[0] == told[1], str(told))
+shutil.rmtree(folder)
+# What it's all for: a header that's made, and is wrong. When it can be made right, make knows of it from the rule.
+for compiler in NPKCEE, "gcc":
+    folder = fresh()
+    age = 1000
+    for name, text in ("made.in", "#error an old one\n"), ("made.h", "#error an old one\n"), ("m.c", '#include "made.h"\nint x = MADE;\n'), \
+                      ("Makefile", f"m.o: m.c\n\t{compiler} -MMD -c m.c\nm.i: m.c\n\t{compiler} -E -MMD -o m.i m.c\nmade.h: made.in\n\tcp made.in made.h\n-include m.d\n"):
+        with open(folder + "/" + name, "w") as f:
+            f.write(text)
+        os.utime(folder + "/" + name, (time.time() - age, time.time() - age))
+        age -= 100
+    codes = [run(folder, "make", what)[0] for what in ("m.i", "m.i", "m.o", "m.o")]
+    with open(folder + "/made.in", "w") as f:
+        f.write("#define MADE 1\n")
+    codes += [run(folder, "make", what)[0] for what in ("m.o", "m.i")]
+    check(f"make and a header that was wrong ({os.path.basename(compiler)})", codes == [2, 2, 2, 2, 0, 0], str(codes))
+    shutil.rmtree(folder)
+
 # Names with backslashes in them, which Clang takes for slashes: as GCC writes them, and as make reads them.
 HARD = ["a b", "a\\b", "a\\ b", "a\\\\ b", "a\\\tb", "a\\\\\\ x\\y b", "a\\#b", "a\\$b", "a\\"]
 folder = fresh()

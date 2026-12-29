@@ -65,6 +65,7 @@ pub struct:Options = {
     List<PathMap>:debug_paths;
     bool:direct;                // a few bytes are cleared without a call
     bool:keep_defines;          // -dD: and #define and #undef too
+    bool:reads_all;             // for the rule for make: the files are read to their end, whatever is wrong in them
     bool:rounding;              // FENV_ACCESS is on until someone says OFF
     bool:no_builtin;            // a function called memcpy can be anyone's
     string:not_built_in;        // what -fno-builtin-NAME says, as attributes of LLVM's
@@ -86,6 +87,8 @@ pub struct:Session = {
     int64:warnings;
     bool:said;                  // the last warning was shown
     bool:stopped;               // there were too many errors, or one that nothing can follow
+    bool:cut_short;             // and the files can't be read to their end
+    bool:endless;               // files include each other without end, so none is gone into again
     bool:broken_output;         // a message couldn't be written
     DebugState:dbg;
     int64:extent;               // where the values of the last initializer end
@@ -214,7 +217,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, permissive: false, habits: [ Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing ], keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, date: "Jan  1 1970", time: "00:00:00"
+        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, reads_all: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, date: "Jan  1 1970", time: "00:00:00"
     };
 };
 
@@ -235,7 +238,7 @@ pub func:fresh_tree = NIL(Session->:s) never fails {
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
-        opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, broken_output: false, defect: false, careful_registers: false, big_atomics: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, endless: false, broken_output: false, defect: false, careful_registers: false, big_atomics: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64), embedded: raw list_init::<Embedded>(4i64),
         lines: raw list_init::<int64>(16384i64), notes: raw list_init::<LineNote>(16i64),
