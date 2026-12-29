@@ -479,7 +479,7 @@ func:postfix = ExprId(Session->:s, ExprId:first) {
                 drop advance(s);
                 ExprId:i = relay expression(s);
                 relay expect(s, Tok.RBracket, `"]"`);
-                e = is (raw is_vector(s, raw type_of(s, e))) : raw element(s, e, i, t.loc) : raw target(s, raw binary(s, EOp.Add, e, i, t.loc), t.loc);
+                e = is (raw is_vector(s, raw type_of(s, e))) : raw element(s, e, i, t.loc) : raw indexed(s, e, i, t.loc);
                 if (raw is_function(s, raw type_of(s, e))) { drop err(s, t.loc, TYP + 114i64, `there are no elements behind a "&{raw type_text(s, raw pointer_to(s, raw type_of(s, e)))}"`); }
             },
             (Tok.LParen) {

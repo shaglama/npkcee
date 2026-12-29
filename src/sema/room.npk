@@ -49,9 +49,20 @@ func:is_row = bool(Session->:s, ExprId:pointer) never fails {
     pass x.op == EOp.AddrOf && raw is_array(s, s.exprs[x.a.i].ty) || x.op == EOp.Cast && x.count > 0i64;
 };
 
-// Is it a row that the text says the number of, as in v[2]?
+// Is it a row that the text says the number of, as in v[2] or w[1][0]? *v isn't, for GCC either: a program that writes that can mean all of v.
 func:is_known_row = bool(Session->:s, ExprId:pointer) never fails {
-    pass raw is_row(s, pointer) && (s.exprs[pointer.i].op != EOp.PtrAdd || raw is_int(s, s.exprs[pointer.i].b));
+    if (!(raw is_row(s, pointer))) { pass false; }
+    ExprId:p = pointer;
+    int64:left = s.exprs[p.i].height + 1i64;
+    while (left > 0i64) decreases left {
+        left -= 1i64;
+        Expr:x = s.exprs[p.i];
+        if (!x.indexed || x.op == EOp.PtrAdd && !(raw is_int(s, x.b))) { pass false; }
+        if (x.op == EOp.PtrAdd) { p = x.a; }
+        if (s.exprs[p.i].op != EOp.Cast) { pass true; }
+        p = s.exprs[p.i].a;             // a row in a row
+    }
+    pass false;
 };
 
 // Does this cast lay another type over what's there, as in `((struct sockaddr *)&un)->sa_data`? An array that becomes a pointer doesn't.
@@ -64,8 +75,8 @@ func:lays_over = bool(Session->:s, Expr:cast) never fails {
 pub func:room_at = Room(Session->:s, ExprId:e) never fails { pass raw room_for(s, e, false); };
 
 // It goes from the pointer to what that's made of, up to a variable or to a pointer that could be anything. To `warn` it's as GCC has it for
-// that: at the end of a struct only an array of 1 or of none may be longer than it says; a row counts like a member; and what's in a union
-// doesn't, since the others can have more room.
+// that: at the end of a struct only an array of 1 or of none may be longer than it says, and if that struct ends another one, there's room up
+// to the end of the variable; a row counts like a member; and what's in a union doesn't, since the others can have more room.
 pub func:room_for = Room(Session->:s, ExprId:e, bool:warn) never fails {
     int64:strict = is (warn && s.opt.strict_ends == 0i64) : 1i64 : s.opt.strict_ends;
     ExprId:p = e;
@@ -79,6 +90,7 @@ pub func:room_for = Room(Session->:s, ExprId:e, bool:warn) never fails {
     int64:row = 0i64;                   // the size of the innermost row that it's in, of an array of arrays
     bool:early = false;                 // and that isn't the last one
     int64:structs = 0i64;               // how many that member is in, one in another. Unions don't count
+    bool:deeper = false;                // the struct or union with that member is a member itself
     int64:least = -1i64;
     int64:left = s.exprs[e.i].height + 1i64;
     while (left > 0i64) decreases left {
@@ -88,16 +100,16 @@ pub func:room_for = Room(Session->:s, ExprId:e, bool:warn) never fails {
         pick (x.op) {
             (EOp.Cast) {
                 if (is_place || !(raw is_pointer(s, raw type_of(s, x.a)))) { pass from_pointer; }
+                over = over || in_member && raw lays_over(s, x);
                 // With `char v[3][5]` there are 3 bytes for &v[1][2]. But v[1] + 2 is taken for &v[1] and 2 more, as GCC has it, so there are 8.
                 if (!in_member && x.count > 0i64) {
                     QT:ty = raw elem_of(s, raw type_of(s, x.a));
                     int64:size = is (raw is_variable(s, ty)) : 0i64 : raw size_of(s, ty);
                     if (row == 0i64) { row = size; }
-                    bool:counts = (of_element || x.count == 2i64) && raw is_row(s, x.a) || warn && raw is_known_row(s, x.a);
+                    bool:counts = is (warn) : raw is_known_row(s, x.a) : (of_element || x.count == 2i64) && raw is_row(s, x.a);
                     if (counts && size > 0i64) { in_member = true; least = raw left_in(size, offset); }
                     of_element = true;
                 }
-                over = over || in_member && raw lays_over(s, x);
                 p = x.a;
             },
             (EOp.PtrAdd) {
@@ -131,8 +143,11 @@ pub func:room_for = Room(Session->:s, ExprId:e, bool:warn) never fails {
                     open = raw is_array(s, x.ty) && last && raw may_be_longer(s, x.ty, strict);
                     early = row > 0i64 && offset + row < raw size_of(s, x.ty);
                 }
-                // For GCC there's only one more struct around an array that may be longer, and for Clang nothing comes after it, not even a row.
-                else if (!over && (!last || early && structs > 1i64)) { open = false; }
+                else {
+                    deeper = true;
+                    // For GCC there's only one more struct around an array that may be longer, and for Clang nothing comes after it, not even a row.
+                    if (!over && (!last || early && structs > 1i64)) { open = false; }
+                }
                 offset += s.members[x.n].offset;
                 p = x.a;
             },
@@ -145,7 +160,7 @@ pub func:room_for = Room(Session->:s, ExprId:e, bool:warn) never fails {
                 int64:all = raw up_to(size, offset);
                 bool:grows = x.op == EOp.Var && raw may_grow(s, x.n);
                 int64:part = is (grows && (open || over || !in_member)) : -1i64 : least;
-                if (least < 0i64 || least > all || over) { least = all; }
+                if (least < 0i64 || least > all || over || warn && open && deeper) { least = all; }
                 pass is (grows) : Room{ all: -1i64, part: part, sure: all, least: least } : Room{ all: all, part: least, sure: all, least: least };
             },
             (*) { pass from_pointer; }

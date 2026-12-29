@@ -14,10 +14,12 @@ struct end { int n; char a[8]; };
 struct old { int n; char a[1]; };
 struct flex { int n; char a[]; };
 struct in { struct two t; int last; };
+struct around { int n; struct old o; };
 union either { char few[4], many[16]; };
 extern char d[8], one[1], rows[3][8], unknown[];
 extern struct two s;
 extern struct in deep;
+extern struct around padded;
 extern struct flex elsewhere;
 struct flex here = { 1, "1234567" };
 extern union either u;
@@ -125,6 +127,17 @@ void places(const char *f, struct two *p, struct end *e, struct old *o, struct f
     strncpy(lasts.a, f, 1);                                                             //~ warning TYP-195
     strncpy(u.few, f, 17);                                                              //~ warning TYP-195
     strncpy(one, f, 2);                                                                 //~ warning TYP-195
+    // Unless it's at the end of a struct in a struct: then it's the variable's end that counts.
+    strncpy(padded.o.a, f, 4), read(0, padded.o.a, 4);
+    strncpy(padded.o.a, f, 5);                                                          //~ warning TYP-195
+    read(0, padded.o.a, 5);                                                             //~ warning TYP-195
+    // A row ends where the next one starts, if the text says which it is. *rows can mean all of them.
+    read(0, rows[1], 8), read(0, &rows[1][2], 6), read(0, rows, 24), read(0, *rows, 24), read(0, *(rows + 1), 16), strncpy(*rows, f, 24), strncpy(rows[k], f, 24);
+    read(0, rows[1], 9);                                                                //~ warning TYP-195
+    read(0, rows[0], 9);                                                                //~ warning TYP-195
+    read(0, &rows[1][2], 7);                                                            //~ warning TYP-195
+    read(0, *rows, 25);                                                                 //~ warning TYP-195
+    strncpy(*(rows + 1), f, 17);                                                        //~ warning TYP-195
 }
 
 void formats(const char *f, int k, double x, va_list ap)

@@ -324,6 +324,8 @@ The documents in [research/](../research) are the plan as it was written, and st
     - The names are GCC's `-Wstringop-overflow` and `-Wformat-overflow`, with levels such as `=0`, and Clang's `-Wfortify-source`.
     - Nothing is said of a call that no way leads to, as in `if (sizeof d > 8) memcpy(d, f, 9);`. For that a `switch` on a number that's known leads one way now. So at `-O0` too, as with GCC, the other ways need no function that isn't there.
     - Of `strncat(d, "short", 50)` GCC and Clang say that 50 may be too many. npkcee says nothing where the text fits.
+    - In an array of arrays `v[1]` ends where `v[2]` starts. With `*v` a program can mean all of `v`, as with GCC.
     - *Quiet until now:* **with `_FORTIFY_SOURCE` a correct program could be stopped.** What an initializer gives a member `char a[];` comes after the struct, and npkcee took such a variable for no larger than its type when the initializer is in another file, or further on. Clang does too. Now nobody claims to know its size, as with GCC.
+    - *Quiet until now:* `__builtin_object_size((void *)&v[1][0], 1)` was all that's left of `v`, and not of `v[1]`.
     - **With `-Werror` npkcee finds the rest too.** After the first warning that's an error it didn't compile the functions after it, so what's only found by that came one at a time.
     - `tests/overflows.py` is new: random calls beside GCC and Clang, and random formats beside what `printf` makes of them. `tests/command.py` has 148 more checks. With the npkcee before, 106 fail. `tests/errors/overflows.c` is new too. With 116 to 121, nine more of GCC's own tests (`gcc.dg`) go as they should.
