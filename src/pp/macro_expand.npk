@@ -13,6 +13,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../contracts/source.npk".*;
 use "../contracts/words.npk".*;
+use "../source/clock.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
@@ -353,6 +354,35 @@ func:told_name = string(Session->:s, SymId:name) never fails {
     pass raw mapped(@s.opt.macro_paths, raw name_of(s, name));
 };
 
+// What the clock says, or what $SOURCE_DATE_EPOCH does: that's for programs that come out the same whenever they're made.
+func:time_now = int64(Session->:s, Loc:loc) never fails {
+    if (!s.opt.is_told) { pass raw local_time(s.opt.zone, s.opt.now); }
+    int64:t = 0i64;
+    bool:fine = s.opt.told.len > 0i64 && s.opt.told.len <= 12i64;
+    for (int64:i in 0i64...s.opt.told.len) {
+        uint8:c = s.opt.told.ptr[i];
+        if (c < 48u8 || c > 57u8) { fine = false; }
+        if (fine) { t = t * 10i64 + ((c - 48u8) => int64); }
+    }
+    if (fine && t <= 253402300799i64) { pass t; }                   // the last second of the year 9999
+    drop err(s, loc, PP + 51i64, `$SOURCE_DATE_EPOCH is "&{s.opt.told}", and it has to be a number of seconds from 0 to 253402300799`);
+    s.opt.told = "0";                                               // that's said once
+    pass 0i64;
+};
+
+// When a file was last written to. With $SOURCE_DATE_EPOCH it's that too, as with Clang: when a source was unpacked or checked out says
+// nothing about it. With GCC it stays the file's own time.
+func:stamp_of = string(Session->:s, FileId:f, Loc:loc) never fails {
+    if (s.opt.is_told) { pass raw stamp_text(raw time_now(s, loc)); }
+    string:path = is (f.i == s.main_file.i && s.opt.typed_in.len > 0i64) : s.opt.typed_in + "" : raw name_of(s, s.files[f.i].path) + "";
+    Result<int64>:t = changed_at(path);
+    string:nobody_knows = "??? ??? ?? ??:??:?? ????";                // it's gone by now, or
+    if (t.is_error) { pass move(nobody_knows); }
+    // the year has more than 31 bits, which the C library has no date for.
+    if (t.value > 67768036191676799i64 || t.value < 0i64 - 67768036191676799i64) { pass move(nobody_knows); }
+    pass raw stamp_text(raw local_time(s.opt.zone, t.value));
+};
+
 func:special_token = Token(Session->:s, Special:which, Token:name) never fails {
     // Inside a macro it's where the outermost call ends, but an argument has its own place.
     Loc:loc = is (raw is_expansion(name.loc)) : s.outer_end : name.loc;
@@ -376,9 +406,9 @@ func:special_token = Token(Session->:s, Special:which, Token:name) never fails {
             drop list_push(@s.text, 34u8);
         },
         (Special.BaseFile) { drop push_quoted(s, raw told_name(s, s.files[s.main_file.i].name)); },
-        (Special.Date)     { drop push_quoted(s, s.opt.date); },
-        (Special.Time)     { drop push_quoted(s, s.opt.time); },
-        (Special.Stamp)    { drop push_quoted(s, "??? ??? ?? ??:??:?? ????"); },         // what GCC has when it can't tell when a file was changed
+        (Special.Date)     { drop push_quoted(s, raw date_text(raw time_now(s, loc))); },
+        (Special.Time)     { drop push_quoted(s, raw time_text(raw time_now(s, loc))); },
+        (Special.Stamp)    { drop push_quoted(s, raw stamp_of(s, p.file, loc)); },
         (Special.Ordinary) { }
     }
     pass raw text_token(s, Tok.Str, at, name);

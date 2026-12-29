@@ -62,6 +62,8 @@ Three more variables name folders for what's in a program, and mean what they do
 
 In these, nothing before or after a `:` is the current folder.
 
+Two others say what `__DATE__`, `__TIME__` and `__TIMESTAMP__` are: `$TZ` is where the clock is, and `$SOURCE_DATE_EPOCH` a number of seconds since 1970 that counts for all three, in UTC.
+
 ## What an assembler is given
 
 ```

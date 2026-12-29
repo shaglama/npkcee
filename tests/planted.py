@@ -76,6 +76,7 @@ TESTS = [
     ("random programs", 90, "tests/random_c.py 30 -j 1"),
     ("the debugger", 60, "tests/debug.py"),
     ("names for the linker", 200, "tests/linkage.py 200 -j 2"),
+    ("the clock", 60, "tests/clock.py 60"),
     ("the command", 900, "tests/command.py"),
     ("chibicc", 200, "tests/projects.sh chibicc"),
     ("lua", 200, "tests/projects.sh lua"),
