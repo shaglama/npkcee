@@ -184,7 +184,7 @@ func:second_of = int64(Change:c, int64:year) never fails {
         int64:of_week = first + 4i64 - (raw times_in(first + 4i64, 7i64)) * 7i64;
         days = first + (is (c.day < of_week) : c.day - of_week + 7i64 : c.day - of_week);
         // The fifth one is the last, if there are only four.
-        for (int64:k in 1i64...c.week) { if (days + 7i64 < next) { days += 7i64; } }
+        for (int64:k in 1i64...c.week) { if (days + 7i64 <= next) { days += 7i64; } }
     }
     else if (c.how == 74u8) { days += c.day - (is (c.day >= 60i64 && raw leaps(year)) : 0i64 : 1i64); }
     else { days += c.day; }

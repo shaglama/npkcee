@@ -232,7 +232,6 @@ func:record_specifier = QT(Session->:s, Attrs->:_~outer) {
     RecordId:r = raw tagged(s, tag, is_union, false, has_body || raw at(s, Tok.Semi), loc);
     if (has_body) {
         if (s.records[r.i].complete) {
-            drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" has its members already`);
             r = raw new_record(s, tag, is_union, false, loc);
         }
         s.records[r.i].loc = loc;

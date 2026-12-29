@@ -315,7 +315,7 @@ func:look_at = NIL(Session->:s, Filling:c) never fails {
             if (len >= 0i128 && len <= n) { n = len; sure = true; }
         }
     }
-    if (n >= 0i128 && w.how != Amount.Just && w.how != Amount.UpTo) {
+    if (n >= 0i128 && w.how != Amount.Just && w.how != Amount.UpTo && w.how != Amount.Text) {
         n += 1i128;
         with_end = ", with the 0 at the end";
     }

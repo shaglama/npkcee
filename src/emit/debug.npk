@@ -142,7 +142,7 @@ func:member_node = int64(Session->:s, Member:m, int64:of, Loc:loc) never fails {
     int64:ty = raw written_node(s, m.written, m.ty);
     int64:n = raw new_node(s);
     int64:size = is (m.is_bits) : m.width : raw size_of(s, m.ty) * 8i64;
-    int64:offset = m.offset * 8i64 + (is (m.is_bits) : m.bit : 0i64);
+    int64:offset = m.offset * 8i64;
     string:bits = "";
     if (m.is_bits) {
         int64:cell = raw size_of(s, m.ty) * 8i64;

@@ -1149,7 +1149,7 @@ func:gcc_folder = string(Work->:w) never fails {
 func:library_folders = List<string>(Work->:w) never fails {
     List<string>:r = raw list_init::<string>(6i64);
     if (w.sysroot.len == 0i64) {
-        drop list_push(@r, is (w.musl) : "/usr/lib/x86_64-linux-musl" : "/usr/lib/x86_64-linux-gnu");
+        drop list_push(@r, "/usr/lib/x86_64-linux-gnu" + "");
         if (!w.musl) { drop list_push(@r, "/lib/x86_64-linux-gnu"); }
         pass move(r);
     }
@@ -1185,7 +1185,6 @@ func:link = NIL(Work->:w, List<string>->:made) {
     // The first is only for LLVM's linker, which takes it for a mistake when a version script names what isn't there.
     bool:is_lld = raw starts(raw part(exe, (raw last_of(exe, 47u8)) + 1i64, exe.len), "ld.lld");
     // Where the file is a piece of its memory, as it usually is there, a full disk kills it. Written like any other, it says why.
-    if (is_lld) { drop list_push(@words, "--no-mmap-output-file"); }
     for (int64:i in (is (w.only_joined) : 3i64 : (is (is_lld) : 0i64 : 1i64))...5i64) { drop list_push(@words, always[i] + ""); }
     if (w.only_joined) { drop list_push(@words, "-r"); }
     else if (w.shared) { drop list_push(@words, "-shared"); }

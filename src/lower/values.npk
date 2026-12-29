@@ -366,7 +366,7 @@ pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never 
     IOp:i = IOp.Add;
     pick (op) {
         (EOp.Add) { }, (EOp.Sub) { i = IOp.Sub; }, (EOp.Mul) { i = IOp.Mul; },
-        (EOp.Div) { i = is (uns) : IOp.UDiv : IOp.SDiv; }, (EOp.Rem) { i = is (uns) : IOp.URem : IOp.SRem; },
+        (EOp.Div) { i = is (uns) : IOp.UDiv : IOp.SDiv; }, (EOp.Rem) { i = IOp.SRem; },
         (EOp.BitAnd) { i = IOp.And; }, (EOp.BitOr) { i = IOp.Or; }, (EOp.BitXor) { i = IOp.Xor; },
         (EOp.Shl) { i = IOp.Shl; }, (*) { i = is (uns) : IOp.LShr : IOp.AShr; }
     }
