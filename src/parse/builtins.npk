@@ -880,8 +880,9 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             int64[4]:n_of = [ left.all, left.part, left.sure, left.least ];
             int64:n = n_of[which];
             if (n >= 0i64) { pass raw int_of(s, n, T_ULONG, loc); }
-            // LLVM can find out more, once it has put things together, but not about members. Of those the caller can say something.
-            if (s.opt.optimize && s.scope > 0i64 && which < 3i64 && raw is_quiet(s, (<-args)[0i64]) && raw is_pointer(s, raw type_of(s, (<-args)[0i64]))) {
+            // LLVM can find out more, once it has put things together, but not about members. Of those the caller can say something. And of a
+            // variable whose initializer may still come it knows more when the file has ended, without optimization too.
+            if ((s.opt.optimize || left.sure >= 0i64) && s.scope > 0i64 && which < 3i64 && raw is_quiet(s, (<-args)[0i64]) && raw is_pointer(s, raw type_of(s, (<-args)[0i64]))) {
                 int64:d = is (which == 1i64) : raw parameter_in(s, (<-args)[0i64]) : 0i64;
                 if (d != 0i64) { s.decls[d].measured = true; }
                 pass raw call_builtin(s, b, args, raw plain(T_ULONG), T_VOID, loc);

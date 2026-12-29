@@ -2029,7 +2029,8 @@ int main(void)
 {
     static struct f own, set = { 3, "abc" };
     fill();
-    SIZES(there.a); SIZES(&there); SIZES(here.a); SIZES(&here); SIZES(own.a); SIZES(&own); SIZES(set.a); SIZES(&set); SIZES(deep.in.a); SIZES(&deep.m);
+    SIZES(there.a); SIZES(&there); SIZES(here.a); SIZES(&here); SIZES(own.a); SIZES(&own); SIZES(set.a); SIZES(&set); SIZES(deep.in.a); SIZES(&deep.m); SIZES(none.a); SIZES(&none);
+    printf("%zd %zd %zd\\n%zd %zd %zd\\n", __builtin_object_size(late.a, 0), __builtin_object_size(late.a, 1), __builtin_object_size(&late, 0), __builtin_object_size(hidden.a, 0), __builtin_object_size(hidden.a, 1), __builtin_object_size(&hidden, 0));
     printf("%s %s %s %s %d\\n", late.a, hidden.a, there.a, here.a, own.n);
     return 0;
 }
@@ -2037,9 +2038,9 @@ struct f late = { 3, "123" };
 static struct f hidden = { 3, "456" };
 """, "g.c": '#include "f.h"\nstruct f there = { 7, "1234567" };\nstruct o deep;\n',
         "no.c": '#include "f.h"\nstruct f none;\nstatic struct f mine;\nint main(int argc, char **argv) { strcpy(argc > 1 ? mine.a : none.a, argv[0]); return mine.n + none.n; }\n'}
-for line, mine, theirs in each(MORE, [f"$CC -w {how} f.c g.c -o p && ./p" for how in ["-O0", "-O2 -U_FORTIFY_SOURCE"] + [f"{o} -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={n}" for o in ("-O1", "-O2", "-O2 -fPIE", "-O2 -g") for n in "123"]], NPKCEE, "gcc"):
+for line, mine, theirs in each(MORE, [f"$CC -w {how} f.c g.c -o p && ./p" for how in ["-O0", "-O0 -g -fPIE", "-O2 -U_FORTIFY_SOURCE"] + [f"{o} -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={n}" for o in ("-O1", "-O2", "-O2 -fPIE", "-O2 -g") for n in "123"]], NPKCEE, "gcc"):
     lines = [t[1].split("\n") for t in (mine, theirs)]
-    check(line, mine[0] == theirs[0] == 0 and len(lines[0]) == 12 and lines[0] == lines[1] and lines[0][-2] == "xyz pqr 7654321 cba 0", str((mine[:3], theirs[:3])))
+    check(line, mine[0] == theirs[0] == 0 and len(lines[0]) == 16 and lines[0] == lines[1] and lines[0][-2] == "xyz pqr 7654321 cba 0", str((mine[:3], theirs[:3])))
 for line, *told in each(MORE, [f"$CC -w -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={n} no.c -o p && ./p" for n in "123"], NPKCEE, "gcc"):
     check(line, [t[2].count("buffer overflow detected") for t in told] == [1, 1], str([t[:3] for t in told]))
 # A switch on a number that's known leads one way, at -O0 too: there's no warning about the others, and they need no function that isn't there.
