@@ -611,6 +611,34 @@ for line, *told in each(NAMED, ["chmod +x bin/*; COMPILER_PATH=bin $CC " + optio
 for line, *told in each(NAMED, [MAKE + line for line in ("LIBRARY_PATH=lib1:lib2 $CC -print-file-name=libw.a", "LIBRARY_PATH=no/such:$PWD/lib2 $CC -print-file-name=libw.a", "chmod +x bin/*; COMPILER_PATH=$PWD/bin $CC -print-prog-name=ld", "chmod +x bin/*; COMPILER_PATH=$PWD/bin $CC -print-prog-name=as")], NPKCEE, "gcc"):
     check(line[len(MAKE):], told[0][:2] == told[1][:2] and told[0][0] == 0, f"\n  npkcee  {told[0][:3]}\n  GCC     {told[1][:3]}")
 
+# Two more variables ask for a rule where no option does. It goes after what's in the file already, as with GCC. (Clang doesn't have them.)
+RULED = {**{n: FILES[n] for n in ("a.c", "b h.h", "sub/c.h", "o.c", "wrong.c", "start.S")}, "sub/d.c": '#include "c.h"\nint d;\n', "miss.c": '#include "sub/c.h"\n#include "nothing.h"\nint x;\n', "old.i": '# 1 "old.c"\n# 1 "h.h" 1\n# 2 "old.c" 2\nint x;\n', "s.s": "s: ret\n", "x.d": "was: here\n",
+         **{f"j{n}.c": f'#include "sub/c.h"\nint j{n};\n' for n in range(40)}}
+FOR_RULES = [f"{name}{where} $CC {words}" for name in ("DEPENDENCIES_OUTPUT=", "SUNPRO_DEPENDENCIES=") for where, given in (
+    ("x.d", ("-c a.c", "-c a.c -o sub/z.o", "-c a.c o.c sub/d.c", "a.c o.c -o prog", "-c ./a.c", "-E a.c -o e.i", "-S a.c", "-S a.c -o -", "-fsyntax-only a.c", "-c a.c -MP", "-c a.c -MF y.d", "-c a.c -MT z", "-c a.c -MF y.d -MT z -MP", "-c a.c -include o.c", "-c start.S", "-E start.S", "-c s.s", "-c old.i",
+             "-c wrong.c", "-c miss.c", "-c a.c -save-temps=obj -w -o b.o", "-MM a.c", "-MMD -c a.c", "-MM -MMD a.c -o b.o", "-MD -MF y.d -c a.c", "-c a.c -Wp,-MMD,y.d", "-c -MG miss.c", "-dumpmachine")), ("y.d", ("-c a.c", "-c a.c o.c", "a.c start.S -o prog")), ("'x.d all'", ("-c a.c", "-c a.c o.c", "-c a.c -MT z -MQ 'q$'", "-MMD -c a.c")),
+    ("'x.d a b$c'", ("-c a.c",)), ("-", ("-c a.c", "-c a.c o.c")), ("'- all'", ("-c a.c",)), ("no/such/x.d", ("-c a.c", "-fsyntax-only a.c")), ("' all'", ("-c a.c",)), ("sub", ("-c a.c",)), ("/dev/full", ("-c a.c",)), ("/dev/null", ("-c a.c",)), ("$PWD/sub/x.d", ("-c a.c",)))
+    for words in given] + ["export DEPENDENCIES_OUTPUT=y.d; $CC -c a.c && $CC -c a.c && $CC -c o.c", "DEPENDENCIES_OUTPUT=y.d SUNPRO_DEPENDENCIES=x.d $CC -c a.c", "DEPENDENCIES_OUTPUT=y.d CPATH=sub $CC -c -include c.h a.c", "umask 027; DEPENDENCIES_OUTPUT=y.d $CC -c a.c; stat -c %a y.d"]
+def rules_in_order(text):
+    """Which of the program's own files each rule is about. GCC always has a header of the system's, <stdc-predef.h>, and so it has rules with nothing else."""
+    return [(sorted(target.split()), own) for line in text.replace("\\\n", " ").split("\n") for target, (own, _) in rules(line).items() if own]
+
+
+for line, mine, gcc in each(RULED, FOR_RULES, NPKCEE, "gcc"):
+    # GCC reads what -save-temps left once more, and has a second rule for that.
+    told = [(t[0] == 0, rules_in_order(t[1]) if "=- " in line or "- all" in line else t[1][-4:] if "stat" in line else "", [n for n in t[3] if not n.endswith(".d")],
+             {n: made for n, w in t[3].items() if n.endswith(".d") for made in [[r for r in rules_in_order(w.decode()) if r not in ((["was"], ["here"]), (["b.o"], ["b.i"]))]] if made}) for t in (mine, gcc)]
+    check(line, told[0] == told[1] and mine[3].get("x.d", b"was: here\n").startswith(b"was: here\n"), f"\n  npkcee  {told[0]} {mine[2]}\n  GCC     {told[1]} {gcc[2]}")
+for line, wanted in ("DEPENDENCIES_OUTPUT= $CC -c a.c", ["a.o"]), ("DEPENDENCIES_OUTPUT= SUNPRO_DEPENDENCIES=y.d $CC -c a.c", ["a.o", "y.d"]), ("DEPENDENCIES_OUTPUT='y.d ' $CC -c a.c", ["a.o", "y.d"]), ("DEPENDENCIES_OUTPUT=y.d $CC -### -c a.c", []), ("DEPENDENCIES_OUTPUT=a.c $CC -c a.c", None):
+    code, out, err, new = comes_of(RULED, NPKCEE, line)
+    check(line, code == (wanted is None) and sorted(new) == (wanted or []) and ("y.d" not in new or new["y.d"].startswith(b"a.o: ")) and (code == 0 or 'the rule for make would go in "a.c"' in err), f"{code} {err!r} {new}")
+for name in "DEPENDENCIES_OUTPUT", "SUNPRO_DEPENDENCIES":
+    told = [comes_of(RULED, k, name + "=y.d $CC -c a.c")[3].get("y.d", b"").decode() for k in (NPKCEE, "gcc")]
+    check("the system's headers with " + name, all(("/stdio.h" in t) == ("SUNPRO" in name) and "b\\ h.h" in t for t in told), str(told))
+# Many at once, as with `make -j`: no rule gets into another one.
+code, out, err, new = comes_of(RULED, NPKCEE, "export DEPENDENCIES_OUTPUT=x.d; ls j*.c | xargs -P 8 -n 1 $CC -c")
+check("rules from many at once", code == 0 and sorted(new.get("x.d", b"").decode().split("\n")) == sorted(["", "was: here"] + [f"j{n}.o: j{n}.c sub/c.h" for n in range(40)]), f"{code} {err!r} {new.get('x.d')}")
+
 # Folders for headers that come after the system's own, and those of another system: the same headers are found as with GCC and Clang.
 PLACES = {f"{place}/{name}.h": f"int {place.split('/')[0]}_{name};\n" for place, names in
           (("first", ("which", "next")), ("after", ("which", "next", "alone", "string")), ("other/usr/include", ("which",)), ("root/usr/include", ("which", "string", "stdio")), ("root/usr/local/include", ("local", "which")),

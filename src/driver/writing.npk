@@ -6,8 +6,11 @@ use "../../.nitpick/lib/nio.npk".*;
 
 // Everyone can read and write it, but for what the umask takes away, as with GCC and Clang. nio_create lets nobody
 // but the owner write to it, even where the umask is made for a group that works on the same files.
-pub func:new_writer = NioW(string:path) {
-    int64:how = (((O_WRONLY | O_CREAT) | O_TRUNC) => int32) => int64;
+pub func:new_writer = NioW(string:path) { pass relay writer_with(path, O_TRUNC); };
+
+// `after` says what becomes of what's in the file already: O_TRUNC or O_APPEND.
+func:writer_with = NioW(string:path, oflags:after) {
+    int64:how = (((O_WRONLY | O_CREAT) | after) => int32) => int64;
     int64:who = ((((S_IRUSR | S_IWUSR) | (S_IRGRP | S_IWGRP)) | (S_IROTH | S_IWOTH)) => int32) => int64;
     fd:sink = relay open(relay to_cstring(path), how, who);
     NioW:w = raw nio_stdout();
@@ -47,6 +50,14 @@ pub func:writer_to = NioW(string:path) {
 // A file with `text` in it, and nothing else.
 pub func:write_text = NIL(string:path, string:text) {
     NioW:w = relay writer_to(path);
+    Result<NIL>:r = nio_put(@w, text);
+    pass relay finish(@w, r);
+};
+
+// The same after what's in the file already. Others can do that at the same time, as with `make -j`: it's written in one go, where it ends.
+pub func:append_text = NIL(string:path, string:text) {
+    if (raw path.eq("-")) { pass relay write_text(path, text); }
+    NioW:w = relay writer_with(path, O_APPEND);
     Result<NIL>:r = nio_put(@w, text);
     pass relay finish(@w, r);
 };

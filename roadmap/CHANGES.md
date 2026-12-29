@@ -295,3 +295,7 @@ The documents in [research/](../research) are the plan as it was written, and st
     - *Quiet until now:* a call to a function that's only `inline` in the file went to its version, which is nowhere.
     - With GCC only the first name counts in `symver("f@V_1", "f@V_2")`, without a word. npkcee takes both.
     - `tests/command.py` has 29 more checks, all but one beside GCC. With the npkcee before, 22 fail.
+117. **`$DEPENDENCIES_OUTPUT` and `$SUNPRO_DEPENDENCIES`** ask for a rule for make, as with GCC. *Quiet until now:* they did nothing, so make missed what a file is made from.
+    - The rule is added to the file that they name, in one go, so that `make -j` can have many of them there. They don't count where an option such as `-MD` asks for a rule.
+    - The rule never goes in a file that's to be compiled, which GCC adds it to. An empty variable is none, and not an error.
+    - `tests/command.py` has 104 more checks, nearly all beside GCC. With the npkcee before, 76 fail.
