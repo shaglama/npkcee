@@ -16,6 +16,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/settled.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "./build.npk".*;
@@ -401,6 +402,9 @@ pub func:branch = NIL(Session->:s, ExprId:e, int64:yes, int64:no) never fails {
         drop start_block(s, more);
         pass raw branch(s, x.b, yes, no);
     }
+    // In a copy of a function some of it is known, and that decides which calls there are: see copies.npk.
+    Truth:t = is (s.copying >= 0i64) : raw truth_of(s, raw settled(s, e, true)) : Truth.Unknown;
+    if (t != Truth.Unknown) { pass raw go_to(s, is (t == Truth.Yes) : yes : no); }
     int64:v = raw truth_as(s, raw value(s, e), x.ty);
     pass raw go_if(s, v, yes, no);
 };

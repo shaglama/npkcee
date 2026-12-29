@@ -77,7 +77,7 @@ func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fai
 func:receive_rooms = NIL(Session->:s, int64:f) never fails {
     s.decls[f].rooms = 0i64;
     Decl:d = s.decls[f];
-    if (!d.inline_always || !(raw only_here_too(s, d)) || (raw desc(s, d.ty)).proto != Proto.Fixed) { pass NIL; }
+    if (d.copy_of == 0i64 && (!d.inline_always || !(raw only_here_too(s, d))) || (raw desc(s, d.ty)).proto != Proto.Fixed) { pass NIL; }
     for (int64:i in 0i64...s.param_count) {
         int64:p = s.pdecls[s.first_param + i].i;
         if (i >= 62i64 || !s.decls[p].measured || !(raw stays(s, p))) { continue; }

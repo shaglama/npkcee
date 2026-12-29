@@ -66,9 +66,8 @@ pr87623.c
 pr105777.c
 pr30314.c
 
-# __builtin_apply, and __builtin_va_arg_pack: Clang has neither
+# __builtin_apply, which Clang doesn't have
 pr47237.c
-va-arg-pack-1.c
 
 # it writes a llabs of its own, and expects a call to it to be the built-in one all the same
 20021127-1.c

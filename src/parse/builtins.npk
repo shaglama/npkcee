@@ -87,6 +87,7 @@ func:first_letter = string(string:t) never fails { pass (string_slice(t, 0i64, 1
 
 pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "va_start", Builtin.VaStart); drop name_it(s, "c23_va_start", Builtin.VaStart); drop name_it(s, "va_end", Builtin.VaEnd); drop name_it(s, "va_copy", Builtin.VaCopy);
+    drop name_it(s, "va_arg_pack", Builtin.VaArgPack); drop name_it(s, "va_arg_pack_len", Builtin.VaArgPackLen);
     drop name_it(s, "expect", Builtin.Expect); drop name_it(s, "expect_with_probability", Builtin.ExpectWithProbability);
     drop name_it(s, "constant_p", Builtin.ConstantP); drop name_it(s, "FILE", Builtin.InFile); drop name_it(s, "cpu_init", Builtin.CpuInit); drop name_it(s, "cpu_supports", Builtin.CpuSupports); drop name_it(s, "FUNCTION", Builtin.InFunction); drop name_it(s, "LINE", Builtin.OnLine); drop name_it(s, "unreachable", Builtin.Unreachable); drop name_it(s, "trap", Builtin.Trap); drop name_it(s, "debugtrap", Builtin.DebugTrap);
     drop name_it(s, "ia32_pause", Builtin.Pause); drop name_it(s, "ia32_lfence", Builtin.LoadFence); drop name_it(s, "ia32_sfence", Builtin.StoreFence);
@@ -713,6 +714,13 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             (<-args)[1i64] = raw check_va_list(s, (<-args)[1i64]);
             pass raw call_builtin(s, b, args, none, T_VOID, loc);
         },
+        (Builtin.VaArgPack, Builtin.VaArgPackLen) {
+            relay count_args(s, args, 0i64, 0i64, loc);
+            if (s.fun.i == 0i64) { drop err(s, loc, TYP + 189i64, "this is about what a function is called with, and there's no function here"); fail BadArguments; }
+            s.passes_on = true;
+            if (b == Builtin.VaArgPack) { s.packs += 1i64; s.pack_loc = loc; }
+            pass raw call_builtin(s, b, args, raw plain(T_INT), T_VOID, loc);
+        },
         (Builtin.Expect, Builtin.ExpectWithProbability) {
             bool:weighed = b == Builtin.ExpectWithProbability;
             int64:wants = is (weighed) : 3i64 : 2i64;
@@ -736,6 +744,8 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             // LLVM can find out more, once it has put things together. GCC and Clang ask it about numbers only,
             // and there are programs that count on that for pointers.
             if (s.opt.optimize && !(raw is_pointer(s, raw type_of(s, (<-args)[0i64]))) && s.scope > 0i64 && !(raw is_known(s, (<-args)[0i64])) && raw is_quiet(s, (<-args)[0i64]) && raw is_scalar(s, raw type_of(s, (<-args)[0i64]))) {
+                int64:d = raw parameter_in(s, (<-args)[0i64]);
+                if (d != 0i64) { s.decls[d].asked = true; }
                 pass raw call_builtin(s, b, args, raw plain(T_INT), T_VOID, loc);
             }
             pass raw int_of(s, is (raw is_known(s, (<-args)[0i64])) : 1i64 : 0i64, T_INT, loc);

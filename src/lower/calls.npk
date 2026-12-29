@@ -13,6 +13,7 @@ use "../sema/room.npk".*;
 use "../sema/types.npk".*;
 use "../source/intern.npk".*;
 use "./build.npk".*;
+use "./copies.npk".*;
 use "./statements.npk".*;
 use "./values.npk".*;
 use "./vectors.npk".*;
@@ -99,11 +100,14 @@ func:push_rooms = NIL(Session->:s, List<Pass>->:to, Expr:x, int64:asked) never f
 };
 
 pub func:call = int64(Session->:s, Expr:x) never fails {
-    QT:fty = raw elem_of(s, s.exprs[x.a.i].ty);
+    int64:n = raw called(s, x);
+    int64:copy = is (n != 0i64) : raw copy_for(s, x, n) : -1i64;
+    int64:to = is (copy >= 0i64) : s.copies[copy].decl : (is (n != 0i64) : raw marker(s, n, x.loc) : 0i64);
+    QT:fty = is (copy >= 0i64) : s.decls[s.copies[copy].decl].ty : raw elem_of(s, s.exprs[x.a.i].ty);
     TypeDesc:d = raw desc(s, fty);
     QT:ret = raw unqual(d.elem);
     How:back = raw how(s, ret, true);
-    int64:f = raw value(s, x.a);
+    int64:f = is (to != n) : raw global_address(s, to) : raw value(s, x.a);
     List<Pass>:args = raw list_init::<Pass>(x.count + 2i64);
     int64:room = 0i64;
     if (back.way == Way.Memory) {
@@ -125,7 +129,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     }
     c.sig.real = raw is_real(s, x.a);
     int64:whom = is (s.cir.ins[f].op == IOp.Global && !c.sig.real && s.cir.ins[f].n != s.fun.i) : s.cir.ins[f].n : 0i64;
-    bool:has_own = whom != 0i64 && s.decls[whom].beside == 1i64;           // it goes to a body that this file has for it
+    bool:has_own = whom != 0i64 && (s.decls[whom].beside == 1i64 || copy >= 0i64);         // it goes to a body that this file has for it
     if (has_own) { drop push_rooms(s, @args, x, s.decls[whom].rooms); }
     if (x.count <= d.count) { c.sig.fixed_count = args.count; }
     if (d.proto == Proto.Open) { c.sig.fixed_count = is (back.way == Way.Memory) : 1i64 : 0i64; }
@@ -154,6 +158,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     c.loc = x.loc;
     for (int64:i in 0i64...args.count) { drop list_push(@s.cir.args, args[i]); }
     int64:r = raw add(s, c);
+    if (copy >= 0i64) { drop calls_copy(s, copy, x.loc); }
     if (c.sig.noreturn) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); }
     pick (back.way) {
         (Way.Plain) { pass is (raw is_vector(s, ret)) : raw same_bits(s, r, raw machine(s, ret)) : r; },

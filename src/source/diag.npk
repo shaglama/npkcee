@@ -28,56 +28,54 @@ func:three_digits = string(int64:n) never fails {
     pass `&{n}`;
 };
 
-func:show_line = NIL(Session->:s, Place:p) {
+func:line_text = string(Session->:s, Place:p) never fails {
     // Up to the end of the line; of a long line, 200 characters around the place.
     int64:skipped = is (p.column > 180i64) : p.column - 100i64 : 0i64;
     int64:at = s.files[p.file.i].at + p.line_start + skipped;
     int64:n = 0i64;
     while (n < 200i64 && s.text[at + n] != 10u8 && s.text[at + n] != 0u8) decreases 200i64 - n { n += 1i64; }
-    relay nio_line(@s.err, `&{raw padded(p.line, 6i64)} | &{raw text_of(s, at, n)}`);
-    string:under = "       | ";
+    string:under = "";
     int64:i = 0i64;
     while (i < p.column - 1i64 - skipped && i < n) decreases n - i {
         under = under + (is (s.text[at + i] == 9u8) : "\t" : " ");
         i += 1i64;
     }
-    pass relay nio_line(@s.err, under + "^");
+    pass `&{raw padded(p.line, 6i64)} | &{raw text_of(s, at, n)}` + "\n       | " + under + "^\n";
 };
 
-func:from_where = NIL(Session->:s, FileId:f, int64:deep) {
+func:from_where = string(Session->:s, FileId:f, int64:deep) never fails {
     Loc:from = s.files[f.i].included_at;
-    if (from.v == 0i64 || deep > 8i64) { pass NIL; }
+    if (from.v == 0i64 || deep > 8i64) { pass ""; }
     Place:p = raw place_of(s, from);
-    relay from_where(s, p.file, deep + 1i64);
-    pass relay nio_line(@s.err, `in a file included from &{raw name_of(s, p.name)}:&{p.line}:`);
+    pass raw from_where(s, p.file, deep + 1i64) + `in a file included from &{raw name_of(s, p.name)}:&{p.line}:` + "\n";
 };
 
-func:write_message = NIL(Session->:s, Severity:severity, Loc:loc, int64:code, string:message) {
+// All that there is to say, with the line that it's about.
+pub func:message_text = string(Session->:s, Severity:severity, Loc:loc, int64:code, string:message) never fails {
     string:kind = "error";
     if (severity == Severity.Warning) { kind = "warning"; }
     if (severity == Severity.Note) { kind = "note"; }
     string:tail = is (code == 0i64) : "" : ` [NPKCEE-&{raw subsystem_name(code)}-&{raw three_digits(code % 1000i64)}]`;
-    if (loc.v == 0i64) { pass relay nio_line(@s.err, `npkcee: &{kind}: &{message}&{tail}`); }
+    if (loc.v == 0i64) { pass `npkcee: &{kind}: &{message}&{tail}` + "\n"; }
     Place:p = raw place_of(s, loc);
-    if (severity != Severity.Note) { relay from_where(s, p.file, 0i64); }
-    relay nio_line(@s.err, `&{raw name_of(s, p.name)}:&{p.line}:&{p.column}: &{kind}: &{message}&{tail}`);
-    relay show_line(s, p);
+    string:t = is (severity != Severity.Note) : raw from_where(s, p.file, 0i64) : "";
+    t = t + `&{raw name_of(s, p.name)}:&{p.line}:&{p.column}: &{kind}: &{message}&{tail}` + "\n" + raw line_text(s, p);
     // The macros it came out of, the outermost first.
     if (raw is_expansion(loc) && severity != Severity.Note) {
         Loc:l = loc;
         int64:left = 6i64;
         while (left > 0i64 && raw is_expansion(l)) decreases left {
             MacroId:m = s.exps[raw loc_exp(l)].which;
-            relay nio_line(@s.err, `  in what the macro "&{raw name_of(s, s.macros[m.i].name)}" stands for`);
+            t = t + `  in what the macro "&{raw name_of(s, s.macros[m.i].name)}" stands for` + "\n";
             l = s.exps[raw loc_exp(l)].loc;
             left -= 1i64;
         }
     }
-    pass NIL;
+    pass t;
 };
 
 func:say = NIL(Session->:s, Severity:severity, Loc:loc, int64:code, string:message) never fails {
-    Result<NIL>:r = write_message(s, severity, loc, code, message);
+    Result<NIL>:r = nio_put(@s.err, raw message_text(s, severity, loc, code, message));
     if (r.is_error) { s.broken_output = true; }
     pass NIL;
 };

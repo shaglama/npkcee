@@ -5,10 +5,11 @@
 
 Makes COUNT random functions (10,000 if not said), 50 to a program: with records of
 every shape, bit-fields, packed and aligned ones, long doubles and __int128s, some of
-them variadic. Each program is in two halves, one with the functions and one that calls
-them, and every value that crosses is printed on both sides. It's built four ways, with
-npkcee and the other compiler on either side, and all four have to print the same. The
-sizes and offsets that each half sees are printed too.
+them variadic. Half of those are called through an inline function that passes its `...`
+on, except by Clang, which can't do that. Each program is in two halves, one with the
+functions and one that calls them, and every value that crosses is printed on both sides.
+It's built four ways, with npkcee and the other compiler on either side, and all four
+have to print the same. The sizes and offsets that each half sees are printed too.
 """
 import argparse, concurrent.futures, os, random, shutil, subprocess, sys, tempfile
 
@@ -257,6 +258,11 @@ class Maker:
                 body.append("show_%s(&a%d);" % (self.tag(t), i))
             body.append('puts("");')
             call = "f%d(%s)" % (f, ", ".join("a%d" % i for i in range(len(args))))
+            if rest is not None and f % 2:
+                named = ", ".join("a%d" % i for i in range(len(params)))
+                caller.append("#ifdef __clang__\n#define by_f%d f%d\n#else\nstatic inline __attribute__((always_inline)) %s { %sf%d(%s, __builtin_va_arg_pack()); }\n#endif"
+                              % (f, f, sig.replace("f%d(" % f, "by_f%d(" % f, 1), "return " if ret else "", f, named))
+                call = "by_" + call
             if ret:
                 body.append('%s x = %s; printf("f%d returns"); show_%s(&x); puts("");' % (self.name(ret), call, f, self.tag(ret)))
             else:

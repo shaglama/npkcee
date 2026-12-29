@@ -27,6 +27,7 @@ LIMITS = [
     ("brackets in brackets", 399, "SYN-091", lambda d, n: f"int f(int x) {{ return {'(' * n}x{')' * n}; }}\n", []),
     ("blocks in blocks", 200, "SYN-091", lambda d, n: f"int f(int x) {{ {'{' * n}{'}' * n} return x; }}\n", []),
     ("pointers to pointers", 1000, "SYN-091", lambda d, n: f"int {'*' * n}x;\n", []),
+    ("copies that copies call", 64, "TYP-193", lambda d, n: f"static inline int f(int x, ...) {{ return __builtin_va_arg_pack_len() < {n - 1} ? f(x, 1, __builtin_va_arg_pack()) : x; }}\nint g(void) {{ return f(2); }}\n", []),
 ]
 
 

@@ -10,6 +10,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../lex/literals.npk".*;
+use "../lower/copies.npk".*;
 use "../sema/complex_ops.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
@@ -412,6 +413,11 @@ func:to_transparent = ExprId(Session->:s, ExprId:a, QT:to, Loc:loc) never fails 
     pass raw assign_to(s, a, to, "an argument");
 };
 
+// It's no value that can be used in any other way.
+pub func:misplaced_pack = NIL(Session->:s, Loc:loc) never fails {
+    pass raw err(s, loc, TYP + 190i64, `__builtin_va_arg_pack() can only be the last argument of a call, and where the function takes "..."`);
+};
+
 pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc:loc) never fails {
     ExprId:f = raw value_of(s, callee);
     if (raw is_bad_expr(s, f)) { pass f; }
@@ -430,6 +436,10 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
     for (int64:i in 0i64...args.count) {
         ExprId:a = (<-args)[i];
         if (raw is_bad_expr(s, a)) { pass raw bad_expr(s, loc); }
+        if (raw is_pack(s, a)) {
+            if (i < d.count || i < args.count - 1i64) { drop misplaced_pack(s, s.exprs[a.i].loc); pass raw bad_expr(s, loc); }
+            s.packs -= 1i64;
+        }
         if (i < d.count) {
             QT:to = s.params[d.first + i];
             if (raw is_record(s, to) && s.records[(raw desc(s, to)).rec.i].transparent && (raw type_of(s, a)).t.i != to.t.i) { a = raw to_transparent(s, a, to, loc); }

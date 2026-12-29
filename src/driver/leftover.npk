@@ -1,0 +1,85 @@
+// What's to say when LLVM comes across a call that it should have been able to leave out: GNU's error("...").
+//
+// Whether it's left shows only when LLVM has done its work, and all it says then is
+//
+//     error: call to too_large marked "dontcall-error": WORDS
+//
+// without a place. So the WORDS are npkcee's own (see say_where in src/emit/module_text.npk): all that there is to say of each call
+// that it could be, one after the other, as a byte 1, which of them it is in the file, a colon, how long it is, a colon, and the text.
+// LLVM says that for each call that's left. What's shown is each text once, in the order of the file.
+
+mod:leftover;
+
+func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
+
+struct:Text = { int64:at; string:said; };
+
+// The number at `at`, up to a colon. -1 if there's none.
+func:number_at = int64(string:t, int64:at) never fails {
+    int64:n = 0i64;
+    int64:i = at;
+    while (i < t.len && i < at + 12i64) decreases at + 12i64 - i {
+        uint8:c = t.ptr[i];
+        if (c == 58u8 && i > at) { pass n; }
+        if (c < 48u8 || c > 57u8) { pass -1i64; }
+        n = n * 10i64 + ((c - 48u8) => int64);
+        i += 1i64;
+    }
+    pass -1i64;
+};
+
+func:after_colon = int64(string:t, int64:at) never fails {
+    int64:i = at;
+    while (i < t.len && t.ptr[i] != 58u8) decreases t.len - i { i += 1i64; }
+    pass i + 1i64;
+};
+
+// In its place, if it isn't there yet.
+func:keep = NIL(List<Text>->:all, int64:at, string:said) never fails {
+    int64:i = 0i64;
+    while (i < all.count && (<-all)[i].at < at) decreases all.count - i { i += 1i64; }
+    if (i < all.count && (<-all)[i].at == at) { pass NIL; }
+    drop list_push(all, Text{ at: at, said: said + "" });
+    int64:k = all.count - 1i64;
+    while (k > i) decreases k {
+        Text:one = Text{ at: (<-all)[k - 1i64].at, said: (<-all)[k - 1i64].said + "" };
+        (<-all)[k] = move(one);
+        k -= 1i64;
+    }
+    (<-all)[i] = Text{ at: at, said: said + "" };
+    pass NIL;
+};
+
+// What a program of LLVM's said, with npkcee's words where it has said those.
+pub func:in_own_words = string(string:t) never fails {
+    bool:some = false;
+    for (int64:i in 0i64...t.len) { if (t.ptr[i] == 1u8) { some = true; break; } }
+    if (!some) { pass t + ""; }
+    List<Text>:own = raw list_init::<Text>(8i64);
+    string:rest = "";
+    int64:at = 0i64;
+    while (at < t.len) unbounded {                      // each time at least one line is behind it
+        int64:i = at;
+        while (i < t.len && t.ptr[i] != 1u8 && t.ptr[i] != 10u8) decreases t.len - i { i += 1i64; }
+        if (i >= t.len || t.ptr[i] == 10u8 || (raw number_at(t, i + 1i64)) < 0i64) {
+            while (i < t.len && t.ptr[i] != 10u8) decreases t.len - i { i += 1i64; }
+            rest = rest + raw part(t, at, is (i < t.len) : i + 1i64 : i);
+            at = i + 1i64;
+            continue;
+        }
+        while (i < t.len && t.ptr[i] == 1u8) unbounded {            // each text has an end, which is further on
+            int64:which = raw number_at(t, i + 1i64);
+            int64:size = is (which < 0i64) : -1i64 : raw number_at(t, raw after_colon(t, i + 1i64));
+            if (size < 0i64) { break; }
+            int64:from = raw after_colon(t, raw after_colon(t, i + 1i64));
+            int64:stop = is (from + size < t.len) : from + size : t.len;
+            drop keep(@own, which, raw part(t, from, stop));
+            i = stop;
+        }
+        while (i < t.len && t.ptr[i] != 10u8) decreases t.len - i { i += 1i64; }
+        at = i + 1i64;
+    }
+    string:r = "";
+    for (int64:i in 0i64...own.count) { r = r + own[i].said; }
+    pass r + rest;
+};

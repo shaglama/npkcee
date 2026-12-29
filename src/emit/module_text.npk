@@ -136,6 +136,12 @@ pub func:end_of_file = NIL(Session->:s) never fails {
         }
     }
     if (s.errors == 0i64) { drop mark_needed(s); }
+    for (int64:i in 0i64...s.globals.count) {
+        Decl:v = s.decls[s.globals[i].i];
+        if (v.tree == 0i64 || raw only_here_too(s, v) || !v.needed && v.linkage == Linkage.Internal) { continue; }
+        string:who = is (v.linkage == Linkage.Internal) : "its address is taken, or it's called before its body" + "" : "it isn't \"static\" or \"inline\", so other files can call it";
+        drop err(s, v.loc, TYP + 191i64, `with __builtin_va_arg_pack() there's only code for "&{raw name_of(s, v.name)}" where a call of it comes after its body, and &{who}`);
+    }
     pass raw check_versions(s);
 };
 
@@ -162,7 +168,7 @@ func:join_names = NIL(Session->:s) never fails {
     for (int64:i in 0i64...s.globals.count) {
         int64:n = s.globals[i].i;
         Decl:d = s.decls[n];
-        if (d.link_name.i == d.name.i || d.same != 0i64 || d.alias.i != 0i64) { continue; }
+        if (d.link_name.i == d.name.i || d.same != 0i64 || d.alias.i != 0i64 || d.copy_of != 0i64) { continue; }
         if (raw stands_beside(s, d)) { continue; }
         for (int64:k in 0i64...s.globals.count) {
             int64:m = s.globals[k].i;
