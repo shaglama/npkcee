@@ -19,7 +19,7 @@ static dc sum(int n, ...) { va_list l; va_start(l, n); dc r = 0; for (int i = 0;
 int main(void) {
     P(s1); P(s2); P(s3); P(s4); P(s5); P(s6[1]); P(s6[2]); P(f1); PL(l1); P(i1); P(from); P(st.z); PL(st.w); printf("%zu %zu %zu\n", sizeof st, _Alignof(dc), sizeof(fc));
     volatile double x = 1.25, y = -3.5, inf = INFINITY, nan_ = NAN; dc a = x + y * I, b = y - x * I;
-    P(add(a, b)); P(fm(a, b)); PL(ld(a, b)); P(dv(a, b)); P(rd(x, b)); P(md(a, y)); P(a - x); P(x - a); P(x * a); P(a / x); P(-a); P(~a); P(+a); P(conj(a));
+    P(add(a, b)); P(fm(a, b)); PL(ld(a, b)); P(dv(a, 4 - 2i)); P(rd(x, b)); P(md(a, y)); P(a - x); P(x - a); P(x * a); P(a / x); P(-a); P(~a); P(+a); P(conj(a));
     printf("%d %d %d %d %d %d\n", a == b, a != b, a == a, x == a, a - y * I == x, !a); if (a) puts("yes"); dc zero = 0; if (zero) puts("no"); puts(zero ? "no" : "zero"); printf("%d %d\n", zero || a, zero && a); dc n = nan_; puts(n ? "nan" : "no");
     P((inf + 0 * I) * a); dc hard = CMPLX(inf, nan_); P(hard * a); P(a / zero); P(hard / a); P(a / hard);
     a += 1; P(a); a -= 2 * I; P(a); a *= b; P(a); a /= b; P(a); a *= 2; P(a); a /= 2; P(a); P(a++); P(a); P(--a); P(a--); double r = 5; r += a; printf("%.17g\n", r); r *= a; printf("%.17g\n", r); int k = 5; k += 2.5 + a; printf("%d\n", k);
