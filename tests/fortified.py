@@ -120,8 +120,8 @@ class Types:
             elif kind < .55:
                 members.append((f"{r.choice(['int', 'short', 'long', 'char', 'void *'])} {name}", name, "other", ""))
             elif kind < .62:
-                size = str(r.randint(1, 9))
-                members.append((f"char {name}[3][{size}]", name, "rows", size))
+                size, more = str(r.randint(1, 9)), r.choice(["", "", "[2]"])
+                members.append((f"char {name}{more}[3][{size}]", name, "rows", more))
             elif kind < .72:
                 size = str(r.randint(1, 12))
                 members.append((f"union {{ long l; char u[{size}]; struct {{ char v[2]; char w[{size}]; }}; }} {name}", name, "union", size))
@@ -145,7 +145,7 @@ class Types:
             if kind == "array":
                 return f".{name}", more != ""
             if kind == "rows":
-                return f".{name}[{r.randint(0, 2)}]", True
+                return f".{name}{f'[{r.randint(0, 1)}]' if more else ''}[{r.randint(0, 2)}]", True
             if kind == "union":
                 return f".{name}.{r.choice('uvw')}", True
             if kind in ("struct", "structs"):
@@ -199,7 +199,7 @@ def place(r, types):
                 e = e.replace(at + ".", f"({at[2:-1]})->")
             all_there = f"(long)({whole}) - (long)({before_it}) - ({inner})"
             return before, e, all_there, f"(long){size} - ({inner if inner in ('0', '1', 'off') else 0})" if size else all_there
-    base = r.choice(["local", "static", "malloc", "calloc", "realloc", "own", "alloca", "vla", "either", "walk", "two of them", "literal"])
+    base = r.choice(["local", "static", "malloc", "calloc", "realloc", "own", "alloca", "vla", "rows", "fives", "either", "walk", "two of them", "literal"])
     n = number(40)
     before, at, whole = {
         "local": lambda: (f"char v[{n if n != 'room' else 21}];", "v", n if n != "room" else "21"),
@@ -210,6 +210,8 @@ def place(r, types):
         "own": lambda: r.choice([(f"char *p = own1({n});", "p", n), (f"char *p = own2({n}, 0, 2);", "p", f"2 * {n}")]),
         "alloca": lambda: (f"char *p = alloca({n});", "p", n),
         "vla": lambda: ("char v[room];", "v", "room"),
+        "rows": lambda: ("char v[3][room];", "v[1]", "2 * room"),
+        "fives": lambda: ("char v[room][5];", "v[off]", "5 * (room - off)"),
         "either": lambda: (f"char *p = off ? malloc({n}) : malloc({n});", "p", n),
         "walk": lambda: (f"char *p = malloc({n} + off); for (long i = 0; i < off; i++) p++;", "p", n),
         "two of them": lambda: (f"char *q = malloc(room), v[19]; char *p = off ? q : v;", "p", "(off ? room : 19)"),
@@ -218,7 +220,7 @@ def place(r, types):
     inner = r.choice(["0", "0", "0", "off", "2"]) if whole not in "123" else "0"
     e = at if inner == "0" else r.choice([f"{at} + {inner}", f"&({at})[{inner}]"])
     there = f"(long)({whole}) - ({inner})"
-    return before, e, there, there
+    return before, e, there, f"5L - ({inner})" if base == "fives" else there
 
 
 def program(r):

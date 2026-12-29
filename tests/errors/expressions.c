@@ -90,6 +90,10 @@ void tests(int n, register int r)
     __builtin_va_start(ap, n);  //~ error TYP-166
     n = __builtin_isnan(n);     //~ error TYP-162
     n = __builtin_add_overflow(1, 2, 3); //~ error TYP-163
+    n = __builtin_object_size(ip, 4); //~ error TYP-186
+    n = __builtin_object_size(ip, -1); //~ error TYP-186
+    n = __builtin_dynamic_object_size(ip, n); //~ error TYP-186
+    n = __builtin_object_size(ip, 3);
     n = __atomic_load_n(n, 0);  //~ error TYP-164
     __atomic_store_n(sp, s, 0); //~ error TYP-165
     { long other; __atomic_compare_exchange_n(&n, &other, 1, 0, 0, 0); } //~ warning TYP-*

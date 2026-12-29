@@ -56,7 +56,6 @@ func:stand_alone = NIL(Session->:s, Decl->:v, string:why) never fails {
     if (v.weakref) { v.link_name = NO_SYM; v.weak = false; }
     v.weakref = false;
     v.alias = NO_SYM;
-    v.chosen = false;
     pass NIL;
 };
 
