@@ -27,7 +27,7 @@ A program is made in these steps, and stops at the first that doesn't give 0:
 | `npkcee_core` | C | LLVM IR |
 | `opt` | LLVM IR | better LLVM IR |
 | `llc` | that | an object file, or assembly |
-| the assembler | `.s`, and `.S` after `npkcee_core -E`. With `-fno-integrated-as`, what `llc` writes too | an object file |
+| the assembler | `.s`, and `.S` after `npkcee_core -E`. What `llc` writes too, with `-fno-integrated-as` or when `-Wa,` asks for what only an assembler can do | an object file |
 | the linker | object files and libraries | a program or a library |
 
 ## Which ones
@@ -47,18 +47,49 @@ A program that's asked for and isn't there is an error when it's needed, and not
 ## What an assembler is given
 
 ```
-AS --64 [what -Wa, says] -o OUT.o IN.s
+AS --64 [what npkcee's own options ask for] [what -Wa, and -Xassembler say] -o OUT.o IN.s
 ```
 
-That's as GCC has it for GNU's `as`. An assembler whose name starts with `llvm-mc` is LLVM's, which has other words, and gets nothing of what `-Wa,` says:
+That's as GCC has it for GNU's `as`. These are the options of npkcee's own that ask for something, and the last two only do for assembly that someone wrote:
+
+| npkcee's option | What the assembler gets |
+|---|---|
+| `-w` | `-W` |
+| `-I DIR` | `-I DIR`, for `.include` and `.incbin` |
+| `-g`, `-gdwarf-N` | `--gdwarf-5`, `--gdwarf-N` |
+| `-ffile-prefix-map=OLD=NEW`, `-fdebug-prefix-map=OLD=NEW` | `--debug-prefix-map OLD=NEW` |
+
+With more than one `=` in `OLD=NEW`, the last one is between the two names for npkcee, as for GCC. GNU's assembler and LLVM's take the first. So OLD can't have one in it for assembly.
+
+An assembler whose name starts with `llvm-mc` is LLVM's, which has other words for the same things:
 
 ```
-llvm-mc -filetype=obj -triple=x86_64-linux-gnu IN.s -o OUT.o
+llvm-mc -filetype=obj -triple=x86_64-linux-gnu [all of that in LLVM's words] IN.s -o OUT.o
 ```
+
+| GNU's word | LLVM's | For C |
+|---|---|---|
+| `-I DIR` | `-I DIR` | `llc` gets it |
+| `-W`, `--no-warn` | `--no-warn` | `llc` gets it |
+| `--fatal-warnings` | `--fatal-warnings` | `llc` gets it |
+| `-L`, `--keep-locals` | `--save-temp-labels` | `llc` gets it |
+| `-mrelax-relocations=yes`, `=no` | `--x86-relax-relocations=true`, `=false` | `llc` gets it |
+| `-mbranches-within-32B-boundaries` | `--x86-branches-within-32B-boundaries` | `llc` gets it |
+| `--defsym NAME=VALUE` | `--defsym=NAME=VALUE` | it goes by way of the assembler |
+| `-msse2avx` | `--x86-sse2avx` | it goes by way of the assembler |
+| `--compress-debug-sections`, `=zlib`, `=zstd` | `--compress-debug-sections=zlib`, `=zstd` | it goes by way of the assembler |
+| `--version` | `--version` | it goes by way of the assembler |
+| `--noexecstack` | `--no-exec-stack` | nothing: what comes of C always says so |
+| `-g`, `--gen-debug`, `--gdwarf-N` | `-g --dwarf-version=N` | nothing: C has its own lines |
+| `--debug-prefix-map OLD=NEW` | `--fdebug-prefix-map=OLD=NEW` | nothing: the same |
+
+Of `--warn`, `--no-warn` and `--fatal-warnings` the last one counts, and of two `--defsym` for one name the first, as with GNU's. Some 50 other words make no difference to LLVM's assembler, such as `--64` and `-O2`, and are left out: they're in [assembling.npk](src/driver/assembling.npk). Any other word is an error, which is said before anything is made. LLVM's assembler also gets `--fdebug-compilation-dir=DIR` when npkcee does. GNU's has nothing like it.
+
+`opt` hands LLVM's bitcode to `llc`, or text when there's `asm` outside of functions. It reads that `asm` when it writes bitcode, and it can't be told of folders and symbols.
 
 With `-fsyntax-only` it's only the mistakes that are wanted, and OUT.o is thrown away.
 
-IN.s is one file in AT&T's syntax, without macros of C's. What's left of a `.S` file has lines such as `# 12 "start.S" 1` in it, as with GCC. They say that the next line is line 12 of `start.S`, and what comes after the name doesn't matter here. What's typed has `# 1 "<stdin>"` before it. GNU's `as` and LLVM's report mistakes there. To an assembler that doesn't, they're comments. When someone wrote IN.s by hand, anything that GNU's `as` knows can be in it. When it's from C, by way of `-fno-integrated-as`, it's what `llc --no-integrated-as` writes. In the 1,132 files that come of `tests/run` and c-testsuite, there's nothing in that but:
+IN.s is one file in AT&T's syntax, without macros of C's. What's left of a `.S` file has lines such as `# 12 "start.S" 1` in it, as with GCC. They say that the next line is line 12 of `start.S`, and what comes after the name doesn't matter here. What's typed has `# 1 "<stdin>"` before it. GNU's `as` and LLVM's report mistakes there, and with `-g` a debugger is told the same. To an assembler that does neither, they're comments. When someone wrote IN.s by hand, anything that GNU's `as` knows can be in it. When it's from C, it's what `llc --no-integrated-as` writes. In the 1,132 files that come of `tests/run` and c-testsuite, there's nothing in that but:
 
 - `.text` `.data` `.bss` `.section` `.pushsection` `.type` `.size` `.globl` `.local` `.weak` `.comm` `.set` `.file` `.ident` `.p2align`
 - `.byte` `.short` `.long` `.quad` `.zero` `.ascii` `.asciz`

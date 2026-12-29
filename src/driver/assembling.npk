@@ -1,0 +1,111 @@
+// What the assembler is asked for, with -Wa, and otherwise. That's said in the words of GNU's. LLVM's
+// programs have words of their own, so here the one becomes the other.
+
+mod:assembling;
+
+// The same in LLVM's words, by who gets them.
+pub struct:Asked = {
+    List<string>:both;              // llvm-mc, and llc when it writes the object file itself
+    List<string>:apart;             // only llvm-mc has these, so C goes by way of it
+    List<string>:by_hand;           // llvm-mc, for assembly that someone wrote: they mean nothing for C
+    string:wrong;                   // what's wrong with one of them, or nothing
+};
+
+// With these and without them, what LLVM makes does the same. It's how LLVM does it anyway, or it's about GNU's
+// own workings, or which instructions GNU's lets through, or how long they are.
+fixed string[44]:NO_MATTER = [ "-64", "-info", "-no-info", "-w", "-q", "-J", "-X", "-k", "-n", "-D", "-f", "-Qy", "-Qn", "-O", "-O0", "-O1", "-O2", "-Os",
+    "-nocpp", "-divide", "-traditional-format", "-reduce-memory-overheads", "-no-pad-sections", "-size-check=error", "-size-check=warning", "-multibyte-handling=allow",
+    "-mshared", "-mamd64", "-msyntax=att", "-mmnemonic=att", "-msse-check=none", "-moperand-check=none", "-moperand-check=warning", "-mtls-check=yes", "-mtls-check=no",
+    "-elf-stt-common=no", "-gsframe=no", "-generate-missing-build-notes=no", "-mx86-used-note=no", "-momit-lock-prefix=no", "-mfence-as-lock-add=no",
+    "-mlfence-after-load=no", "-mlfence-before-indirect-branch=none", "-mlfence-before-ret=none" ];
+fixed string[3]:NO_MATTER_WHICH = [ "-march=", "-mtune=", "-hash-size=" ];
+
+func:starts = bool(string:t, string:with_what) never fails {
+    if (t.len < with_what.len) { pass false; }
+    for (int64:i in 0i64...with_what.len) { if (t.ptr[i] != with_what.ptr[i]) { pass false; } }
+    pass true;
+};
+
+func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
+
+func:is_no_matter = bool(string:t) never fails {
+    for (int64:i in 0i64...44i64) { if (raw t.eq(NO_MATTER[i])) { pass true; } }
+    for (int64:i in 0i64...3i64) { if (raw starts(t, NO_MATTER_WHICH[i])) { pass true; } }
+    pass false;
+};
+
+// LLVM's programs take most options only once. Of several, the last one counts, as with GNU's.
+func:put = NIL(List<string>->:to, string:name, string:value) never fails {
+    for (int64:i in 0i64...to.count) { if (raw starts((<-to)[i], name)) { (<-to)[i] = name + value; pass NIL; } }
+    drop list_push(to, name + value);
+    pass NIL;
+};
+
+// `NAME=VALUE`. Of several for one name, GNU's takes the first, and LLVM's the last.
+func:define = NIL(List<string>->:to, string:what) never fails {
+    int64:n = 0i64;
+    while (n < what.len && what.ptr[n] != 61u8) decreases what.len - n { n += 1i64; }
+    string:name = "--defsym=" + raw part(what, 0i64, n) + "=";
+    for (int64:i in 0i64...to.count) { if (n < what.len && raw starts((<-to)[i], name)) { pass NIL; } }
+    drop list_push(to, "--defsym=" + what);
+    pass NIL;
+};
+
+// Is it LLVM's assembler? Any other is spoken to as GNU's.
+pub func:is_llvms = bool(string:name) never fails { pass raw starts(name, "llvm-mc"); };
+
+pub func:in_llvms_words = Asked(List<string>->:given) never fails {
+    Asked:a = Asked{ both: raw list_init::<string>(8i64), apart: raw list_init::<string>(4i64), by_hand: raw list_init::<string>(4i64), wrong: "" };
+    string:warnings = "";
+    string:pressed = "";
+    bool:lines = false;
+    string:dwarf = "5";
+    int64:i = 0i64;
+    while (i < given.count) decreases given.count - i {      // each turn takes a word, or two
+        string:word = (<-given)[i] + "";
+        i += 1i64;
+        // GNU's takes its long names with one dash too.
+        string:t = is (word.len > 3i64 && raw starts(word, "--")) : raw part(word, 1i64, word.len) : word + "";
+        // These have something after them, as a word of its own or not.
+        string:value = "";
+        string[3]:longer = [ "-I", "-defsym=", "-debug-prefix-map=" ];
+        string[3]:alone = [ "-I", "-defsym", "-debug-prefix-map" ];
+        for (int64:k in 0i64...3i64) {
+            if (raw t.eq(alone[k])) {
+                if (i >= given.count) { a.wrong = `npkcee: "&{word}" needs something after it`; pass move(a); }
+                value = (<-given)[i] + "";
+                i += 1i64;
+            }
+            else if (raw starts(t, longer[k])) { value = raw part(t, longer[k].len, t.len); t = alone[k] + ""; }
+            else { continue; }
+            break;
+        }
+        if (raw t.eq("-I")) { drop list_push(@a.both, move(t)); drop list_push(@a.both, move(value)); }
+        else if (raw t.eq("-defsym")) { drop define(@a.apart, value); }
+        else if (raw t.eq("-debug-prefix-map")) { drop list_push(@a.by_hand, "--fdebug-prefix-map=" + value); }
+        // What comes of C always says that its stack isn't for code.
+        else if (raw t.eq("-noexecstack")) { drop put(@a.by_hand, "--no-exec-stack", ""); }
+        // Of these three only the last one counts.
+        else if (raw t.eq("-fatal-warnings")) { warnings = "--fatal-warnings"; }
+        else if (raw t.eq("-no-warn") || raw t.eq("-W")) { warnings = "--no-warn"; }
+        else if (raw t.eq("-warn")) { warnings = ""; }
+        else if (raw t.eq("-L") || raw t.eq("-keep-locals")) { drop put(@a.both, "--save-temp-labels", ""); }
+        else if (raw t.eq("-mrelax-relocations=yes")) { drop put(@a.both, "--x86-relax-relocations=", "true"); }
+        else if (raw t.eq("-mrelax-relocations=no")) { drop put(@a.both, "--x86-relax-relocations=", "false"); }
+        else if (raw t.eq("-mbranches-within-32B-boundaries")) { drop put(@a.both, "--x86-branches-within-32B-boundaries", ""); }
+        // llc has it too, but only for what stands in an `asm`, and not for the rest of the program.
+        else if (raw t.eq("-msse2avx")) { drop put(@a.apart, "--x86-sse2avx", ""); }
+        else if (raw t.eq("-compress-debug-sections") || raw t.eq("-compress-debug-sections=zlib") || raw t.eq("-compress-debug-sections=zlib-gabi")) { pressed = "zlib"; }
+        else if (raw t.eq("-compress-debug-sections=zstd")) { pressed = "zstd"; }
+        else if (raw t.eq("-compress-debug-sections=none") || raw t.eq("-nocompress-debug-sections")) { pressed = ""; }
+        else if (raw t.eq("-g") || raw t.eq("-gen-debug")) { lines = true; }
+        else if (raw starts(t, "-gdwarf-") && t.len == 9i64 && t.ptr[8] >= 50u8 && t.ptr[8] <= 53u8) { lines = true; dwarf = raw part(t, 8i64, 9i64); }
+        // It says which assembler it is, and makes nothing, like GNU's.
+        else if (raw t.eq("-version")) { drop put(@a.apart, "--version", ""); }
+        else if (!(raw is_no_matter(t))) { a.wrong = `npkcee doesn't know the option "&{word}" for LLVM's assembler. With --as-path=as it uses GNU's`; pass move(a); }
+    }
+    if (warnings.len > 0i64) { drop list_push(@a.both, move(warnings)); }
+    if (lines) { drop list_push(@a.by_hand, "-g"); drop list_push(@a.by_hand, "--dwarf-version=" + dwarf); }
+    if (pressed.len > 0i64) { drop list_push(@a.apart, "--compress-debug-sections=" + pressed); }
+    pass move(a);
+};

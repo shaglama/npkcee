@@ -10,6 +10,7 @@ mod:npkcee;
 use "../.nitpick/lib/nfs.npk".*;
 use "../.nitpick/lib/nio.npk".*;
 use "../.nitpick/lib/nsys.npk".sys_cwd;
+use "./driver/assembling.npk".*;
 use "./driver/running.npk".*;
 use "./driver/writing.npk".*;
 
@@ -18,7 +19,7 @@ error:Failed;                       // it has been said why
 fixed string:VERSION = "npkcee 0.1 (experimental), a C compiler written in Nitpick\nTarget: x86_64-linux-gnu";
 // Configure scripts look for a compiler they know in what -v says. It's the version that __GNUC__ gives.
 fixed string:LIKE_GCC = "Compatible with gcc version 4.2.1";
-fixed string:USAGE = "usage: npkcee [options] file...        (-x c - reads a program from standard input)\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess (with -dM: list the macros there are at the end)\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  -fpermissive     only warn of old mistakes, such as a call of a function that isn't declared\n  --nikos-verify   what NIKOS, a static analyser, finds in the program, without running it\n  --nikos-entry F,...  the functions it starts from, when that isn't main\n  --sarif FILE     what it finds as SARIF in FILE\n  -v               show the commands\n  -###             show them, and don't run them\n  --ld-path=FILE  -fuse-ld=NAME   the linker\n  --as-path=FILE   the assembler, for .s and .S files, and with -fno-integrated-as for C too\n  -B DIR           where to look first for ld, as, and the C library's files\n  -print-programs  which programs npkcee runs, and where they are\n  -ffile-prefix-map=OLD=NEW   write NEW for OLD where paths start with it (-fdebug-... -fmacro-...)\n  -MD -MMD -M -MM -MF FILE -MT NAME -MP   what the file is made from, for make\n  --target=x86_64-linux-musl   with musl's headers and library\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
+fixed string:USAGE = "usage: npkcee [options] file...        (-x c - reads a program from standard input)\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess (with -dM: list the macros there are at the end)\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  -fpermissive     only warn of old mistakes, such as a call of a function that isn't declared\n  --nikos-verify   what NIKOS, a static analyser, finds in the program, without running it\n  --nikos-entry F,...  the functions it starts from, when that isn't main\n  --sarif FILE     what it finds as SARIF in FILE\n  -v               show the commands\n  -###             show them, and don't run them\n  --ld-path=FILE  -fuse-ld=NAME   the linker\n  --as-path=FILE   the assembler, for .s and .S files, and with -fno-integrated-as for C too\n  -Wa,ARG,...  -Xassembler ARG   for the assembler, in the words of GNU's\n  -B DIR           where to look first for ld, as, and the C library's files\n  -print-programs  which programs npkcee runs, and where they are\n  -ffile-prefix-map=OLD=NEW   write NEW for OLD where paths start with it (-fdebug-... -fmacro-...)\n  -MD -MMD -M -MM -MF FILE -MT NAME -MP   what the file is made from, for make\n  --target=x86_64-linux-musl   with musl's headers and library\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
 
 // --- text ------------------------------------------------------------------------------------------
 
@@ -68,7 +69,7 @@ struct:Work = {
     Stage:stage;
     bool:llvm_text;                 // -emit-llvm
     bool:show;                      // -v
-    bool:quiet;                     // -w
+    bool:quiet;                     // -w, or -Qunused-arguments
     bool:shared;
     bool:is_static;
     bool:pie;
@@ -98,7 +99,13 @@ struct:Work = {
     string:as_path;                 // --as-path
     bool:as_apart;                  // -fno-integrated-as: C goes by way of the assembler too
     List<string>:places;            // -B
-    List<string>:for_as;            // -Wa
+    List<string>:for_as;            // -Wa and -Xassembler
+    List<string>:folders;           // -I, where assembly finds what it includes too
+    List<string>:maps;              // -ffile-prefix-map and -fdebug-prefix-map
+    bool:lines;                     // -g
+    string:dwarf;                   // its version, for assembly
+    string:folder;                  // -fdebug-compilation-dir
+    bool:hushed;                    // -w itself. `quiet` is also what keeps away npkcee's own warnings, and nobody else's
     string:question;                // -dumpmachine, -print-file-name=... and the like
     List<string>:core;              // options for npkcee_core
     List<string>:files;
@@ -352,6 +359,20 @@ func:rule_by = NIL(Work->:w, string:option, int64:weight) never fails {
     pass NIL;
 };
 
+// A word for the assembler. `-Wa,` alone has none.
+func:ask = NIL(Work->:w, string:word) never fails {
+    if (word.len > 0i64) { drop list_push(@w.for_as, word + ""); }
+    pass NIL;
+};
+
+// -g for assembly, as with GCC: -g0 turns it off again, -gdwarf-4 says which version too, and -gz and the like don't ask for it.
+func:lines_by = NIL(Work->:w, string:a) never fails {
+    if (raw a.eq("-g0") || raw a.eq("-ggdb0")) { w.lines = false; }
+    else if (raw starts(a, "-gdwarf-") && a.len == 9i64 && a.ptr[8] >= 50u8 && a.ptr[8] <= 53u8) { w.lines = true; w.dwarf = raw part(a, 8i64, 9i64); }
+    else if (a.len == 2i64 || a.len == 3i64 && a.ptr[2] >= 49u8 && a.ptr[2] <= 51u8 || raw starts(a, "-ggdb") || raw a.eq("-gdwarf") || raw a.eq("-gline-tables-only")) { w.lines = true; }
+    pass NIL;
+};
+
 func:read_words = NIL(Work->:w, cstring[]:argv) {
     int64:i = 1i64;
     bool:typed = false;         // the program is what's typed in, and nothing says that it's C
@@ -375,12 +396,14 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw starts(a, "--as-path=")) { w.as_path = raw part(a, 10i64, a.len); }
         else if (raw a.eq("-fno-integrated-as")) { w.as_apart = true; }
         else if (raw a.eq("-fintegrated-as")) { w.as_apart = false; }
+        else if (raw starts(a, "-fdebug-compilation-dir=")) { w.folder = raw part(a, 24i64, a.len); }
         else if (raw a.eq("-B")) { drop list_push(@w.places, relay next_word(argv, @i, a)); }
         else if (raw starts(a, "-B")) { drop list_push(@w.places, raw part(a, 2i64, a.len)); }
         else if (raw starts(a, "-Wa,")) {
             int64:from = 4i64;
-            for (int64:k in 4i64..a.len) { if (k == a.len || a.ptr[k] == 44u8) { drop list_push(@w.for_as, raw part(a, from, k)); from = k + 1i64; } }
+            for (int64:k in 4i64..a.len) { if (k == a.len || a.ptr[k] == 44u8) { drop ask(w, raw part(a, from, k)); from = k + 1i64; } }
         }
+        else if (raw a.eq("-Xassembler")) { drop ask(w, relay next_word(argv, @i, a)); }
         else if (raw a.eq("-o")) { w.output = relay next_word(argv, @i, a); }
         else if (raw starts(a, "-o")) { w.output = raw part(a, 2i64, a.len); }
         else if (raw starts(a, "-x")) { w.language = is (a.len == 2i64) : relay next_word(argv, @i, a) : raw part(a, 2i64, a.len); before = w.files.count; }
@@ -463,12 +486,17 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         }
         else if (raw a.eq("-I") || raw a.eq("-D") || raw a.eq("-U") || raw a.eq("-include") || raw a.eq("-imacros") || raw a.eq("-isystem") || raw a.eq("-iquote") || raw a.eq("-idirafter")) {
             string:value = relay next_word(argv, @i, a);
+            if (raw a.eq("-I")) { drop list_push(@w.folders, value + ""); }
             drop list_push(@w.core, move(a));
             drop list_push(@w.core, move(value));
         }
         else {
             if (raw starts(a, "-fno-pi") || raw starts(a, "-fno-PI")) { w.pic = false; w.pie = false; }
-            if (raw a.eq("-w")) { w.quiet = true; }
+            if (raw a.eq("-w")) { w.quiet = true; w.hushed = true; }
+            if (raw starts(a, "-I")) { drop list_push(@w.folders, raw part(a, 2i64, a.len)); }
+            if (raw starts(a, "-g")) { drop lines_by(w, a); }
+            if (raw starts(a, "-ffile-prefix-map=")) { drop list_push(@w.maps, raw part(a, 18i64, a.len)); }
+            if (raw starts(a, "-fdebug-prefix-map=")) { drop list_push(@w.maps, raw part(a, 19i64, a.len)); }
             drop list_push(@w.core, move(a));
         }
     }
@@ -602,8 +630,8 @@ func:front = NIL(Work->:w, string:path, string:kind, string:to) {
         drop list_push(@words, "-D__ASSEMBLER__");
         drop list_push(@words, "-xassembler-with-cpp");
     }
-    else if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { drop list_push(@words, `--careful-registers=&{to}.careful`); }
-    drop list_push(@words, "-fdebug-compilation-dir=" + raw here(w));
+    else if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { drop list_push(@words, `--careful-registers=&{to}.careful`); drop list_push(@words, `--asm-outside=&{to}.outside`); }
+    drop list_push(@words, "-fdebug-compilation-dir=" + (is (w.folder.len > 0i64) : w.folder + "" : raw here(w)));
     drop include_words(w, @words);
     string:from = path + "";
     if (raw path.eq("-")) { from = relay typed_in(w, ".c"); drop list_push(@words, "--called=<stdin>"); }
@@ -641,9 +669,31 @@ func:front = NIL(Work->:w, string:path, string:kind, string:to) {
     pass NIL;
 };
 
+func:add = NIL(List<string>->:words, List<string>->:more) never fails {
+    for (int64:i in 0i64...more.count) { drop list_push(words, (<-more)[i] + ""); }
+    pass NIL;
+};
+
+// What the assembler is asked for, in the words of GNU's: what npkcee's own options come to, as with GCC, and then what -Wa, says.
+// The lines for a debugger are only for what's `by_hand`: C has its own. -S doesn't come to -Wa, but what stands in an `asm` is
+// read there too.
+func:asked_for = NIL(Work->:w, bool:by_hand, List<string>->:words) never fails {
+    if (w.hushed) { drop list_push(words, "-W"); }
+    for (int64:i in 0i64...w.folders.count) { drop list_push(words, "-I"); drop list_push(words, w.folders[i] + ""); }
+    if (by_hand) {
+        if (w.lines) { drop list_push(words, "--gdwarf-" + w.dwarf); }
+        for (int64:i in 0i64...w.maps.count) { drop list_push(words, "--debug-prefix-map"); drop list_push(words, w.maps[i] + ""); }
+    }
+    if (w.stage != Stage.Assembly) { drop add(words, @w.for_as); }
+    pass NIL;
+};
+
 func:back = NIL(Work->:w, string:from, string:to, bool:assembly) {
     List<string>:words = raw list_init::<string>(8i64);
-    string:better = raw between(w, from, ".bc");
+    // When opt writes bitcode it reads the `asm` that stands outside of functions, and it can't be told what llc and the
+    // assembler are: which folders there are, and which symbols. It doesn't read it for text.
+    bool:as_text = !w.llvm_text && raw exists(from + ".outside");
+    string:better = raw between(w, from, is (as_text) : ".ll" : ".bc");
     string:opt = relay llvm_program(w, "opt");
     drop list_push(@words, "-O" + w.level);
     drop list_push(@words, from + "");
@@ -654,42 +704,57 @@ func:back = NIL(Work->:w, string:from, string:to, bool:assembly) {
         pass relay run(w, opt, @words, to);
     }
     drop list_push(@words, better + "");
+    if (as_text) { drop list_push(@words, "-S"); }
     relay run(w, opt, @words, "");
     List<string>:more = raw list_init::<string>(8i64);
     string:llc = relay llvm_program(w, "llc");
+    List<string>:said = raw list_init::<string>(8i64);
+    drop asked_for(w, false, @said);
+    Asked:asked = raw in_llvms_words(@said);
+    // C goes by way of the assembler when it's asked for something that llc can't do itself.
+    bool:apart = w.as_apart || asked.apart.count > 0i64 || asked.wrong.len > 0i64;
     drop list_push(@more, "-O" + (is (raw w.level.eq("s") || raw w.level.eq("z")) : "2" : w.level + ""));
     drop list_push(@more, is (w.pic || w.pie || w.shared) : "-relocation-model=pic" : "-relocation-model=static");
-    drop list_push(@more, is (assembly || w.as_apart) : "-filetype=asm" : "-filetype=obj");
-    if (w.as_apart) { drop list_push(@more, "--no-integrated-as"); }
+    drop list_push(@more, is (assembly || apart) : "-filetype=asm" : "-filetype=obj");
+    if (apart) { drop list_push(@more, "--no-integrated-as"); } else { drop add(@more, @asked.both); }
     drop list_push(@more, "--function-sections=false");
     // LLVM's quick way to give out registers loses results of an `asm goto` that jumps.
     if (raw w.level.eq("0") && raw exists(from + ".careful")) { drop list_push(@more, "-optimize-regalloc"); drop list_push(@more, "-regalloc=greedy"); }
     drop list_push(@more, move(better));
     drop list_push(@more, "-o");
-    if (w.as_apart && !assembly) {
+    if (apart && !assembly) {
         string:text = raw between(w, from, ".s");
         drop list_push(@more, text + "");
         relay run(w, llc, @more, "");
-        pass relay assemble(w, text, to);
+        pass relay assemble(w, text, to, false);
     }
     drop list_push(@more, to + "");
     pass relay run(w, llc, @more, to);
 };
 
-// Any assembler but LLVM's is spoken to as GNU's. (TOOLS.md has the words for each.)
-func:assemble = NIL(Work->:w, string:from, string:to) {
+// Assembly that's `by_hand`, or what comes of C. Any assembler but LLVM's is spoken to as GNU's. (TOOLS.md has the words for each.)
+func:assemble = NIL(Work->:w, string:from, string:to, bool:by_hand) {
     List<string>:words = raw list_init::<string>(8i64);
     string:exe = relay assembler(w);
-    if (raw starts(raw named_after(exe, ""), "llvm-mc")) {
+    List<string>:said = raw list_init::<string>(8i64);
+    drop asked_for(w, by_hand, @said);
+    if (raw is_llvms(raw named_after(exe, ""))) {
+        Asked:asked = raw in_llvms_words(@said);
         drop list_push(@words, "-filetype=obj");
         drop list_push(@words, "-triple=x86_64-linux-gnu");
+        drop add(@words, @asked.both);
+        drop add(@words, @asked.apart);
+        if (by_hand) {
+            drop add(@words, @asked.by_hand);
+            if (w.folder.len > 0i64) { drop list_push(@words, "--fdebug-compilation-dir=" + w.folder); }
+        }
         drop list_push(@words, from + "");
         drop list_push(@words, "-o");
         drop list_push(@words, to + "");
     }
     else {
         drop list_push(@words, "--64");
-        for (int64:i in 0i64...w.for_as.count) { drop list_push(@words, w.for_as[i] + ""); }
+        drop add(@words, @said);
         drop list_push(@words, "-o");
         drop list_push(@words, to + "");
         drop list_push(@words, from + "");
@@ -739,7 +804,7 @@ func:compile = string(Work->:w, int64:i) {
         relay front(w, path, kind, from);
     }
     if (is_assembly) {
-        relay assemble(w, from, object);
+        relay assemble(w, from, object, true);
         pass object;
     }
     if (w.stage == Stage.Assembly) {
@@ -984,20 +1049,36 @@ func:reply = NIL(Work->:w) {
     pass relay nio_end(@o);
 };
 
+// Is an object file made of it? Then what -Wa, says counts.
+func:is_assembled = bool(Work->:w, int64:i) never fails {
+    if (w.stage == Stage.Preprocess || w.stage == Stage.Assembly) { pass false; }
+    string:kind = w.kinds[i] + "";
+    if (raw kind.eq("s") || raw kind.eq("S")) { pass true; }
+    if (raw kind.eq("c") || raw kind.eq("i")) { pass w.stage != Stage.Check && !w.llvm_text; }
+    pass (raw kind.eq("ll") || raw kind.eq("bc")) && !w.llvm_text;
+};
+
 func:all_of_it = NIL(Work->:w) {
     if (w.show) { drop say(VERSION); drop say(LIKE_GCC); if (w.files.count == 0i64) { pass NIL; } }
     if (w.files.count == 0i64) { drop say("npkcee: which file?"); fail Failed; }
     int64:read = 0i64;
+    bool:assembles = false;
     for (int64:i in 0i64...w.files.count) {
         // Standard input can be a file too: `- < m.c`.
         drop list_push(@w.given, raw mark_of(is (raw w.files[i].eq("-")) : "/proc/self/fd/0" : w.files[i] + ""));
         if (raw is_read(w, i)) { read += 1i64; }
+        if (raw is_assembled(w, i)) { assembles = true; }
         if (raw has_rule(w.kinds[i])) { w.rules += 1i64; }
     }
     // With -M and -MM only rules come of them, and with -fsyntax-only nothing.
     if (w.output.len > 0i64 && (is (w.deps_only) : w.rules : read) > 1i64 && !(raw links(w)) && w.stage != Stage.Check) { drop say("npkcee: there's one name for what comes of several files"); fail Failed; }
     // Before anything is made, and whatever was asked for.
     relay spare(w, "the result", is (w.output.len == 0i64 && w.stage == Stage.Program) : "a.out" : w.output + "");
+    // GNU's assembler says itself what it doesn't know.
+    if (assembles && raw is_llvms(raw named_after(raw find_assembler(w), ""))) {
+        Asked:asked = raw in_llvms_words(@w.for_as);
+        if (asked.wrong.len > 0i64) { drop say(asked.wrong); fail Failed; }
+    }
     List<string>:made = raw list_init::<string>(8i64);
     bool:fine = true;
     for (int64:i in 0i64...w.files.count) {
@@ -1015,7 +1096,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), lines: false, dwarf: "5", folder: "", hushed: false, only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

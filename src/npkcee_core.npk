@@ -37,6 +37,7 @@ struct:Job = {
     string:output;
     string:deps;                // the file that says what this one is made from, or nothing
     string:careful;             // the file to make when registers have to be given out with care
+    string:outside;             // and the one when there's `asm` outside of functions
     string:deps_for;            // and what it says that of
     bool:deps_own;              // without the system's headers
     bool:deps_phony;
@@ -253,6 +254,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("--direct")) { s.opt.direct = true; }
         else if (raw starts(a, "--called=")) { job.called = raw part(a, 9i64, a.len); }
         else if (raw starts(a, "--careful-registers=")) { job.careful = raw part(a, 20i64, a.len); }
+        else if (raw starts(a, "--asm-outside=")) { job.outside = raw part(a, 14i64, a.len); }
         else if (raw starts(a, "--deps=")) { job.deps = raw part(a, 7i64, a.len); }
         else if (raw starts(a, "--deps-for=")) { job.deps_for = raw part(a, 11i64, a.len); }
         else if (raw a.eq("--deps-own")) { job.deps_own = true; }
@@ -395,7 +397,7 @@ func:file_for = NioW(Session->:s, string:path) {
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", deps_own: false, deps_phony: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", outside: "", deps_own: false, deps_phony: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
     if (!s.stopped && job.input.len == 0i64) {
         nio_line(@s.err, USAGE) ?! CannotWrite;
@@ -440,8 +442,13 @@ func:main = int32(cstring[]:argv) {
         else if (job.only_pp) { emit_preprocessed(@s, @out, job.marks) ?! CannotWrite; } else { write_module(@s, @out) ?! CannotWrite; }
         nio_end(@out) ?! CannotWrite;
     }
+    // These two are empty: that they're there says it.
     if (job.careful.len > 0i64 && s.careful_registers && s.errors == 0i64) {
         NioW:to = file_for(@s, job.careful) ?! CannotWrite;
+        nio_end(@to) ?! CannotWrite;
+    }
+    if (job.outside.len > 0i64 && s.file_asm.count > 0i64 && s.errors == 0i64) {
+        NioW:to = file_for(@s, job.outside) ?! CannotWrite;
         nio_end(@to) ?! CannotWrite;
     }
     if (job.deps.len > 0i64) {
