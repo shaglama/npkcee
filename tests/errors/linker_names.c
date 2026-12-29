@@ -30,6 +30,14 @@ int has_both(void) __attribute__((alias("real")));
 int has_both(void) { return 3; }                        //~ error TYP-182
 int by_pragma(void) { return 3; }                       //~ error TYP-182
 #pragma weak by_pragma = real
+int says_so_later(void) { return 3; }                   //~ error TYP-182
+int says_so_later(void) __attribute__((alias("real")));
+__attribute__((alias("real"))) int beside_it(void) { return 3; }                //~ warning TYP-052
+__attribute__((ifunc("real"))) int chosen_beside_it(void) { return 3; }         //~ warning TYP-052
+static __attribute__((weakref("real"))) int a_ref_beside_it(void) { return 3; } //~ warning TYP-052
+int both(void) __attribute__((alias("real")));
+__attribute__((alias("real"))) int both(void) { return 3; }                     //~ warning TYP-052 error TYP-182
+int a_chosen_variable __attribute__((ifunc("real")));   //~ warning TYP-052
 extern int no_function __attribute__((alias("real")));  //~ error TYP-183
 #pragma weak a_function = value
 int a_function(void);                                   //~ error TYP-183

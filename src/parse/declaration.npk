@@ -49,6 +49,17 @@ func:check_room = NIL(Session->:s, Decl->:v) never fails {
     pass NIL;
 };
 
+// With `alias`, `ifunc` or `weakref` a name stands for something else. Where it can't, that does nothing, as with GCC.
+func:stand_alone = NIL(Session->:s, Decl->:v, string:why) never fails {
+    string:which = is (v.weakref) : "weakref" + "" : (is (v.chosen) : "ifunc" + "" : "alias" + "");
+    drop warn(s, v.loc, TYP + 52i64, `the attribute "&{which}" does nothing for "&{raw name_of(s, v.name)}", &{why}`);
+    if (v.weakref) { v.link_name = NO_SYM; v.weak = false; }
+    v.weakref = false;
+    v.alias = NO_SYM;
+    v.chosen = false;
+    pass NIL;
+};
+
 // A declaration, as far as its words and its declarator say.
 func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     int64:lanes = a.vector;
@@ -80,6 +91,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
         v.weak = true;
         v.weakref = true;
     }
+    if (v.chosen && v.kind == DKind.Var) { drop stand_alone(s, @v, "which isn't a function"); }
     pass v;
 };
 
@@ -415,6 +427,7 @@ func:not_as_said = bool(Session->:s, TypeDesc:d, DOp:op) never fails {
 
 func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
     Decl:v = given;
+    if (v.alias.i != 0i64 || v.weakref) { drop stand_alone(s, @v, "which has a body"); }
     int64:sizes = s.sizes.count;
     if (op.names_only) { relay old_parameters(s, op); }
     // GNU's `extern inline` gives way to one that's written out later for everybody.
