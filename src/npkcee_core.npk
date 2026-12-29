@@ -23,6 +23,7 @@ use "./sema/types.npk".*;
 use "./source/diag.npk".*;
 use "./source/intern.npk".*;
 use "./source/source_map.npk".*;
+use "./source/warnings.npk".*;
 
 error:CannotWrite;
 
@@ -175,33 +176,18 @@ func:is_harmless = bool(string:a) never fails {
     pass raw has_name(HARMLESS_F, raw part(a, is (raw starts(a, "-fno-")) : 5i64 : 2i64, stop));
 };
 
-// Is `kind`, one of the old mistakes or TOLD, among what GCC or Clang calls `name`?
-func:is_called = bool(int64:kind, string:name) never fails {
-    if (raw name.eq("everything")) { pass true; }
-    pick (kind) {
-        (OLD_CALL) { pass raw name.eq("implicit-function-declaration") || raw name.eq("implicit") || raw name.eq("all"); },
-        (OLD_INT) { pass raw name.eq("implicit-int") || raw name.eq("implicit") || raw name.eq("all"); },
-        (OLD_NUMBER) { pass raw name.eq("int-conversion"); },
-        (OLD_RETURN) { pass raw name.eq("return-mismatch") || raw name.eq("return-type"); },
-        (OLD_POINTER) { pass raw name.eq("incompatible-function-pointer-types") || raw name.eq("incompatible-pointer-types"); },
-        (OLD_NAMES) { pass raw name.eq("declaration-missing-parameter-type"); },
-        (*) { pass raw name.eq("cpp") || raw name.eq("#warnings"); }
+// An option that starts with -W, but for -Werror and -Wno-error. Nothing comes of the name of a warning that npkcee doesn't have.
+func:read_wish = NIL(Session->:s, string:a) never fails {
+    if (raw starts(a, "-Wno-attributes=")) {
+        if (!(raw hush_attributes(s, raw part(a, 16i64, a.len)))) { drop complain(s, `"&{a}" needs VENDOR::NAME or VENDOR:: after the =, or some of them with commas between them`); }
+        pass NIL;
     }
-};
-
-// What an option that starts with -W says of the old mistakes and of #warning. There's nothing to do about any other.
-func:say_of_old = NIL(Session->:s, string:a) never fails {
-    Said:now = Said.Nothing;
+    Said:what = Said.On;
     int64:from = 2i64;
-    if (raw starts(a, "-Wno-error=")) { now = Said.Warning; from = 11i64; }
-    else if (raw starts(a, "-Werror=")) { now = Said.Error; from = 8i64; }
-    else if (raw starts(a, "-Wno-")) { now = Said.Off; from = 5i64; }
-    string:name = raw part(a, from, a.len);
-    for (int64:kind in 0i64...7i64) {
-        if (!(raw is_called(kind, name))) { continue; }
-        // -WNAME only takes -Wno-NAME back.
-        if (now != Said.Nothing || s.opt.habits[kind] == Said.Off) { s.opt.habits[kind] = now; }
-    }
+    if (raw starts(a, "-Wno-error=")) { what = Said.Warning; from = 11i64; }
+    else if (raw starts(a, "-Werror=")) { what = Said.Error; from = 8i64; }
+    else if (raw starts(a, "-Wno-")) { what = Said.Off; from = 5i64; }
+    drop list_push(@s.opt.wishes, Wish{ what: what, name: raw intern(s, raw part(a, from, a.len)) });
     pass NIL;
 };
 
@@ -284,7 +270,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-fsyntax-only")) { job.only_check = true; }
         else if (raw a.eq("-w")) { s.opt.quiet = true; }
         else if (raw a.eq("-Werror")) { s.opt.strict = true; }
-        else if (raw starts(a, "-W")) { drop say_of_old(s, a); }
+        else if (raw a.eq("-Wno-error")) { s.opt.strict = false; }
+        else if (raw starts(a, "-W")) { drop read_wish(s, a); }
         else if (raw a.eq("-fpermissive")) { s.opt.permissive = true; }
         else if (raw a.eq("-fno-permissive")) { s.opt.permissive = false; }
         else if (raw starts(a, "-g") && raw read_debug(@debug, a) != DebugWord.Unknown) { }

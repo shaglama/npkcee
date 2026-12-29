@@ -14,6 +14,7 @@ use "../lex/literals.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
+use "../source/warnings.npk".*;
 use "./embed.npk".*;
 use "./if_eval.npk".*;
 use "./macro_expand.npk".*;
@@ -48,14 +49,15 @@ pub func:finish_line = NIL(Session->:s) never fails {
 func:nothing_after = NIL(Session->:s, string:what) never fails {
     Token:t = raw lex(s);
     if (t.kind != Tok.Newline) {
-        drop warn(s, t.loc, PP + 1i64, `nothing belongs after &{what}`);
+        bool:label = raw what.eq("#else") || raw what.eq("#endif");
+        drop warn_as(s, t.loc, is (label) : " endif-labels extra-tokens " : raw names_of(PP + 1i64), PP + 1i64, `nothing belongs after &{what}`);
         drop finish_line(s);
     }
     pass NIL;
 };
 
 // The rest of the line as it's written.
-func:rest_of_line = string(Session->:s) never fails {
+pub func:rest_of_line = string(Session->:s) never fails {
     int64:from = s.now.pos;
     while (s.text[from] == 32u8 || s.text[from] == 9u8) unbounded { from += 1i64; }     // the line has an end
     drop finish_line(s);
@@ -423,7 +425,8 @@ func:define = NIL(Session->:s) never fails {
             drop list_truncate(@s.macro_params, m.first_param);
             pass NIL;
         }
-        drop warn(s, loc, PP + 8i64, `"&{raw name_of(s, name)}" was defined as something else`);
+        bool:own = s.macros[was.i].special != Special.Ordinary;
+        drop warn_as(s, loc, is (own) : " builtin-macro-redefined " : raw names_of(PP + 8i64), PP + 8i64, `"&{raw name_of(s, name)}" was defined as something else`);
         if (s.macros[was.i].loc.v != 0i64 && s.said) { drop note(s, s.macros[was.i].loc, "here"); }
     }
     s.syms[name.i].macro_id = MacroId{ i: s.macros.count };

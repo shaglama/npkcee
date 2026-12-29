@@ -304,3 +304,12 @@ The documents in [research/](../research) are the plan as it was written, and st
     - *Quiet until now:* `alias` or `ifunc` in a declaration inside a function made the name in this file. As with GCC it does nothing there, and there's a warning. (Clang says nothing.)
     - A function that has been declared with `weakref` can be declared again without it.
     - `tests/command.py` has 12 more checks beside GCC and Clang. With the npkcee before, 5 fail.
+119. **`#pragma GCC diagnostic`** says what becomes of warnings. *Quiet until now:* it did nothing. So a warning that a program hides was shown, with `-Werror` it stopped the build, and what a program makes an error was only a warning.
+    - **`push`, `pop`, `ignored`, `warning` and `error`** count from where they stand, also from a `_Pragma` in a macro, and for what's only found when the file has ended. `-E` goes by them, and passes them on.
+    - **`-WNAME`, `-Wno-NAME`, `-Werror=NAME` and `-Wno-error=NAME`** know all of npkcee's warnings, by the names that GCC has for them and by Clang's. *Quiet until now:* they only knew `#warning` and the mistakes that were allowed once, such as a call of an undeclared function. `-Wno-error` did nothing after `-Werror`.
+    - **A name counts for more than a group that it's in**, as with GCC. `-Wno-implicit-function-declaration -Wall` hides those, where npkcee refused them. `-Wno-NAME -Wno-error=NAME` hides too.
+    - `-Wno-attributes=vendor::name` and `#pragma GCC diagnostic ignored_attributes "vendor::name"` are about the attributes of another tool, or all of them with `vendor::`. A `pop` doesn't take that back, as with GCC.
+    - **`#pragma GCC dependency "file"`** warns when that file is newer than the one that has the pragma. *Quiet until now:* it did nothing.
+    - Of a name that npkcee doesn't know nothing is said, where GCC warns: it could be any of GCC's or Clang's.
+    - In one case npkcee does what GCC's manual says, and GCC doesn't. When the command has both `-Wno-NAME` and `-Wno-error=NAME`, and a pragma turns that warning on, a `pop` turns it off again.
+    - `tests/diagnostics.py` is new: random programs with such pragmas and options. In 3,000 of them npkcee says the same on each line as GCC or Clang. With the npkcee before, 167 of 300 are wrong. `tests/command.py` has 363 more checks, nearly all beside GCC or Clang. With the npkcee before, 216 fail.

@@ -13,9 +13,11 @@ use "../contracts/source.npk".*;
 use "../contracts/words.npk".*;
 use "../lex/literals.npk".*;
 use "../sema/linker_names.npk".*;
+use "../source/clock.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
+use "../source/warnings.npk".*;
 use "./directives.npk".*;
 use "./emit_e.npk".*;
 use "./macro_expand.npk".*;
@@ -100,7 +102,7 @@ func:pack = NIL(Session->:s) never fails {
         if (value < 0i64) { pass raw warn(s, number.loc, PP + 32i64, "#pragma pack takes 1, 2, 4, 8 or 16, and is ignored"); }
     }
     t = raw lex(s);
-    if (t.kind != Tok.Newline) { drop warn(s, t.loc, PP + 1i64, "nothing belongs after the )"); }
+    if (t.kind != Tok.Newline) { drop warn_as(s, t.loc, PRAGMAS, PP + 1i64, "nothing belongs after the )"); }
     if (how == Word.Push) { drop list_push(@s.pack_stack, PushedPack{ name: name, was: s.pack }); }
     if (how == Word.Pop) { drop unpack(s, name, loc); }
     if (value >= 0i64) { s.pack = value; }
@@ -115,7 +117,7 @@ func:visibility = NIL(Session->:s) never fails {
         if (s.shown_stack.count > 0i64) { s.shown = raw list_pop(@s.shown_stack); }
         else { drop warn(s, t.loc, PP + 33i64, "there's no #pragma GCC visibility push for this"); }
         t = raw lex(s);
-        if (t.kind != Tok.Newline) { drop warn(s, t.loc, PP + 1i64, "nothing belongs after pop"); }
+        if (t.kind != Tok.Newline) { drop warn_as(s, t.loc, PRAGMAS, PP + 1i64, "nothing belongs after pop"); }
         pass NIL;
     }
     Token:open = raw lex(s);
@@ -130,14 +132,14 @@ func:visibility = NIL(Session->:s) never fails {
     t = raw lex(s);
     if (t.kind == Tok.RParen) { t = raw lex(s); }
     else { drop warn(s, t.loc, PP + 31i64, "a ) is missing here"); }
-    if (t.kind != Tok.Newline) { drop warn(s, t.loc, PP + 1i64, "nothing belongs after the )"); }
+    if (t.kind != Tok.Newline) { drop warn_as(s, t.loc, PRAGMAS, PP + 1i64, "nothing belongs after the )"); }
     pass NIL;
 };
 
 // After #pragma GCC system_header the rest of this header counts as the system's.
 func:system_from_here = NIL(Session->:s, Loc:loc) never fails {
     FileId:f = s.now.file;
-    if (f.i == s.main_file.i) { pass raw warn(s, loc, PP + 31i64, "#pragma GCC system_header is only for headers, and is ignored"); }
+    if (f.i == s.main_file.i) { pass raw warn_as(s, loc, " pragma-system-header-outside-header ", PP + 31i64, "#pragma GCC system_header is only for headers, and is ignored"); }
     int64:offset = s.now.pos - s.files[f.i].at;
     Place:p = raw place_of(s, raw loc_in_file(f, offset));
     pass raw add_note(s, f, LineNote{ offset: offset, physical: p.physical, line: p.line, name: p.name, system: true });
@@ -189,7 +191,7 @@ func:said_there = string(Session->:s, Loc:loc, Form->:form) never fails {
         if (i == stop || s.pool[i].kind != Tok.RParen) { <-form = Form.Open; pass text; }
         i += 1i64;
     }
-    if (i < stop) { drop warn(s, s.pool[i].loc, PP + 1i64, "nothing belongs after the text"); }
+    if (i < stop) { drop warn_as(s, s.pool[i].loc, PRAGMAS, PP + 1i64, "nothing belongs after the text"); }
     pass text;
 };
 
@@ -231,6 +233,77 @@ func:poison = NIL(Session->:s) never fails {
     pass NIL;
 };
 
+// The strings that come next, as one: `"a" "b"`. As with GCC there are no macros here, and nothing is said of what follows.
+func:plain_strings = string(Session->:s, bool->:there) never fails {
+    string:all = "";
+    Token:t = raw lex(s);
+    <-there = t.kind == Tok.Str && raw prefix_of(s, t) == Prefix.None;
+    while (t.kind == Tok.Str && raw prefix_of(s, t) == Prefix.None) unbounded {          // the line has an end
+        all = all + raw text_of(s, t.at + 1i64, t.len - 2i64);
+        t = raw lex(s);
+    }
+    pass all;
+};
+
+// #pragma GCC diagnostic push, and pop; and ignored, warning or error with an option's name: "-Wcpp". Without a push a pop brings back
+// what the command says, as with GCC.
+func:diagnostic = NIL(Session->:s, Loc:loc) never fails {
+    Token:t = raw lex(s);
+    string:how = raw spelling(s, t);
+    if (raw how.eq("push")) { drop list_push(@s.change_stack, s.changes.count); pass NIL; }
+    Change:new = Change{ from: s.had.count, wish: Wish{ what: Said.On, name: NO_SYM }, back: -1i64 };
+    if (raw how.eq("pop")) {
+        new.back = is (s.change_stack.count > 0i64) : raw list_pop(@s.change_stack) : 0i64;
+        drop list_push(@s.changes, new);
+        pass NIL;
+    }
+    if (raw how.eq("ignored")) { new.wish.what = Said.Off; }
+    if (raw how.eq("warning")) { new.wish.what = Said.Warning; }
+    if (raw how.eq("error")) { new.wish.what = Said.Error; }
+    bool:attributes = raw how.eq("ignored_attributes");
+    if (new.wish.what == Said.On && !attributes) {
+        string:other = is (t.kind == Tok.Newline) : "" : `, and not "&{how}"`;
+        pass raw warn(s, loc, PP + 31i64, `#pragma GCC diagnostic needs push, pop, ignored, warning or error after it&{other}, and is ignored`);
+    }
+    bool:there = false;
+    string:name = raw plain_strings(s, @there);
+    if (!there) { pass raw warn(s, loc, PP + 31i64, `#pragma GCC diagnostic &{how} needs a string after it, and is ignored`); }
+    if (attributes) {
+        if (!(raw hush_attributes(s, name))) { drop err(s, loc, PP + 37i64, `this takes "VENDOR::NAME" or "VENDOR::", or some of them with commas between them, and not "&{name}"`); }
+        pass NIL;
+    }
+    string:start = string_slice(name, 0i64, 2i64) ?| "";
+    string:next = string_slice(name, 2i64, 5i64) ?| "";
+    if (!(raw start.eq("-W")) || raw next.eq("no-") || raw next.eq("err")) {
+        pass raw warn(s, loc, PP + 31i64, `#pragma GCC diagnostic &{how} needs an option such as "-Wcpp", and not "&{name}", and is ignored`);
+    }
+    new.wish.name = raw intern(s, string_slice(name, 2i64, name.len) ?| "");
+    drop list_push(@s.changes, new);
+    pass NIL;
+};
+
+// #pragma GCC dependency "file" text: when that file is newer than this one it says so, and then the text, as it's written.
+func:dependency = NIL(Session->:s, Loc:loc) never fails {
+    Token:t = raw lex_header(s);
+    bool:quoted = t.kind == Tok.Str && s.text[t.at] == 34u8;
+    if (!quoted && t.kind != Tok.Header) { pass raw err(s, loc, PP + 37i64, "#pragma GCC dependency needs a \"file\" or a <file>"); }
+    HeaderName:h = HeaderName{ fine: true, quoted: quoted, name: raw text_of(s, t.at + 1i64, t.len - 2i64) };
+    // With _Pragma it's looked for from the file that has that.
+    FileId:was = s.now.file;
+    if (was.i == NO_FILE.i) { s.now.file = raw loc_file(raw in_file(s, loc)); }
+    FoundFile:f = raw find_header(s, h.name, h.quoted, false);
+    bool:missed = !f.found && raw can_miss(s, h);
+    string:own = raw name_of(s, s.files[s.now.file.i].path);
+    s.now.file = was;
+    if (missed) { pass NIL; }
+    if (!f.found) { pass raw unreadable(s, loc, PP + 5i64, `there's no file "&{h.name}" in the folders for headers`); }
+    if ((changed_at(f.path) ?| 0i64) <= (changed_at(own) ?| 0i64)) { pass NIL; }
+    drop warn(s, loc, PP + 52i64, `this file is older than "&{f.path}"`);
+    string:text = raw rest_of_line(s);
+    if (text.len > 0i64) { drop warn(s, loc, PP + 52i64, text); }
+    pass NIL;
+};
+
 // --- what's said to the linker ----------------------------------------------------------------------------------
 
 // #pragma weak f, and #pragma weak f = g
@@ -246,7 +319,7 @@ func:weak = NIL(Session->:s, Loc:loc) never fails {
         if (fine) { t = raw lex(s); }
     }
     if (!fine) { pass raw warn(s, loc, PP + 31i64, "#pragma weak needs a name, or two with a = between them, and is ignored"); }
-    if (t.kind != Tok.Newline) { drop warn(s, t.loc, PP + 1i64, "nothing belongs after the name"); }
+    if (t.kind != Tok.Newline) { drop warn_as(s, t.loc, PRAGMAS, PP + 1i64, "nothing belongs after the name"); }
     pass raw say_weak(s, name.sym, real, loc);
 };
 
@@ -257,7 +330,7 @@ func:redefine_extname = NIL(Session->:s, Loc:loc) never fails {
     if (rest.exp_count < 2i64 || s.pool[at].kind != Tok.Ident || s.pool[at + 1i64].kind != Tok.Ident) {
         pass raw warn(s, loc, PP + 31i64, "#pragma redefine_extname needs two names, and is ignored");
     }
-    if (rest.exp_count > 2i64) { drop warn(s, s.pool[at + 2i64].loc, PP + 1i64, "nothing belongs after the second name"); }
+    if (rest.exp_count > 2i64) { drop warn_as(s, s.pool[at + 2i64].loc, PRAGMAS, PP + 1i64, "nothing belongs after the second name"); }
     pass raw say_name(s, s.pool[at].sym, s.pool[at + 1i64].sym, loc);
 };
 
@@ -284,6 +357,8 @@ func:pragma = NIL(Session->:s) never fails {
             if (w == Word.Visibility) { drop visibility(s); }
             if (w == Word.Poison) { drop poison(s); }
             if (w == Word.Warn || w == Word.Err) { drop complain(s, w, t.loc); }
+            if (w == Word.Diagnostic) { drop diagnostic(s, t.loc); }
+            if (w == Word.Dependency) { drop dependency(s, t.loc); }
         },
         (Word.Message) { drop message(s, t.loc); },
         (Word.Weak) { drop weak(s, t.loc); },
@@ -311,8 +386,8 @@ func:standard_pragma = NIL(Session->:s) never fails {
 };
 
 // Is the #pragma that comes next for the preprocessor alone, and does -E pass it on? What's for it alone is followed there too, and
-// isn't passed on, as with GCC and Clang. Only with -dD the reader still has to know what becomes of a macro. And the names that a
-// macro stands for are in what's passed on where GCC expands them: a reader has no macros any more.
+// isn't passed on, as with GCC and Clang. Only with -dD the reader still has to know what becomes of a macro, and `GCC diagnostic` is for
+// both. And the names that a macro stands for are in what's passed on where GCC expands them: a reader has no macros any more.
 #[derive(Copy)]
 struct:Whose = { bool:ours; bool:passed; bool:expanded; };
 
@@ -324,9 +399,10 @@ func:whose = Whose(Session->:s) never fails {
     s.keep_unknown = false;
     s.now = was;
     bool:of_macros = w == Word.PushMacro || w == Word.PopMacro;
-    bool:ours = w == Word.Once || of_macros || second == Word.SystemHeader || second == Word.Poison || second == Word.Warn || second == Word.Err;
+    bool:for_both = second == Word.Diagnostic;
+    bool:ours = w == Word.Once || of_macros || for_both || second == Word.SystemHeader || second == Word.Poison || second == Word.Warn || second == Word.Err || second == Word.Dependency;
     pass Whose{
-        ours: ours, passed: s.opt.keep_pragmas && (!ours || of_macros && s.opt.keep_defines),
+        ours: ours, passed: s.opt.keep_pragmas && (!ours || for_both || of_macros && s.opt.keep_defines),
         expanded: w == Word.Message || w == Word.RedefineExtname };
 };
 

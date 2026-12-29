@@ -12,6 +12,7 @@ use "../contracts/session.npk".*;
 use "../parse/scope.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "./complex_ops.npk".*;
 use "./convert.npk".*;
 use "./softfloat.npk".*;
@@ -30,6 +31,10 @@ func:op_text = string(EOp:op) never fails {
 // --- constants --------------------------------------------------------------------------------------
 
 pub func:yes_no = ExprId(Session->:s, bool:v, Loc:loc) never fails { pass raw int_of(s, is (v) : 1i64 : 0i64, T_INT, loc); };
+
+func:warn_of_shift = NIL(Session->:s, bool:negative, int64:bits, Loc:loc) never fails {
+    pass raw warn_as(s, loc, is (negative) : " shift-count-negative " : " shift-count-overflow ", TYP + 11i64, `this shifts by a number that isn't from 0 to &{bits - 1i64}`);
+};
 
 // Two integers of the type `ty`. None when the result is undefined, so it's left for the program to meet.
 func:fold_integers = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
@@ -58,7 +63,7 @@ func:fold_integers = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:
         (EOp.BitXor) { r = x ^ y; },
         (EOp.Shl, EOp.Shr) {
             if (sy < 0i128 || y >= (bits =>! uint128)) {
-                drop warn(s, loc, TYP + 11i64, `this shifts by a number that isn't from 0 to &{bits - 1i64}`);
+                drop warn_of_shift(s, sy < 0i128, bits, loc);
                 pass NO_EXPR;
             }
             if (op == EOp.Shl) { pass raw int_expr(s, x << y, ty, loc); }
@@ -305,7 +310,7 @@ func:pointers_compared = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc
         QT:u = raw elem_of(s, p);
         QT:v = raw elem_of(s, q);
         if (!(raw is_void(s, u)) && !(raw is_void(s, v)) && !(raw compatible(s, raw unqual(u), raw unqual(v)))) {
-            drop warn(s, loc, TYP + 21i64, `these point at different types: "&{raw type_text(s, u)}" and "&{raw type_text(s, v)}"`);
+            drop warn_as(s, loc, " compare-distinct-pointer-types ", TYP + 21i64, `these point at different types: "&{raw type_text(s, u)}" and "&{raw type_text(s, v)}"`);
         }
         b = raw cast_to(s, b, p);
     }
@@ -379,7 +384,7 @@ func:check_shift = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never f
     if (op != EOp.Shl && op != EOp.Shr || !(raw is_int(s, b))) { pass NIL; }
     int64:bits = raw bits_of(s, raw type_of(s, a));
     int64:by = raw small_value(s, b);
-    if (by < 0i64 || by >= bits) { drop warn(s, loc, TYP + 11i64, `this shifts by a number that isn't from 0 to &{bits - 1i64}`); }
+    if (by < 0i64 || by >= bits) { drop warn_of_shift(s, by < 0i64, bits, loc); }
     pass NIL;
 };
 
@@ -427,7 +432,7 @@ func:pointer_choice = QT(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
             QT:one = raw composite(s, raw unqual(u), raw unqual(v));
             pass raw pointer_to(s, raw qualified(s, one, quals));
         }
-        drop warn(s, loc, TYP + 21i64, `these point at different types: "&{raw type_text(s, u)}" and "&{raw type_text(s, v)}"`);
+        drop warn_as(s, loc, " incompatible-pointer-types pointer-type-mismatch ", TYP + 21i64, `these point at different types: "&{raw type_text(s, u)}" and "&{raw type_text(s, v)}"`);
         pass raw pointer_to(s, QT{ t: T_VOID, q: quals });
     }
     if (pa && raw is_integer(s, q) || pb && raw is_integer(s, p)) {

@@ -15,6 +15,7 @@ use "../sema/operators.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "./attributes.npk".*;
 use "./declaration.npk".*;
 use "./expression.npk".*;

@@ -729,6 +729,81 @@ for line, *told in each(CAREFUL, [f"$CC {options} -c {what}" for what in ("own.c
 for line, *told in each({"x.c": "#include <string.h>\nvoid f(char *to) { strcpy(to, \"x\"); }\n"}, [f"$CC -O2 -Werror -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={level} -c x.c" for level in (2, 3)], NPKCEE, "gcc"):
     check(line, [t[0] for t in told] == [0, 0], str(told[0][:3]))
 
+# What the -W options and #pragma GCC diagnostic say of a warning, of a mistake that C had room for once, and of a #warning: on each line the same as with GCC. X is its
+# name there, W a line that has it, and each other word a #pragma. tests/diagnostics.py has many more, at random.
+def kinds(name, err):
+    """What's said of which lines of a file: E is an error, and w a warning."""
+    found = {}
+    for m in re.finditer(r"^(?:\./)?%s:(\d+):\d+: (?:fatal )?(warning|error): " % re.escape(name), err, re.M):
+        found.setdefault(int(m[1]), []).append("w" if m[2] == "warning" else "E")
+    return found
+MISTAKE = {"shift-count-overflow": "int f%d(void) { return 1 << 40; }", "int-conversion": "int *v%d = 5;", "cpp": "#warning %d"}
+SAID = [("", "W ignored W warning W error W"), ("", "W push ignored W pop W"), ("", "push error W push ignored W pop W pop W pop W"), ("", "ignored W pop W"), ("-Werror", "W push warning W pop W ignored W"), ("-Werror=X", "W push warning W pop W ignored W"),
+        ("-Wno-X", "W push warning W pop W push error W pop W"), ("-Wno-error=X", "W error W ignored W pop W"), ("-w", "W warning W error W"), ("-Werror", "push pop W")]
+SAID += [(options, "W") for options in ("-w -Werror=X", "-w -Werror", "-Werror -Wno-error=X", "-Wno-error=X -Werror", "-Wno-X -Werror=X", "-Werror=X -Wno-X", "-Werror=X -Wno-error=X", "-Wno-error=X -Werror=X", "-Werror=X -WX", "-Wno-X -Wno-error=X",
+                                        "-Wno-error=X -Wno-X", "-Wno-X -WX", "-Wno-error=X -WX", "-Werror=X -Wno-X -WX", "-Werror=X -Wno-error", "-Werror -Wno-error", "-Wno-error -Werror", "-Wno-X -Wall", "-Wno-X -Werror", "-WX", "-Wall")]
+sayings = {}
+for name, line in MISTAKE.items():
+    for i, (options, words) in enumerate(SAID):
+        text = "\n".join(line % n if w == "W" else "#pragma GCC diagnostic " + w + ("" if w in ("push", "pop") else f' "-W{name}"') for n, w in enumerate(words.split())) + "\n"
+        sayings[f"{name}.{i}.c"] = (options.replace("X", name), text)
+# A name counts for more than a group that it's in. To ignore a group with a #pragma does nothing to what's in it.
+CALL = "void f(void) { nosuch(); }\n"
+for i, options in enumerate(("-Wno-implicit-function-declaration -Wall", "-Wall -Wno-implicit-function-declaration", "-Wno-implicit -Wall", "-Wno-implicit-function-declaration -Wimplicit", "-Wno-all", "-Wno-all -Wimplicit", "-Wno-implicit -Wimplicit-function-declaration")):
+    sayings[f"group.{i}.c"] = (options, CALL)
+for i, says in enumerate(('ignored "-Wimplicit"', 'ignored "-Wall"', 'warning "-Wimplicit"', 'warning "-Wall"')):
+    sayings[f"group.p.{i}.c"] = ("", f"#pragma GCC diagnostic {says}\n" + CALL)
+# How it's written, and what's no way to: that's told, and has no effect.
+SHIFT = "int f(void) { return 1 << 40; }\n"
+QUOTED = '"-Wshift-count-overflow"'
+for i, says in enumerate(("", " silence", f" fatal {QUOTED}", " ignored", " ignored -Wshift-count-overflow", ' ignored "Wshift-count-overflow"', ' ignored "shift-count-overflow"', ' ignored "-Wno-shift-count-overflow"', ' warning "-Wno-shift-count-overflow"', ' ignored "-O2"',
+                          ' ignored "-w"', ' warning "-Werror=shift-count-overflow"', ' error "-Werror"', ' ignored ""', f" ignored ({QUOTED})", f" ignored L{QUOTED}", " ignored NAME", f" ignored {QUOTED} more", ' ignored "-Wshift-count" "-overflow"', " push more", " pop more",
+                          f"\n#pragma clang diagnostic ignored {QUOTED}", f' push\n_Pragma("GCC diagnostic ignored \\"-Wshift-count-overflow\\"")', f" push\n#define ignored error\n#pragma GCC diagnostic ignored {QUOTED}", f' ignored {QUOTED}\n#include "again.h"')):
+    sayings[f"way.{i}.c"] = ("", f"#define NAME {QUOTED}\n#pragma GCC diagnostic{says}\n{SHIFT}#pragma GCC diagnostic pop\nint g(void) {{ return 1 << 40; }}\n")
+HUSH = '#define HUSH(x) _Pragma("GCC diagnostic push") _Pragma("GCC diagnostic ignored \\"-Wshift-count-overflow\\"") x _Pragma("GCC diagnostic pop")\n'
+sayings["macro.c"] = ("", HUSH + "int f(void) { int a = 1 << 40;\nHUSH(int b = 1 << 40;)\nint c = 1 << 40;\nHUSH(return a + b + c + (1 << 40);)\nreturn 1 << 40; }\n")
+sayings["vendor.c"] = ("", '#pragma GCC diagnostic ignored_attributes "vendor::x,other::"\n[[vendor::x]] int a;\n[[vendor::y(1, 2)]] int b;\n[[other::x]] int c;\n[[nosuch]] int d;\nint e __attribute__((nosuch));\n#pragma GCC diagnostic ignored_attributes\n'
+                       '#pragma GCC diagnostic ignored_attributes "vendor"\n#pragma GCC diagnostic ignored_attributes "vendor::x other::y"\n#pragma GCC diagnostic ignored_attributes ":::"\n')
+for i, options in enumerate(("-Wno-attributes", "-Wno-attributes=vendor::x", "-Wno-attributes=vendor::", "-Wno-attributes=vendor::x,gnu::nosuch", "-Wno-attributes=__vendor__::y,gnu::", "-Wno-attributes=__gnu__::__nosuch__", "-Werror=attributes")):
+    sayings[f"vendor.{i}.c"] = (options, "[[vendor::x]] int a;\n[[vendor::y(1, 2)]] int b;\n[[gnu::nosuch]] int c;\n[[nosuch]] int d;\nint e __attribute__((nosuch));\n[[__vendor__::__x__]] int f;\nint g __attribute__((__nosuch__, other));\n")
+said_in = {name: text for name, (_, text) in sayings.items()} | {"again.h": '#warning\n#pragma GCC diagnostic push\n#pragma GCC diagnostic ignored "-Wcpp"\n#warning\n#pragma GCC diagnostic pop\n#warning\n'}
+line_of = {f"$CC {options} -c {name}": name for name, (options, _) in sayings.items()}
+for line, *told in each(said_in, line_of, NPKCEE, "gcc"):
+    came = [(t[0], kinds(line_of[line], t[2]), kinds("again.h", t[2])) for t in told]
+    check(line + " " + repr(said_in[line_of[line]]), came[0] == came[1], f"\n  npkcee  {came[0]} {told[0][2]}\n  GCC     {came[1]}")
+# -E follows them for what the preprocessor finds, and passes them on, so that what's preprocessed says the same again.
+PASSED = '#warning a\n#pragma GCC diagnostic push\n#pragma   GCC diagnostic ignored "-Wcpp"\n#warning b\n_Pragma("GCC diagnostic error \\"-Wcpp\\"") int a;\n#warning c\n#pragma GCC diagnostic pop\n#pragma GCC diagnostic ignored "-Wshift-count-overflow"\nint f(void) { return 1 << 40; }\n#pragma GCC diagnostic pop\nint g(void) { return 1 << 40; }\n'
+for line, *told in each({"e.c": PASSED, "saved/e.c": PASSED.replace("diagnostic error", "diagnostic warning")}, ["$CC -E e.c", "$CC -E -P e.c", "$CC -E e.c -o e.i 2> no; $CC -c e.i", "cd saved; $CC -save-temps -Wno-cpp -c e.c", "$CC -MM e.c"], NPKCEE, "gcc"):
+    came = [(t[0], kinds("e.c", t[2]), [m.split() for m in re.findall(r"#pragma.*", t[1])]) for t in told]
+    check(line, came[0] == came[1], f"\n  npkcee  {came[0]} {told[0][2]}\n  GCC     {came[1]}")
+# What's only found when the file has ended goes by its line all the same. This one has a name with Clang alone.
+for line, *told in each({"last.c": 'int a[];\n#pragma GCC diagnostic push\nint b[];\n#pragma GCC diagnostic ignored "-Wtentative-definition-array"\nint c[];\n#pragma GCC diagnostic error "-Wtentative-definition-array"\nint d[], e[];\n#pragma GCC diagnostic pop\nint g[];\n'}, ["$CC -c last.c", "$CC -Werror -c last.c", "$CC -Wno-tentative-definition-array -c last.c"], NPKCEE, "clang-20"):
+    came = [(t[0], {n: sorted(k) for n, k in kinds("last.c", t[2]).items()}) for t in told]
+    check(line, came[0] == came[1], str(came))
+# Every name that GCC or Clang has for one of these is a name for npkcee's warning too.
+CASES = ["#if 0\n#endif x", "#if 0\n#else x\n#endif", "#undef A b", "#include <stddef.h> x", "#define A 1\n#define A 2", '#define __FILE__ "x"', "int a = 'ab';", "int a = 'abcd';", 'const char *p = "\\q";', "unsigned long a = 9999999999999999999;", "#if 0\n#endif\nint a; ' x;", "int f(void) { return 1 << -1; }",
+         "int f(int x) { return x << -1; }", "int f(int x) { return x >> 40; }", "int f(void) { return 1 / 0; }", "int f(void) { return 2147483647 + 1; }", "int a = 1e10;", "struct { int b : 2; } s = { 9 };", "int f(int *p, char *q) { return p < q; }", "int f(int *p) { return p == 5; }",
+         "void *f(int c, int *p, char *q) { return c ? p : q; }", "int *f(int c, int *p) { return c ? p : 5; }", "void f(char *); void g(const char *p) { f(p); }", "const int x[2]; int (*q)[2] = &x;", "void f(int *); void g(char *p) { f(p); }", "void f(int *); void (*p)(char) = f;", "int a[1] = { 1, 2 };", "int a = { 1, 2 };",
+         "struct { int x; } a = { 1, 2 };", 'char a[2] = "abcd";', "const char *p = __func__;", "int a __attribute__((nosuch));", "[[nosuch]] int a;", "[[vendor::x]] int a;", "void *f(int) __attribute__((alloc_size(0)));", "int a[];", "void f(void) { nosuch(); }", "void f(void) { return 1; }", "int f(void) { return; }", "#warning x",
+         'void f(void) __asm__("g");\n#pragma redefine_extname f h', "#pragma pack(3)", "#pragma pack(nonsense)", "#pragma pack(pop)", "#pragma pack(1) more", "#pragma GCC visibility pop", '#pragma GCC warning "x"', "#pragma message", "#pragma GCC system_header", "#pragma GCC diagnostic nosuch"]
+cases = {f"c{i}.c": text + "\n" for i, text in enumerate(CASES)}
+names = {}
+for line, *told in each(cases, [f"$CC -std=gnu17 -fsyntax-only {c}" for c in cases], "gcc", "clang-20"):
+    names[line.split()[-1]] = sorted({n for t in told for n in re.findall(r"\[-W([^\],]*)(?:,-W[^\]]*)?\]$", t[2], re.M)} - {"implicit-int", "unknown-pragmas"})
+check("the names of warnings", all(names.values()) and len({n for ns in names.values() for n in ns}) > 30, str([cases[c] for c in names if not names[c]]))
+for line, told in each(cases, [f"$CC -std=gnu17 -fsyntax-only {way}{n} {c}" for c in cases for n in names[c] for way in ("-W", "-Wno-", "-Werror=")], NPKCEE):
+    count_of = len(re.findall(r" (?:warning|error): ", told[2]))
+    mine = "' x" in cases[line.split()[-1]]                                 # there the rest of the line is wrong too
+    check(f"{line} {cases[line.split()[-1]]!r}", (told[0] == 1 and "error: " in told[2]) if "-Werror=" in line else count_of == (2 if mine else 0) if "-Wno-" in line else count_of == (3 if mine else 1), str(told))
+# #pragma GCC dependency "file": is that one newer than this?
+OLD_AND_NEW = {"a.c": '#pragma GCC dependency "newer.h"\n#pragma GCC dependency "newer.h" run make "again"\n#pragma GCC dependency "older.h" not said\n#pragma GCC dependency <newer.h>\n#include "sub/h.h"\nint x;\n', "newer.h": "", "older.h": "", "sub/near.h": "", "sub/h.h": '_Pragma("GCC dependency \\"near.h\\"")\n',
+               "none.c": '#pragma GCC dependency "none.h"\nint x;\n', "bad.c": '#pragma GCC dependency\n#pragma GCC dependency newer.h\n#define N "newer.h"\n#pragma GCC dependency N\nint x;\n'}
+for line, *told in each(OLD_AND_NEW, ["touch -d 2001-01-01 older.h; touch -d 2040-01-01 newer.h sub/near.h; $CC -I. " + options for options in ("-c a.c", "-Werror -c a.c", "-w -c a.c", "-E a.c", "-MM a.c", "-c bad.c", "-w -c bad.c", "-c none.c", "-MM none.c")], NPKCEE, "clang-20", "gcc"):
+    came = [(t[0], kinds("a.c" if "a.c" in line else "bad.c" if "bad.c" in line else "none.c", t[2]), kinds("sub/h.h", t[2]), "dependency" in t[1]) for t in told]
+    if came[2][1].get(2) == ["w", "w"] or came[2][1].get(2) == ["E", "E"]:       # GCC says the text by itself, and so does npkcee
+        came[1][1][2] = came[2][1][2]
+    check(line, came[0] == came[1] and (came[0] == came[2] or "none.c" in line), f"\n  npkcee  {came[0]} {told[0][2]}\n  others  {came[1:]}")
+
 # -MG: a header that isn't there yet is in the rule, by the name that it's asked for by, since make can make it. As with GCC. With -MM one in <>
 # counts as the system's, and it doesn't matter whether that's there.
 MISSING = {"quote.c": '#include "made.h"\nint x;\n', "angle.c": "#include <made.h>\nint x;\n", "deep.c": '#include "sub/made.h"\n#include "sub/there.h"\nint x;\n', "sub/there.h": '#include "also.h"\n#include "./near.h"\n', "sub/near.h": "",

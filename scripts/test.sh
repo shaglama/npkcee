@@ -47,6 +47,7 @@ step "bit-fields without a name in calls" tests/unnamed.py
 step "sums with complex numbers, against Clang" tests/complex.py $(pick 2000 40000)
 step "macros and #if, against Clang and GCC" tests/random_pp.py $(pick 100 1000)
 step "headers of its own and the system's, against Clang and GCC" tests/random_headers.py $(pick 200 3000)
+step "what the -W options and #pragma say of warnings, against GCC and Clang" tests/diagnostics.py $(pick 200 3000)
 step "types in messages, against Clang" tests/type_texts.py $(pick 1000 10000)
 step "what GCC only compiles" tests/compiles.py $(pick 1/12 1/1)
 step "what GCC takes and refuses" tests/diagnoses.py $(pick 1/25 1/1)

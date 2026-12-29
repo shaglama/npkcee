@@ -15,6 +15,7 @@ use "../sema/linker_names.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "./expression.npk".*;
 use "./strings.npk".*;
 use "./tokens.npk".*;
@@ -82,7 +83,7 @@ func:other_name = NIL(Session->:s, Attrs->:a, bool:chosen, Loc:loc) {
 };
 
 // One attribute. The parser is after its name.
-func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
+func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymId:vendor) {
     Word:w = s.syms[name.sym.i].word;
     if (standard && w != Word.Deprecated && w != Word.Fallthrough && w != Word.Nodiscard && w != Word.MaybeUnused && w != Word.Noreturn && w != Word.KnownAttribute && w != Word.Plain) {
         // GNU's need gnu:: in front of them here.
@@ -191,8 +192,9 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
         },
         (Word.MayAlias, Word.TlsModel, Word.Const, Word.Fallthrough, Word.Deprecated, Word.Nodiscard, Word.Artificial, Word.KnownAttribute) { },
         (*) {
-            if (name.kind != Tok.KwConst && name.kind != Tok.KwInline) {
-                drop warn(s, name.loc, TYP + 52i64, `npkcee doesn't know the attribute "&{raw name_of(s, name.sym)}", and does nothing with it`);
+            if (name.kind != Tok.KwConst && name.kind != Tok.KwInline && (standard || !(raw is_unheard(s, vendor, name.sym)))) {
+                string:whose = is (vendor.i == 0i64) : "" : raw name_of(s, vendor) + "::";
+                drop warn(s, name.loc, TYP + 52i64, `npkcee doesn't know the attribute "&{whose}&{raw name_of(s, name.sym)}", and does nothing with it`);
             }
         }
     }
@@ -213,7 +215,7 @@ pub func:attributes = NIL(Session->:s, Attrs->:a) {
                 Token:name = s.tok;
                 if (name.sym.i == 0i64) { relay wrong(s, 3i64, `"&{raw spelling(s, name)}" is no attribute`); }
                 drop advance(s);
-                relay one_attribute(s, a, name, false);
+                relay one_attribute(s, a, name, false, NO_SYM);
                 if (!(raw at(s, Tok.RParen))) { relay expect(s, Tok.Comma, `"," or ")"`); }
             }
             relay expect(s, Tok.RParen, `"))"`);
@@ -228,14 +230,14 @@ pub func:attributes = NIL(Session->:s, Attrs->:a) {
                 Token:name = s.tok;
                 if (name.sym.i == 0i64) { relay wrong(s, 3i64, `"&{raw spelling(s, name)}" is no attribute`); }
                 drop advance(s);
-                bool:standard = true;
+                SymId:vendor = NO_SYM;
                 if (raw accept(s, Tok.ColonColon)) {        // gnu::packed
+                    vendor = name.sym;
                     name = s.tok;
-                    standard = false;
                     if (name.sym.i == 0i64) { relay wrong(s, 3i64, `"&{raw spelling(s, name)}" is no attribute`); }
                     drop advance(s);
                 }
-                relay one_attribute(s, a, name, standard);
+                relay one_attribute(s, a, name, vendor.i == 0i64, vendor);
             }
             relay expect(s, Tok.RBracket, `"]]"`);
             relay expect(s, Tok.RBracket, `"]]"`);

@@ -22,6 +22,7 @@ use "../sema/vector_ops.npk".*;
 use "../sema/written.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "./attributes.npk".*;
 use "./expression.npk".*;
 use "./scope.npk".*;

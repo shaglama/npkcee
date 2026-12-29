@@ -19,18 +19,17 @@ use "./c_ast.npk".*;
 use "./cir.npk".*;
 use "./debug_state.npk".*;
 
-// Mistakes that C had room for once, and that GCC 14 and Clang 16 began to refuse: each has a name for
-// -Wno-NAME, -Wno-error=NAME and -Werror=NAME.
-pub fixed int64:OLD_CALL = 0i64;        // implicit-function-declaration
-pub fixed int64:OLD_INT = 1i64;         // implicit-int
-pub fixed int64:OLD_NUMBER = 2i64;      // int-conversion: a pointer from a number, or a number from a pointer
-pub fixed int64:OLD_RETURN = 3i64;      // return-mismatch
-pub fixed int64:OLD_POINTER = 4i64;     // incompatible-function-pointer-types, which GCC counts among incompatible-pointer-types
-pub fixed int64:OLD_NAMES = 5i64;       // declaration-missing-parameter-type
-// And one that isn't a mistake: what a #warning says.
-pub fixed int64:TOLD = 6i64;            // cpp, which Clang calls #warnings too
+// What an option or a #pragma says of the warnings with a name: -WNAME, -Wno-NAME, -Wno-error=NAME or -Werror=NAME. See source/warnings.npk.
+#[derive(Copy)]
+pub enum:Said = { On; Off; Warning; Error; };
 
-pub enum:Said = { Nothing; Off; Warning; Error; };         // what the options say of one of those
+#[derive(Copy)]
+pub struct:Wish = { Said:what; SymId:name; };
+
+// #pragma GCC diagnostic says so from a token on, by its number. After a pop it's again as the first `back` of these have it. With a
+// wish that's -1.
+#[derive(Copy)]
+pub struct:Change = { int64:from; Wish:wish; int64:back; };
 
 // Paths that start with `was` start with `now` in what's made.
 pub struct:PathMap = { string:was; string:now; };
@@ -46,7 +45,7 @@ pub struct:Options = {
     bool:quiet;                 // no warnings
     bool:strict;                // a warning is an error
     bool:permissive;            // -fpermissive: old mistakes are warnings
-    Said[7]:habits;             // and what's said of each of them, by the numbers above
+    List<Wish>:wishes;          // what the -W options say, in their order
     bool:keep_pragmas;          // -E passes them on
     int64:max_errors;
     int64:max_steps;            // how many macros may be expanded
@@ -163,9 +162,16 @@ pub struct:Session = {
     bool:rounds;                // the rounding can be changed here, and someone asks for errors: FENV_ACCESS is on
     bool:rounds_somewhere;      // and in the function that's read now, it is somewhere
 
+    // what #pragma GCC diagnostic says of warnings
+    List<Change>:changes;
+    List<int64>:change_stack;   // how many of them there were at each push
+    List<SymId>:unheard;        // and attributes that nobody wants to hear of: `vendor::name`, or `vendor::` for all of one's
+
     // the parser: the token it's at, and those it has looked at beyond that one
     Token:tok;
     List<Token>:ahead;          // the last is the next
+    bool:parsing;               // no token is being read, so what's wrong is with one that it has had
+    List<Loc>:had;              // and where those were since the first of `changes`
     int64:nest;                 // how deep the parser is
     // types and declarations
     List<TypeDesc>:types;
@@ -228,7 +234,7 @@ pub struct:Session = {
 
 pub func:new_options = Options() never fails {
     pass Options{
-        std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, permissive: false, habits: [ Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing, Said.Nothing ], keep_pragmas: false,
+        std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
         wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
     };
@@ -265,7 +271,8 @@ pub func:new_session = Session(move Options:opt) never fails {
         has_unread: false, unread: NO_TOKEN, hold: 0i64, collecting: 0i64, carry: 0i64, depth: 0i64, steps: 0i64,
         outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64), blob_at: 0i64, blob_stop: 0i64, blob_comma: false, blob_loc: NO_LOC, digits: 0i64,
         pack: 0i64, pack_stack: raw list_init::<PushedPack>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64), rounds: false, rounds_somewhere: false,
-        tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), nest: 0i64,
+        changes: raw list_init::<Change>(4i64), change_stack: raw list_init::<int64>(4i64), unheard: raw list_init::<SymId>(4i64),
+        tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), parsing: false, had: raw list_init::<Loc>(4i64), nest: 0i64,
         types: raw list_init::<TypeDesc>(512i64), type_slots: raw list_init::<int64>(1024i64), params: raw list_init::<QT>(512i64),
         records: raw list_init::<Record>(64i64), members: raw list_init::<Member>(256i64), decls: raw list_init::<Decl>(1024i64),
         bindings: raw list_init::<Binding>(64i64), kept: raw list_init::<Binding>(4i64), foretold: raw list_init::<Foretold>(4i64), renamed: raw list_init::<Renamed>(4i64), scope: 0i64,
