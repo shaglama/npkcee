@@ -20,6 +20,8 @@ linker: /usr/bin/ld.lld-20
 
 These are the names that npkcee starts, which can be links to the files themselves. `-print-prog-name=NAME` gives one of them, for `npkcee_core`, `opt`, `llc`, `as` and `ld`.
 
+`npkcee_core` also knows which options there are. Where nothing is C, or there's more than one file, it's asked about them first, with `--only-options` and no file. It's no step on the way to a program, so `-v` and `-###` don't show it.
+
 A program is made in these steps, and stops at the first that doesn't give 0:
 
 | | From | To |

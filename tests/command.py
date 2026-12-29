@@ -520,6 +520,59 @@ for options in "-S -o new t.S", "-S -MMD -o new t.S", "-S -o new err.S", "-S -o 
     told = [with_assembly(compiler, options) for compiler in (NPKCEE, "clang-20")]
     check(options, told[0][0] == told[1][0] and told[0][2] == told[1][2] and (told[0][1] == told[1][1] or "o.c" in options) and (told[0][0] or told[0][4]), f"\n  npkcee  {told[0]}\n  Clang   {told[1]}")
 
+# An option that nobody knows is an error before anything is made, whatever the files are. For what's no C it was passed over.
+folder = fresh()
+put("main.c", "int main(void) { return 0; }\n")
+put("two.c", "int two(void) { return 2; }\n")
+put("a.s", '.globl g\ng: ret\n.section .note.GNU-stack,"",@progbits\n')
+put("t.S", '#define G h\n.globl G\nG: ret\n.section .note.GNU-stack,"",@progbits\n')
+put("starts.c", "void exit(int); void other(void) { exit(0); } int main(void) { return 1; }\n")
+put("p.c", "X\n")
+for name in "main.c", "starts.c":
+    run(folder, "gcc", "-c", name)
+before = files_in(folder)
+
+
+def made_by(compiler, options):
+    """What comes of a command in a folder of its own: how it went, which files are new, and what it said."""
+    at = fresh()
+    shutil.copytree(folder, at, dirs_exist_ok=True)
+    code, out, err = run(at, compiler, *options.split())
+    new = sorted(set(files_in(at)) - set(before))
+    shutil.rmtree(at)
+    return code == 0, new, out, err
+
+
+WRONG = """--nosuch main.o -o x\n-c --nosuch a.s\n-c --nosuch t.S\n-c a.s --nosuch main.c\n-c --nosuch main.c a.s\n-c --nosuch main.c two.c\n-S --nosuch a.s\n-E --nosuch a.s\n-fsyntax-only --nosuch a.s\n-w --nosuch main.o -o x
+-fnosuch main.o -o x\n-fno-nosuch main.o -o x\n-mnosuch main.o -o x\n-nosuch main.o -o x\n-Xnosuch main.o -o x\n-std=nosuch main.o -o x\n-std=nosuch -c a.s\n-fmax-errors=x -c a.s\n-fvisibility=nosuch main.o -o x\n--nosuch
+-### --nosuch main.c\n-### --nosuch main.o\n-### -c --nosuch a.s""".splitlines()
+RIGHT = """-std=c99 -Wall -Wextra -O2 -g -DX=1 -I. -include nosuch.h -c a.s\n-std=c99 -Wall -Wextra -O2 -g -DX=1 -I. -include nosuch.h main.o -o x\n-Wp,-nosuch main.o -o x\n-Xpreprocessor -nosuch main.o -o x\n-Wp,-nosuch -c a.s
+-no-canonical-prefixes -no-integrated-cpp main.c -o x\n-no-canonical-prefixes -no-integrated-cpp main.o -o x\n-static-libstdc++ -static-libasan -static-libtsan -static-liblsan -static-libubsan -nostdinc++ main.o -o x
+-static-libstdc++ -nostdinc++ main.c -o x\n-export-dynamic main.o -o x\n-t main.o -o x\n-nostdlib -no-pie -n -e main main.o -o x\n-nostdlib -no-pie -N -e main main.o -o x\n-e main main.o -o x\n-funroll-loops main.o -o x\n-enosuch -t -N -c main.c""".splitlines()
+with concurrent.futures.ThreadPoolExecutor(8) as pool:
+    for options, mine, theirs in zip(WRONG + RIGHT, *(pool.map(lambda o, c=c: made_by(c, o), WRONG + RIGHT) for c in (NPKCEE, "gcc"))):
+        check(options, mine[:2] == theirs[:2] == ((False, []) if options in WRONG else (True, mine[1])) and mine[3].count("error:") == (options in WRONG), f"\n  npkcee  {mine}\n  GCC     {theirs}")
+    # What npkcee knows and can't do is refused too. When only a program was put together it was passed over.
+    for options, (fine, new, out, err) in zip(LACKS := ["-fopenmp main.o -o x", "-fsanitize=address main.o -o x", "-m32 -c a.s", "-mcmodel=large -c a.s", "-fprofile-arcs main.o -o x"], pool.map(lambda o: made_by(NPKCEE, o), LACKS)):
+        check(options, not fine and not new and f'"{options.split()[0]}" asks for' in err, err)
+    # Clang's. To GCC it's -d with some letters after it.
+    check("-dynamic", all(made_by(NPKCEE, f"-dynamic {name} -o x")[:2] == (True, ["x"]) for name in ("main.c", "main.o")))
+check("-t says what's linked", "main.o" in run(folder, NPKCEE, "-t", "main.o", "-o", "x")[1].split())
+check("-v doesn't show how it's found out", "only-options" not in run(folder, NPKCEE, "-v", "-O2", "main.o", "-o", "x")[2] and "only-options" not in run(folder, NPKCEE, "-###", "-O2", "main.c")[2])
+# Where a program starts, which GCC has more words for than Clang. Two of them were passed over, and it started where it always does.
+for options in "-e other", "-eother", "--entry=other", "--entry other", "-Wl,-e,other":
+    for name in "starts.o", "starts.c":
+        code, out, err = run(folder, NPKCEE, *options.split(), name, "-o", "x")
+        start = re.search(r"Entry point address: +0x([0-9a-f]+)", run(folder, "readelf", "-hW", "x")[1])
+        check(f"{options} {name}", code == 0 and re.search(rf"^0*{start[1]} T other$", run(folder, "nm", "x")[1], re.M), err)
+run(folder, NPKCEE, "-export-dynamic", "main.o", "-o", "x")
+check("-export-dynamic", " main" in run(folder, "readelf", "--dyn-syms", "-W", "x")[1])
+# What's for the preprocessor comes after everything else, as with GCC and Clang.
+for options in "-Wp,-DX=1 -UX", "-UX -Wp,-DX=1", "-DX=2 -Wp,-UX", "-Wp,-UX -DX=2", "-Xpreprocessor -DX=3 -UX", "-Wp,-DX=1 -DX=2", "-DX=2 -Wp,-DX=1":
+    mine, theirs = (run(folder, c, "-E", "-P", *options.split(), "p.c")[1].split() for c in (NPKCEE, "gcc"))
+    check(options, mine == theirs and mine, f"{mine} {theirs}")
+shutil.rmtree(folder)
+
 # What the assembler is asked for, with -Wa, and -Xassembler. The words are GNU's. LLVM's programs have others, and the same has to come of them.
 ASKED = {
     "all.s": ".globl f, own\n.type f, @function\nf:\n.ifdef N\n mov $N, %eax\n.else\n mov $0, %eax\n.endif\n addps %xmm1, %xmm0\n mov away@GOTPCREL(%rip), %rcx\n.Lhere:\n dec %eax\n jne .Lhere\n call own\n ret\nown: ret\n",

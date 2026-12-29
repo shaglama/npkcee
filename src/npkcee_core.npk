@@ -31,6 +31,7 @@ struct:Job = {
     bool:only_pp;
     bool:only_macros;           // -dM
     bool:only_check;
+    bool:only_options;          // what's wrong with the options, and no file is read
     bool:marks;                 // -E says where lines come from
     string:input;
     string:called;              // its name in messages, when that's another
@@ -251,6 +252,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-dM")) { job.only_macros = true; }
         else if (raw a.eq("-dD")) { s.opt.keep_defines = true; }
         else if (raw starts(a, "--now=")) { drop set_clock(s, raw long_number_after(s, a, 6i64, 12i64)); }
+        else if (raw a.eq("--only-options")) { job.only_options = true; }
         else if (raw a.eq("--direct")) { s.opt.direct = true; }
         else if (raw starts(a, "--called=")) { job.called = raw part(a, 9i64, a.len); }
         else if (raw starts(a, "--careful-registers=")) { job.careful = raw part(a, 20i64, a.len); }
@@ -397,8 +399,9 @@ func:file_for = NioW(Session->:s, string:path) {
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", outside: "", deps_own: false, deps_phony: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", outside: "", deps_own: false, deps_phony: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
+    if (!s.stopped && job.only_options) { nio_end(@s.err) ?! CannotWrite; exit EXIT_OK; }
     if (!s.stopped && job.input.len == 0i64) {
         nio_line(@s.err, USAGE) ?! CannotWrite;
         nio_end(@s.err) ?! CannotWrite;
