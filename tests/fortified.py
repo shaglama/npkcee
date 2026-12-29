@@ -308,11 +308,13 @@ def check(seed, folder):
                     bad.append(f"{about}\n    {['', 'dynamic '][kind]}size {mode}: npkcee says {n}, GCC {g} and Clang {c}, with {whole} there, and {part} in the member")
         # At -O3 Clang 20 loses track of which argument of own2 says the length, since one isn't used, and stops what fits too.
         lost = "own2" in told[k] and "-O3" in options
+        # A little before a member GCC and Clang can both say that there's no room at all. All others stop at that, but the C library's fgets reads nothing.
+        silent = early and "fgets(" in told[k]
         for n, g, c in zip(*(x[7:] for x in rows)):
             length = int(n[:-1])
             tries += 1
             stops += n[-1] == "!"
-            both, none = g[-1] == c[-1] == "!", "!" not in (g[-1], c[-1])
+            both, none = g[-1] == c[-1] == "!", "!" not in (g[-1], c[-1]) and not silent
             if both and n[-1] != "!" and not lost and not early and not loose or none and n[-1] == "!" and length <= whole or length <= part and n[-1] in "!#" or length <= part and none and n[-1] not in (g[-1], c[-1]):
                 bad.append(f"{about}\n    {length} bytes, with {whole} there, and {part} in the member: npkcee {n[-1]}, GCC {g[-1]}, Clang {c[-1]}  (! is stopped, and # has crashed)")
     if not bad:
