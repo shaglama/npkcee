@@ -160,7 +160,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         if (raw accept(s, Tok.Colon)) { relay bit_width(s, @f); }
         relay attributes(s, @a);
         int64:lanes = a.vector;
-        drop merge_attrs(s, @a, @p.at);
+        drop merge_attrs(s, @a, @p.at, d.loc);
         f.asked = a.d.align;
         drop check_stated(s, @p, d.ty, d.loc);
         f.packed = a.packed;

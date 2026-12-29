@@ -1617,6 +1617,18 @@ with open(folder + "/versions.map", "w") as f:
     f.write("V_1 { global: f; g; local: *; };\nV_2 { } V_1;\n")
 said = run(folder, NPKCEE, "-shared", "-fPIC", "versions.c", "-Wl,--version-script=versions.map", "-o", "versions.so")
 check("symver, and a version for what isn't there", said[0] == 0 and {"f@V_1", "f@@V_2"} <= set(run(folder, "nm", "-D", "versions.so")[1].split()), said[2])
+# What a name stands for when it's said more than once, or in a function, where GCC and Clang don't take it. GCC refuses some of these, where the same is only said again, and Clang others.
+REAL = "int real(void) { return 1; }\nint other(void) { return 2; }\nstatic void *choose(void) { return other; }\nint printf(const char *, ...);\n"
+for text, wanted in (('int f(void) __attribute__((alias("real")));\nint f(void) __attribute__((alias("real")));\n', "1"), ('int f(void) __attribute__((alias("real")));\n#pragma weak f = real\n', "1"), ('int f(void) __attribute__((ifunc("choose")));\nint f(void) __attribute__((ifunc("choose")));\n', "2"),
+                     ("#pragma weak f = real\n#pragma weak f = other\nint f(void);\n", "2"), ("#pragma weak f = real\nint f(void);\n#pragma weak f = real\n", "1"), ('int f(void);\nint f(void) __attribute__((alias("other")));\nint f(void);\n', "2"),
+                     ('static int f(void) __attribute__((weakref("other")));\nstatic int f(void);\n', "2"), ('static int f(void) __attribute__((weakref("other")));\nstatic int f(void) __attribute__((weakref("other")));\n', "2")):
+    text = REAL + text + "int main(void) { return printf(\"%d\", f()) < 0; }\n"
+    told = [typed(text, k, level, "-x", "c", "-", "-o", "stands")[0] or run(folder, "./stands")[1] for k in (NPKCEE, "gcc", "clang-20") for level in ("-O0", "-O2")]
+    check(f"{text!r}", told[:2] == [wanted] * 2 and (wanted in told[2:4] or wanted in told[4:] or told[2:].count(1) == 4), str(told))
+for text in ('int g(void) { extern int f(void) __attribute__((alias("real"))); return f(); }\n', 'int v = 5;\nint g(void) { extern int f __attribute__((alias("v"))); return f; }\n', 'int g(void) { extern int f(void) __attribute__((ifunc("choose"))); return f(); }\n',
+             'int f(void);\nint g(void) { extern int f(void) __attribute__((alias("real"))); return f(); }\n'):
+    told = [(r[0], "attribute" in r[2], sorted(line[17:] for line in run(folder, "nm", "inside.o")[1].splitlines() if line[-1] in "fg")) for k in (NPKCEE, "gcc") for r in [typed(REAL + text, k, "-c", "-x", "c", "-", "-o", "inside.o")]]
+    check(f"in a function: {text!r}", told[0] == told[1] and told[0][:2] == (0, True), str(told))
 # As many versions as are asked for, wherever that's said.
 version = lambda *names: f"__attribute__(({', '.join(f'symver({chr(34)}{n}{chr(34)})' for n in names)})) "
 for text in (version("f@V1") + version("f@V2") + "int f_new(void) { return 2; }", version("f@V1", "f@@V2") + "int f_new(void) { return 2; }", version("f@V1", "f@@V2") + "int f(void) { return 2; }\nint g(void) { return f(); }",

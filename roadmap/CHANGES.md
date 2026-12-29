@@ -299,3 +299,8 @@ The documents in [research/](../research) are the plan as it was written, and st
     - The rule is added to the file that they name, in one go, so that `make -j` can have many of them there. They don't count where an option such as `-MD` asks for a rule.
     - The rule never goes in a file that's to be compiled, which GCC adds it to. An empty variable is none, and not an error.
     - `tests/command.py` has 104 more checks, nearly all beside GCC. With the npkcee before, 76 fail.
+118. **One name for two things.** *Quiet until now:* of two different `alias`, `ifunc` or `weakref` attributes, or of one and a `#pragma weak f = g`, the last counted. GCC and Clang refuse most of these, in one order or another, and npkcee all of them. The same thing twice is fine, as it can only mean one.
+    - Of two such pragmas before the declaration GCC takes the last one, and Clang the first. npkcee does as GCC, with a warning.
+    - *Quiet until now:* `alias` or `ifunc` in a declaration inside a function made the name in this file. As with GCC it does nothing there, and there's a warning. (Clang says nothing.)
+    - A function that has been declared with `weakref` can be declared again without it.
+    - `tests/command.py` has 12 more checks beside GCC and Clang. With the npkcee before, 5 fail.
