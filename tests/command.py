@@ -923,8 +923,8 @@ for line, *told in each(SAYING, [f"$CC {options}{name}" for options in ("-c -isy
     mine, theirs = ([(name, line, kind) for name, line, kind, _ in said_by(t)] for t in told)
     check(line, sorted(mine) == sorted(theirs) and told[0][0] == told[1][0] and (mine or "fine" in line or "-E" in line), f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
 # What's passed on with -E: the macros in it are gone, as with GCC, since nobody who reads it has them.
-for line, *told in each({**SAYING, "names.c": "#define OLD old\n#define NEW(x) new_##x\n#pragma redefine_extname OLD NEW(1)\n#pragma weak OLD\n#pragma weak f = OLD\n#pragma GCC poison bad\n#pragma other OLD\nint old(void);\n"}, [f"$CC -E {more}{name}.c 2> /dev/null" for more in ("", "-P ") for name in ("say", "form", "names")], NPKCEE, "gcc"):
-    mine, theirs = (["".join(l.split()) for l in t[1].split("\n") if l.startswith("#pragma")] for t in told)
+for line, *told in each({**SAYING, "names.c": "#define OLD old\n#define NEW(x) new_##x\n#define NONE\n#pragma redefine_extname OLD NEW(1)\n#pragma\tredefine_extname  a\tOLD\n#pragma message(NONE \"a\"OLD)\n#pragma message ( NONE\"a\"/**/OLD )\n#pragma weak OLD\n#pragma weak f = OLD\n#pragma GCC poison bad\n#pragma other OLD\nint old(void);\n"}, [f"$CC -E {more}{name}.c 2> /dev/null" for more in ("", "-P ") for name in ("say", "form", "names")], NPKCEE, "gcc"):
+    mine, theirs = ([" ".join(l.split()) for l in t[1].split("\n") if l.startswith("#pragma")] for t in told)
     check(line, mine == theirs != [], f"\n  npkcee  {mine}\n  GCC     {theirs}")
 
 # What's said to the linker: other names, and what may be missing or be another file's. It's the same whether it comes before the name is used or after, and by way of a .i or a .s. (With -O2 GCC uses

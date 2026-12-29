@@ -34,6 +34,14 @@ const char *text = TEXT(bad) "bad";         //~ error PP-039
 #pragma redefine_extname a                  //~ warning PP-031
 #pragma redefine_extname a 5                //~ warning PP-031
 #pragma redefine_extname a b c              //~ warning PP-001
+#pragma GCC system_header                   //~ warning PP-031
+#pragma GCC visibility pop                  //~ warning PP-033
+#pragma GCC visibility push hidden          //~ warning PP-031
+#pragma GCC visibility push(nowhere)        //~ warning PP-031
+#pragma GCC visibility push(hidden          //~ warning PP-031
+#pragma GCC visibility push(hidden) more    //~ warning PP-001
+#pragma GCC visibility pop more             //~ warning PP-001
+#pragma GCC visibility pull                 //~ warning PP-031
 #pragma scalar_storage_order big-endian     //~ error TYP-052
 #pragma scalar_storage_order little-endian
 #pragma scalar_storage_order default
@@ -44,6 +52,8 @@ const char *text = TEXT(bad) "bad";         //~ error PP-039
 #pragma pack(push 1)                        //~ warning PP-031
 #pragma pack(push,)                         //~ warning PP-031
 #pragma pack(3)                             //~ warning PP-032
+#pragma pack(16)
+#pragma pack(32)                            //~ warning PP-032
 #pragma pack(push, 1.0)                     //~ warning PP-032
 #pragma pack(pop)                           //~ warning PP-033
 #pragma pack(push, a, 1) and more           //~ warning PP-001
