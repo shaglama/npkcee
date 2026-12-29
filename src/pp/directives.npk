@@ -786,7 +786,7 @@ func:directive = Token(Session->:s, Token:hash) never fails {
         },
         (Word.Line)  { drop line(s, raw lex(s)); },
         (Word.Err)   { drop err(s, hash.loc, PP + 17i64, "#error " + raw rest_of_line(s)); },
-        (Word.Warn)  { drop warn(s, hash.loc, PP + 19i64, "#warning " + raw rest_of_line(s)); },
+        (Word.Warn)  { drop tell(s, hash.loc, PP + 19i64, "#warning " + raw rest_of_line(s)); },
         (Word.Pragma) {
             if (s.opt.keep_pragmas) {
                 int64:at = s.now.pos;

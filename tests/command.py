@@ -662,6 +662,16 @@ for words, wanted in (("-print-sysroot", f"{SYSTEMS}/fedora"), ("-print-file-nam
 check("-print-search-dirs with --sysroot", f":{SYSTEMS}/fedora/usr/lib64/:" in run(SYSTEMS, NPKCEE, f"--sysroot={SYSTEMS}/fedora", "-print-search-dirs")[1])
 shutil.rmtree(SYSTEMS)
 
+# What a #warning says is told of the system's headers too, where glibc has it for macros that no longer do anything. -Wno-cpp keeps it away.
+# As with GCC, but for one thing: there it takes -Werror=cpp to make it an error, since glibc has some of it for compilers as old as npkcee says it is.
+CAREFUL = {"own.c": "#warning careful\nint x;\n", "in.c": "#include <careful.h>\nint x;\n", "sys/careful.h": "#warning careful\n", "old.c": "#define _BSD_SOURCE 1\n#include <features.h>\nint x;\n"}
+for line, *told in each(CAREFUL, [f"$CC {options} -c {what}" for what in ("own.c", "-I sys in.c", "-isystem sys in.c", "-idirafter sys in.c", "old.c") for options in ("", "-w", "-Wall -Wextra", "-Wno-cpp", "-Wno-cpp -Wall", "-Wno-cpp -Wcpp", "-Werror", "-Werror -Wno-cpp", "-Wno-error=cpp -Werror",
+                                                                         "-Werror=cpp", "-Werror=cpp -Wno-error", "-Werror=cpp -Wno-error=cpp", "-Werror=cpp -Wno-cpp", "-Wno-cpp -Werror=cpp", "-Werror=cpp -w")], NPKCEE, "gcc"):
+    said = [(t[0], re.findall(r"(warning|error): #warning", t[2])) for t in told]
+    check(line, said[0] == ((0, ["warning"]) if line.startswith("$CC -Werror -c") and "own.c" not in line and "-I sys" not in line else said[1]) and len(said[1][1]) < 2, str(said))
+for line, *told in each({"x.c": "#include <string.h>\nvoid f(char *to) { strcpy(to, \"x\"); }\n"}, [f"$CC -O2 -Werror -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={level} -c x.c" for level in (2, 3)], NPKCEE, "gcc"):
+    check(line, [t[0] for t in told] == [0, 0], str(told[0][:3]))
+
 # -MG: a header that isn't there yet is in the rule, by the name that it's asked for by, since make can make it. As with GCC. With -MM one in <>
 # counts as the system's, and it doesn't matter whether that's there.
 MISSING = {"quote.c": '#include "made.h"\nint x;\n', "angle.c": "#include <made.h>\nint x;\n", "deep.c": '#include "sub/made.h"\n#include "sub/there.h"\nint x;\n', "sub/there.h": '#include "also.h"\n#include "./near.h"\n', "sub/near.h": "",
