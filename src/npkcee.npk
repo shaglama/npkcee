@@ -408,7 +408,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("-save-temps") || raw a.eq("--save-temps")) { w.saves = true; }
         else if (raw starts(a, "-save-temps=") || raw starts(a, "--save-temps=")) {
             string:place = raw part(a, (raw last_of(a, 61u8)) + 1i64, a.len);
-            if (!(raw place.eq("cwd")) && !(raw place.eq("obj"))) { drop say(`npkcee: after -save-temps= there can be cwd or obj, and not "&{place}"`); fail Failed; }
+            if (!(raw place.eq("cwd")) && !(raw place.eq("obj")) && !(raw place.eq("object"))) { drop say(`npkcee: after -save-temps= there can be cwd or obj, and not "&{place}"`); fail Failed; }
             w.saves = true;
             w.saves_here = raw place.eq("cwd");
         }
@@ -835,6 +835,7 @@ func:front = NIL(Work->:w, string:path, string:kind, string:from, string:to) {
         if (w.deps_phony) { drop list_push(@words, "--deps-phony"); }
         if (w.deps_missing) { drop list_push(@words, "--deps-missing"); }
         if (w.deps_only) { drop list_push(@words, "--deps-only"); }
+        if (w.deps_only && w.deps_beside) { drop list_push(@words, "--deps-beside"); }
     }
     if (w.stage == Stage.Verify) { drop list_push(@words, "-g"); }          // NIKOS has the types from there
     if (raw w.level.eq("0") && w.stage != Stage.Verify) { drop list_push(@words, "--direct"); }

@@ -227,15 +227,15 @@ The documents in [research/](../research) are the plan as it was written, and st
     - `tests/command.py` has 126 more checks. 58 are beside GCC or Clang, and 48 link programs with two small systems, by LLVM's linker and GNU's, where no file may come from anywhere else. With the npkcee before, 116 fail.
 107. **`-MG`: a rule for make when a header isn't made yet.** It was refused. Now such a header is in the rule by the name that it's asked for by, with `-M` and `-MM`, as with GCC. So make can make it first.
     - *Quiet until now:* **a file of `-imacros`** wasn't in the rules that `-MM` and `-MMD` write, and so make didn't compile the program again when it had changed.
-    - **`-MM` and a `<header.h>` that isn't there** gave an error. It's the system's then, and as with GCC those aren't in the rule anyway.
+    - **`-MM` and a `<header.h>` that isn't there** gave an error. It's the system's then, and as with GCC those aren't in the rule anyway. Only with `-MD` or `-MMD` beside it is that still an error, as with GCC.
     - GCC's long names for these options do as well, such as `--user-dependencies`.
-    - `tests/command.py` has 110 more checks, 108 of them beside GCC. With the npkcee before, 73 fail.
+    - `tests/command.py` has 182 more checks, 180 of them beside GCC. With the npkcee before, 75 fail.
 108. **`-save-temps` leaves what's in between.** It was refused. Now it leaves each file's `.i` and `.s`, and its `.o` when a program is made of it, by the names and in the folders that GCC has had for them since version 11. `=obj` and `=cwd` say which folder.
     - **It changes nothing about what's made.** The object file is the same, byte for byte, and messages come once. For that `npkcee_core` and `llc` run once more. An object file made of the `.s` has the same instructions, but some of them can be shorter.
     - **No file that was given is written over.** With GCC `-save-temps -c -x c m.i` writes over `m.i`, and `-save-temps -c m.c m.s` over `m.s`, which it then assembles. npkcee leaves those alone and says so. It also puts a program together from two files of the same name in different folders, where GCC and Clang take one of them twice.
     - What's left after a mistake, a full disk or Ctrl-C is whole. Only a `.i` can stop at a mistake, as with GCC.
     - **What's preprocessed is taken as it is.** `-D`, `-include` and the macros that are always there counted for a `.i` too, so that a right one could fail: with `-DN=9`, or after `#undef linux`. And its first line says which source it was made of. That's its name for a debugger now, as with GCC and Clang, where it was `m.i`. So a `.i` gives the object file that the `.c` does. `-fpreprocessed` says it of any other file.
-    - `tests/command.py` has 243 more checks, 190 of them beside GCC. With the npkcee before, 203 fail. `tests/stopping.py` stops it 24 more times.
+    - `tests/command.py` has 244 more checks, 191 of them beside GCC. With the npkcee before, 204 fail. `tests/stopping.py` stops it 24 more times.
 109. **What `#warning` says in the system's headers.** *Quiet until now:* npkcee didn't tell of it there, as if it were any other warning. glibc has it for macros that no longer do anything, such as `_BSD_SOURCE`, and says there that `-D_FORTIFY_SOURCE=3` is only 2 with npkcee. GCC and Clang always tell.
     - **`-Wno-cpp`** keeps it away, `-Wno-error=cpp` keeps it a warning with `-Werror`, and `-Werror=cpp` makes it an error. They were passed over. Clang's name for it, `#warnings`, does too.
     - In the system's headers `-Werror` alone doesn't make it an error, as it does with GCC and Clang. Some of it is for old compilers, and npkcee says that it's GCC 4.2.1. So `-O2 -Werror -D_FORTIFY_SOURCE=3` would have failed.
