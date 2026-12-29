@@ -2,6 +2,7 @@
 
 mod:convert;
 
+use "../contracts/builtin_list.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
@@ -108,7 +109,9 @@ pub func:is_quiet = bool(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (raw has_q(x.ty, Q_VOLATILE)) { pass false; }
     pick (x.op) {
-        (EOp.Assign, EOp.AssignOp, EOp.PostOp, EOp.Call, EOp.StmtExpr, EOp.BuiltinCall, EOp.VaArg, EOp.Bad) { pass false; },
+        (EOp.Assign, EOp.AssignOp, EOp.PostOp, EOp.Call, EOp.StmtExpr, EOp.VaArg, EOp.Bad) { pass false; },
+        // What these are given is only asked about.
+        (EOp.BuiltinCall) { pass x.bi == Builtin.ObjectSize || x.bi == Builtin.DynamicObjectSize || x.bi == Builtin.ConstantP; },
         (EOp.Compound) {
             int64:i = x.count;
             while (i > 0i64) unbounded {        // the chain ends
@@ -304,7 +307,10 @@ pub func:value_of = ExprId(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     pick (raw kind_of(s, x.ty)) {
         (TKind.Array) {
-            ExprId:first = raw address_as(s, e, raw pointer_to(s, raw elem_of(s, x.ty)), x.loc);
+            QT:to = raw pointer_to(s, raw elem_of(s, x.ty));
+            // Of an array in an array in an array each length counts, so every step stays: see sema/room.npk.
+            bool:deeper = x.op == EOp.Deref && s.exprs[x.a.i].op == EOp.Cast && s.exprs[x.a.i].count > 0i64;
+            ExprId:first = is (deeper) : raw add_expr(s, raw node(EOp.Cast, to, x.a, NO_EXPR, x.loc)) : raw address_as(s, e, to, x.loc);
             if (x.op == EOp.Deref && s.exprs[first.i].op == EOp.Cast) { s.exprs[first.i].count = 1i64; }
             pass first;
         },

@@ -114,6 +114,8 @@ func:visibility = NIL(Session->:s) never fails {
     if (w == Word.Pop) {
         if (s.shown_stack.count > 0i64) { s.shown = raw list_pop(@s.shown_stack); }
         else { drop warn(s, t.loc, PP + 33i64, "there's no #pragma GCC visibility push for this"); }
+        t = raw lex(s);
+        if (t.kind != Tok.Newline) { drop warn(s, t.loc, PP + 1i64, "nothing belongs after pop"); }
         pass NIL;
     }
     Token:open = raw lex(s);
@@ -124,7 +126,11 @@ func:visibility = NIL(Session->:s) never fails {
     else if (raw which.eq("hidden")) { s.shown = Visibility.Hidden; }
     else if (raw which.eq("internal")) { s.shown = Visibility.Internal; }
     else if (raw which.eq("protected")) { s.shown = Visibility.Protected; }
-    else { drop warn(s, t.loc, PP + 31i64, `"&{which}" is no visibility`); }
+    else { pass raw warn(s, t.loc, PP + 31i64, `"&{which}" is no visibility`); }
+    t = raw lex(s);
+    if (t.kind == Tok.RParen) { t = raw lex(s); }
+    else { drop warn(s, t.loc, PP + 31i64, "a ) is missing here"); }
+    if (t.kind != Tok.Newline) { drop warn(s, t.loc, PP + 1i64, "nothing belongs after the )"); }
     pass NIL;
 };
 
@@ -340,10 +346,7 @@ func:expanded_line = Token(Session->:s, Loc:loc) never fails {
         drop add_text(s, raw spelling(s, t));
         last = t;
     }
-    int64:len = s.text.count - at;
-    drop list_push(@s.text, 10u8);
-    drop list_push(@s.text, 0u8);
-    pass raw pragma_line(at, len, loc);
+    pass raw pragma_line(at, s.text.count - at, loc);
 };
 
 // The line after `#pragma`. Gives a token back if -E passes it on.

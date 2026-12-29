@@ -6,7 +6,8 @@
 Each one is a small change somewhere in src/: a `<` that becomes `<=`, a number that's one
 more, an `&&` that's an `||`, a condition turned round, a step left out. npkcee is built with
 it, and the tests run until one fails. A change that no test notices is printed: either the
-tests have a gap, or the change makes no difference to anybody.
+tests have a gap, or the change makes no difference to anybody. Where a build or a test took
+too long that's said too, since it may only be that the computer was busy.
 """
 import argparse, concurrent.futures, glob, os, queue, random, re, shutil, subprocess, sys, tempfile, time
 
@@ -85,6 +86,10 @@ TESTS = [
 ]
 
 
+# A mistake can have npkcee go round in circles, and take memory for ever. A process that a test has started can live longer than the test.
+LIMITS = "ulimit -v 8000000; ulimit -t 600; "
+
+
 def make_room(tmp, k):
     """A copy of what the tests need, with nothing in it that another copy writes to."""
     room = f"{tmp}/{k}"
@@ -110,7 +115,7 @@ def run(command, room, limit):
 
 def build(room):
     return run("ulimit -v 12000000; .nitpick/build/npkc src/npkcee_core.npk -o build/c.ll --extra-picky=no-wildx && llc-20 -O1 -filetype=obj -relocation-model=static build/c.ll -o build/c.o"
-               " && ld.lld-20 -static -o build/npkcee_core build/c.o .nitpick/build/npkrt.o", room, 200)
+               " && ld.lld-20 -static -o build/npkcee_core build/c.o .nitpick/build/npkrt.o", room, 400)
 
 
 def one(rooms, where):
@@ -129,12 +134,12 @@ def one(rooms, where):
         code, out = build(room)
         verdict, how = "survives", ""
         if code:
-            verdict = "refused by Nitpick"
+            verdict = "not built in time" if code == "too long" else "refused by Nitpick"
         else:
             for test, limit, command in TESTS:
-                code, out = run("ulimit -v 40000000; " + command, room, limit)
+                code, out = run(LIMITS + command, room, limit)
                 if code:
-                    verdict, how = "noticed", test
+                    verdict, how = "noticed", test + (", which took too long" if code == "too long" else "")
                     break
         with open(full, "w") as f:
             f.write(before)
@@ -150,10 +155,13 @@ def main():
     p.add_argument("count", type=int, nargs="?", default=20)
     p.add_argument("seed", type=int, nargs="?", default=1)
     p.add_argument("-j", type=int, default=max(1, os.cpu_count() - 1))
-    p.add_argument("--in", dest="only", default="")
+    p.add_argument("--in", dest="within", default="", metavar="FILE")
+    p.add_argument("--only", metavar="FILE:LINE")
     p.add_argument("--log")
     a = p.parse_args()
-    everything = [(os.path.relpath(f, ROOT), s) for f in sorted(glob.glob(ROOT + "/src/**/*.npk", recursive=True)) if not f.endswith("src/npkcee.npk") and a.only in f for s in sites(f)]
+    everything = [(os.path.relpath(f, ROOT), s) for f in sorted(glob.glob(ROOT + "/src/**/*.npk", recursive=True)) if not f.endswith("src/npkcee.npk") and a.within in f for s in sites(f)]
+    if a.only:
+        everything = [w for w in everything if f"{w[0]}:{w[1][0] + 1}" == a.only]
     chosen = random.Random(a.seed).sample(everything, min(a.count, len(everything)))
     count = {}
     log = open(a.log, "a") if a.log else None
