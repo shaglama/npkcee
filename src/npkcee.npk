@@ -497,6 +497,8 @@ func:run = NIL(Work->:w, string:exe, List<string>->:words, string:makes) {
         drop say(shown);
     }
     if (w.only_told) { pass NIL; }
+    // LLVM's programs write over an old file, and an object file has to be a new one, as with GCC and Clang.
+    if (w.stage == Stage.Object) { drop make_way(makes); }
     Mark:was = raw mark_of(makes);
     Result<Ending>:r = run_program(@w.watch, exe, words, @w.env);
     if (r.is_error) { drop say(`npkcee: "&{exe}" can't be run`); fail Failed; }

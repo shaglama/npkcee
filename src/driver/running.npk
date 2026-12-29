@@ -237,7 +237,7 @@ pub func:then_run = NIL(cstring[]:argv) {
     pass NIL;
 };
 
-// --- what a program that was stopped leaves behind ------------------------------------------------------
+// --- the file that comes of it --------------------------------------------------------------------------
 
 #[derive(Copy)]
 pub struct:Mark = { bool:there; bool:plain; int64:device; int64:node; int64:size; int64:seconds; int64:rest; };
@@ -267,9 +267,20 @@ func:mark = Mark(string:path, int64:how) never fails {
     pass m;
 };
 
-// One file, whatever its names are, and nobody has written to it in between.
+// One file, whatever its names are.
+func:one_file = bool(Mark:a, Mark:b) pure never fails { pass a.plain && b.plain && a.device == b.device && a.node == b.node; };
+
+// One file, and nobody has written to it in between.
 pub func:same = bool(Mark:a, Mark:b) pure never fails {
-    pass a.plain && b.plain && a.device == b.device && a.node == b.node && a.size == b.size && a.seconds == b.seconds && a.rest == b.rest;
+    pass raw one_file(a, b) && a.size == b.size && a.seconds == b.seconds && a.rest == b.rest;
+};
+
+func:take_away = NIL(string:path) never fails {
+    Result<cstring>:c = to_cstring(path);
+    if (c.is_error) { pass NIL; }
+    uint8->:name = c.value.ptr =>! uint8->;
+    discard(sys(SYS_UNLINK, name) ?| 0i64);
+    pass NIL;
 };
 
 // Takes a file away that isn't as it was: half of an object file mustn't look like one to make.
@@ -277,10 +288,17 @@ pub func:same = bool(Mark:a, Mark:b) pure never fails {
 pub func:remove_changed = NIL(string:path, Mark:was) never fails {
     if (!(raw mark(path, AT_SYMLINK_NOFOLLOW)).plain) { pass NIL; }
     Mark:m = raw mark_of(path);
-    if (!m.plain || raw same(m, was)) { pass NIL; }
-    Result<cstring>:c = to_cstring(path);
-    if (c.is_error) { pass NIL; }
-    uint8->:name = c.value.ptr =>! uint8->;
-    discard(sys(SYS_UNLINK, name) ?| 0i64);
+    if (m.plain && !(raw same(m, was))) { drop take_away(path); }
     pass NIL;
+};
+
+// Takes the old file away, for a new one to come in its place. Its other names, such as those in a copy by `cp -al`, keep
+// what's in it, and so does what a link leads to. GNU's assembler does it like this for GCC. An empty file stays, and is
+// written to: mktemp makes those for their owner alone, who may have it open. What npkcee's own input and output go to
+// stays too, by whatever name. /dev/stdout is such a link, and root would lose it, as with GCC and Clang.
+pub func:make_way = NIL(string:path) never fails {
+    Mark:m = raw mark_of(path);
+    if (!m.plain || m.size == 0i64 || raw path.eq("-")) { pass NIL; }
+    for (int64:i in 0i64...3i64) { if (raw one_file(m, raw mark_of(`/proc/self/fd/&{i}`))) { pass NIL; } }
+    pass raw take_away(path);
 };
