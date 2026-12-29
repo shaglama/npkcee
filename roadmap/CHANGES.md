@@ -184,3 +184,6 @@ The documents in [research/](../research) are the plan as it was written, and st
     - *Quiet until now:* **a name with `\` or `"` in it** was written as it is, and not as a string in C has it. The text of `a\b.c` said `# 1 "a\b.c"`, in which `\b` is a backspace to GCC. npkcee didn't read such names right either, there or after `#line`.
     - In 700 files of C made at random, with 10,249 mistakes, npkcee and GCC name the same places, whichever of them wrote the text. With the npkcee before it was wrong for 251 of the first 300.
     - `tests/command.py` has 45 more checks, all of them beside GCC. With the npkcee before, 36 fail.
+101. **Files that others in the group can write to.** Where several people build in one folder, with a umask of 002, the second one's `npkcee -MMD -c m.c` failed: "m.d" belonged to the first, and nobody else could write to it. Now the rules for make, what `-E -o` writes and what `--keep` leaves have the permissions that the umask leaves, or the folder's ACL, as with GCC and Clang. What LLVM's programs write, such as object files, had them already.
+    - The function in Nitpick's library that makes files always asks for less: see [FINDINGS.md](../FINDINGS.md).
+    - `tests/command.py` has 8 more checks, 7 of them beside GCC, with five umasks and every kind of file. With the npkcee before, 5 fail.

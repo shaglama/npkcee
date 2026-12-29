@@ -386,11 +386,9 @@ def in_place_of(compiler, options, was):
 
 
 # -S, -E and -MF do write over the old file, as with GCC. Clang makes a new one for the first two. Left out, as it's not the same:
-APART = {"-S -o out o.c": ["a file that's only for reading"],                                                       # it fails, and GCC takes the old file away
-         "-E -o out o.c": ["a file that's only for reading", "nothing"],                                            # and what npkcee_core makes isn't for the group to write to
-         "-c -MMD -MF out -o new.o o.c": ["nothing"],
+APART = {"-S -o out o.c": ["a file that's only for reading"], "-E -o out o.c": ["a file that's only for reading"],         # it fails, and GCC takes the old file away
          "-c -o out asm.c": ["an empty file", "another name of an empty file", "a link to an empty file", "a link to nothing"]}     # GCC leaves an empty file, and npkcee what LLVM had written
-for options in "-c -o out o.c", "-O2 -c -o out o.c", "-c -o out start.S", "-c -o out s.s", "-c -o out old.i", "-c -o out wrong.c", *APART:
+for options in "-c -o out o.c", "-O2 -c -o out o.c", "-c -o out start.S", "-c -o out s.s", "-c -o out old.i", "-c -o out wrong.c", "-c -MMD -MF out -o new.o o.c", *APART:
     for was in WAS:
         if was in APART.get(options, []):
             continue
@@ -439,6 +437,24 @@ for compiler in NPKCEE, "gcc":
     check(f"make, and a copy by cp -al ({os.path.basename(compiler)})", codes == [0, 0, 0, 2] and says == ["99\n", "42\n"] and [f for f in was if was[f] != now[f]] == [], f"{codes} {says} {[f for f in was if was[f] != now[f]]}")
     shutil.rmtree(folder)
 
+
+# Who can read and write what's made, as GCC has it: what the umask leaves. With 002, others in the group can write to it.
+MADE = "-c -MMD -o a.o a.c", "-c start.S", "-S a.c", "-E -o a.i a.c", "-E -P -o a.txt a.c", "-E -o start.i start.S", "-E -dM -o macros a.c", "-MM -MF rule a.c", "-MM -o rule.2 a.c", "-MM -MMD -o none a.c", "-c -Wp,-MD,rule.3 -o b.o a.c", "-o prog a.c o.c", "-shared -fPIC -o lib.so o.c", "-r -o both.o o.o"
+for umask in "000", "002", "022", "027", "077":
+    told = []
+    for compiler in NPKCEE, "gcc":
+        folder = fresh()
+        before = files_in(folder)
+        codes = run(folder, "sh", "-c", f"umask {umask}; " + " ".join(f'"$0" {options}; echo $?;' for options in ("-c o.c", *MADE)), compiler)[1].split()
+        told.append((set(codes), {f: oct(os.stat(folder + "/" + f).st_mode & 0o777) for f in files_in(folder) if f not in before}))
+        shutil.rmtree(folder)
+    check(f"who can use what's made, with umask {umask}", told[0] == told[1] and told[0][0] == {"0"} and len(told[0][1]) > len(MADE), f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+# What --keep leaves too, of which npkcee writes a part and LLVM's programs the rest.
+folder = fresh()
+code = run(folder, "sh", "-c", 'umask 002; mkdir kept; "$0" --keep kept -o prog a.c start.S && "$0" --keep kept -c -x assembler -o s.o - < start.S && "$0" --keep kept -c -x c -o c.o - < o.c', NPKCEE)[0]
+modes = {f: oct(os.stat(folder + "/kept/" + f).st_mode & 0o777) for f in os.listdir(folder + "/kept")}
+check("who can use what --keep leaves", code == 0 and len(modes) == 9 and set(modes.values()) == {"0o664"}, f"{code} {modes}")
+shutil.rmtree(folder)
 
 # Assembly, when no object file is wanted. -S has its text, and with -fsyntax-only an assembler looks for the mistakes.
 ASSEMBLY = {
