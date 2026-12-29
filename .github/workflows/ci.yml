@@ -1,0 +1,45 @@
+# What every commit has to pass (scripts/test.sh), on a GitHub-hosted runner: for each push to main and each pull request.
+#
+# The tools and their pins are in .github/ci: LLVM and Clang 20.1.8, gdb, musl, z3 for the proofs, and the Nitpick compiler,
+# built from source. Nothing here uses a secret. It's Ubuntu 26.04 because the tests compare npkcee with that release's GCC 15
+# and C library.
+#
+# Not here, but run by hand as before: scripts/test.sh --long, which has the real programs (SQLite, Redis, Python, git and
+# others), DOOM, Csmith, all of GCC's torture tests and longer rounds of the random ones; and NIKOS, which hosted runners
+# don't have.
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  tests:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Read the compiler's pin
+        id: pins
+        run: echo "npkc=$(sed -n 's/^NITPICK_COMMIT=//p' scripts/common.sh)" >> "$GITHUB_OUTPUT"
+      - name: Tool cache (keyed by the compiler commit, the CI files and the scripts that fetch)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/npkcee-tools/debs
+            .nitpick
+            build/suites
+          key: npkcee-tools-ubuntu-26.04-npkc-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh', 'scripts/suites.sh') }}
+      - name: Set up pinned tools
+        run: bash .github/ci/setup-tools.sh "$HOME/npkcee-tools"
+      - name: What every commit passes
+        run: |
+          source "$HOME/npkcee-tools/env.sh"
+          scripts/test.sh

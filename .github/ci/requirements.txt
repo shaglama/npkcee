@@ -1,0 +1,2 @@
+# For tests/proofs.py, installed with --require-hashes. The version is the one in WORKSPACE.md.
+z3-solver==4.16.0.0 --hash=sha256:afae2551f795670f0522cfce82132d129c408a2694adff71eb01ba0f2ece44f9
