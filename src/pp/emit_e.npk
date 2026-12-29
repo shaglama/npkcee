@@ -13,7 +13,7 @@ use "./macro_expand.npk".*;
 use "./pp_lexer.npk".*;
 
 func:mark_line = NIL(Session->:s, NioW->:out, Place:p, string:which) {
-    string:system = is (s.files[p.file.i].system) : " 3" : "";
+    string:system = is (p.system) : " 3" : "";
     // LLVM's assembler misses one that comes right after a line with a mistake in it, and an empty line is no such line.
     if (s.opt.assembly) { relay nio_put(out, "\n"); }
     pass relay nio_put(out, `# &{p.line} &{raw c_quoted(raw name_of(s, p.name))}&{which}&{system}` + "\n");
@@ -70,7 +70,9 @@ pub func:emit_macros = NIL(Session->:s, NioW->:out) {
 pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
     SymId:name = NO_SYM;            // which file a reader takes this line to be from
     int64:line = 0i64;              // and which line of it
+    bool:system = false;            // and if it's the system's
     bool:fresh = true;              // nothing is on this line yet
+    bool:pragma = false;            // a #pragma came just before, and that can be from the middle of a line
     Token:last = NO_TOKEN;
     while (true) unbounded {                    // each turn writes a token
         Token:t = raw pp_next(s);
@@ -81,24 +83,27 @@ pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
             relay mark_line(s, out, p, is (way.which == 0i64) : "" : ` &{way.which}`);
             name = p.name;
             line = p.line;
+            system = p.system;
         }
         drop list_clear(@s.passages);
         if (t.kind == Tok.Eof || s.stopped) { break; }
-        if ((t.flags & AT_BOL) != 0i64 || t.kind == Tok.PragmaLine) {
+        if ((t.flags & AT_BOL) != 0i64 || t.kind == Tok.PragmaLine || pragma) {
             Place:p = raw place_of(s, t.loc);
             if (!fresh) { relay nio_put(out, "\n"); line += 1i64; }
             // It's what #line says that counts: the reader never sees the #line itself.
-            if (p.name.i != name.i || p.line < line || p.line > line + 8i64) {
+            if (p.name.i != name.i || p.line < line || p.line > line + 8i64 || p.system != system) {
                 if (marks) { relay mark_line(s, out, p, ""); }
                 name = p.name;
                 line = p.line;
+                system = p.system;
             }
             while (line < p.line) decreases p.line - line { relay nio_put(out, "\n"); line += 1i64; }
             fresh = true;
             if (t.kind != Tok.PragmaLine) { for (int64:i in 1i64...p.column) { relay nio_put(out, " "); } }
         }
         else if ((t.flags & AFTER_WS) != 0i64 || !fresh && raw would_join(s, last, t)) { relay nio_put(out, " "); }
-        if (t.kind == Tok.PragmaLine) {
+        pragma = t.kind == Tok.PragmaLine;
+        if (pragma) {
             relay nio_put(out, (is ((t.flags & STRINGIFY) != 0i64) : "#" : "#pragma ") + raw text_of(s, t.at, t.len) + "\n");
             line += 1i64;
             fresh = true;

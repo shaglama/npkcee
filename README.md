@@ -42,6 +42,7 @@ Another linker or assembler can take the place of LLVM's: `--ld-path=`, `-fuse-l
 | Structs, calls and `...` | 10,000 random functions, called between npkcee's code and Clang's in both directions: no difference |
 | Complex numbers | 60,000 random sums give what Clang's do, bit for bit, infinities and minus zeros included |
 | Macros | 50,000 random uses of macros and of `#if` give the tokens that Clang or GCC gives, and the same spaces where `#` shows them |
+| Headers that ask for each other | in 3,000 [random programs](tests/random_headers.py), the program's own headers and the system's: of 29,744 lines npkcee says which file they're from, and if that's the system's, as GCC or Clang does |
 | Types | Of 80,000 pairs of random types, npkcee says which go together as Clang or GCC does |
 | Long programs | with 20,000 cases, `else if`s, functions, strings or members in one go: right, and in seconds |
 | Which operator goes first | 45,000 random expressions with few brackets are read as Clang reads them |

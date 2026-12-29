@@ -66,6 +66,7 @@ TESTS = [
     ("alignment", 60, "tests/aligned.py 2000"),
     ("vectors", 60, "tests/vectors.py 1000"),
     ("macros", 60, "tests/random_pp.py 60"),
+    ("headers", 60, "tests/random_headers.py 60"),
     ("SSE", 60, "tests/sse.py 2"),
     ("ways out", 60, "tests/leaving.py 100"),
     ("type texts", 60, "tests/type_texts.py 500"),

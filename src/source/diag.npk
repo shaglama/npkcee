@@ -115,7 +115,7 @@ pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fail
     s.said = false;
     if (s.stopped || s.opt.quiet) { pass NIL; }
     // Nothing is said of the system's own headers.
-    if (loc.v != 0i64 && s.files[(raw place_of(s, loc)).file.i].system) { pass NIL; }
+    if (loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
     s.said = true;
     if (s.opt.strict) { pass raw err(s, loc, code, message); }
     s.warnings += 1i64;
@@ -130,7 +130,7 @@ pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fail
 pub func:tell = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
     Said:how = s.opt.habits[TOLD];
     if (s.stopped || s.opt.quiet || how == Said.Off) { pass NIL; }
-    bool:strict = s.opt.strict && !(s.files[(raw place_of(s, loc)).file.i].system);
+    bool:strict = s.opt.strict && !((raw place_of(s, loc)).system);
     if (how == Said.Error || how == Said.Nothing && strict) { pass raw err(s, loc, code, message); }
     s.warnings += 1i64;
     drop say(s, Severity.Warning, loc, code, message);
@@ -151,7 +151,7 @@ pub func:old_mistake = NIL(Session->:s, Loc:loc, int64:kind, int64:code, string:
         s.opt.strict = strict;
         pass NIL;
     }
-    if (loc.v != 0i64 && s.files[(raw place_of(s, loc)).file.i].system) { pass NIL; }
+    if (loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
     s.said = !s.stopped;
     pass raw err(s, loc, code, message);
 };
