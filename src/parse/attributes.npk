@@ -73,6 +73,14 @@ func:mode_size = NIL(Session->:s, Attrs->:a, SymId:name) never fails {
     pass NIL;
 };
 
+// `("name")` of what this stands for. With `chosen` it's a function that says what that is.
+func:other_name = NIL(Session->:s, Attrs->:a, bool:chosen, Loc:loc) {
+    Decl:more = BLANK_DECL;
+    more.alias = relay string_argument(s);
+    more.chosen = chosen;
+    pass raw stand_for(s, @a.d, more, NO_SYM, loc);
+};
+
 // One attribute. The parser is after its name.
 func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
     Word:w = s.syms[name.sym.i].word;
@@ -95,8 +103,7 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
         (Word.Unused, Word.MaybeUnused) { a.d.unused = true; },
         (Word.Used) { a.d.used = true; },
         (Word.Section) { a.d.section = relay string_argument(s); pass NIL; },
-        (Word.Alias) { a.d.alias = relay string_argument(s); pass NIL; },
-        (Word.Ifunc) { a.d.chosen = true; a.d.alias = relay string_argument(s); pass NIL; },
+        (Word.Alias, Word.Ifunc) { pass relay other_name(s, a, w == Word.Ifunc, name.loc); },
         (Word.Unprotected) { a.d.unprotected = true; },
         (Word.AllocSize) {
             relay expect(s, Tok.LParen, `"("`);
@@ -143,7 +150,7 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard) {
         },
         (Word.Weakref) {
             a.weakref = true;
-            if (raw at(s, Tok.LParen)) { a.d.alias = relay string_argument(s); }
+            if (raw at(s, Tok.LParen)) { relay other_name(s, a, false, name.loc); }
             pass NIL;
         },
         (Word.Weak, Word.WeakImport) { a.d.weak = true; },
@@ -247,7 +254,8 @@ pub func:asm_name = NIL(Session->:s, Attrs->:a) {
     pass NIL;
 };
 
-pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from) never fails {
+// `loc` is where the declaration is that both are about.
+pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never fails {
     if (from.d.align > to.d.align) { to.d.align = from.d.align; }
     to.d.noreturn = to.d.noreturn || from.d.noreturn;
     to.d.naked = to.d.naked || from.d.naked;
@@ -264,7 +272,7 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from) never fails {
     to.d.nocommon = to.d.nocommon || from.d.nocommon;
     to.d.common = to.d.common || from.d.common;
     if (from.d.section.i != 0i64) { to.d.section = from.d.section; }
-    if (from.d.alias.i != 0i64) { to.d.alias = from.d.alias; to.d.chosen = from.d.chosen; }
+    drop stand_for(s, @to.d, from.d, NO_SYM, loc);
     to.d.unprotected = to.d.unprotected || from.d.unprotected;
     if (from.d.room_by != 0i64) { to.d.room_by = from.d.room_by; to.d.room_times = from.d.room_times; }
     to.weakref = to.weakref || from.weakref;

@@ -58,6 +58,41 @@ int has_new_name(void) { return 1; }
 int by_the_old(void) __attribute__((alias("has_new_name")));    //~ error TYP-161
 int by_the_new(void) __attribute__((alias("new_name")));
 
+// One name for two things.
+int other(void) { return 2; }
+int other_value = 3;
+static void *choose(void) { return real; }
+int is_two(void) __attribute__((alias("real")));
+int is_two(void) __attribute__((alias("other")));                       //~ error TYP-188
+int is_two_at_once(void) __attribute__((alias("real"), alias("other")));    //~ error TYP-188
+__attribute__((alias("real"))) int is_two_around(void) __attribute__((alias("other")));     //~ error TYP-188
+__attribute__((alias("real"))) int is_real(void), is_both(void) __attribute__((alias("other")));    //~ error TYP-188
+int is_and_chooses(void) __attribute__((alias("real")));
+int is_and_chooses(void) __attribute__((ifunc("choose")));              //~ error TYP-188
+int chooses_and_is(void) __attribute__((ifunc("choose")));
+int chooses_and_is(void) __attribute__((alias("real")));                //~ error TYP-188
+int two_ways(void) __attribute__((ifunc("choose"), alias("choose")));   //~ error TYP-188
+static int refers(void) __attribute__((weakref("real")));
+static int refers(void) __attribute__((weakref("other")));              //~ error TYP-188
+static int refers_and_is(void) __attribute__((weakref("real"), alias("other")));    //~ error TYP-188
+int by_both(void) __attribute__((alias("real")));
+#pragma weak by_both = other                                            //~ error TYP-188
+#pragma weak by_both_too = other                                        //~ error TYP-188
+int by_both_too(void) __attribute__((alias("real")));
+int by_two(void);
+#pragma weak by_two = real
+#pragma weak by_two = other                                             //~ error TYP-188
+extern int a_variable __attribute__((alias("value")));
+extern int a_variable __attribute__((alias("other_value")));            //~ error TYP-188
+#pragma weak by_the_last = real
+#pragma weak by_the_last = other                                        //~ warning PP-031
+#pragma weak by_the_last = other
+int by_the_last(void);
+int is_one(void) __attribute__((alias("real")));
+int is_one(void) __attribute__((alias("real")));
+#pragma weak is_one = real
+int says_it_inside(void) { extern int inside(void) __attribute__((alias("real"))); return inside(); }   //~ warning TYP-052
+
 __attribute__((symver("v@V1"))) int twice_a_version(void) { return 1; }
 __attribute__((symver("v@V2"), symver("v@V1"))) int the_other(void) { return 2; }               //~ error TYP-187
 __attribute__((symver("v@@V1"))) int isnt_the_same(void) { return 3; }

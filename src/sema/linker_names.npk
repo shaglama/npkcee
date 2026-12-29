@@ -71,12 +71,41 @@ func:rename = bool(Session->:s, DeclId:d, SymId:name) never fails {
     pass true;
 };
 
-// Another file's can take its place, and with `real` it's that by another name.
-func:weaken = NIL(Session->:s, DeclId:d, SymId:real) never fails {
+// What it stands for by an attribute or a #pragma, or NO_SYM. A weakref is only the linker's name for something.
+func:stands_for = SymId(Decl:d) never fails { pass is (d.weakref) : d.link_name : d.alias; };
+
+// Is it something else that `b` says it stands for? GCC and Clang refuse even the same thing twice, but there's only one thing that can mean.
+pub func:disagree = bool(Decl:a, Decl:b) never fails {
+    SymId:one = raw stands_for(a);
+    SymId:two = raw stands_for(b);
+    pass one.i != 0i64 && two.i != 0i64 && (one.i != two.i || a.weakref != b.weakref || a.chosen != b.chosen);
+};
+
+// The message for that. `name` isn't known yet while attributes are read.
+pub func:cant_be_both = NIL(Session->:s, SymId:name, Decl:a, Decl:b, Loc:loc) never fails {
+    SymId:one = raw stands_for(a);
+    SymId:two = raw stands_for(b);
+    string:who = is (name.i != 0i64) : `"&{raw name_of(s, name)}"` : "one name" + "";
+    if (one.i == two.i) { pass raw err(s, loc, TYP + 188i64, `&{who} can't stand for "&{raw name_of(s, one)}" in two ways`); }
+    pass raw err(s, loc, TYP + 188i64, `&{who} can't stand for both "&{raw name_of(s, one)}" and "&{raw name_of(s, two)}"`);
+};
+
+// What `more` stands for is what `to` stands for as well, or from now on.
+pub func:stand_for = NIL(Session->:s, Decl->:to, Decl:more, SymId:name, Loc:loc) never fails {
+    if (more.alias.i == 0i64) { pass NIL; }
+    if (raw disagree(<-to, more)) { drop cant_be_both(s, name, <-to, more, loc); }
+    to.alias = more.alias;
+    to.chosen = more.chosen;
+    pass NIL;
+};
+
+// Another file's can take its place, and with `real` it's that by another name. `loc` is where it says so.
+func:weaken = NIL(Session->:s, DeclId:d, SymId:real, Loc:loc) never fails {
     s.decls[d.i].weak = true;
     s.decls[d.i].given = false;             // so nobody can count on its value
-    if (real.i != 0i64) { s.decls[d.i].alias = real; s.decls[d.i].chosen = false; }
-    pass NIL;
+    Decl:more = BLANK_DECL;
+    more.alias = real;
+    pass raw stand_for(s, @s.decls[d.i], more, s.decls[d.i].name, loc);
 };
 
 // Has the program declared it? A call does as well, and then it has no prototype. The library's function that only a __builtin_ name
@@ -104,14 +133,19 @@ func:waiting = int64(Session->:s, SymId:name, Loc:loc) never fails {
 // #pragma weak name, or name = real
 pub func:say_weak = NIL(Session->:s, SymId:name, SymId:real, Loc:loc) never fails {
     DeclId:d = s.syms[name.i].shared;
-    if (raw is_declared(s, d)) { pass raw weaken(s, d, real); }
+    if (raw is_declared(s, d)) { pass raw weaken(s, d, real, loc); }
     Decl:other = s.decls[s.syms[name.i].decl.i];
     if ((other.kind == DKind.Typedef || other.kind == DKind.EnumConst) && other.depth == 0i64) {
         pass raw warn(s, loc, PP + 31i64, `"&{raw name_of(s, name)}" is no function or variable, so it can't be weak, and this is ignored`);
     }
     int64:n = raw waiting(s, name, loc);
     s.foretold[n].weak = true;
-    if (real.i != 0i64) { s.foretold[n].alias = real; s.foretold[n].loc = loc; }
+    if (real.i == 0i64) { pass NIL; }
+    SymId:was = s.foretold[n].alias;
+    // The last one counts, as with GCC. With Clang it's the first.
+    if (was.i != 0i64 && was.i != real.i) { drop warn(s, loc, PP + 31i64, `a #pragma before this says that "&{raw name_of(s, name)}" stands for "&{raw name_of(s, was)}", and that's ignored now`); }
+    s.foretold[n].alias = real;
+    s.foretold[n].loc = loc;
     pass NIL;
 };
 
@@ -134,7 +168,7 @@ pub func:heed = NIL(Session->:s, DeclId:d, Loc:loc) never fails {
     if (n == 0i64 || !(raw is_declared(s, d)) || s.decls[d.i].linkage != Linkage.External) { pass NIL; }
     Foretold:f = s.foretold[n];
     s.syms[f.name.i].foretold = 0i64;
-    if (f.weak) { drop weaken(s, d, f.alias); }
+    if (f.weak) { drop weaken(s, d, f.alias, f.loc); }
     if (f.link_name.i != 0i64) { drop give_name(s, d, f.link_name, loc, PP + 31i64); }
     pass NIL;
 };
@@ -157,7 +191,7 @@ pub func:declare_aliases = NIL(Session->:s) never fails {
         Foretold:f = s.foretold[i];
         if (f.alias.i == 0i64 || s.syms[f.name.i].foretold != i) { continue; }
         DeclId:there = s.syms[f.name.i].shared;
-        if (there.i != 0i64) { drop weaken(s, there, f.alias); continue; }
+        if (there.i != 0i64) { drop weaken(s, there, f.alias, f.loc); continue; }
         Decl:g = s.decls[(raw named_so(s, f.alias)).i];
         Decl:d = BLANK_DECL;
         d.kind = is (g.kind == DKind.Var) : DKind.Var : DKind.Func;
