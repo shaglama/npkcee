@@ -13,6 +13,7 @@ use "./driver/dependencies.npk".*;
 use "./driver/predefined.npk".*;
 use "./driver/writing.npk".*;
 use "./emit/module_text.npk".*;
+use "./lower/overflows.npk".*;
 use "./parse/builtins.npk".*;
 use "./parse/declaration.npk".*;
 use "./parse/tokens.npk".*;
@@ -187,7 +188,9 @@ func:read_wish = NIL(Session->:s, string:a) never fails {
     if (raw starts(a, "-Wno-error=")) { what = Said.Warning; from = 11i64; }
     else if (raw starts(a, "-Werror=")) { what = Said.Error; from = 8i64; }
     else if (raw starts(a, "-Wno-")) { what = Said.Off; from = 5i64; }
-    drop list_push(@s.opt.wishes, Wish{ what: what, name: raw intern(s, raw part(a, from, a.len)) });
+    Wish:w = raw wish_of(s, what, raw part(a, from, a.len));
+    if (what == Said.Warning) { w.what = what; }            // -Wno-error= is about errors alone, whatever the level
+    drop list_push(@s.opt.wishes, w);
     pass NIL;
 };
 
@@ -375,6 +378,7 @@ func:start = NIL(Session->:s, Job->:job) never fails {
     drop fill_types(s);
     drop fill_words(s);
     drop fill_builtins(s);
+    drop name_fillers(s);
     drop define_special(s, "__LINE__", Special.Line);
     drop define_special(s, "__FILE__", Special.File);
     drop define_special(s, "__FILE_NAME__", Special.FileName);

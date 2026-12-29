@@ -233,6 +233,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     if (p.is_constexpr && !has_value) { drop err(s, v.loc, CEV + 4i64, "a constexpr has to have a value that's known now"); }
     if (p.storage == Storage.Static || p.tls) {
         v.lasting = true;
+        v.defined = !has_value;
         v.linkage = Linkage.Internal;
         v.link_name = raw unique_name(s, v.name, ".");
         if (raw is_variable(s, v.ty)) { drop err(s, v.loc, TYP + 144i64, "what lasts can't have a length that isn't constant"); v.ty = raw plain(T_BAD); }
@@ -245,7 +246,10 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
             st.loc = v.loc;
             drop link(s, c, raw add_stmt(s, st));
         }
-        if (raw accept(s, Tok.Eq)) { relay static_initializer(s, d, p.is_constexpr); }
+        if (raw accept(s, Tok.Eq)) {
+            relay static_initializer(s, d, p.is_constexpr);
+            s.decls[d.i].defined = true;
+        }
     }
     else {
         if (v.section.i != 0i64) { drop warn(s, v.loc, TYP + 145i64, "a variable on the stack is in no section"); v.section = NO_SYM; }
@@ -502,8 +506,8 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
         drop link(s, @c, r ?! Syntax);
         drop check_labels(s);
         if (s.packs > 0i64 && s.errors == errors) { drop misplaced_pack(s, s.pack_loc); }
-        if (s.errors == 0i64 && s.passes_on) { drop keep_tree(s, f, c.first); }
-        else if (s.errors == 0i64) { drop lower_function(s, f, c.first); drop lower_copies(s); }
+        if ((raw is_sound(s)) && s.passes_on) { drop keep_tree(s, f, c.first); }
+        else if (raw is_sound(s)) { drop lower_function(s, f, c.first); drop lower_copies(s); }
     }
     s.fun = NO_DECL;
     s.nest = nest;

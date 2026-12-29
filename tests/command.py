@@ -1949,6 +1949,136 @@ for line, mine, theirs in each({f"{name}.c": "".join(f"#include <{h}.h>\n" for h
     words = [(len(re.findall("needs 3 arguments", t[2])), len(re.findall("warning: .*treated like 3 on this platform", t[2])), t[0]) for t in (mine, theirs)]
     check(line, words[0] == words[1] == (1, "=4" in line, 1), str((words, mine[2], theirs[2])))
 
+# Calls that write past the end of a variable: what the -W options and #pragma GCC diagnostic say of them, line by line as with GCC. tests/errors/overflows.c has the calls.
+PAST = "#include <stdio.h>\n#include <string.h>\n#include <unistd.h>\nextern char d[8];\nvoid a(const char *f) { memcpy(d, f, 9); }\nvoid b(void) { sprintf(d, \"12345678\"); }\nvoid c(int k) { sprintf(d, \"%08x\", k); }\nvoid e(void) { read(0, d, 9); }\n"
+AROUND = "#include <stdio.h>\n#include <string.h>\nextern char d[8];\n" + "".join(f'#pragma GCC diagnostic {how}\nvoid a{i}(const char *f) {{ memcpy(d, f, 9); }}\nvoid b{i}(void) {{ sprintf(d, "12345678"); }}\n' for i, how in enumerate(
+    ('push', 'ignored "-Wstringop-overflow"', 'ignored "-Wformat-overflow"', 'pop', 'push', 'ignored "-Wstringop-overflow="', 'ignored "-Wformat-overflow="', 'pop', 'error "-Wstringop-overflow"', 'error "-Wformat-overflow=1"', 'ignored "-Wall"', 'ignored "-Wformat"', 'warning "-Wformat-overflow"')))
+HOWS = ["", "-w", "-Wall", "-Wextra", "-Wno-stringop-overflow", "-Wstringop-overflow=0", "-Wstringop-overflow=1", "-Wstringop-overflow=4", "-Wno-format-overflow", "-Wformat-overflow=0", "-Wformat-overflow=1", "-Wno-format", "-Wno-format -Wformat-overflow",
+        "-Wno-stringop-overflow -Wno-format-overflow", "-Werror", "-Werror=stringop-overflow", "-Werror=stringop-overflow=2", "-Werror=format-overflow", "-Werror=format-overflow=1", "-Werror -Wno-error=stringop-overflow", "-Werror -Wno-error=format-overflow=", "-Werror -Wno-error=stringop-overflow=0",
+        "-Werror -Wno-stringop-overflow", "-Werror -Wstringop-overflow=0", "-Werror -w", "-Wno-format-overflow -Wall"]
+for line, mine, theirs in each({"w.c": PAST, "p.c": AROUND}, [f"$CC {how} -c {name}.c" for name in "wp" for how in HOWS] + ["$CC -Werror=stringop-overflow -Wno-stringop-overflow -c w.c"], NPKCEE, "gcc"):
+    came = [(t[0], kinds("w.c" if " w.c" in line else "p.c", t[2])) for t in (mine, theirs)]
+    check(line, came[0] == came[1], f"\n  npkcee  {came[0]} {mine[2]}\n  GCC     {came[1]}")
+# Clang has one name for both, and none of the levels.
+for line, mine, theirs in each({"w.c": PAST}, [f"$CC {how} -c w.c" for how in ("-Wno-fortify-source", "-Werror=fortify-source", "-Werror -Wno-error=fortify-source")], NPKCEE, "clang-20"):
+    came = [(t[0], sorted(set(kinds("w.c", t[2])) - {8}), "error: " in t[2]) for t in (mine, theirs)]          # it says nothing of read
+    check(line, came[0] == came[1], str(came))
+told = comes_of({"m.c": """#include <stdio.h>
+#include <string.h>
+struct two { char a[8], b[8]; };
+void f(struct two *p, char *to, int k, double x) {
+char d[8];
+memset(d, 0, 9);
+memset(d + 7, 0, 2);
+memset(d + 8, 0, 1);
+memset(to, 0, -1);
+fgets(p->b, 80, stdin);
+strcpy(d, "a longer text");
+strncat(d, to, 8);
+sprintf(d, "%08x", k);
+sprintf(d, "%f", x);
+fread(d, 2, 5, stdin);
+}
+"""}, NPKCEE, "$CC -O2 -U_FORTIFY_SOURCE -c m.c")
+WORDS = ['"memset" writes 9 bytes here, and there\'s room for 8 [NPKCEE-TYP-195]', '"memset" writes 2 bytes here, and there\'s room for 1 [NPKCEE-TYP-195]', '"memset" writes 1 byte here, and there\'s no room for it [NPKCEE-TYP-195]',
+         '"memset" writes 18446744073709551615 bytes here, and there\'s nothing that large [NPKCEE-TYP-195]', '"fgets" may write 80 bytes here, and there\'s room for 8 [NPKCEE-TYP-195]', '"strcpy" writes 14 bytes here, with the 0 at the end, and there\'s room for 8 [NPKCEE-TYP-195]',
+         '"strncat" may write 9 bytes here, with the 0 at the end, and there\'s room for 8 [NPKCEE-TYP-195]', '"sprintf" writes at least 9 bytes here, with the 0 at the end, and there\'s room for 8 [NPKCEE-TYP-196]',
+         '"sprintf" may write 9 bytes or more here, with the 0 at the end, and there\'s room for 8 [NPKCEE-TYP-196]', '"fread" may write 10 bytes here, and there\'s room for 8 [NPKCEE-TYP-195]']
+check("what's said of an overflow", (told[0], re.findall(r"^m\.c:(\d+):\d+: warning: (.*)", told[2], re.M)) == (0, [(str(n), words) for n, words in enumerate(WORDS, 6)]), told[2])
+# Whose function it is. C's own are known by their names, whoever declares them, unless -fno-builtin says that they aren't, and the system's if its header has them. One that's "static" is the program's.
+WHOSE = {"hand.c": 'typedef unsigned long size_t;\nvoid *memcpy(void *, const void *, size_t);\nint sprintf(char *, const char *, ...);\nextern long read(int, void *, size_t);\nextern char d[8];\nvoid a(const char *f) { memcpy(d, f, 9); }\nvoid b(void) { sprintf(d, "12345678"); }\nvoid c(void) { read(0, d, 9); }\nvoid e(const char *f) { __builtin_memcpy(d, f, 9); }\n',
+         "own.c": 'extern char d[8];\nstatic void *memcpy(void *to, const void *from, unsigned long n) { return to; }\nstatic int sprintf(char *to, const char *how, ...) { return 0; }\nstatic long read(int n, void *to, unsigned long m) { return n; }\nvoid a(const char *f) { memcpy(d, f, 9); }\nvoid b(void) { sprintf(d, "12345678"); }\nvoid c(void) { read(0, d, 9); }\n'
+                  'void e(const char *f) { __builtin_memcpy(d, f, 9); }\nvoid g(void (*memset)(char *, int, int)) { memset(d, 0, 9); }\n',
+         "body.c": '#include <string.h>\n#include <unistd.h>\nextern char d[8];\nvoid *memcpy(void *to, const void *from, size_t n) { char *t = to; const char *f = from; while (n--) *t++ = *f++; return to; }\nvoid a(const char *f) { memcpy(d, f, 9); }\nextern ssize_t read(int, void *, size_t);\nvoid c(void) { read(0, d, 9); }\nvoid e(void *(*g)(void *, const void *, size_t)) { g(d, d, 9); }\n',
+         "sys/there.h": '#pragma GCC system_header\n#define COPY(to, from) memcpy(to, from, 9)\n#define NINE 9\nstatic inline void in_it(const char *f) { extern char its[8]; memcpy(its, f, 9); }\n', "here.h": '#define COPY_TOO(to, from) memcpy(to, from, 9)\nstatic inline void in_here(const char *f) { extern char own[8]; memcpy(own, f, 9); }\n',
+         "macro.c": '#include <string.h>\n#include "there.h"\n#include "here.h"\nextern char d[8];\nvoid a(const char *f) { COPY(d, f); }\nvoid b(const char *f) { memcpy(d, f, NINE); }\nvoid c(const char *f) { COPY_TOO(d, f); }\n'}
+for line, *told in each(WHOSE, [f"$CC -Isys {how} -c {name}.c" for name in ("hand", "own", "body", "macro") for how in ("-O0", "-O2 -U_FORTIFY_SOURCE", "-fno-builtin", "-fno-builtin-memcpy", "-fno-builtin-sprintf", "-ffreestanding")], NPKCEE, "clang-20", "gcc"):
+    name = line.split()[-1]
+    came = [(t[0], sorted(kinds(name, t[2])), sorted(kinds("here.h", t[2]))) for t in told]
+    # For Clang `read` is only its own where nothing of the program's says it once more. To GCC a macro's place is where it was made, and it says nothing of what isn't called.
+    check(line, came[0] == came[2 if name == "body.c" else 1] or name == "body.c" and "-O2" in line and came[0] == (0, [5, 7], []), str(came))
+    check(line + ", and the system's header", "there.h:" not in told[0][2], told[0][2])
+# Each call is told of once, however often npkcee goes over it.
+ONCE = """#include <stdio.h>
+#include <string.h>
+extern char d[8], *f; extern int k;
+void a(void) { while (strcpy(d, "12345678")[0]) k++; }
+void b(void) { for (memset(d, 0, 9); memcmp(memcpy(d, f, 9), f, 9); memset(d, 1, 9)) k++; }
+void c(void) { do k++; while (memcpy(d, f, 9) == f && k); }
+void e(void) { k = (memcpy(d, f, 9) ? strlen(strcpy(d, "12345678")) : 0) || memset(d, 0, 9); }
+void g(void) { memcpy(d, memset(d, 0, 9), 9); }
+void h(void) { switch (((char *)memset(d, 0, 9))[0]) { case 1: k++; } }
+void i(void) { char *p = memcpy(d, f, 9) ?: f; p[0] = 1; ({ memset(d, 0, 9); }); }
+static inline __attribute__((always_inline)) int pass_on(const char *how, ...) { memset(d, 0, 9); return printf(how, __builtin_va_arg_pack()); }
+void j(void) { pass_on("%d", 1); pass_on("%s", "a"); pass_on("%d", 2); pass_on("%g", 1.0); }
+void l(void) { d[memset(d, 0, 9) != 0]++; d[memset(d, 0, 9) != 0] += 2; }
+void m(void) { static int once = 1; if (once) memset(d, 0, 9); _Static_assert(sizeof(memset(d, 0, 9)) == 8, ""); int v[k + (memset(d, 0, 9) != 0)]; (void)sizeof v; }
+"""
+for line, told in each({"once.c": ONCE}, [f"$CC {how} -c once.c" for how in ("-O0", "-O2 -U_FORTIFY_SOURCE", "-O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3", "-g", "-fPIC -O1 -U_FORTIFY_SOURCE")], NPKCEE):
+    check(line, {n: len(k) for n, k in kinds("once.c", told[2]).items()} == {4: 1, 5: 3, 6: 1, 7: 3, 8: 2, 9: 1, 10: 2, 11: 1, 13: 2, 14: 2}, told[2])
+# What an initializer gives a member `char a[];` is beyond the variable's type, and the initializer can be in another file, or further on. Then nobody knows how much room there is, and a
+# program that keeps to it goes on. One that has no initializer has only what its type says.
+MORE = {"f.h": "#include <stdio.h>\n#include <string.h>\nstruct f { int n; char a[]; };\nstruct o { int m; struct f in; };\nextern struct f there;\n#define SIZES(e) printf(\"%zd %zd %zd %zd\\n\", __builtin_object_size(e, 0), __builtin_object_size(e, 1), __builtin_object_size(e, 2), __builtin_object_size(e, 3))\n",
+        "f.c": """#include "f.h"
+extern struct f late;
+static struct f hidden;
+struct f here = { 3, "abc" }, none;
+extern struct o deep;
+__attribute__((noinline)) void fill(void) { strcpy(late.a, "xyz"); strcpy(hidden.a, "pqr"); strcpy(there.a, "7654321"); strcpy(here.a, "cba"); }
+int main(void)
+{
+    static struct f own, set = { 3, "abc" };
+    fill();
+    SIZES(there.a); SIZES(&there); SIZES(here.a); SIZES(&here); SIZES(own.a); SIZES(&own); SIZES(set.a); SIZES(&set); SIZES(deep.in.a); SIZES(&deep.m);
+    printf("%s %s %s %s %d\\n", late.a, hidden.a, there.a, here.a, own.n);
+    return 0;
+}
+struct f late = { 3, "123" };
+static struct f hidden = { 3, "456" };
+""", "g.c": '#include "f.h"\nstruct f there = { 7, "1234567" };\nstruct o deep;\n',
+        "no.c": '#include "f.h"\nstruct f none;\nstatic struct f mine;\nint main(int argc, char **argv) { strcpy(argc > 1 ? mine.a : none.a, argv[0]); return mine.n + none.n; }\n'}
+for line, mine, theirs in each(MORE, [f"$CC -w {how} f.c g.c -o p && ./p" for how in ["-O0", "-O2 -U_FORTIFY_SOURCE"] + [f"{o} -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={n}" for o in ("-O1", "-O2", "-O2 -fPIE", "-O2 -g") for n in "123"]], NPKCEE, "gcc"):
+    lines = [t[1].split("\n") for t in (mine, theirs)]
+    check(line, mine[0] == theirs[0] == 0 and len(lines[0]) == 12 and lines[0] == lines[1] and lines[0][-2] == "xyz pqr 7654321 cba 0", str((mine[:3], theirs[:3])))
+for line, *told in each(MORE, [f"$CC -w -O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE={n} no.c -o p && ./p" for n in "123"], NPKCEE, "gcc"):
+    check(line, [t[2].count("buffer overflow detected") for t in told] == [1, 1], str([t[:3] for t in told]))
+# A switch on a number that's known leads one way, at -O0 too: there's no warning about the others, and they need no function that isn't there.
+ONE_WAY = {"s.c": """#include <stdio.h>
+#include <string.h>
+extern void nobody(void);
+static void a(void) { putchar('a'); }
+static void b(void) { putchar('b'); }
+#define PUT(x) switch (sizeof(x)) { case 1: a(); break; case 4: b(); memcpy(&x, "1234", 4); break; case 16: nobody(); memcpy(&x, "1234567890123456", 16); break; default: a(); b(); }
+int main(void)
+{
+    char x = 0; int y = 0; long z = 0;
+    PUT(x) PUT(y) PUT(z)
+    switch (3) { case 1 ... 2: nobody(); break; case 3 ... 5: a(); break; default: nobody(); }
+    switch (7) { case 1: nobody(); }
+    switch (1) { nobody(); case 1: break; nobody(); }
+    enum { k = 2 };
+    switch (k) { case 1: nobody(); break; case 2: b(); }
+    switch (-1) { case -3 ... -1: a(); break; case 0 ... 9: nobody(); }
+    switch (-1) { case 4294967295U: a(); break; default: nobody(); }
+    switch (0x100000001LL) { case 1: nobody(); break; case 0x100000001LL: b(); }
+    switch ((unsigned char)300) { case 300: nobody(); break; case 44: a(); }
+    switch (5) { default: b(); case 6: a(); break; case 7: nobody(); }
+    return 0;
+}
+"""}
+for line, mine, theirs in each(ONE_WAY, [f"$CC {how} s.c -o p && ./p" for how in ("-O0", "-O0 -g", "-O1", "-O2")], NPKCEE, "gcc"):
+    check(line, mine[:2] == theirs[:2] == (0, "abababaababa") and "TYP-19" not in mine[2], str((mine[:3], theirs[:3])))
+# After a warning that's an error npkcee goes on with the other functions, and finds what's wrong there. After a mistake it doesn't, and GCC doesn't even begin.
+AFTER = {"two.c": "#include <string.h>\nextern char d[8];\nvoid a(void) { memset(d, 0, 9); }\nvoid b(void) { memset(d, 0, 10); }\nint c(void) { return 1 << 40; }\nvoid e(void) { memset(d, 0, 11); }\n",
+         "bad.c": "#include <string.h>\nextern char d[8];\nvoid a(void) { memset(d, 0, 9); }\nvoid b(void) { nosuch(); }\nvoid c(void) { memset(d, 0, 9); }\n",
+         "says.c": "#include <string.h>\nextern char d[8];\n#pragma GCC diagnostic error \"-Wstringop-overflow\"\nvoid a(void) { memset(d, 0, 9); }\nvoid b(void) { memset(d, 0, 10); }\n"}
+for line, mine, theirs in each(AFTER, [f"$CC {how} -c {name}.c" for name in ("two", "bad", "says") for how in ("-Werror", "-Werror=stringop-overflow", "-Werror -Wno-error=stringop-overflow", "")], NPKCEE, "gcc"):
+    name = line.split()[-1]
+    came = [(t[0], kinds(name, t[2]), sorted(t[3])) for t in (mine, theirs)]
+    if name == "bad.c":
+        check(line, came[0][1].pop(3, None) == (["E"] if "-Werror" in line and "-Wno-error" not in line else ["w"]), mine[2])
+    check(line, came[0] == came[1], str(came))
+
 # How much room there is for an array at the end of a struct: -fstrict-flex-arrays says which ones can be longer than they say. It's what GCC or Clang says, and at -O0 too.
 ENDS = ["none, a", "zero, a", "one, a", "four, a", "mid, a", "in, o.a", "in2, i.o.a", "ends, o[1].a", "ends, o[i].a", "before, f.a", "rows, a[1]", "rows, a[2]", "rows, a[i]", "in_rows, r.a[1]", "in_rows, r.a[2]", "last, u.a", "four, a + 1", "rows, a[1] + 2",
         "&rows, a[1][2]", "&rows, a[2][2]", "&rows, a[i][i]", "&rows, a[1][0]", "&rows, a[1]", "&in_rows, r.a[1][2]", "&four, a[4]", "&four, a[i]", "&before, n", "&in, o", "in_rows, r.a[0] - 4", "before, f.a - 4"]

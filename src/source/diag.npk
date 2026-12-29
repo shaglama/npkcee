@@ -109,6 +109,9 @@ pub func:unreadable = NIL(Session->:s, Loc:loc, int64:code, string:message) neve
 // Is it no use to read on? After an error that ends it all, only the rule for make still wants to know the headers.
 pub func:reads_no_more = bool(Session->:s) never fails { pass s.cut_short || s.stopped && !s.opt.reads_all; };
 
+// Is all that npkcee has read so far sound? A warning that's an error by -Werror changes nothing about that.
+pub func:is_sound = bool(Session->:s) never fails { pass s.errors == s.strict_errors; };
+
 // As a warning or as an error. `said` is whether it was shown, so that a note can follow it.
 func:say_as = NIL(Session->:s, Said:how, Loc:loc, int64:code, string:message) never fails {
     if (how == Said.Off || how == Said.Warning && s.opt.quiet) { pass NIL; }
@@ -125,7 +128,9 @@ pub func:warn_as = NIL(Session->:s, Loc:loc, string:names, int64:code, string:me
     if (s.stopped || s.opt.quiet) { pass NIL; }
     // Nothing is said of the system's own headers.
     if (loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
-    pass raw say_as(s, raw said_of(s, loc, names, is (s.opt.strict) : Said.Error : Said.Warning), loc, code, message);
+    Said:how = raw said_of(s, loc, names, is (s.opt.strict) : Said.Error : Said.Warning);
+    if (how == Said.Error) { s.strict_errors += 1i64; }
+    pass raw say_as(s, how, loc, code, message);
 };
 
 pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
@@ -139,7 +144,9 @@ pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fail
 pub func:tell = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
     if (s.stopped || s.opt.quiet) { pass NIL; }
     bool:strict = s.opt.strict && !((raw place_of(s, loc)).system);
-    pass raw say_as(s, raw said_of(s, loc, TOLD, is (strict) : Said.Error : Said.Warning), loc, code, message);
+    Said:how = raw said_of(s, loc, TOLD, is (strict) : Said.Error : Said.Warning);
+    if (how == Said.Error) { s.strict_errors += 1i64; }
+    pass raw say_as(s, how, loc, code, message);
 };
 
 // A mistake that C had room for once: `names` is one of warnings.npk's OLD_ ones. It's an error, and -w doesn't keep it away, but for

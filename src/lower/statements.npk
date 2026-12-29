@@ -141,11 +141,19 @@ func:local = NIL(Session->:s, Stmt:st) never fails {
 
 // --- switch ------------------------------------------------------------------------------------------------
 
-func:switch_to = NIL(Session->:s, Stmt:st) never fails {
-    int64:v = raw value(s, st.a);
-    int64:m = raw type_m(s, v);
-    int64:done = raw new_block(s);
-    int64:otherwise = is (st.label.i != 0i64) : raw block_of(s, st.label.i) : done;
+// Where a switch leads that's on a number that's known: as with an `if`, there's one way then.
+func:case_for = int64(Session->:s, Stmt:st, uint128:v, int64:m, int64:otherwise) never fails {
+    uint128:all = (1u128 << ((raw m_bytes(m) * 8i64 - 1i64) =>! uint128)) *% 2u128 -% 1u128;
+    int64:i = st.n;
+    while (i != 0i64) unbounded {               // the chain ends
+        Case:c = s.cases[i];
+        if (((v -% c.low) & all) <= ((c.high -% c.low) & all)) { pass raw block_of(s, c.label.i); }
+        i = c.next;
+    }
+    pass otherwise;
+};
+
+func:choose = NIL(Session->:s, Stmt:st, int64:v, int64:m, int64:otherwise) never fails {
     // LLVM's has no ranges: short ones are written out, and long ones are looked at first.
     List<Arm>:arms = raw list_init::<Arm>(16i64);
     int64:i = st.n;
@@ -171,6 +179,15 @@ func:switch_to = NIL(Session->:s, Stmt:st) never fails {
     w.m = otherwise;
     for (int64:k in 0i64...arms.count) { drop list_push(@s.cir.arms, arms[k]); }
     drop end_with(s, w);
+    pass NIL;
+};
+
+func:switch_to = NIL(Session->:s, Stmt:st) never fails {
+    int64:v = raw value(s, st.a);
+    int64:m = raw type_m(s, v);
+    int64:done = raw new_block(s);
+    int64:otherwise = is (st.label.i != 0i64) : raw block_of(s, st.label.i) : done;
+    if (s.cir.ins[v].op == IOp.Const) { drop go_to(s, raw case_for(s, st, s.cir.ins[v].v, m, otherwise)); } else { drop choose(s, st, v, m, otherwise); }
     drop push_leave(s, done, -1i64);
     drop statements(s, st.s1);
     drop pop_leave(s);

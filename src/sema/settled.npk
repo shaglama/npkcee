@@ -196,7 +196,7 @@ func:same_place = Truth(Session->:s, Fixed:a, Fixed:b) never fails {
 };
 
 // A character of the string at `at`, or -1 if that can't be said.
-func:letter = int64(Session->:s, Fixed:at, int64:i) never fails {
+pub func:letter = int64(Session->:s, Fixed:at, int64:i) never fails {
     if (!at.fine || at.minus != 0i64 || at.add + i < 0i64) { pass -1i64; }
     if (at.base == Base.Str) {
         StrLit:lit = s.strs[at.n];
@@ -207,6 +207,16 @@ func:letter = int64(Session->:s, Fixed:at, int64:i) never fails {
     Init:in_it = s.inits[s.decls[at.n].image];
     if (in_it.count > 0i64) { pass -1i64; }                 // there are addresses in it
     pass raw read_bytes(s, in_it.at, in_it.len, at.add + i, 1i64) =>! int64;
+};
+
+// How long the text is that `e` points to, without the 0 at its end, or -1.
+pub func:text_length = int64(Session->:s, ExprId:e) never fails {
+    Fixed:at = raw fixed_value(s, e);
+    for (int64:i in 0i64...1048576i64) {
+        int64:c = raw letter(s, at, i);
+        if (c <= 0i64) { pass is (c == 0i64) : i : -1i64; }
+    }
+    pass -1i64;
 };
 
 // What a function of the library gives for text that's known now: GCC and Clang take these before the program starts.
@@ -223,12 +233,8 @@ pub func:library_value = ExprId(Session->:s, ExprId:e) never fails {
     }
     Fixed:a = raw fixed_value(s, s.elist[x.n]);
     if (x.count == 1i64 && raw sym_reads(s, name, "strlen")) {
-        for (int64:i in 0i64...1048576i64) {
-            int64:c = raw letter(s, a, i);
-            if (c == 0i64) { pass raw int_of(s, i, T_ULONG, x.loc); }
-            if (c < 0i64) { pass e; }
-        }
-        pass e;
+        int64:len = raw text_length(s, s.elist[x.n]);
+        pass is (len >= 0i64) : raw int_of(s, len, T_ULONG, x.loc) : e;
     }
     bool:memory = raw sym_reads(s, name, "memcmp");
     bool:some = memory || raw sym_reads(s, name, "strncmp");

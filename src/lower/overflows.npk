@@ -1,0 +1,352 @@
+// Calls of the C library that write past the end of a variable, or say that it may:
+//
+//     char d[8];
+//     memcpy(d, from, 9);
+//     sprintf(d, "%08x", n);
+//     fgets(d, 80, stdin);
+//
+// GCC has -Wstringop-overflow and -Wformat-overflow for them, and Clang -Wfortify-source. It's what the call itself shows that counts: how
+// much room there is (sema/room.npk), and a length, a text or a format that's known now. Nothing is said of a call that no way leads to.
+
+mod:overflows;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/room.npk".*;
+use "../sema/settled.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+
+// --- which functions ----------------------------------------------------------------------------------------
+
+// `names` has a space between two of them.
+func:put = NIL(Session->:s, string:names, Filler:like) never fails {
+    Filler:w = like;
+    int64:from = 0i64;
+    for (int64:i in 0i64..names.len) {
+        if (i < names.len && names.ptr[i] != 32u8) { continue; }
+        w.name = raw intern(s, string_slice(names, from, i) ?| "");
+        drop list_push(@s.fillers, w);
+        from = i + 1i64;
+    }
+    pass NIL;
+};
+
+func:filler = Filler(Amount:how, int64:to, int64:size) pure never fails {
+    pass Filler{ name: NO_SYM, how: how, to: to, size: size, times: -1i64, room: -1i64, member: false, own: false };
+};
+
+// With memcpy and its like a program may go on from one member to the next, as in `memset(&s.first, 0, sizeof s)`.
+func:of_member = Filler(Filler:w) pure never fails { Filler:r = w; r.member = true; pass r; };
+
+func:of_c = Filler(Filler:w) pure never fails { Filler:r = w; r.own = true; pass r; };
+
+func:with_room = Filler(Filler:w, int64:room) pure never fails { Filler:r = w; r.room = room; pass r; };
+
+pub func:name_fillers = NIL(Session->:s) never fails {
+    drop put(s, "memcpy memmove memset", raw of_c(raw filler(Amount.Just, 0i64, 2i64)));
+    drop put(s, "strcpy strcat", raw of_c(raw filler(Amount.Text, 0i64, 1i64)));
+    drop put(s, "strncpy", raw of_c(raw of_member(raw filler(Amount.Just, 0i64, 2i64))));
+    drop put(s, "strncat", raw of_c(raw of_member(raw filler(Amount.OneMore, 0i64, 2i64))));
+    drop put(s, "sprintf vsprintf", raw of_c(raw of_member(raw filler(Amount.Printed, 0i64, 1i64))));
+    drop put(s, "snprintf vsnprintf", raw of_c(raw filler(Amount.UpTo, 0i64, 1i64)));
+    // The names of these are the system's only if a header of its own has them.
+    drop put(s, "mempcpy", raw filler(Amount.Just, 0i64, 2i64));
+    drop put(s, "bzero", raw filler(Amount.Just, 0i64, 1i64));
+    drop put(s, "bcopy", raw filler(Amount.Just, 1i64, 2i64));
+    drop put(s, "stpcpy", raw filler(Amount.Text, 0i64, 1i64));
+    drop put(s, "stpncpy", raw of_member(raw filler(Amount.Just, 0i64, 2i64)));
+    drop put(s, "explicit_bzero", raw of_member(raw filler(Amount.Just, 0i64, 1i64)));
+    drop put(s, "strlcpy strlcat", raw of_member(raw filler(Amount.UpTo, 0i64, 2i64)));
+    drop put(s, "memccpy", raw of_member(raw filler(Amount.UpTo, 0i64, 3i64)));
+    drop put(s, "fgets fgets_unlocked gethostname getdomainname getlogin_r getentropy getrandom", raw of_member(raw filler(Amount.UpTo, 0i64, 1i64)));
+    drop put(s, "read pread pread64 readlink ttyname_r ptsname_r confstr strerror_r", raw of_member(raw filler(Amount.UpTo, 1i64, 2i64)));
+    drop put(s, "readlinkat", raw of_member(raw filler(Amount.UpTo, 2i64, 3i64)));
+    drop put(s, "getcwd", raw filler(Amount.UpTo, 0i64, 1i64));
+    drop put(s, "recv recvfrom", raw filler(Amount.UpTo, 1i64, 2i64));
+    drop put(s, "inet_ntop", raw filler(Amount.UpTo, 2i64, 3i64));
+    Filler:items = raw filler(Amount.UpTo, 0i64, 1i64);
+    items.times = 2i64;
+    drop put(s, "fread fread_unlocked", items);
+    // What a program can call as __builtin___memcpy_chk.
+    drop put(s, "__memcpy_chk __memmove_chk __mempcpy_chk __memset_chk", raw with_room(raw filler(Amount.Just, 0i64, 2i64), 3i64));
+    drop put(s, "__strcpy_chk __stpcpy_chk __strcat_chk", raw with_room(raw filler(Amount.Text, 0i64, 1i64), 2i64));
+    drop put(s, "__strncpy_chk __stpncpy_chk", raw with_room(raw of_member(raw filler(Amount.Just, 0i64, 2i64)), 3i64));
+    drop put(s, "__strncat_chk", raw with_room(raw of_member(raw filler(Amount.OneMore, 0i64, 2i64)), 3i64));
+    drop put(s, "__sprintf_chk __vsprintf_chk", raw with_room(raw of_member(raw filler(Amount.Printed, 0i64, 3i64)), 2i64));
+    drop put(s, "__snprintf_chk __vsnprintf_chk", raw with_room(raw filler(Amount.UpTo, 0i64, 1i64), 3i64));
+    pass NIL;
+};
+
+// Is a call by this name one of the library's, whoever declares it? Not with -fno-builtin, or with -fno-builtin-NAME.
+func:is_built_in = bool(Session->:s, SymId:name) never fails {
+    if (s.opt.no_builtin) { pass false; }
+    if (s.opt.not_built_in.len == 0i64) { pass true; }
+    string:off = `"no-builtin-&{raw name_of(s, name)}"`;
+    for (int64:i in 0i64..s.opt.not_built_in.len - off.len) { if (raw off.eq(string_slice(s.opt.not_built_in, i, i + off.len) ?| "")) { pass false; } }
+    pass true;
+};
+
+// Which of the session's `fillers` the call `x` is of, or -1.
+pub func:filler_of = int64(Session->:s, Expr:x) never fails {
+    Expr:f = s.exprs[x.a.i];
+    if (f.op != EOp.AddrOf || s.exprs[f.a.i].op != EOp.Fun) { pass -1i64; }
+    int64:d = s.exprs[f.a.i].n;
+    for (int64:i in 0i64...s.fillers.count) {
+        if (s.fillers[i].name.i != s.decls[d].name.i) { continue; }
+        Filler:w = s.fillers[i];
+        if (x.count <= w.to || x.count <= w.size || x.count <= w.times || x.count <= w.room) { pass -1i64; }
+        if (s.exprs[f.a.i].count == 1i64) { pass i; }           // __builtin_memcpy means the library's
+        bool:fine = is (w.own) : raw is_built_in(s, w.name) : (raw place_of(s, s.decls[d].loc)).system;
+        pass is (fine && s.decls[d].linkage == Linkage.External) : i : -1i64;
+    }
+    pass -1i64;
+};
+
+// --- what a printf makes of its format ---------------------------------------------------------------------------
+
+// So many characters at least, or -1 if the format isn't known now. What isn't known of the rest counts for the least that it can be, but
+// for a number with a fraction that's a finite one: "inf" can be shorter, so this isn't `sure` then.
+#[derive(Copy)]
+struct:Printed = { int64:count; bool:sure; };
+
+// One conversion, such as %-08.3lx: C17 7.21.6.1. The numbers are 0 and -1 where there's none, or where it isn't known.
+#[derive(Copy)]
+struct:Conversion = { bool:has_sign; bool:prefix; int64:width; int64:precision; int64:bits; bool:long; int64:kind; };
+
+// Where the reading is: the next letter of the format, and the next argument. That's the number of arguments if nobody knows which.
+struct:Spot = { Fixed:text; int64:at; int64:next; };
+
+func:here = int64(Session->:s, Spot->:r) never fails { pass raw letter(s, r.text, r.at); };
+
+// The next argument, as it's known now, or NO_EXPR.
+func:taken = ExprId(Session->:s, Expr:x, Spot->:r) never fails {
+    if (r.next >= x.count) { pass NO_EXPR; }
+    r.next += 1i64;
+    pass s.elist[x.n + r.next - 1i64];
+};
+
+fixed int64:FAR = 1048576i64;               // no width goes further
+
+// A number in the format, or for a `*` the one that's passed. `usual` is for one that isn't there, or isn't known.
+func:number_here = int64(Session->:s, Expr:x, Spot->:r, int64:usual) never fails {
+    int64:c = raw here(s, r);
+    if (c == 42i64) {                       // *
+        r.at += 1i64;
+        ExprId:e = raw settled(s, raw taken(s, x, r), true);
+        int64:v = is (e.i != 0i64 && raw is_int(s, e)) : raw small_value(s, e) : usual;
+        pass is (v > 0i64 - FAR && v < FAR) : v : usual;
+    }
+    int64:n = usual;
+    while (c >= 48i64 && c <= 57i64) unbounded {            // each turn goes on by a letter
+        n = is (n < 0i64) : c - 48i64 : (is (n < FAR) : n * 10i64 + c - 48i64 : n);
+        r.at += 1i64;
+        c = raw here(s, r);
+    }
+    pass n;
+};
+
+// After a %.
+func:conversion = Conversion(Session->:s, Expr:x, Spot->:r) never fails {
+    Conversion:k = Conversion{ has_sign: false, prefix: false, width: 0i64, precision: -1i64, bits: 32i64, long: false, kind: 0i64 };
+    int64:c = raw here(s, r);
+    while (c == 32i64 || c == 35i64 || c == 39i64 || c == 43i64 || c == 45i64 || c == 48i64) unbounded {                // space # ' + - 0
+        if (c == 32i64 || c == 43i64) { k.has_sign = true; }
+        if (c == 35i64) { k.prefix = true; }
+        r.at += 1i64;
+        c = raw here(s, r);
+    }
+    k.width = raw number_here(s, x, r, 0i64);
+    if (k.width < 0i64) { k.width = 0i64 - k.width; }       // that's a `-` and the width
+    if ((raw here(s, r)) == 36i64) {                        // %2$d: from here on nobody counts which argument is which
+        r.at += 1i64;
+        r.next = x.count;
+        pass raw conversion(s, x, r);
+    }
+    if ((raw here(s, r)) == 46i64) {                        // .
+        r.at += 1i64;
+        c = raw here(s, r);
+        k.precision = raw number_here(s, x, r, is (c == 42i64 || c >= 48i64 && c <= 57i64) : -1i64 : 0i64);
+    }
+    c = raw here(s, r);
+    while (c == 104i64 || c == 108i64 || c == 76i64 || c == 113i64 || c == 106i64 || c == 122i64 || c == 90i64 || c == 116i64) unbounded {            // h l L q j z Z t
+        k.bits = is (c == 104i64) : k.bits / 2i64 : 64i64;
+        k.long = k.long || c == 108i64;
+        r.at += 1i64;
+        c = raw here(s, r);
+    }
+    k.kind = c;
+    r.at += 1i64;
+    pass k;
+};
+
+func:digits_in = int64(uint128:v, uint128:base) never fails {
+    int64:n = 1i64;
+    uint128:left = v / base;
+    while (left > 0u128) unbounded {        // it gets smaller each time
+        left = left / base;
+        n += 1i64;
+    }
+    pass n;
+};
+
+func:larger = int64(int64:a, int64:b) pure never fails { pass is (a > b) : a : b; };
+
+// The least that a whole number takes, in this base.
+func:whole_number = int64(Session->:s, Conversion:k, ExprId:e, uint128:base) never fails {
+    ExprId:v = raw settled(s, e, true);
+    uint128:n = 0u128;
+    bool:negative = false;
+    bool:signed = k.kind == 100i64 || k.kind == 105i64;     // d i
+    if (v.i != 0i64 && raw is_int(s, v) && k.bits >= 8i64) {
+        uint128:all = 1u128 << (k.bits =>! uint128);
+        n = s.exprs[v.i].v & (all - 1u128);
+        negative = signed && n >= all / 2u128;
+        if (negative) { n = all - n; }
+    }
+    int64:count = is (k.precision == 0i64 && n == 0u128) : 0i64 : raw digits_in(n, base);
+    if (k.prefix && base == 8u128 && (n != 0u128 || count == 0i64)) { count += 1i64; }              // there's a 0 at the front
+    count = raw larger(count, k.precision);
+    if (negative || signed && k.has_sign) { count += 1i64; }
+    if (k.prefix && n != 0u128 && (base == 16u128 || base == 2u128)) { count += 2i64; }
+    pass count;
+};
+
+// And one with a fraction, that's no infinity.
+func:real_number = int64(Conversion:k) pure never fails {
+    int64:sign = is (k.has_sign) : 1i64 : 0i64;
+    pick (k.kind) {
+        (103i64, 71i64) { pass sign + 1i64; },                                                                          // g G
+        (97i64, 65i64) { pass sign + 6i64 + (is (k.precision > 0i64) : k.precision + 1i64 : 0i64); },                   // a A: 0x1p+0
+        (*) {
+            int64:after = is (k.precision >= 0i64) : k.precision : 6i64;
+            pass sign + 1i64 + (is (after > 0i64) : after + 1i64 : 0i64) + (is (k.kind == 101i64 || k.kind == 69i64) : 4i64 : 0i64);         // e E: 1.000000e+00
+        }
+    }
+};
+
+// `format` is which argument it is. The rest are what it shows, or a va_list, of which nothing is known either.
+func:printed = Printed(Session->:s, Expr:x, int64:format) never fails {
+    Spot:r = Spot{ text: raw fixed_value(s, s.elist[x.n + format]), at: 0i64, next: format + 1i64 };
+    Printed:all = Printed{ count: -1i64, sure: true };
+    if ((raw here(s, @r)) < 0i64) { pass all; }
+    all.count = 0i64;
+    while (r.at < 1048576i64) unbounded {                   // each turn goes on by a letter
+        int64:c = raw here(s, @r);
+        r.at += 1i64;
+        if (c <= 0i64) { pass all; }
+        if (c != 37i64) { all.count += 1i64; continue; }
+        Conversion:k = raw conversion(s, x, @r);
+        int64:count = 0i64;
+        pick (k.kind) {
+            (100i64, 105i64, 117i64) { count = raw whole_number(s, k, raw taken(s, x, @r), 10u128); },                  // d i u
+            (120i64, 88i64) { count = raw whole_number(s, k, raw taken(s, x, @r), 16u128); },                           // x X
+            (111i64) { count = raw whole_number(s, k, raw taken(s, x, @r), 8u128); },                                   // o
+            (98i64, 66i64) { count = raw whole_number(s, k, raw taken(s, x, @r), 2u128); },                             // b B
+            (102i64, 70i64, 101i64, 69i64, 103i64, 71i64, 97i64, 65i64) {                                               // f F e E g G a A
+                discard(raw taken(s, x, @r));
+                count = raw real_number(k);
+                if (count > 3i64 && count > k.width) { all.sure = false; }
+            },
+            (115i64) {                                                                                                  // s
+                ExprId:e = raw taken(s, x, @r);
+                count = is (e.i != 0i64 && !k.long) : raw larger(raw text_length(s, e), 0i64) : 0i64;
+                if (k.precision >= 0i64 && k.precision < count) { count = k.precision; }
+            },
+            (99i64) { discard(raw taken(s, x, @r)); count = 1i64; },                                                    // c
+            (112i64) { discard(raw taken(s, x, @r)); count = 3i64; },                                                   // p: 0x1, or (nil)
+            (110i64, 67i64, 83i64) { discard(raw taken(s, x, @r)); },                                                   // n C S
+            (109i64) { },                                                                                               // m
+            (37i64) { count = 1i64; },
+            (*) { pass all; }                               // what comes of that nobody knows
+        }
+        all.count += raw larger(count, k.width);
+    }
+    pass all;
+};
+
+// --- what's said ------------------------------------------------------------------------------------------------------
+
+// The value of `e`, if that's known now and isn't negative, or -1.
+func:number_in = int128(Session->:s, ExprId:e) never fails {
+    if (!(raw is_integer(s, raw type_of(s, e)))) { pass -1i128; }
+    ExprId:v = raw settled(s, e, true);
+    if (!(raw is_int(s, v))) { pass -1i128; }
+    int128:n = s.exprs[v.i].v =>! int128;
+    pass is (n < 0i128) : -1i128 : n;
+};
+
+fixed int128:MOST = 9223372036854775807i128;            // nothing has more bytes than that
+
+// The smaller of two rooms. -1 is for one that isn't known.
+func:nearer = int64(int64:a, int64:b) pure never fails { pass is (a < 0i64 || b >= 0i64 && b < a) : b : a; };
+
+func:look_at = NIL(Session->:s, Filling:c) never fails {
+    Expr:x = c.call;
+    Filler:w = s.fillers[c.filler];
+    ExprId:to = s.elist[x.n + w.to];
+    ExprId:size = s.elist[x.n + w.size];
+    if (!(raw is_pointer(s, raw type_of(s, to)))) { pass NIL; }
+    int128:all = MOST + MOST + 1i128;                   // as many as can be asked for
+    int128:n = -1i128;
+    bool:sure = w.how == Amount.Just || w.how == Amount.Text;
+    string:with_end = "";
+    pick (w.how) {
+        (Amount.Text) { n = (raw text_length(s, size)) => int128; },
+        (Amount.Printed) {
+            Printed:p = raw printed(s, x, w.size);
+            n = p.count => int128;
+            sure = p.sure;
+        },
+        (*) {
+            n = raw number_in(s, size);
+            if (w.times >= 0i64 && n > 0i128) {
+                int128:times = raw number_in(s, s.elist[x.n + w.times]);
+                n = is (times <= 0i128) : times : (is (n > MOST || times > MOST) : all : n * times);
+            }
+            // strncat stops where the text does.
+            int128:len = is (w.how == Amount.OneMore) : (raw text_length(s, s.elist[x.n + 1i64])) => int128 : -1i128;
+            if (len >= 0i128 && len <= n) { n = len; sure = true; }
+        }
+    }
+    if (n >= 0i128 && w.how != Amount.Just && w.how != Amount.UpTo) {
+        n += 1i128;
+        with_end = ", with the 0 at the end";
+    }
+    if (n <= 0i128) { pass NIL; }
+    Room:r = raw room_for(s, to, true);
+    int64:room = is (w.member && r.part >= 0i64) : r.part : r.all;
+    if (c.checked) { room = raw nearer(room, (raw room_at(s, to)).part); }
+    int128:said = is (w.room >= 0i64) : raw number_in(s, s.elist[x.n + w.room]) : -1i128;
+    if (said <= MOST) { room = raw nearer(room, said =>! int64); }
+    // A length of -1 is a huge one, which nothing has room for.
+    if (room < 0i64 && (n <= MOST || w.how != Amount.Just && !w.member) || room >= 0i64 && n <= (room => int128)) { pass NIL; }
+    if (s.copying >= 0i64) {
+        // Another copy had this call too.
+        for (int64:i in 0i64...s.told.count) { if (s.told[i].v == x.loc.v) { pass NIL; } }
+        drop list_push(@s.told, x.loc);
+    }
+    uint64:bytes = (is (n < all) : n : all) =>! uint64;
+    string:many = `&{bytes} byte&{is (n == 1i128) : "" : "s"}`;
+    string:writes = is (sure) : "writes " + many : "may write " + many;
+    if (w.how == Amount.Printed) { writes = is (sure) : "writes at least " + many : writes + " or more"; }
+    string:there = is (room < 0i64) : "nothing that large" + "" : (is (room == 0i64) : "no room for it" + "" : `room for &{room}`);
+    drop warn(s, x.loc, TYP + (is (w.how == Amount.Printed) : 196i64 : 195i64),
+        `"&{raw name_of(s, w.name)}" &{writes} here&{with_end}, and there's &{there}`);
+    pass NIL;
+};
+
+// For the function that has just been lowered.
+pub func:tell_overflows = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...s.fillings.count) {
+        Filling:c = s.fillings[i];
+        if (s.cir.blocks[c.block].reached) { drop look_at(s, c); }
+    }
+    pass NIL;
+};
