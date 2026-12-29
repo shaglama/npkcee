@@ -460,6 +460,7 @@ shutil.rmtree(folder)
 ASSEMBLY = {
     "t.S": '#include "t.inc"\n#define G g\n.globl G\nG: ret\n', "t.inc": ".set k, 1\n", "u.S": "u: ret\n", "s.s": "s: ret\n", "bad.S": '#include "t.inc"\n#define N nosuch\n\nf: N\n', "bad.s": "f:\n nosuch\n",
     "err.S": "u: ret\n#error no\n", "warn.S": "#warning yes\nw: ret\n", "open.S": "#if 1\nw: ret\n", "gone.S": '#include "none.h"\n',
+    "good.ll": "define i32 @l() {\n  ret i32 1\n}\n", "bad.ll": "define i32 @l() {\n  ret i32 nosuch\n}\n",
     # After a mistake LLVM's assembler misses the line that says what comes next is from another file, and Clang has these places wrong.
     "far.S": 'nosuch1\n#include "far.inc"\nnosuch3\n#line 70 "other y.y"\nnosuch4\n/* on\n two lines */ nosuch5\n#define M(a, b) a; b\nM(nosuch6,\n nosuch7)\nnosuch8\n' + "\n" * 20 + "nosuch9\n#if 0\nnosuch\n#endif\n.macro m\n nosuch\n.endm\nnosuch10\n",
     "far.inc": "\nnosuch2\n"}
@@ -496,8 +497,18 @@ for options in ("-S t.S", "-S -P t.S", "-S t.S u.S", "-S s.s", "-S -o new s.s", 
     for words in ("", "--as-path=as ") if "bad" in options or "far" in options else ("",):
         told = [with_assembly(compiler, options) for compiler in (f"{NPKCEE} {words}", "gcc")]
         check(words + options, told[0][:4] == told[1][:4] and (told[0][0] or told[0][4]), f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
-code, out, made, places, err = with_assembly(NPKCEE, "-fsyntax-only -x assembler - < bad.s")
-check("a mistake in assembly from standard input", not code and ":2:2: error: " in err, err)
+# What's typed isn't called what npkcee's own file is, but <stdin>, as with Clang. That makes no difference to what comes of it.
+for options in "-c -x assembler - < bad.s", "-fsyntax-only -x assembler - < bad.s", "-c -x assembler-with-cpp - < bad.S":
+    for words in "", "--as-path=as ":
+        good, out, made, places, err = with_assembly(NPKCEE, words + options)
+        check(words + options, not good and made == {} and places == [("<stdin>", "4" if "cpp" in options else "2", "error")], err)
+for words in "", "--as-path=as ":
+    made = with_assembly(NPKCEE, f"{words}-c -o new.1 s.s && {NPKCEE} {words}-c -o new.2 -x assembler - < s.s")[2]
+    check(words + "typed and not typed", len(made) == 2 and made["new.1"] == made["new.2"] != [], str(made))
+# LLVM is asked about its own files.
+for options in "good.ll", "bad.ll", "-x ir - < good.ll", "-x ir - < bad.ll", "o.c bad.ll s.s":
+    good, out, made, places, err = with_assembly(NPKCEE, "-fsyntax-only " + options)
+    check("-fsyntax-only " + options, good == ("good" in options) and made == {} and good != (":2:11: error: " in err), err)
 # As with Clang: after -o NAME it's there that the text goes, where GCC prints it, and a file that isn't there is always a mistake.
 for options in "-S -o new t.S", "-S -MMD -o new t.S", "-S -o new err.S", "-S -o new -x assembler-with-cpp - < t.S", "-S missing.s", "-S -o new missing.s", "-E missing.s", "-E o.c missing.s", "-MM missing.s", "-E missing.ll", "-fsyntax-only missing.ll", "-S s.s":
     told = [with_assembly(compiler, options) for compiler in (NPKCEE, "clang-20")]
