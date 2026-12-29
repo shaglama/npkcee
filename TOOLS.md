@@ -56,7 +56,9 @@ That's as GCC has it for GNU's `as`. An assembler whose name starts with `llvm-m
 llvm-mc -filetype=obj -triple=x86_64-linux-gnu IN.s -o OUT.o
 ```
 
-IN.s is one file in AT&T's syntax, without macros of C's. When someone wrote it by hand, anything that GNU's `as` knows can be in it. When it's from C, by way of `-fno-integrated-as`, it's what `llc --no-integrated-as` writes. In the 1,132 files that come of `tests/run` and c-testsuite, there's nothing in that but:
+With `-fsyntax-only` it's only the mistakes that are wanted, and OUT.o is thrown away.
+
+IN.s is one file in AT&T's syntax, without macros of C's. What's left of a `.S` file has lines such as `# 12 "start.S" 1` in it, as with GCC. They say that the next line is line 12 of `start.S`, and what comes after the name doesn't matter here. GNU's `as` and LLVM's report mistakes there. To an assembler that doesn't, they're comments. When someone wrote IN.s by hand, anything that GNU's `as` knows can be in it. When it's from C, by way of `-fno-integrated-as`, it's what `llc --no-integrated-as` writes. In the 1,132 files that come of `tests/run` and c-testsuite, there's nothing in that but:
 
 - `.text` `.data` `.bss` `.section` `.pushsection` `.type` `.size` `.globl` `.local` `.weak` `.comm` `.set` `.file` `.ident` `.p2align`
 - `.byte` `.short` `.long` `.quad` `.zero` `.ascii` `.asciz`

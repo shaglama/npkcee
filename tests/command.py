@@ -439,6 +439,70 @@ for compiler in NPKCEE, "gcc":
     check(f"make, and a copy by cp -al ({os.path.basename(compiler)})", codes == [0, 0, 0, 2] and says == ["99\n", "42\n"] and [f for f in was if was[f] != now[f]] == [], f"{codes} {says} {[f for f in was if was[f] != now[f]]}")
     shutil.rmtree(folder)
 
+
+# Assembly, when no object file is wanted. -S has its text, and with -fsyntax-only an assembler looks for the mistakes.
+ASSEMBLY = {
+    "t.S": '#include "t.inc"\n#define G g\n.globl G\nG: ret\n', "t.inc": ".set k, 1\n", "u.S": "u: ret\n", "s.s": "s: ret\n", "bad.S": '#include "t.inc"\n#define N nosuch\n\nf: N\n', "bad.s": "f:\n nosuch\n",
+    "err.S": "u: ret\n#error no\n", "warn.S": "#warning yes\nw: ret\n", "open.S": "#if 1\nw: ret\n", "gone.S": '#include "none.h"\n',
+    # After a mistake LLVM's assembler misses the line that says what comes next is from another file, and Clang has these places wrong.
+    "far.S": 'nosuch1\n#include "far.inc"\nnosuch3\n#line 70 "other y.y"\nnosuch4\n/* on\n two lines */ nosuch5\n#define M(a, b) a; b\nM(nosuch6,\n nosuch7)\nnosuch8\n' + "\n" * 20 + "nosuch9\n#if 0\nnosuch\n#endif\n.macro m\n nosuch\n.endm\nnosuch10\n",
+    "far.inc": "\nnosuch2\n"}
+
+
+def with_assembly(compiler, options):
+    """Whether it went well, the text that's printed, what's in the files that are made, and where the mistakes are."""
+    folder = fresh()
+    for name, text in ASSEMBLY.items():
+        with open(folder + "/" + name, "w") as f:
+            f.write(text)
+    before = files_in(folder)
+    code, out, err = run(folder, "sh", "-c", f"{compiler} {options}")
+    text = lambda t: [" ".join(line.split()) for line in t.split("\n") if line.strip() and line[0] != "#"]
+    made = {}
+    for f in files_in(folder):
+        if f not in before:
+            with open(folder + "/" + f, errors="replace") as opened:
+                # What comes of C isn't the same, and neither are object files.
+                made[f] = rules(opened.read()) if f.endswith(".d") else text(opened.read()) if f.startswith("new") else "there"
+    shutil.rmtree(folder)
+    return code == 0, text(out), made, re.findall(r"^(?:\./)?(\S[^:\n]*):(\d+):(?:\d+:)? (?:fatal )?(error|warning)", err.replace(": Error", ": error"), re.M), err
+
+
+# As with GCC.
+for options in ("-S t.S", "-S -P t.S", "-S t.S u.S", "-S s.s", "-S -o new s.s", "-S o.c t.S", "-S bad.S", "-S err.S", "-S warn.S", "-S -w warn.S", "-S -Werror warn.S", "-S open.S", "-S gone.S", "-S missing.S", "-S -MMD t.S",
+                "-S -MMD -MF new.d t.S", "-S -c t.S", "-S -x assembler-with-cpp - < t.S", "-S -x assembler - < s.s", "-S -o new t.S u.S", "-S -o t.S t.S",
+                "-fsyntax-only t.S", "-fsyntax-only s.s", "-fsyntax-only -o new t.S", "-fsyntax-only -o new s.s", "-fsyntax-only bad.S", "-fsyntax-only bad.s", "-fsyntax-only err.S", "-fsyntax-only warn.S", "-fsyntax-only -w warn.S",
+                "-fsyntax-only -Werror warn.S", "-fsyntax-only open.S", "-fsyntax-only gone.S", "-fsyntax-only missing.S", "-fsyntax-only missing.s", "-fsyntax-only -MMD -MF new.d t.S", "-fsyntax-only -MMD -MF new.d bad.S",
+                "-fsyntax-only o.c t.S u.S s.s", "-fsyntax-only bad.S bad.s err.S", "-fsyntax-only -x assembler-with-cpp - < t.S", "-fsyntax-only -x assembler - < s.s", "-fsyntax-only far.S", "-fsyntax-only -include far.inc far.S",
+                "-c bad.S", "-c bad.s", "-c far.S", "-c -MMD bad.S", "bad.S",
+                # What's wrong with one file doesn't matter to the next.
+                "-c err.S o.c", "-c bad.S o.c t.S", "-S err.S o.c", "-c wrong.c t.S o.c", "-fsyntax-only err.S o.c"):
+    for words in ("", "--as-path=as ") if "bad" in options or "far" in options else ("",):
+        told = [with_assembly(compiler, options) for compiler in (f"{NPKCEE} {words}", "gcc")]
+        check(words + options, told[0][:4] == told[1][:4] and (told[0][0] or told[0][4]), f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+code, out, made, places, err = with_assembly(NPKCEE, "-fsyntax-only -x assembler - < bad.s")
+check("a mistake in assembly from standard input", not code and ":2:2: error: " in err, err)
+# As with Clang: after -o NAME it's there that the text goes, where GCC prints it, and a file that isn't there is always a mistake.
+for options in "-S -o new t.S", "-S -MMD -o new t.S", "-S -o new err.S", "-S -o new -x assembler-with-cpp - < t.S", "-S missing.s", "-S -o new missing.s", "-E missing.s", "-E o.c missing.s", "-MM missing.s", "-E missing.ll", "-fsyntax-only missing.ll", "-S s.s":
+    told = [with_assembly(compiler, options) for compiler in (NPKCEE, "clang-20")]
+    check(options, told[0][0] == told[1][0] and told[0][2] == told[1][2] and (told[0][1] == told[1][1] or "o.c" in options) and (told[0][0] or told[0][4]), f"\n  npkcee  {told[0]}\n  Clang   {told[1]}")
+
+# What -E says of where each line is from: after a #line too, and whatever the file is called. Both ways, with GCC.
+folder = fresh()
+for name in "plain.c", "a b.c", "a\\b.c", "\\\\a\\.c", 'a"b.c', "a\\n\\x.c", "a\nb.c", "\u00e9.c", "a\\101.c":
+    with open(folder + "/" + name, "w") as f:
+        f.write('const char *f = __FILE__;\nint a = nosuch1;\n#line 70\nint b = nosuch2;\n#line 7 "p\\\\q\\"\\162.y"\nconst char *g = __FILE__;\n#pragma x\nint c = nosuch3;\n')
+    texts = [run(folder, compiler, "-E", name)[1] for compiler in (NPKCEE, "gcc")]
+    told = [[line for line in text.split("\n") if line and not re.match(r'# 0 |# \d+ "(<|/usr/)', line)] for text in texts]
+    check(f"-E of {name!r}", told[0] == told[1] and '# 70 ' in texts[0], f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+    for text in texts:
+        with open(folder + "/text.i", "w") as f:
+            f.write(text)
+        for compiler in NPKCEE, "gcc":
+            err = run(folder, compiler, "-c", "text.i")[2]
+            check(f"where {name!r} has mistakes, after -E ({os.path.basename(compiler)})", all(f"{where}: error: " in err for where in (name + ":2:9", name + ":70:9", 'p\\q"r.y:9:9')), err[:600])
+shutil.rmtree(folder)
+
 # Names with backslashes in them, which Clang takes for slashes: as GCC writes them, and as make reads them.
 HARD = ["a b", "a\\b", "a\\ b", "a\\\\ b", "a\\\tb", "a\\\\\\ x\\y b", "a\\#b", "a\\$b", "a\\"]
 folder = fresh()

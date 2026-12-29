@@ -551,6 +551,14 @@ func:links = bool(Work->:w) never fails { pass w.stage == Stage.Program || w.sta
 // Is this file read? What's for the linker isn't, when nothing is linked.
 func:is_read = bool(Work->:w, int64:i) never fails { pass raw links(w) || !(raw w.kinds[i].eq("link")); };
 
+// An error if there's no such file, for one that isn't read. Whether it can be doesn't matter, and trying to would wait
+// for ever for a pipe that nobody writes to.
+func:look_for = NIL(string:path) {
+    if (raw path.eq("-") || (raw mark_of(path)).there) { pass NIL; }
+    drop say(`npkcee: there's no file "&{path}"`);
+    fail Failed;
+};
+
 // Is there a rule for make for it, if one is asked for? There is for what npkcee_core reads.
 func:has_rule = bool(string:kind) never fails { pass raw kind.eq("c") || raw kind.eq("i") || raw kind.eq("S") || raw kind.eq("h") || raw kind.eq("header"); };
 
@@ -583,10 +591,16 @@ func:typed_in = string(Work->:w, string:ending) {
     pass to;
 };
 
-// npkcee_core on one file.
-func:front = NIL(Work->:w, string:path, string:to) {
+// npkcee_core on one file. Assembly is only preprocessed, however far it goes after that.
+func:front = NIL(Work->:w, string:path, string:kind, string:to) {
     List<string>:words = raw list_init::<string>(32i64);
     for (int64:i in 0i64...w.core.count) { drop list_push(@words, w.core[i] + ""); }
+    if (raw kind.eq("S")) {
+        if (w.stage != Stage.Preprocess) { drop list_push(@words, "-E"); }
+        drop list_push(@words, "-D__ASSEMBLER__");
+        drop list_push(@words, "-xassembler-with-cpp");
+    }
+    else if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { drop list_push(@words, `--careful-registers=&{to}.careful`); }
     drop list_push(@words, "-fdebug-compilation-dir=" + raw here(w));
     drop include_words(w, @words);
     string:from = path + "";
@@ -703,41 +717,26 @@ func:compile = string(Work->:w, int64:i) {
         kind = "c";
     }
     if (raw kind.eq("link")) {
-        // Whether it can be read doesn't matter, and trying to would wait for ever for a pipe that nobody writes to.
-        if (w.stage != Stage.Program && !(raw path.eq("-")) && !(raw mark_of(path)).there) { drop say(`npkcee: there's no file "&{path}"`); fail Failed; }
+        if (w.stage != Stage.Program) { relay look_for(path); }
         if (!(raw is_read(w, i)) && !w.quiet) { drop say(`npkcee: warning: "&{path}" isn't used, since nothing is linked`); }
         pass path;
     }
-    if (w.stage == Stage.Preprocess || w.stage == Stage.Check) {
-        if (!(raw has_rule(kind))) { pass ""; }
-        bool:for_assembler = raw kind.eq("S");
-        if (for_assembler) { drop list_push(@w.core, "-D__ASSEMBLER__"); drop list_push(@w.core, "-xassembler-with-cpp"); }
-        relay front(w, path, w.output);
-        if (for_assembler) { drop list_truncate(@w.core, w.core.count - 2i64); }
+    // No further than the text. For assembly that's as far as -S goes too, and only an assembler can say what's wrong in it.
+    bool:is_assembly = raw kind.eq("s") || raw kind.eq("S");
+    if (w.stage == Stage.Preprocess || w.stage == (is (is_assembly) : Stage.Assembly : Stage.Check)) {
+        if (raw has_rule(kind)) { relay front(w, path, kind, w.output); } else { relay look_for(path); }
         pass "";
     }
-    if (w.stage == Stage.Assembly && (raw kind.eq("s") || raw kind.eq("S"))) { pass ""; }
     string:object = is (w.stage == Stage.Object) : relay result_name(w, path, is (w.llvm_text) : ".bc" : ".o") : raw between(w, path, ".o");
     // `front` has its own way with what's typed.
     string:from = is (raw path.eq("-") && !(raw has_rule(kind))) : relay typed_in(w, "." + kind) : path + "";
-    if (raw kind.eq("s") || raw kind.eq("S")) {
-        if (raw kind.eq("S")) {
-            from = raw between(w, path, ".s");
-            drop list_push(@w.core, "-E");
-            drop list_push(@w.core, "-P");
-            drop list_push(@w.core, "-D__ASSEMBLER__");
-            drop list_push(@w.core, "-xassembler-with-cpp");
-            relay front(w, path, from);
-            drop list_truncate(@w.core, w.core.count - 4i64);
-        }
+    if (raw has_rule(kind)) {
+        from = raw between(w, path, is (is_assembly) : ".s" : ".ll");
+        relay front(w, path, kind, from);
+    }
+    if (is_assembly) {
         relay assemble(w, from, object);
         pass object;
-    }
-    if (raw kind.eq("c") || raw kind.eq("i")) {
-        from = raw between(w, path, ".ll");
-        drop list_push(@w.core, `--careful-registers=&{from}.careful`);
-        relay front(w, path, from);
-        drop list_truncate(@w.core, w.core.count - 1i64);
     }
     if (w.stage == Stage.Assembly) {
         relay back(w, from, relay result_name(w, path, is (w.llvm_text) : ".ll" : ".s"), true);
