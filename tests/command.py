@@ -21,7 +21,10 @@ FILES = {
 
 
 def run(folder, *words):
-    r = subprocess.run(words, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    try:
+        r = subprocess.run(words, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    except FileNotFoundError as e:          # a program that wasn't made, or one that asks for a loader that isn't there
+        return 127, "", str(e)
     return r.returncode, r.stdout, r.stderr
 
 
@@ -1207,8 +1210,8 @@ def asked_for(compiler, options, *files):
 
 
 def same_as_gccs(options, files, which=lambda found: found, clang=False, gnus=True):
-    """With LLVM's assembler, and with GNU's, it's as with GCC, or Clang."""
-    told = [[(good, found and which(found), said) for good, found, said, err in asked_for(compiler, options, *files)] for compiler in [NPKCEE, "clang-20" if clang else "gcc"] + [WITH_GNUS] * gnus]
+    """With LLVM's assembler, and with GNU's, it's as with GCC, or Clang. (Some builds of GCC are for a newer processor if nothing is said.)"""
+    told = [[(good, found and which(found), said) for good, found, said, err in asked_for(compiler, options, *files)] for compiler in [NPKCEE, "clang-20" if clang else "gcc -march=x86-64"] + [WITH_GNUS] * gnus]
     return [(f"{options} {name}" + " with GNU's" * n, told[2 * n][k] == told[1][k], f"\n  npkcee  {told[2 * n][k]}\n  {'Clang' if clang else 'GCC'}     {told[1][k]}") for n in range(1 + gnus) for k, name in enumerate(files)]
 
 
