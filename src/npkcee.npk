@@ -586,6 +586,8 @@ func:typed_in = string(Work->:w, string:ending) {
     string:text = raw read_typed(@w.watch);
     if (w.watch.stopped) { fail Failed; }
     NioW:f = new_writer(to) ?! Failed;
+    // An assembler reads such a line too, and then has this name in its messages.
+    if (raw ending.eq(".s")) { nio_put(@f, "# 1 \"<stdin>\"\n") ?! Failed; }
     nio_put(@f, text) ?! Failed;
     nio_end(@f) ?! Failed;
     pass to;
@@ -721,9 +723,11 @@ func:compile = string(Work->:w, int64:i) {
         if (!(raw is_read(w, i)) && !w.quiet) { drop say(`npkcee: warning: "&{path}" isn't used, since nothing is linked`); }
         pass path;
     }
-    // No further than the text. For assembly that's as far as -S goes too, and only an assembler can say what's wrong in it.
+    // No further than npkcee_core goes, which for assembly is the text, with -S too. With -fsyntax-only it takes an assembler
+    // to say what's wrong in assembly, and LLVM for what's its own.
+    bool:is_c = raw kind.eq("c") || raw kind.eq("i");
     bool:is_assembly = raw kind.eq("s") || raw kind.eq("S");
-    if (w.stage == Stage.Preprocess || w.stage == (is (is_assembly) : Stage.Assembly : Stage.Check)) {
+    if (w.stage == Stage.Preprocess || is_c && w.stage == Stage.Check || is_assembly && w.stage == Stage.Assembly) {
         if (raw has_rule(kind)) { relay front(w, path, kind, w.output); } else { relay look_for(path); }
         pass "";
     }
