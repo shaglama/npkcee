@@ -554,6 +554,210 @@ if subprocess.run(["unshare", "-Urm", "mount", "-t", "tmpfs", "none", "/mnt"], c
             steps = [line.split(" ", 3) for line in out.splitlines()]
             check(f"{words} on a disk with little room", len(steps) == 10 and all(s[1:] == ["0", ".:m.cout/mnt/t:", ""] or s[1:3] == ["1", ".:m.c/mnt/t:"] and s[3].count(FULL) == 1 for s in steps) and steps[-1][1] == "0", f"{code} {err!r} {out}")
 
+def comes_of(files, compiler, line):
+    """What comes of a shell's line where $CC is the compiler, in a folder with these files: how it ends, what it prints and says, and what's new there or isn't as it was."""
+    folder = tempfile.mkdtemp(prefix="npkcee-command-")
+    for name, text in files.items():
+        os.makedirs(os.path.dirname(folder + "/" + name), exist_ok=True)
+        with open(folder + "/" + name, "w") as f:
+            f.write(text)
+    r = subprocess.run(["bash", "-c", line], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=60, env={**os.environ, "CC": compiler, "SOURCE_DATE_EPOCH": "1700000000"})
+    found = {}
+    for d, _, fs in os.walk(folder):
+        for f in fs:
+            with open(d + "/" + f, "rb") as file:
+                content = file.read()
+            name = os.path.relpath(d + "/" + f, folder)
+            if name not in files or content != files[name].encode():
+                found[name] = content
+    shutil.rmtree(folder)
+    return r.returncode, r.stdout.replace(folder, "HERE"), r.stderr.replace(folder, "HERE"), found
+
+
+def each(files, lines, *compilers):
+    """The same of several lines with several compilers, eight at a time."""
+    with concurrent.futures.ThreadPoolExecutor(8) as pool:
+        told = {(line, compiler): pool.submit(comes_of, files, compiler, line) for line in lines for compiler in compilers}
+        for line in lines:
+            yield line, *(told[line, compiler].result() for compiler in compilers)
+
+
+# Folders for headers that come after the system's own, and those of another system: the same headers are found as with GCC and Clang.
+PLACES = {f"{place}/{name}.h": f"int {place.split('/')[0]}_{name};\n" for place, names in
+          (("first", ("which", "next")), ("after", ("which", "next", "alone", "string")), ("other/usr/include", ("which",)), ("root/usr/include", ("which", "string", "stdio")), ("root/usr/local/include", ("local", "which")),
+           ("root/usr/include/x86_64-linux-gnu", ("machine", "string")), ("root/opt/include", ("odd", "which")), ("here", ("which", "alone"))) for name in names}
+PLACES["first/next.h"] += "#if __has_include_next(<next.h>)\n#include_next <next.h>\n#endif\n"
+PLACES["all.c"] = "".join(f"#if __has_include({name})\n#include {name}\n#endif\n" for name in ("<which.h>", '"which.h"', "<next.h>", "<alone.h>", "<string.h>", "<local.h>", "<machine.h>", "<odd.h>"))
+PLACES.update({"one.c": "#include <alone.h>\n#include <which.h>\nint main(void) { return 0; }\n", "after/twice.h": "#define TWICE 1\n#define TWICE 2\n", "twice.c": "#include <twice.h>\nint x;\n", "none.c": "#include <stddef.h>\nint x;\n"})
+WAYS = ["-idirafter after", "-idirafterafter", "-I first -idirafter after", "-idirafter after -I first", "-idirafter after -isystem first", "-isystem first -idirafter after", "-idirafter after -I after", "-isystem after -idirafter after", "-idirafter after -idirafter first",
+        "-idirafter first -idirafter after", "-idirafter after -idirafter after", "-idirafter after -idirafter ./after/ -I first", "-nostdinc -idirafter after", "-iquote here -idirafter after", "-iquote after -idirafter after", "-idirafter no/such -idirafter after",
+        "--sysroot=root", "--sysroot root", "--sysroot=root/", "-isysroot root", "-isysrootroot", "--sysroot=other -isysroot root", "-isysroot root --sysroot=other", "--sysroot=root --sysroot=other", "-isysroot other -isysroot root", "--sysroot=/", "--sysroot=no/such", "--sysroot=root -nostdinc",
+        "--sysroot=root -I first -idirafter after", "--sysroot=root -I=/opt/include", "--sysroot=root '-I$SYSROOT/opt/include'", "--sysroot=root -isystem =/opt/include", "--sysroot=root -idirafter =/opt/include", "--sysroot=root -iquote =/opt/include", "-isysroot root -I=/opt/include",
+        "-isysroot root -idirafter '$SYSROOT/opt/include'", "--sysroot=root -Iopt/include", "--sysroot=root -I/opt/include"]
+for line, *told in each(PLACES, [f"$CC -E -P {ways} all.c" for ways in WAYS], NPKCEE, "gcc", "clang-20"):
+    told = told[:2 if "-isysroot" in line or "$SYSROOT" in line else 3]                # Clang only knows these for a Mac
+    names = [re.findall(r"\bint ((?:first|after|other|root|here)_\w+);", t[1]) for t in told]
+    check(line, all((t[0], n) == (0, names[0]) for t, n in zip(told, names)) and (names[0] or "no/such" in line or "=/ " in line or line.split()[3:5] == ["--sysroot=root", "-nostdinc"]), str(names))
+check("--include-directory-after", comes_of(PLACES, NPKCEE, "$CC -E -P --include-directory-after=after all.c")[1] == comes_of(PLACES, NPKCEE, "$CC -E -P -idirafter after all.c")[1])
+# What's in those counts as the system's: -MMD leaves it out, and there are no warnings about it.
+for line, *told in each(PLACES, [f"$CC {how} {ways} one.c" for how in ("-MM", "-M", "-MMD -MF rule -c", "-MD -MF rule -c") for ways in ("-I after", "-idirafter after", "--sysroot=root -idirafter after", "--sysroot=root/ -isystem =/opt/include -I after")], NPKCEE, "clang-20"):
+    found = [(t[0], rules(t[1] + t[3].get("rule", b"").decode())) for t in told]
+    check(line, found[0] == found[1] and found[0][0] == 0 and len(found[0][1]) == 1, str(found))
+for line, *told in each(PLACES, [f"$CC -c {ways} twice.c" for ways in ("-I after", "-isystem after", "-idirafter after", "-idirafter after -Werror")], NPKCEE, "gcc", "clang-20"):
+    said = [(t[0], "TWICE" in t[2]) for t in told]
+    check(line, said[0] == said[1] == said[2] and said[0] == (0, "-I" in line), str(said))
+check("npkcee's own headers with --sysroot", [t[0] for t in (comes_of(PLACES, NPKCEE, f"$CC -c --sysroot={root} none.c") for root in ("root", "no/such"))] == [0, 0])
+
+# What's linked with is another system's too, and nothing of this one's but GCC's own files. These are laid out as Debian's and Fedora's are.
+SYSTEMS = tempfile.mkdtemp(prefix="npkcee-command-")
+FROM = "/usr/lib/x86_64-linux-gnu/"
+for name, libs in ("debian", FROM[1:]), ("fedora", "usr/lib64/"):
+    root = SYSTEMS + "/" + name + "/"
+    for place in "usr/lib", "usr/lib64", "usr/include", "opt", libs:
+        os.makedirs(root + place, exist_ok=True)
+    os.symlink("usr/lib", root + "lib")
+    os.symlink("usr/lib64", root + "lib64")
+    for f in "crt1.o", "Scrt1.o", "rcrt1.o", "crti.o", "crtn.o", "libc.a", "libc_nonshared.a", "libc.so.6", "libgcc_s.so.1":
+        shutil.copy(FROM + f, root + libs + f)
+    shutil.copy(FROM + "ld-linux-x86-64.so.2", root + "usr/lib64/")
+    with open(FROM + "libc.so") as script, open(root + libs + "libc.so", "w") as f:
+        f.write(script.read().replace(FROM, "/" + libs))
+    with open(root + "usr/include/only.h", "w") as f:
+        f.write("int printf(const char *, ...);\nint only(void);\n")
+    with open(root + "only.c", "w") as f:
+        f.write("int only(void) { return 42; }\n")
+    for library in libs + "libonly.a", "opt/libodd.a":
+        run(root, "gcc", "-c", "only.c")
+        run(root, "ar", "rc", library, "only.o")
+ONLY = {"p.c": '#include <only.h>\nint main(void) { return printf("%d\\n", only()) < 0; }\n', "l.c": "#include <only.h>\nint all(void) { return only(); }\n"}
+GCCS = os.path.dirname(run("/", NPKCEE, "-print-libgcc-file-name")[1].strip()) + "/"
+LINES = [f"$CC --sysroot={SYSTEMS}/{name} {ld} {how} -Wl,-t -o out && {{ [ ! -s out ] || echo RUNS; ./out; }}" for name in ("debian", "fedora") for ld in ("", "-fuse-ld=bfd")
+         for how in ("p.c -lonly", "-O2 -g p.c -lonly", "-static p.c -lonly", "-static-pie p.c -lonly", "-no-pie p.c -lonly", "-static-libgcc p.c -lonly", "p.c -L=/opt -lodd", "'-L$SYSROOT/opt' p.c -lodd", f"-L{SYSTEMS}/{name}/opt p.c -lodd")]
+LINES += [f"$CC --sysroot {SYSTEMS}/{name}/ {ld} {how} -Wl,-t -o out" for name in ("debian", "fedora") for ld in ("", "-fuse-ld=bfd") for how in ("-shared -fPIC l.c -lonly", "-r l.c", "-nostdlib -shared l.c")]
+for line, (code, out, err, found) in each(ONLY, LINES, NPKCEE):
+    read = {re.sub(r"\(.*", "", word) for word in out.replace("RUNS", " ").split() if "/" in word}
+    outside = [p for p in read if not p.lstrip("(").startswith((SYSTEMS, GCCS, tempfile.gettempdir() + "/npkcee-"))]
+    fine = code == 0 and "out" in found and outside == [] and len(read) > (0 if "-r " in line or "-nostdlib" in line else 6) and (out.endswith("RUNS\n42\n") or "./out" not in line)
+    check(line.replace(SYSTEMS, "HERE"), fine, f"{code} {outside} {out[-300:]!r} {err[:300]!r}")
+# One where the C library is musl, laid out as Alpine's. There's nothing in these files, so this is only what the linker is told.
+ALPINE = {"p.c": "int main(void) { return 0; }\n", **{"musl/usr/lib/" + f: "" for f in ("crt1.o", "Scrt1.o", "rcrt1.o", "crti.o", "crtn.o", "libc.a", "libc.so")}, "musl/usr/include/stdio.h": ""}
+for how, start in ("", "Scrt1.o"), ("-static", "crt1.o"), ("-static-pie", "rcrt1.o"):
+    code, out, err, found = comes_of(ALPINE, NPKCEE, f"$CC --target=x86_64-linux-musl --sysroot=musl {how} -### p.c -o p")
+    words = shlex.split(" ".join(err.splitlines()[3:])) if code == 0 else []
+    fine = words and all(f"musl/usr/lib/{f}" in words for f in (start, "crti.o", "crtn.o")) and "-Lmusl/usr/lib" in words and "musl/usr/include" in words and [w for w in words if re.match(r"(-L)?/usr/(lib|include)/(x86_64|std)", w)] == []
+    check(f"musl's own system {how}", fine and ("/lib/ld-musl-x86_64.so.1" in words) == (how == ""), err)
+# Where there's no C library that's said, and only when a program needs one.
+NOWHERE = 'npkcee: there\'s no C library to link with in "{}": none of its usual folders has a crti.o\n'
+for line, says_so in ("$CC --sysroot=root none.c -o p", "root"), ("$CC --sysroot=no/such none.c -o p", "no/such"), ("$CC --sysroot=root -c none.c", ""), ("$CC -isysroot root one.c -idirafter after -o p", ""), ("$CC --sysroot=root -nostdlib -shared none.c -o p", ""):
+    code, out, err, found = comes_of(PLACES, NPKCEE, line)
+    check(line, (code, err) == ((1, NOWHERE.format(says_so)) if says_so else (0, "")) and bool(found) == (says_so == ""), f"{code} {err!r} {list(found)}")
+for option in "--sysroot", "-isysroot", "-idirafter":
+    code, out, err, found = comes_of(PLACES, NPKCEE, "$CC -c none.c " + option)
+    check(option + " and nothing after it", code == 2 and err == f'npkcee: "{option}" needs something after it\n' and found == {}, f"{code} {err!r}")
+# What it answers is about that system too.
+for words, wanted in (("-print-sysroot", f"{SYSTEMS}/fedora"), ("-print-file-name=libc.a", f"{SYSTEMS}/fedora/usr/lib64/libc.a"), ("-print-file-name=crti.o", f"{SYSTEMS}/fedora/usr/lib64/crti.o"), ("-print-file-name=libonly.a", f"{SYSTEMS}/fedora/usr/lib64/libonly.a"),
+                      ("-print-file-name=nothing.a", "nothing.a"), ("-print-libgcc-file-name", GCCS + "libgcc.a")):
+    told = run(SYSTEMS, NPKCEE, f"--sysroot={SYSTEMS}/fedora", *words.split())
+    check(words + " with --sysroot", told[:2] == (0, wanted + "\n"), str(told))
+check("-print-search-dirs with --sysroot", f":{SYSTEMS}/fedora/usr/lib64/:" in run(SYSTEMS, NPKCEE, f"--sysroot={SYSTEMS}/fedora", "-print-search-dirs")[1])
+shutil.rmtree(SYSTEMS)
+
+# -MG: a header that isn't there yet is in the rule, by the name that it's asked for by, since make can make it. As with GCC. With -MM one in <>
+# counts as the system's, and it doesn't matter whether that's there.
+MISSING = {"quote.c": '#include "made.h"\nint x;\n', "angle.c": "#include <made.h>\nint x;\n", "deep.c": '#include "sub/made.h"\n#include "sub/there.h"\nint x;\n', "sub/there.h": '#include "also.h"\n#include "./near.h"\n', "sub/near.h": "",
+           "next.c": '#include "sub/n.h"\nint x;\n', "sub/n.h": '#include_next "n.h"\n#include_next <m.h>\n', "macro.c": '#define H "of_macro.h"\n#include H\n#define A <angle.h>\n#include A\nint x;\n', "error.c": '#include "made.h"\n#error no\nint x;\n',
+           "has.c": '#if __has_include("made.h")\n#include "one.h"\n#else\n#include "other.h"\n#endif\n#if defined MADE\n#error made\n#endif\nint x;\n', "embed.c": 'int a[] = {\n#embed "made.bin"\n};\n', "twice.c": '#include "made.h"\n#include "made.h"\n#include "b.h"\nint x;\n',
+           "path.c": '#include "/no/such.h"\n#include "../up.h"\n#include "a b.h"\n#include "$d.h"\nint x;\n', "use.c": '#include "made.h"\nMADE_TYPE x = 1;\n#if MADE_VALUE > 3\n#include "big.h"\n#endif\n', "uses.c": '#include <stddef.h>\n#include "made.h"\nmade_t f(void) { return 0; }\n',
+           "start.S": '#include "made.h"\n.globl x\nx: ret\n', "plain.c": "int x;\n", "import.c": '#import "made.h"\nint x;\n', "bad.c": '#include "made.h"\n#include nothing\n#if 1 +\n#endif\nint x;\n', "in_sys.c": "#include <sys_there.h>\nint x;\n",
+           "sys/sys_there.h": '#include "gone.h"\n#include <gone2.h>\n', "macros.h": "#define THERE 1\n#include \"sub/near.h\"\n", "windows.c": "#ifdef _WIN32\n#include <windows.h>\n#endif\n#include <windows.h>\nint x;\n"}
+LINES = [f"$CC {how} {name}" for name in MISSING if name.endswith((".c", ".S")) for how in ("-MM -MG", "-M -MG", "-MM", "-M")]
+LINES += ["$CC " + words for words in ("-MG -MM quote.c", "-MM -MG -MP quote.c", "-MM -MG -MP deep.c", "-MM -MG -MF rule quote.c", "-MM -MG -o rule quote.c", "-MM -MG -MT all quote.c", "-MM -MG -c quote.c", "-MM -MG -include made.h plain.c", "-M -MG -include made.h plain.c", "-MM -MG -imacros made.h plain.c",
+          "-MM -MG quote.c plain.c", "-MM -MG -isystem sys in_sys.c", "-M -MG -isystem sys in_sys.c", "-MM -isystem sys in_sys.c", "-M -isystem sys in_sys.c", "-MM -MG -idirafter sys in_sys.c", "-MM -MG -I sub quote.c", "-M -MG -E quote.c", "-MM -MG -Werror quote.c", "-MM -MG -Wall -Wextra quote.c",
+          "--user-dependencies --print-missing-file-dependencies quote.c", "--dependencies --print-missing-file-dependencies quote.c", "--write-user-dependencies -c plain.c", "--write-dependencies -c plain.c",
+          # What -imacros names is what the program is made from too.
+          "-MM -imacros macros.h plain.c", "-M -imacros macros.h plain.c", "-MMD -imacros macros.h -c plain.c", "-MMD -MP -imacros macros.h -include sub/near.h -c plain.c", "-MM -imacros sub/there.h plain.c")]
+for line, *told in each(MISSING, LINES, NPKCEE, "gcc"):
+    # With -M GCC has a header of the C library's in every rule.
+    rule = [(t[0] == 0, {target: own for target, (own, _) in rules(t[1] + "".join(text.decode() for name, text in t[3].items() if name == "rule" or name.endswith(".d"))).items()}) for t in told]
+    check(line, rule[0] == rule[1] and (rule[0][1] or not rule[0][0]) and (rule[0][0] or told[0][2]), f"\n  npkcee  {rule[0]} {told[0][2][:200]!r}\n  GCC     {rule[1]}")
+# A program can't be made of what isn't there.
+for line, *told in each(MISSING, [f"$CC {words}" for words in ("-MG -c quote.c", "-MG -c plain.c", "-MMD -MG -c quote.c", "-MG -E plain.c", "-MG plain.c -o p", "-Wp,-MD,x.d,-MG -c quote.c", "-MG -c start.S")], NPKCEE, "gcc"):
+    check(line, told[1][0] != 0 and told[0][0] == 2 and told[0][2:] == ("npkcee: -MG is only for -M and -MM\n", {}), str(told))
+# What it's for: make finds out what a program needs before that has ever been made.
+MADE_FIRST = {"m.c": '#include "made.h"\nint main(void) { return MADE; }\n', "Makefile": "p: m.o\n\t$(CC) $^ -o $@\nm.o:\n\t$(CC) -c m.c\nmade.h:\n\techo '#define MADE 0' > $@\nrule: m.c\n\t$(CC) -MM -MG m.c > $@\ninclude rule\n"}
+for compiler in NPKCEE, "gcc":
+    code, out, err, found = comes_of(MADE_FIRST, compiler, 'make CC="$CC" && ./p && sed -i s/0/3/ made.h && touch -d "+2 seconds" made.h && make CC="$CC" && { ./p; [ $? = 3 ]; }')
+    check(f"make makes a header, and what needs it ({os.path.basename(compiler)})", code == 0 and set(found) == {"made.h", "rule", "m.o", "p"}, f"{code} {out!r} {err!r}")
+
+# -save-temps leaves what's between the source and what's made of it: the same files as with GCC since version 11, wherever they go.
+SAVED = {"m.c": "#include <stddef.h>\nint other(void);\nint main(void) { return other(); }\n", "o.c": "int other(void) { return 0; }\n", "one.c": "#include <stddef.h>\n#define ZERO 0\nstatic const char all[] = \"all\";\nint main(void) { return all[0] == 'a' ? ZERO : 1; }\n",
+         "start.S": "#define R ret\n.globl other\nother: xor %eax, %eax\nR\n.section .note.GNU-stack\n", "s.s": ".globl other\nother: xor %eax, %eax\nret\n.section .note.GNU-stack\n", "done.i": "int other(void) { return 0; }\n", "sub/one.c": "int main(void) { return 0; }\n", "sub/o.c": "int other(void) { return 0; }\n",
+         "sub/s.s": ".globl g\ng: ret\n.section .note.GNU-stack\n", "a.b.c": "int main(void) { return 0; }\n", "a.c": "int main(void) { return 0; }\n", ".hid.c": "int main(void) { return 0; }\n", "one.out.c": "int main(void) { return 0; }\n", "s.p.s": ".globl z\nz: ret\n.section .note.GNU-stack\n",
+         "noend": "int main(void) { return 0; }\n", "d/there": "", "err.c": "#include <stddef.h>\nint before;\n#error no\nint after;\n", "w.c": "#warning careful\nint main(void) { return 0; }\n", "e.c": "int main(void) { return x; }\n", "in.c": 'int main(void) { asm("nop"); return 0; }\n',
+         "bad.c": 'int main(void) { asm("nosuch"); return 0; }\n'}
+LINES = ["$CC -save-temps " + words for words in (
+    "one.c", "one.c -o prog", "one.c -o prog.out", "one.c -o prog.exe", "one.c -o prog.x", "one.c -o d/prog", "one.c -o ./prog", "one.c -o d/../prog", "one.c -o a.out", "one.c -o d/a.out", "one.c -o one", "one.c -o one.exe", "one.c -o one.out", "one.c -o d/one", "one.c -lm -o one", "a.c", "a.c -o a", "a.c -o d/a",
+    "one.out.c -o one.out", ".hid.c -o p", "a.b.c", "sub/one.c -o one", "sub/one.c -o d/one", "m.c o.c", "m.c o.c -o prog", "m.c o.c -o d/prog", "m.c o.c -o m", "o.c m.c -o m", "m.c start.S -o prog", "m.c s.s -o prog", "m.c done.i -o m", "m.c sub/o.c -o p", "one.c s.p.s -o p", "-x c noend -o p", "o.c -shared -fPIC -o libo.so",
+    "-r o.c -o j.o", "-c one.c", "-c one.c -o x.o", "-c one.c -o ./x.o", "-c one.c -o d/x.o", "-c one.c -o d/x.tar.o", "-c one.c -o x", "-c one.c -o d/x", "-c one.c -o x.", "-c one.c -o .hidden", "-c one.c -o x.i", "-c one.c -o prog.exe", "-c .hid.c", "-c a.b.c", "-c sub/one.c", "-c sub/one.c -o d/one.o", "-c m.c o.c", "-c m.c sub/o.c o.c",
+    "-c start.S", "-c start.S -o d/x.o", "-c s.s", "-c s.s -o x.o", "-c done.i", "-c done.i -o d/x.o", "-c one.c done.i s.s start.S", "-c -x cpp-output a.c", "-c -O2 -g one.c -o x.o", "-S one.c", "-S one.c -o x.s", "-S one.c -o d/x.asm", "-S one.c -o one.i", "-S done.i", "-E one.c", "-E one.c -o x.i", "-M one.c", "-MM -MF r one.c",
+    "-MMD -MP -c one.c -o d/x.o", "-MD -MF y.d one.c -o prog", "-c one.c -o /dev/null", "one.c -o /dev/null", "-S one.c -o -", "-E one.c -o -", "-pipe -c one.c", "-c w.c", "-c err.c", "one.c -o prog -###", "-c one.c -o no/such/x.o")]
+LINES += [f"$CC -save-temps={where} {words}" for where in ("obj", "cwd") for words in ("one.c", "one.c -o prog", "one.c -o d/prog", "one.c -o d/a.out", "one.c -o d/one", "sub/one.c -o d/one", "m.c o.c -o d/prog", "m.c start.S -o d/p", "-c one.c", "-c one.c -o d/x.o", "-c sub/one.c -o d/x", "-c m.c sub/o.c", "-c start.S -o d/x.o",
+                                                                                     "-S one.c -o d/x.s", "-E one.c -o d/x.i", "-MMD -c one.c -o d/x.o", "one.c -o /dev/null", "-shared -fPIC o.c -o d/libo.so")]
+LINES += ["$CC " + words for words in ("--save-temps -c one.c", "-save-temps -save-temps=obj -c one.c -o d/x.o", "-save-temps=obj -save-temps -c one.c -o d/x.o", "-save-temps=obj -save-temps=cwd -c one.c -o d/x.o", "-save-temps=cwd -save-temps -c one.c -o d/x.o", "-save-temps=cwd -save-temps=obj one.c -o d/p",
+          "-save-temps -x c -c -o x.o - < one.c", "-save-temps -x c -o p - < one.c", "-save-temps -x assembler-with-cpp -c s.s -o x.o")]
+for line, *told in each(SAVED, LINES, NPKCEE, "gcc"):
+    check(line, (told[0][0] == 0) == (told[1][0] == 0) and set(told[0][3]) == set(told[1][3]), f"\n  npkcee  {told[0][0]} {sorted(told[0][3])} {told[0][2][:200]!r}\n  GCC     {told[1][0]} {sorted(told[1][3])}")
+# Where npkcee goes its own way: GCC can't do these, or it has a file with nothing in it too, or half a one.
+for words, ends, wanted in (("-save-temps -fsyntax-only one.c", 0, "one.i"), ("-save-temps -x c -c - < one.c", 0, "-.i -.o -.s"), ("--save-temps=obj -c one.c -o d/x.o", 0, "d/x.i d/x.o d/x.s"), ("-save-temps -c one.c -o x.s", 0, "x.i x.s"), ("-save-temps=cwd -c one.c -o ./x.s", 0, "x.i x.s"),
+                            ("-save-temps -c start.S -o start.s", 0, "start.s"), ("-save-temps -c e.c", 1, "e.i"), ("-save-temps e.c -o p", 1, "p-e.i"), ("-save-temps -c bad.c", 1, "bad.i bad.s"), ("-save-temps -S -emit-llvm one.c", 0, "one.i one.ll")):
+    code, out, err, found = comes_of(SAVED, NPKCEE, "$CC " + words)
+    check(words, (code, sorted(found)) == (ends, wanted.split()), f"{code} {sorted(found)} {err!r}")
+code, out, err, found = comes_of(SAVED, NPKCEE, "$CC -save-temps=nosuch -c one.c")
+check("-save-temps=nosuch", (code, err, found) == (2, 'npkcee: after -save-temps= there can be cwd or obj, and not "nosuch"\n', {}), f"{code} {err!r}")
+# It changes nothing: what's made is the same, byte for byte, and so is what's said, which is said once. And what it leaves is what -E and -S give, and can be compiled again.
+for words in ("-c one.c", "-c -O2 -g one.c", "-c -gdwarf-4 -gz one.c", "one.c", "m.c o.c", "-O2 m.c sub/o.c", "-static m.c start.S", "-shared -fPIC o.c -o libo.so", "-c start.S", "-c -g start.S", "-c -g s.s", "-c done.i", "-c -O2 w.c", "-c e.c", "-c err.c", "-c bad.c", "-c in.c", "-c -fno-integrated-as in.c", "-c -fno-integrated-as bad.c", "-c -Wa,-L one.c",
+              "-S -O2 one.c", "-c -emit-llvm one.c -o x.bc", "-MMD -c one.c", "-c --nosuch one.c", "-c nothing.c", "-c -DE=__TIME__ -include stddef.h one.c", "-fsyntax-only w.c", "-r m.c o.c -o both.o", "one.c -Wl,--nosuch"):
+    plain, saves = (comes_of(SAVED, NPKCEE, f"$CC {more} -fdebug-compilation-dir=/here {words}") for more in ("", "-save-temps"))
+    said = [re.sub(r"^\S+/(?=\S*bad\.s:)", "", re.sub(r"\d+-\d+-bad\.s", "bad.s", t[2]), flags=re.M) for t in (plain, saves)]          # an assembler's messages have its name
+    check(words + " with -save-temps and without", plain[:2] == saves[:2] and said[0] == said[1] and all(saves[3].get(name) == plain[3][name] for name in plain[3]), f"\n  without {plain[0]} {plain[2][:300]!r} {sorted(plain[3])}\n  with    {saves[0]} {saves[2][:300]!r} {sorted(saves[3])}")
+for level in "-O0", "-O2 -g":
+    code, out, err, found = comes_of(SAVED, NPKCEE, f"$CC {level} -save-temps -c one.c && $CC {level} -E one.c -o e.i && $CC {level} -c one.i -o of_i.o && $CC -c one.s -o of_s.o && $CC of_s.o -o p && ./p && as one.s -o gnus.o && $CC gnus.o -o q && ./q")
+    check(f"what -save-temps leaves, at {level}", code == 0 and found["one.i"] == found["e.i"] and found["of_i.o"] == found["one.o"] and b"main:" in found["one.s"], f"{code} {err!r} {sorted(found)}")
+# What it was made from stays, and so does what's still needed for the program. GCC writes over it, and then goes on with that.
+OVER = "npkcee: warning: -save-temps doesn't write over \"{}\", since that's {}\n"
+READ, OTHERS = "one of the files to read", "from another file of that name"
+for line, said, new in (("$CC -save-temps -c -x c done.i", OVER.format("done.i", READ), "done.o done.s"), ("$CC -save-temps -c one.c one.s", OVER.format("one.s", READ), "one.i one.o"), ("$CC -save-temps -w -c one.c one.s", "", "one.i one.o"),
+                        ("$CC -save-temps -c -x assembler-with-cpp s.s", OVER.format("s.s", READ), "s.o"), ("ln one.s d/x.s; $CC -save-temps -c one.c one.s -o d/x.s", None, "d/x.s"),
+                        ("$CC -save-temps=cwd one.c one.s sub/one.c -c", OVER.format("one.s", READ) * 2, "one.i one.o"),
+                        ("$CC -save-temps m.c sub/m.c -o prog && { ./prog; [ $? = 7 ]; }", "".join(OVER.format("prog-m." + e, OTHERS) for e in "iso"), "prog prog-m.i prog-m.o prog-m.s")):
+    code, out, err, found = comes_of({**SAVED, "one.s": SAVED["s.s"], "sub/m.c": "int other(void) { return 7; }\n"}, NPKCEE, line)
+    check(line, (code == 0 and err == said if said is not None else code != 0 and "there's one name" in err) and sorted(found) == new.split(), f"{code} {err!r} {sorted(found)}")
+# What was there by such a name is another file from then on, whatever else it's called.
+for old in "ln -s kept one.{}", "ln kept one.{}", "cp kept one.{}; chmod 444 one.{}":
+    code, out, err, found = comes_of({**SAVED, "kept": "as it was\n"}, NPKCEE, "; ".join(old.format(e, e) for e in "is") + "; $CC -save-temps -c one.c")
+    check(old.format("i", "i") + "; npkcee -save-temps -c one.c", (code, err, sorted(found)) == (0, "", ["one.i", "one.o", "one.s"]), f"{code} {err!r} {sorted(found)}")
+# On a disk that gets full there's none that's only half there, and it's said once.
+SAVED_THERE = """mount -t tmpfs -o size=2m none /mnt && mkdir /mnt/good /mnt/out && cp one.c /mnt/good && cp one.c /mnt/out && cd /mnt/good && $CC -save-temps one.c || exit 9
+cd /mnt/out; for room in 0 4 8 12 16 20 24 28 32 36 40 64 128; do
+  rm -f /mnt/fill a-* a.out; free=$(df -k --output=avail /mnt | tail -1); head -c $(( (free - room) * 1024 )) /dev/zero > /mnt/fill
+  said=$($CC -save-temps one.c 2>&1); echo "$room $? $(for f in *; do cmp -s $f ../good/$f || echo BROKEN; done | tr -d '\\n')$(ls | wc -l) $said"
+done"""
+if subprocess.run(["unshare", "-Urm", "mount", "-t", "tmpfs", "none", "/mnt"], capture_output=True).returncode == 0:
+    code, out, err, found = comes_of(SAVED, NPKCEE, "unshare -Urm bash -c " + shlex.quote(SAVED_THERE))
+    steps = [line.split(" ", 3) for line in out.splitlines()]
+    check("-save-temps on a disk with little room", len(steps) == 13 and all(s[1:] == ["0", "5", ""] or s[1] == "1" and s[2] in "1234" and s[3].count("No space left on device") == 1 for s in steps) and [steps[0][1], steps[-1][1]] == ["1", "0"] and len({s[2] for s in steps}) > 2, f"{code} {err!r} {out}")
+
+# What's preprocessed has had its macros and its headers: it's taken as it is, as with GCC, and its source is what its first line says.
+AGAIN = {"linux.c": "#undef linux\nint linux = 3;\nint main(void) { return linux != 3; }\n", "undone.c": "#undef N\nenum { N = 5 };\nint main(void) { return N != 5; }\n", "with.h": "int with = 1;\n#define M 5\n", "plain.c": "int main(void) { return 0; }\n", "m.i": "int M = 3;\nint main(void) { return M != 3; }\n", "sub/m.c": "int m(void) { return 0; }\n"}
+for line, *told in each(AGAIN, ["$CC -E linux.c -o x.i && $CC x.i -o p && ./p", "$CC -DN=9 -E undone.c -o x.i && $CC -DN=9 x.i -o p && ./p", "$CC -include with.h -E plain.c -o x.i && $CC -include with.h x.i -o p && ./p", "$CC -imacros with.h m.i -o p && ./p", "$CC -DM=7 -UN m.i -o p && ./p", "$CC -DM=7 -x cpp-output m.i -o p && ./p",
+                                "cp m.i x.c && $CC -DM=7 -fpreprocessed x.c -o p && ./p", "$CC -DM=7 -x c m.i -o p", "cp m.i x.c && $CC -DM=7 x.c -o p"], NPKCEE, "gcc"):
+    check(line, [t[0] == 0 for t in told] == ["-x c m.i" not in line and "7 x.c" not in line] * 2, str([t[:3] for t in told]))
+for first in '# 1 "sub/m.c"', '# 0 "sub/m.c"', '# 5 "sub/m.c"', '\n# 1 "sub/m.c"', '# 1 "/else/where/m.c"\n# 1 "/else/where/m.c"', '# 1 "a\\\\b\\"c.c"', '# 1 "<stdin>"', "int first;", '# 1 "m.c" 1':
+    lines = [f"$CC {words} -o x.o && nm -a x.o | grep ' a ' && {{ readelf --debug-dump=info x.o | grep -m1 DW_AT_name; true; }}" for words in ("-c x.i", "-g -c x.i", "-c x.c", "-g -c x.c", "-g -c -x cpp-output x.c", "-g -c -x c x.i")]
+    for line, *told in each({"x.i": first + "\nint a = 1;\n", "x.c": first + "\nint a = 1;\n"}, lines, NPKCEE, "gcc"):
+        names = [[w.split()[-1] for w in t[1].splitlines()] for t in told]
+        check(f"{line.split(' -o')[0]} that begins with {first!r}", told[0][0] == told[1][0] == 0 and names[0] == names[1] and len(names[0]) == 1 + ("-g" in line), str(names))
+
 # Assembly, when no object file is wanted. -S has its text, and with -fsyntax-only an assembler looks for the mistakes.
 ASSEMBLY = {
     "t.S": '#include "t.inc"\n#define G g\n.globl G\nG: ret\n', "t.inc": ".set k, 1\n", "u.S": "u: ret\n", "s.s": "s: ret\n", "bad.S": '#include "t.inc"\n#define N nosuch\n\nf: N\n', "bad.s": "f:\n nosuch\n",

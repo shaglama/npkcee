@@ -218,3 +218,21 @@ The documents in [research/](../research) are the plan as it was written, and st
     - A file that can't be read has its reason as well: `"m.c" can't be read: Permission denied`.
     - *Quiet until now:* **`npkcee -c -Isub only.c`** compiled `sub/only.c` when there's no `only.c`. It's an error now, as with GCC and Clang: the folders of `-I` are for headers.
     - `tests/command.py` has 201 more checks, 93 of them about GCC or Clang, and ten are on a small disk that gets full at each step of the way. With the npkcee before, 90 fail.
+106. **Another system's headers and libraries, and folders that come last.** `--sysroot=DIR`, `-isysroot DIR` and `-idirafter DIR` were refused. Now they do what they do with GCC and Clang.
+    - **`--sysroot=DIR`** has the headers and the C library of the system in DIR, whether that's laid out as Debian's, as Fedora's (`usr/lib64`) or, with `--target=x86_64-linux-musl`, as Alpine's (`usr/lib`). Only npkcee's own headers and GCC's files are this machine's, unless DIR has GCC's too. `=` and `$SYSROOT` stand for DIR at the start of a folder, as in `-I=/opt/include` and `-L=/opt/lib`.
+    - **`-isysroot DIR`** is only for headers, and counts more there.
+    - Where DIR has no C library that's an error with a reason, and only when a program is linked with one.
+    - `-print-sysroot`, `-print-file-name=` and `-print-search-dirs` answer for DIR.
+    - **`-idirafter DIR`** is looked in after the system's folders, and what's there counts as the system's: there are no warnings about it, and `-MM` and `-MMD` leave it out.
+    - `tests/command.py` has 126 more checks. 58 are beside GCC or Clang, and 48 link programs with two small systems, by LLVM's linker and GNU's, where no file may come from anywhere else. With the npkcee before, 116 fail.
+107. **`-MG`: a rule for make when a header isn't made yet.** It was refused. Now such a header is in the rule by the name that it's asked for by, with `-M` and `-MM`, as with GCC. So make can make it first.
+    - *Quiet until now:* **a file of `-imacros`** wasn't in the rules that `-MM` and `-MMD` write, and so make didn't compile the program again when it had changed.
+    - **`-MM` and a `<header.h>` that isn't there** gave an error. It's the system's then, and as with GCC those aren't in the rule anyway.
+    - GCC's long names for these options do as well, such as `--user-dependencies`.
+    - `tests/command.py` has 110 more checks, 108 of them beside GCC. With the npkcee before, 73 fail.
+108. **`-save-temps` leaves what's in between.** It was refused. Now it leaves each file's `.i` and `.s`, and its `.o` when a program is made of it, by the names and in the folders that GCC has had for them since version 11. `=obj` and `=cwd` say which folder.
+    - **It changes nothing about what's made.** The object file is the same, byte for byte, and messages come once. For that `npkcee_core` and `llc` run once more. An object file made of the `.s` has the same instructions, but some of them can be shorter.
+    - **No file that was given is written over.** With GCC `-save-temps -c -x c m.i` writes over `m.i`, and `-save-temps -c m.c m.s` over `m.s`, which it then assembles. npkcee leaves those alone and says so. It also puts a program together from two files of the same name in different folders, where GCC and Clang take one of them twice.
+    - What's left after a mistake, a full disk or Ctrl-C is whole. Only a `.i` can stop at a mistake, as with GCC.
+    - **What's preprocessed is taken as it is.** `-D`, `-include` and the macros that are always there counted for a `.i` too, so that a right one could fail: with `-DN=9`, or after `#undef linux`. And its first line says which source it was made of. That's its name for a debugger now, as with GCC and Clang, where it was `m.i`. So a `.i` gives the object file that the `.c` does. `-fpreprocessed` says it of any other file.
+    - `tests/command.py` has 243 more checks, 190 of them beside GCC. With the npkcee before, 203 fail. `tests/stopping.py` stops it 24 more times.

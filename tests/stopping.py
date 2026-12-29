@@ -46,8 +46,8 @@ def running(folder):
     return found
 
 
-def stopped(words, sig, when, to_all=False, before="", stdin=None, stdout=None, text=PROGRAM, tools=()):
-    """How npkcee ended, what's left, and how long it took. `when` is seconds, or a file to wait for."""
+def stopped(words, sig, when, to_all=False, before="", stdin=None, stdout=None, text=PROGRAM, tools=(), whole={}):
+    """How npkcee ended, what's left, and how long it took. `when` is seconds, or a file to wait for, and what's in `whole` is all of a file."""
     folder = tempfile.mkdtemp(prefix="npkcee-stopping-")
     os.mkdir(folder + "/tmp")
     for name, content in (("a.c", text), ("was.o", "as it was"), *tools):
@@ -75,7 +75,12 @@ def stopped(words, sig, when, to_all=False, before="", stdin=None, stdout=None, 
     alive = running(folder)
     with open(folder + "/was.o") as f:
         same = f.read() == "as it was"
-    result = p.returncode, os.listdir(folder + "/tmp"), alive, sorted(set(os.listdir(folder)) - known), same, took
+    made = sorted(set(os.listdir(folder)) - known)
+    for i, name in enumerate(made):
+        with open(folder + "/" + name, "rb") as f:
+            if name in whole and f.read() != whole[name]:
+                made[i] += ", but not all of it"
+    result = p.returncode, os.listdir(folder + "/tmp"), alive, made, same, took
     for pipe in p.stdin, p.stdout, p.stderr:
         if pipe:
             pipe.close()
@@ -107,6 +112,24 @@ with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
         early += code == -job[1]
         check(what, code in (0, -job[1]) and not left and not alive and made == (["made"] if code == 0 else []) and took < 5, f"status {code}, in $TMPDIR {left}, running {alive}, made {made}, {took:.1f} s")
     check("most are stopped before they're done", early > len(jobs) / 3, f"{early} of {len(jobs)}")
+
+# What -save-temps has left by then is all there.
+folder = tempfile.mkdtemp(prefix="npkcee-stopping-")
+with open(folder + "/a.c", "w") as f:
+    f.write(PROGRAM)
+words = ["-O2", "-save-temps", "a.c", "-o", "made"]
+subprocess.run([NPKCEE, *words], cwd=folder, check=True)
+whole = {}
+for name in set(os.listdir(folder)) - {"a.c"}:
+    with open(folder + "/" + name, "rb") as f:
+        whole[name] = f.read()
+shutil.rmtree(folder)
+with concurrent.futures.ThreadPoolExecutor(WORKERS) as pool:
+    jobs = [(sig, 1.4 * length * (i + 0.5) / rounds, to_all) for i in range(rounds) for sig in (signal.SIGINT, signal.SIGTERM) for to_all in (False, True)]
+    results = list(pool.map(lambda job: stopped(words, *job, whole=whole), jobs))
+    for (sig, when, to_all), (code, left, alive, made, same, took) in zip(jobs, results):
+        check(f"{sig.name} after {when:.2f} s{' to all' if to_all else ''}, {' '.join(words)}", code in (0, -sig) and not left and not alive and set(made) <= set(whole) and ("made" in made) == (code == 0), f"status {code}, in $TMPDIR {left}, running {alive}, made {made}")
+    check("some of those are stopped halfway", len(whole) == 4 and any(0 < len(made) < 4 for _, _, _, made, _, _ in results), str([made for _, _, _, made, _, _ in results]))
 
 SMALL = "int main(void) { return 0; }\n"
 LONG = "".join(f"int a_function_with_a_name_of_some_length_{i}(int);\n" for i in range(20000))

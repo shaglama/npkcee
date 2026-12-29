@@ -115,6 +115,11 @@ func:look_at = FoundFile(string:path, int64:root, bool:system) never fails {
     pass FoundFile{ found: true, content: move(r.value), path: path + "", root: root, system: system };
 };
 
+// Is what's being read the system's? Then so is what it asks for. What -imacros says isn't, though there are no warnings about it.
+func:in_system = bool(Session->:s) never fails {
+    pass s.files[s.now.file.i].system && !(raw (raw name_of(s, s.files[s.now.file.i].path)).eq(COMMAND_LINE));
+};
+
 // The file that `"name"` or `<name>` is, as C17 6.10.2 leaves it to us: the folder of the
 // file that asks, for the first kind only, and then the folders of the command line.
 pub func:find_header = FoundFile(Session->:s, string:name, bool:quoted, bool:after) never fails {
@@ -129,13 +134,13 @@ pub func:find_header = FoundFile(Session->:s, string:name, bool:quoted, bool:aft
             FoundFile:f = raw look_at(name, -1i64, false);
             if (f.found) { pass f; }
         }
-        FoundFile:f = raw look_at(raw name_of(s, folder) + name, s.files[s.now.file.i].root, s.files[s.now.file.i].system);
+        FoundFile:f = raw look_at(raw name_of(s, folder) + name, s.files[s.now.file.i].root, raw in_system(s));
         if (f.found) { pass f; }
     }
     for (int64:i in from...s.roots.count) {
         RootKind:kind = s.roots[i].kind;
         if (kind == RootKind.Quote && !quoted) { continue; }
-        FoundFile:f = raw look_at(s.roots[i].path + "/" + name, i, kind == RootKind.System);
+        FoundFile:f = raw look_at(s.roots[i].path + "/" + name, i, kind == RootKind.System || kind == RootKind.After);
         if (f.found) { pass f; }
     }
     pass raw not_found();
@@ -188,6 +193,17 @@ pub func:header_name = HeaderName(Session->:s, Token:first) never fails {
     pass HeaderName{ fine: false, quoted: false, name: "" };
 };
 
+// Can it do without this file? With -MG it's one that make knows how to make, and it's in the rule by the name that it's asked for
+// by. With -MM one in <> counts as the system's, and so does what the system's headers ask for. As with GCC, those aren't in the
+// rule, whether they're there or not.
+pub func:can_miss = bool(Session->:s, HeaderName:h) never fails {
+    if (s.opt.missing == Missing.Wrong) { pass false; }
+    bool:own = h.quoted && !(raw in_system(s));
+    if (s.opt.missing == Missing.WrongIfOwn) { pass !own; }
+    if (own || s.opt.missing == Missing.Told) { drop list_push(@s.embedded, Embedded{ path: raw intern(s, h.name), before: s.files.count }); }
+    pass true;
+};
+
 func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
     HeaderName:h = raw header_name(s, raw lex_header(s));
     if (!h.fine) {
@@ -209,6 +225,7 @@ func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
         s.endless = true;
     }
     FoundFile:f = raw find_header(s, h.name, h.quoted, next);
+    if (!f.found && raw can_miss(s, h)) { pass NIL; }
     if (!f.found) { pass raw unreadable(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" in the folders for headers`); }
     SymId:path = raw intern(s, f.path);
     FileId:id = raw file_at(s, path);
@@ -599,6 +616,9 @@ func:line = NIL(Session->:s, Token:first) never fails {
     int64:next = s.now.pos + 1i64 - s.files[s.now.file.i].at;
     Place:p = raw place_of(s, raw loc_in_file(s.now.file, next));
     if (file.i == 0i64) { file = p.name; }
+    // `# 1 "m.c"` at the start of what's preprocessed says what it was made of, and that's its name for a debugger too. GCC writes 0.
+    bool:at_start = first.kind == Tok.Number && n.value < 2u64 && s.now.file.i == s.main_file.i && first.at == s.files[s.main_file.i].at + 2i64;
+    if (s.opt.preprocessed && at_start) { s.files[s.main_file.i].name = file; }
     s.files[s.now.file.i].has_notes = true;
     drop list_push(@s.notes, LineNote{ file: s.now.file, offset: next, physical: p.physical, line: n.value =>! int64, name: file });
     pass NIL;
@@ -851,6 +871,9 @@ pub func:next_from_file = Token(Session->:s) never fails {
     }
     pass NO_TOKEN;
 };
+
+// Where the macros of -D and -imacros are, for messages.
+pub fixed string:COMMAND_LINE = "<command line>";
 
 // Reads all of a text that isn't the program's: the macros that are built in, or -D's.
 pub func:read_setup = NIL(Session->:s, string:name, string:content) never fails {

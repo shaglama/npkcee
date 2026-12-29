@@ -32,6 +32,8 @@ A program is made in these steps, and stops at the first that doesn't give 0:
 | the assembler | `.s`, and `.S` after `npkcee_core -E`. What `llc` writes too, with `-fno-integrated-as` or when `-Wa,` or `-gz` asks for what only an assembler can do | an object file |
 | the linker | object files and libraries | a program or a library |
 
+`-save-temps` also leaves each file as `npkcee_core -E` has it and as assembly. Those take one more run of `npkcee_core` and of `llc`, so that what's made is the same with it and without. A `.s` that goes to the assembler anyway is the one that's left.
+
 ## Which ones
 
 | Option | What it does |
@@ -107,7 +109,7 @@ And whatever the program itself has in its `asm`. Larger programs can have more,
 ## What a linker is given
 
 ```
-LD [--no-mmap-output-file --undefined-version] --hash-style=gnu --eh-frame-hdr -m elf_x86_64 KIND [--compress-debug-sections=…] -o OUT
+LD [--no-mmap-output-file --undefined-version] --hash-style=gnu --eh-frame-hdr -m elf_x86_64 KIND [--compress-debug-sections=…] [--sysroot=DIR] -o OUT
    START  WHAT WAS GIVEN  -L…  LIBRARIES  END
 ```
 
@@ -125,7 +127,9 @@ KIND, with the files that a program starts and ends with (from the C library's f
 
 `--compress-debug-sections=` is for `-gz`, and has `zlib`, `zstd` or `none` after it.
 
-`-r` is another matter: `LD [--no-mmap-output-file] -m elf_x86_64 -r [--compress-debug-sections=…] -o OUT FILES -L…`, and nothing else.
+With `--sysroot=DIR` the C library's folder is the first of these in DIR that has a `crti.o`, and each one that's there has a `-L`: `usr/lib/x86_64-linux-gnu`, `lib/x86_64-linux-gnu`, `usr/lib64`, `lib64`, `usr/lib` and `lib`. For musl the first two end in `x86_64-linux-musl`. GCC's folder is DIR's `usr/lib/gcc/x86_64-linux-gnu/N` if that's there, and otherwise this machine's. The linker gets `--sysroot=DIR` as well: the paths in DIR's `libc.so` are in DIR, and so is a `-L=/…`. `-L$SYSROOT/…` means the same, and LLVM's linker gets it with a `=`.
+
+`-r` is another matter: `LD [--no-mmap-output-file] -m elf_x86_64 -r [--compress-debug-sections=…] [--sysroot=DIR] -o OUT FILES -L…`, and nothing else.
 
 WHAT WAS GIVEN is in the order it was given in: object files, `.a`, `.so` and linker scripts by name, `-lNAME`, `-LDIR`, the words of `-Wl,` and `-Xlinker` as they are, `-u NAME`, `-z WORD`, `-T FILE`, `--export-dynamic` for `-rdynamic` and `--strip-all` for `-s`. A `-L` counts for every `-l`, whichever comes first.
 

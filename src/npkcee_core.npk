@@ -43,6 +43,7 @@ struct:Job = {
     string:deps_for;            // and what it says that of
     bool:deps_own;              // without the system's headers
     bool:deps_phony;
+    bool:deps_missing;          // with the headers that aren't there
     bool:deps_only;             // and nothing else is wanted
     string:setup;               // -D and -U, as directives
     List<string>:before;        // -include
@@ -213,8 +214,9 @@ func:map_paths = NIL(Session->:s, string:a, List<PathMap>->:to) never fails {
 };
 
 func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
-    // The folders are looked in by kind: every -iquote, then every -I, then every -isystem.
+    // The folders are looked in by kind: every -iquote, then every -I, then every -isystem, then every -idirafter.
     List<Root>:roots = raw list_init::<Root>(8i64);
+    string:sysroot = "";
     List<PathMap>:files = raw list_init::<PathMap>(2i64);           // -ffile-prefix-map
     DebugAsked:debug = raw no_debug();
     int64:i = 1i64;
@@ -222,10 +224,10 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
         i += 1i64;
         // Options with a value, which can be part of the word or the next one.
-        string[9]:valued = [ "-imacros", "-iquote", "-isystem", "-include", "-I", "-D", "-U", "-o", "-x" ];
+        string[11]:valued = [ "-imacros", "-iquote", "-isystem", "-include", "-I", "-D", "-U", "-o", "-idirafter", "-isysroot", "-x" ];
         int64:which = -2i64;
         string:value = "";
-        for (int64:k in 0i64...9i64) {
+        for (int64:k in 0i64...11i64) {
             if (which < -1i64 && raw starts(a, valued[k])) {
                 which = k - 1i64;
                 value = raw part(a, valued[k].len, a.len);
@@ -246,12 +248,15 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
                 (4i64) { job.setup = job.setup + raw definition(value); },
                 (5i64) { job.setup = job.setup + `#undef &{value}` + "\n"; },
                 (6i64) { job.output = move(value); },
-                (*) { s.opt.assembly = raw value.eq("assembler-with-cpp"); }
+                (7i64) { drop list_push(@roots, Root{ path: move(value), kind: RootKind.After }); },
+                (8i64) { sysroot = move(value); },
+                (*) { s.opt.assembly = raw value.eq("assembler-with-cpp"); s.opt.preprocessed = raw value.eq("cpp-output"); }
             }
             continue;
         }
         if (raw a.eq("-E")) { job.only_pp = true; }
         else if (raw a.eq("-dM")) { job.only_macros = true; }
+        else if (raw a.eq("-fpreprocessed")) { s.opt.preprocessed = true; }
         else if (raw a.eq("-dD")) { s.opt.keep_defines = true; }
         else if (raw starts(a, "--now=")) { drop set_clock(s, raw long_number_after(s, a, 6i64, 12i64)); }
         else if (raw a.eq("--only-options")) { job.only_options = true; }
@@ -263,6 +268,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "--deps-for=")) { job.deps_for = raw part(a, 11i64, a.len); }
         else if (raw a.eq("--deps-own")) { job.deps_own = true; }
         else if (raw a.eq("--deps-phony")) { job.deps_phony = true; }
+        else if (raw a.eq("--deps-missing")) { job.deps_missing = true; }
         // -M and -MM have no warnings, whatever -Werror says, as with GCC and Clang.
         else if (raw a.eq("--deps-only")) { job.deps_only = true; job.only_pp = true; s.opt.quiet = true; }
         else if (raw a.eq("-P")) { job.marks = false; }
@@ -328,6 +334,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (job.input.len > 0i64) { drop complain(s, `one file at a time: "&{job.input}", and not "&{a}" too`); }
         else { job.input = move(a); }
     }
+    if (job.deps_missing) { s.opt.missing = is (job.deps_own) : Missing.ToldIfOwn : Missing.Told; }
+    else if (job.deps_only && job.deps_own) { s.opt.missing = Missing.WrongIfOwn; }
     s.opt.debug = raw debug_level(@debug) > 0i64;
     s.opt.variables = raw debug_level(@debug) > 1i64;
     s.opt.dwarf = debug.version;
@@ -335,17 +343,23 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.name_list = move(debug.names);
     // For macros they count more than any -fmacro-prefix-map, wherever they stand, as with GCC.
     for (int64:j in 0i64...files.count) { drop list_push(@s.opt.macro_paths, PathMap{ was: files[j].was + "", now: files[j].now + "" }); }
-    RootKind[3]:order = [ RootKind.Quote, RootKind.Angle, RootKind.System ];
+    // With -isysroot, `=/usr/include` is a folder in there, and so is `$SYSROOT/usr/include`.
+    for (int64:j in 0i64...(is (sysroot.len > 0i64) : roots.count : 0i64)) {
+        int64:n = is (raw starts(roots[j].path, "=")) : 1i64 : (is (raw starts(roots[j].path, "$SYSROOT")) : 8i64 : 0i64);
+        if (n > 0i64) { roots[j].path = sysroot + raw part(roots[j].path, n, roots[j].path.len); }
+    }
+    RootKind[4]:order = [ RootKind.Quote, RootKind.Angle, RootKind.System, RootKind.After ];
     // A folder is looked in once, where it's named first. But the system's stay where they are, so that
-    // `-I/usr/include` doesn't put them before others.
+    // `-I/usr/include` doesn't put them before others. Those of -idirafter are the system's too.
     List<string>:plain = raw list_init::<string>(8i64);
     for (int64:j in 0i64...roots.count) { drop list_push(@plain, raw plain_path(roots[j].path, s.opt.folder)); }
-    for (int64:k in 0i64...3i64) {
+    for (int64:k in 0i64...4i64) {
         for (int64:j in 0i64...roots.count) {
             if (roots[j].kind != order[k]) { continue; }
             bool:again = false;
             for (int64:i in 0i64...roots.count) {
-                bool:first = i < j && roots[i].kind == roots[j].kind || roots[i].kind == RootKind.System && roots[j].kind == RootKind.Angle;
+                bool:first = i < j && roots[i].kind == roots[j].kind || roots[i].kind == RootKind.System && roots[j].kind != RootKind.Quote && roots[j].kind != RootKind.System
+                    || roots[i].kind == RootKind.After && roots[j].kind == RootKind.Angle;
                 if (first && raw plain[i].eq(plain[j])) { again = true; }
             }
             if (!again) { drop add_root(s, roots[j].path, roots[j].kind); }
@@ -387,8 +401,9 @@ func:start = NIL(Session->:s, Job->:job) never fails {
     drop define_special(s, "__TIME__", Special.Time);
     drop define_special(s, "__TIMESTAMP__", Special.Stamp);
     drop define_special(s, "__INCLUDE_LEVEL__", Special.IncludeLevel);
-    drop read_setup(s, "<built-in>", raw predefined(s));
-    drop read_setup(s, "<command line>", job.setup);
+    // What's preprocessed has had these already, and what -include and -imacros name. A name in it is no macro any more.
+    drop read_setup(s, "<built-in>", is (s.opt.preprocessed) : "" : raw predefined(s));
+    drop read_setup(s, COMMAND_LINE, is (s.opt.preprocessed) : "" : job.setup + "");
     drop fill_keywords(s);
     drop fill_named_types(s);
     pass NIL;
@@ -449,7 +464,7 @@ func:make_files = NIL(Session->:s, Job->:job) {
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", outside: "", deps_own: false, deps_phony: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
     if (!s.stopped && job.only_options) { nio_end(@s.err) ?! CannotWrite; exit EXIT_OK; }
     if (!s.stopped && job.input.len == 0i64) {
@@ -467,14 +482,14 @@ func:main = int32(cstring[]:argv) {
         exit EXIT_USAGE;
     }
     string:content = move(f.value);
-    if (job.before.count > 0i64) {
+    if (job.before.count > 0i64 && !s.opt.preprocessed) {
         string:lines = "";
         for (int64:i in 0i64...job.before.count) { lines = lines + `#include "&{job.before[i]}"` + "\n"; }
         // They come first, and the file still starts at line 1.
         s.before = lines.len;
         content = lines + "#line 1\n" + content;
     }
-    for (int64:i in 0i64...job.macros_of.count) { drop read_setup(@s, "<command line>", `#include "&{job.macros_of[i]}"` + "\n"); }
+    for (int64:i in 0i64...(is (s.opt.preprocessed) : 0i64 : job.macros_of.count)) { drop read_setup(@s, COMMAND_LINE, `#include "&{job.macros_of[i]}"` + "\n"); }
     SymId:name = raw intern(@s, is (job.called.len > 0i64) : job.called + "" : job.input + "");
     s.opt.keep_pragmas = job.only_pp;
     s.opt.reads_all = job.deps.len > 0i64;

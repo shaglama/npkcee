@@ -92,6 +92,7 @@ pub func:embed = Token(Session->:s, Token:hash) never fails {
     if (!w.fine) { drop finish_embed(s); drop list_truncate(@s.out, out); pass none; }
     FoundFile:f = raw find_header(s, h.name, h.quoted, false);
     if (!f.found) {
+        if (raw can_miss(s, h)) { pass none; }
         drop unreadable(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" in the folders for headers`);
         pass none;
     }
