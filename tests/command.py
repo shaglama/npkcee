@@ -304,6 +304,60 @@ for compiler in NPKCEE, "gcc":
     check(f"make and a library for every command ({os.path.basename(compiler)})", (codes, says) == ([0, 0, 1, 1, 0], "43\n"), f"{codes} {says!r}")
     shutil.rmtree(folder)
 
+
+# -x says what the files after it are, whatever their names.
+def read_as(compiler, options):
+    """Whether it went well, whether there's a warning, what's printed, and which names are in each file that's made."""
+    folder = with_given()
+    for name, text in ("c.txt", "int c(void) { return 1; }\n"), ("s.txt", ".globl s\ns: ret\n.section .note.GNU-stack\n"), ("S.txt", "#define T t\n.globl T\nT: ret\n.section .note.GNU-stack\n"), \
+                      ("ll.txt", "define i32 @l() {\n  ret i32 1\n}\n"):
+        with open(folder + "/" + name, "w") as f:
+            f.write(text)
+    before = files_in(folder)
+    code, out, err = run(folder, "sh", "-c", f'"{compiler}" {options}')
+    made = {f: run(folder, "nm", "-g", "--format=just-symbols", "./" + f)[1].split() for f in files_in(folder) if f not in before}
+    shutil.rmtree(folder)
+    return code == 0, "warning: " in err, [line for line in out.split("\n") if line and line[0] != "#"], made, err
+
+
+for options, fine in (("-x c -c c.txt", 1), ("-xc -c c.txt", 1), ("--language=c -c c.txt", 1), ("-x cpp-output -c c.txt", 1), ("-x assembler -c s.txt", 1), ("-x assembler-with-cpp -c S.txt", 1), ("-x none -c o.c", 1),
+                      ("-x nosuch -x c -c c.txt", 1), ("-x c++ -x none -c o.c", 1), ("-x c -c c.txt -x assembler s.txt -x none o.c", 1), ("-x assembler -S s.txt", 1),
+                      ("-x c-header -E c.txt", 1), ("-x c-header -MM c.txt", 1), ("-x c-header -fsyntax-only c.txt", 1),
+                      # What's typed goes to the one that reads it, and not only for C.
+                      ("-x c -c -o new.o - < c.txt", 1), ("-x cpp-output -c -o new.o - < c.txt", 1), ("-x assembler -c -o new.o - < s.txt", 1), ("-x assembler -c - < s.txt", 1), ("-x assembler-with-cpp -c -o new.o - < S.txt", 1),
+                      ("-x c -c c.txt -x assembler - < s.txt", 1), ("-x none -E - < c.txt", 1), ("-x none -c - < c.txt", 0), ("-x c -c o.c -x none - < c.txt", 0),
+                      # Another word is refused for each file that it's said of, and the others are made.
+                      ("-x nosuch -c o.c", 0), ("-xnosuch -c o.c", 0), ("--language=nosuch -c o.c", 0), ("-x C -c o.c", 0), ("-x '' -c o.c", 0), ("-x nosuch -S o.c", 0), ("-x nosuch -E o.c", 0), ("-x nosuch -MM o.c", 0),
+                      ("-x nosuch -MMD -c o.c", 0), ("-x nosuch -fsyntax-only o.c", 0), ("-x nosuch -o new a.c o.c", 0), ("-x nosuch -c -o new.o - < c.txt", 0), ("-c o.c -x nosuch lib.c", 0), ("-x nosuch o.c -x c -c lib.c", 0),
+                      ("-o new a.o -x nosuch o.o", 0), ("-w -x nosuch -c o.c", 0),
+                      # After the last file it's only told of, and `none` isn't.
+                      ("-c o.c -x nosuch", 1), ("-c o.c -x c", 1), ("-c o.c -x none", 1), ("-c o.c -x c -x none", 1), ("-x c -c c.txt -x none -x c", 1), ("-c o.c -x c -o new.o", 1), ("-c o.c -x assembler s.txt", 1)):
+    told = [read_as(compiler, options) for compiler in (NPKCEE, "gcc")]
+    # Without a word for what's typed in, npkcee makes nothing at all, and GCC makes the others first.
+    same = [t[:4] if fine or "-x none" not in options else t[:1] for t in told]
+    check(options, same[0] == same[1] and told[0][0] == bool(fine) and (fine or told[0][4]), f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
+check("a word after the last file, with -w", read_as(NPKCEE, "-w -c o.c -x c")[4] == "")
+# LLVM's own, as text or not, is Clang's.
+for options in "-x ir -c ll.txt", "-x ir -c o.ll", "-x ir -c -o new.o - < ll.txt", "-x ir -S -o new.s ll.txt", "-x ir -c -emit-llvm -o new.bc ll.txt", "-x ir -c o.c":
+    told = [read_as(compiler, options) for compiler in (NPKCEE, "clang-20")]
+    check(options, told[0][0] == told[1][0] and told[0][3].keys() == told[1][3].keys() and (told[0][3] == told[1][3] or ".bc" in options), f"\n  npkcee  {told[0]}\n  Clang   {told[1]}")
+# GCC and Clang can have a compiler for these. npkcee doesn't take them for C, or for nothing.
+for word in "c++", "c++-header", "objective-c", "f95", "ada", "lto", "cuda":
+    for options in "-c o.c", "-c -o new.o o.c", "-S o.c", "-E o.c", "-MM o.c", "-MMD -c o.c", "-fsyntax-only o.c", "-o new o.c", "-c c.txt", "-c -o new.o - < c.txt":
+        fine, warned, out, made, err = read_as(NPKCEE, f"-x {word} {options}")
+        check(f"-x {word} {options}", not fine and f'can\'t be read as "{word}"' in err and not warned and not out and not made, f"{out} {made} {err!r}")
+# npkcee makes nothing of a header in advance. CMake asks for it, with a name for what comes of it, and does without.
+for options, fine in ("-c -o new.gch sub/c.h", True), ("-c -o new.gch c.txt", True), ("-c sub/c.h", False), ("sub/c.h", False), ("-c o.c", False), ("-S -o new.gch sub/c.h", False), ("-o new.gch sub/c.h", False):
+    got, warned, out, made, err = read_as(NPKCEE, "-x c-header " + options)
+    check("-x c-header " + options, got == fine and list(made) == (["new.gch"] if fine else []) and (fine or "is a header" in err), f"{made} {err!r}")
+folder = with_given()
+for name, text in ("all.h", "#include <stdio.h>\nint other(void);\n#define SAY(x) printf(\"%d\\n\", x)\n"), ("all.h.c", "/* made by CMake */\n"), ("main.c", "int main(void) { return SAY(other()) < 0; }\n"):
+    with open(folder + "/" + name, "w") as f:
+        f.write(text)
+codes = [run(folder, NPKCEE, *words.split())[0] for words in ("-Winvalid-pch -x c-header -include ./all.h -MD -MT all.h.gch -MF all.h.gch.d -o all.h.gch -c all.h.c", "-Winvalid-pch -include ./all.h -o main.o -c main.c", "main.o o.o -o prog")]
+check("a header made in advance, as CMake has it", codes == [0, 0, 0] and run(folder, "./prog")[1] == "41\n" and list(rules(open(folder + "/all.h.gch.d").read())) == ["all.h.gch"], str(codes))
+shutil.rmtree(folder)
+
 # Names with backslashes in them, which Clang takes for slashes: as GCC writes them, and as make reads them.
 HARD = ["a b", "a\\b", "a\\ b", "a\\\\ b", "a\\\tb", "a\\\\\\ x\\y b", "a\\#b", "a\\$b", "a\\"]
 folder = fresh()
