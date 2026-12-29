@@ -43,6 +43,16 @@ func:universal = int64(Session->:s, int64:p) never fails {
     pass is (n == 0i64) : 0i64 : n + 2i64;
 };
 
+// A character as UTF-8.
+pub func:push_character = NIL(List<uint8>->:to, uint32:v) never fails {
+    if (v < 128u32) { pass raw list_push(to, v =>! uint8); }
+    int64:more = is (v < 2048u32) : 1i64 : (is (v < 65536u32) : 2i64 : 3i64);
+    uint32:lead = is (more == 1i64) : 192u32 : (is (more == 2i64) : 224u32 : 240u32);
+    drop list_push(to, ((lead | (v >> ((more * 6i64) =>! uint32))) & 255u32) =>! uint8);
+    for (int64:k in 1i64..more) { drop list_push(to, (128u32 | ((v >> (((more - k) * 6i64) =>! uint32)) & 63u32)) =>! uint8); }
+    pass NIL;
+};
+
 // The name from `at` to `stop`, with a letter that's written as `\\u1234` as itself. Both are the same name.
 func:with_letters = string(Session->:s, int64:at, int64:stop) never fails {
     List<uint8>:b = raw list_init::<uint8>(stop - at);
@@ -56,11 +66,7 @@ func:with_letters = string(Session->:s, int64:at, int64:stop) never fails {
             v = v * 16u32 + ((is (raw is_digit(c)) : c - 48u8 : (c | 32u8) - 87u8) => uint32);
         }
         p += n;
-        if (v < 128u32) { drop list_push(@b, v =>! uint8); continue; }
-        int64:more = is (v < 2048u32) : 1i64 : (is (v < 65536u32) : 2i64 : 3i64);
-        uint32:lead = is (more == 1i64) : 192u32 : (is (more == 2i64) : 224u32 : 240u32);
-        drop list_push(@b, ((lead | (v >> ((more * 6i64) =>! uint32))) & 255u32) =>! uint8);
-        for (int64:k in 1i64..more) { drop list_push(@b, (128u32 | ((v >> (((more - k) * 6i64) =>! uint32)) & 63u32)) =>! uint8); }
+        drop push_character(@b, v);
     }
     uint8[]:view = b[0i64...b.count];
     string:lent = string_from_bytes(view.ptr, view.len);
@@ -92,6 +98,13 @@ func:quoted = Token(Session->:s, int64:flags, int64:at, int64:quote_at) never fa
     pass raw made(s, is (single) : Tok.Char : Tok.Str, flags, NO_SYM, at, stop - at);
 };
 
+// Is it one that #pragma GCC poison names? Then it's a mistake wherever it's read, also when ## has made it.
+pub func:check_poison = NIL(Session->:s, Token:t) never fails {
+    if (s.syms[t.sym.i].poisoned.v == 0i64) { pass NIL; }
+    drop err(s, t.loc, PP + 39i64, `"&{raw name_of(s, t.sym)}" is poisoned, so it can't be used`);
+    pass raw note(s, s.syms[t.sym.i].poisoned, "it was poisoned here");
+};
+
 func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
     uint64:h = HASH_START;
     int64:p = at;
@@ -113,8 +126,11 @@ func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
         bool:two = p - at == 2i64 && c == 117u8 && s.text[at + 1i64] == 56u8 && (next == 34u8 || s.opt.std >= 23i64);
         if (one || two) { pass raw quoted(s, flags, at, p); }
     }
-    if (numbered) { SymId:sym = raw intern(s, raw with_letters(s, at, p)); pass raw made(s, Tok.Ident, flags, sym, at, p - at); }
-    pass raw made(s, Tok.Ident, flags, raw intern_hashed(s, at, p - at, h), at, p - at);
+    SymId:sym = NO_SYM;
+    if (numbered) { sym = raw intern(s, raw with_letters(s, at, p)); } else { sym = raw intern_hashed(s, at, p - at, h); }
+    Token:t = raw made(s, Tok.Ident, flags, sym, at, p - at);
+    if (!s.keep_unknown) { drop check_poison(s, t); }
+    pass t;
 };
 
 // C17 6.4.8: a number to the preprocessor is more than what C calls one.

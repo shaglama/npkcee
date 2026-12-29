@@ -1,0 +1,134 @@
+// What the linker calls a function or a variable, and what it's told of it: other names, by __asm__("name") or
+// #pragma redefine_extname, and what #pragma weak says.
+//
+// A #pragma can come before its name is declared. Then it waits in the session's `foretold`.
+
+mod:linker_names;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./types.npk".*;
+
+// The linker calls it `name` from now on. False if it has a name for good: the first other one that it was given is that, and once it
+// has a body or a value it's the one that it has then. That's so with GCC. With Clang it's enough that it has been used.
+func:rename = bool(Session->:s, DeclId:d, SymId:name) never fails {
+    Decl:o = s.decls[d.i];
+    if (o.link_name.i == name.i) { pass true; }
+    if (o.defined || o.link_name.i != o.name.i) { pass false; }
+    if (s.code.count > 0i64) { drop list_push(@s.renamed, Renamed{ decl: d, was: o.link_name, before: s.code.count }); }
+    s.decls[d.i].link_name = name;
+    pass true;
+};
+
+// Another file's can take its place, and with `real` it's that by another name.
+func:weaken = NIL(Session->:s, DeclId:d, SymId:real) never fails {
+    s.decls[d.i].weak = true;
+    s.decls[d.i].given = false;             // so nobody can count on its value
+    if (real.i != 0i64) { s.decls[d.i].alias = real; s.decls[d.i].chosen = false; }
+    pass NIL;
+};
+
+// Has the program declared it? A call does as well, and then it has no prototype. The library's function that only a __builtin_ name
+// has asked for has one.
+func:is_declared = bool(Session->:s, DeclId:d) never fails {
+    pass d.i != 0i64 && (!s.decls[d.i].implied || (raw desc(s, s.decls[d.i].ty)).proto == Proto.Open);
+};
+
+// The same, with a warning when it can't have that name. `code` is its number.
+pub func:give_name = NIL(Session->:s, DeclId:d, SymId:name, Loc:loc, int64:code) never fails {
+    if (raw rename(s, d, name)) { pass NIL; }
+    pass raw warn(s, loc, code, `the linker's name for "&{raw name_of(s, s.decls[d.i].name)}" is "&{raw name_of(s, s.decls[d.i].link_name)}" already, so "&{raw name_of(s, name)}" is ignored`);
+};
+
+// What a #pragma at `loc` says of a name that isn't declared yet: a place in `foretold`.
+func:waiting = int64(Session->:s, SymId:name, Loc:loc) never fails {
+    int64:n = s.syms[name.i].foretold;
+    if (n != 0i64) { pass n; }
+    n = s.foretold.count;
+    s.syms[name.i].foretold = n;
+    drop list_push(@s.foretold, Foretold{ name: name, weak: false, alias: NO_SYM, link_name: NO_SYM, loc: loc });
+    pass n;
+};
+
+// #pragma weak name, or name = real
+pub func:say_weak = NIL(Session->:s, SymId:name, SymId:real, Loc:loc) never fails {
+    DeclId:d = s.syms[name.i].shared;
+    if (raw is_declared(s, d)) { pass raw weaken(s, d, real); }
+    Decl:other = s.decls[s.syms[name.i].decl.i];
+    if ((other.kind == DKind.Typedef || other.kind == DKind.EnumConst) && other.depth == 0i64) {
+        pass raw warn(s, loc, PP + 31i64, `"&{raw name_of(s, name)}" is no function or variable, so it can't be weak, and this is ignored`);
+    }
+    int64:n = raw waiting(s, name, loc);
+    s.foretold[n].weak = true;
+    if (real.i != 0i64) { s.foretold[n].alias = real; s.foretold[n].loc = loc; }
+    pass NIL;
+};
+
+// #pragma redefine_extname name other. It's only about what other files can see.
+pub func:say_name = NIL(Session->:s, SymId:name, SymId:other, Loc:loc) never fails {
+    DeclId:d = s.syms[name.i].shared;
+    if (raw is_declared(s, d) && s.decls[d.i].linkage == Linkage.External) { pass raw give_name(s, d, other, loc, PP + 31i64); }
+    int64:n = raw waiting(s, name, loc);
+    SymId:was = s.foretold[n].link_name;
+    if (was.i == 0i64) { s.foretold[n].link_name = other; }
+    else if (was.i != other.i) {
+        drop warn(s, loc, PP + 31i64, `a #pragma before this gives "&{raw name_of(s, name)}" the name "&{raw name_of(s, was)}", so this one is ignored`);
+    }
+    pass NIL;
+};
+
+// `d` has just been declared, at `loc`: what was said of its name before is about it. What's static has nothing to do with the linker.
+pub func:heed = NIL(Session->:s, DeclId:d, Loc:loc) never fails {
+    int64:n = s.syms[s.decls[d.i].name.i].foretold;
+    if (n == 0i64 || !(raw is_declared(s, d)) || s.decls[d.i].linkage != Linkage.External) { pass NIL; }
+    Foretold:f = s.foretold[n];
+    s.syms[f.name.i].foretold = 0i64;
+    if (f.weak) { drop weaken(s, d, f.alias); }
+    if (f.link_name.i != 0i64) { drop give_name(s, d, f.link_name, loc, PP + 31i64); }
+    pass NIL;
+};
+
+// What the linker calls `name`. It can be declared by several names of C's, and then it's the one that says what it is.
+pub func:named_so = DeclId(Session->:s, SymId:name) never fails {
+    DeclId:to = s.syms[name.i].shared;
+    if (s.decls[to.i].link_name.i != name.i) { to = NO_DECL; }
+    for (int64:i in 0i64...s.globals.count) {
+        if (s.decls[to.i].defined || s.decls[to.i].alias.i != 0i64) { pass to; }
+        if (s.decls[s.globals[i].i].link_name.i == name.i) { to = s.globals[i]; }
+    }
+    pass to;
+};
+
+// At the end of the file: `#pragma weak f = g`, where the program never says what f is, makes a function or a variable just like g. Every
+// other file can see it, whatever is said of what's hidden: so it is with GCC.
+pub func:declare_aliases = NIL(Session->:s) never fails {
+    for (int64:i in 1i64...s.foretold.count) {
+        Foretold:f = s.foretold[i];
+        if (f.alias.i == 0i64 || s.syms[f.name.i].foretold != i) { continue; }
+        DeclId:there = s.syms[f.name.i].shared;
+        if (there.i != 0i64) { drop weaken(s, there, f.alias); continue; }
+        Decl:g = s.decls[(raw named_so(s, f.alias)).i];
+        Decl:d = BLANK_DECL;
+        d.kind = is (g.kind == DKind.Var) : DKind.Var : DKind.Func;
+        d.name = f.name;
+        d.link_name = f.name;
+        d.ty = g.ty;
+        d.tls = g.tls;
+        d.loc = f.loc;
+        d.lasting = true;
+        d.linkage = Linkage.External;
+        d.visibility = Visibility.Default;
+        d.weak = true;
+        d.alias = f.alias;
+        drop list_push(@s.decls, d);
+        s.syms[f.name.i].shared = DeclId{ i: s.decls.count - 1i64 };
+        drop list_push(@s.globals, s.syms[f.name.i].shared);
+    }
+    pass NIL;
+};

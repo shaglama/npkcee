@@ -122,7 +122,7 @@ pub struct:Session = {
     List<Passage>:passages;     // for -E, until it writes them
     List<Cond>:conds;
     bool:in_directive;          // the end of the line is a token
-    bool:keep_unknown;          // a lone quote is no error: this text may be skipped
+    bool:keep_unknown;          // a lone quote is no error, nor is a poisoned name: this text may be skipped, or it's read again
 
     // macros
     List<Macro>:macros;
@@ -152,7 +152,7 @@ pub struct:Session = {
 
     // what #pragma pack says now, 0 for nothing
     int64:pack;
-    List<int64>:pack_stack;
+    List<PushedPack>:pack_stack;
     // and what #pragma GCC visibility does
     Visibility:shown;
     List<Visibility>:shown_stack;
@@ -172,6 +172,8 @@ pub struct:Session = {
     List<Decl>:decls;
     List<Binding>:bindings;     // what to put back when a scope ends
     List<Binding>:kept;         // what parameters declare besides themselves, with `was` for what it is
+    List<Foretold>:foretold;    // by #pragmas, of names that aren't declared yet
+    List<Renamed>:renamed;
     int64:scope;                // how deep it is; 0 is the file's
     // the tree of what's being read now
     List<Expr>:exprs;
@@ -258,11 +260,11 @@ pub func:new_session = Session(move Options:opt) never fails {
         pool: raw list_init::<Token>(256i64), out: raw list_init::<Token>(256i64), args: raw list_init::<Arg>(32i64),
         has_unread: false, unread: NO_TOKEN, hold: 0i64, collecting: 0i64, carry: 0i64, depth: 0i64, steps: 0i64,
         outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64), blob_at: 0i64, blob_stop: 0i64, blob_comma: false, blob_loc: NO_LOC, digits: 0i64,
-        pack: 0i64, pack_stack: raw list_init::<int64>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64), rounds: false, rounds_somewhere: false,
+        pack: 0i64, pack_stack: raw list_init::<PushedPack>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64), rounds: false, rounds_somewhere: false,
         tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), nest: 0i64,
         types: raw list_init::<TypeDesc>(512i64), type_slots: raw list_init::<int64>(1024i64), params: raw list_init::<QT>(512i64),
         records: raw list_init::<Record>(64i64), members: raw list_init::<Member>(256i64), decls: raw list_init::<Decl>(1024i64),
-        bindings: raw list_init::<Binding>(64i64), kept: raw list_init::<Binding>(4i64), scope: 0i64,
+        bindings: raw list_init::<Binding>(64i64), kept: raw list_init::<Binding>(4i64), foretold: raw list_init::<Foretold>(4i64), renamed: raw list_init::<Renamed>(4i64), scope: 0i64,
         exprs: raw list_init::<Expr>(1024i64), stmts: raw list_init::<Stmt>(256i64), cases: raw list_init::<Case>(32i64),
         labels: raw list_init::<Label>(32i64), reaches: raw list_init::<Reach>(8i64), jumps: raw list_init::<Jump>(16i64), reach: 0i64, switch_reach: 0i64, items: raw list_init::<Item>(256i64), elist: raw list_init::<ExprId>(256i64),
         asms: raw list_init::<AsmStmt>(4i64), asm_operands: raw list_init::<AsmOperand>(4i64), asm_clobbers: raw list_init::<SymId>(4i64),
@@ -277,7 +279,7 @@ pub func:new_session = Session(move Options:opt) never fails {
     // Slot 0 of each table that a handle points into is nobody's.
     drop list_push(@s.text, 0u8);
     drop list_push(@s.syms, Symbol{
-        at: 0i64, len: 0i64, hash: 0u64, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL, bound: 0i64 });
+        at: 0i64, len: 0i64, hash: 0u64, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL, bound: 0i64, poisoned: NO_LOC, foretold: 0i64 });
     drop list_push(@s.files, SourceFile{
         name: NO_SYM, path: NO_SYM, folder: NO_SYM, root: -1i64, at: 0i64, len: 0i64, first_line: 0i64, line_count: 0i64,
         guard: NO_SYM, once: false, system: false, notes: raw list_init::<LineNote>(1i64), included_at: NO_LOC });
@@ -292,6 +294,7 @@ pub func:new_session = Session(move Options:opt) never fails {
     drop list_push(@s.members, Member{
         name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64 });
     drop list_push(@s.decls, BLANK_DECL);
+    drop list_push(@s.foretold, Foretold{ name: NO_SYM, weak: false, alias: NO_SYM, link_name: NO_SYM, loc: NO_LOC });
     drop list_push(@s.strs, StrLit{ at: 0i64, len: 0i64, width: 1i64, used: false });
     drop list_push(@s.inits, Init{ at: 0i64, len: 0i64, first: 0i64, count: 0i64 });
     drop list_push(@s.bodies, BLANK_BODY);

@@ -1,0 +1,384 @@
+// #pragma, and _Pragma, which says the same in the middle of a line: C17 6.10.6 and 6.10.9.
+//
+// Some are for the preprocessor. Those are followed with -E too, and aren't passed on. The others are for whoever compiles the file.
+
+mod:pragmas;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../contracts/words.npk".*;
+use "../lex/literals.npk".*;
+use "../sema/linker_names.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+use "./directives.npk".*;
+use "./emit_e.npk".*;
+use "./macro_expand.npk".*;
+use "./pp_lexer.npk".*;
+
+func:named_in_string = SymId(Session->:s) never fails {
+    Token:open = raw lex(s);
+    Token:name = raw lex(s);
+    Token:close = raw lex(s);
+    if (open.kind != Tok.LParen || name.kind != Tok.Str || close.kind != Tok.RParen || name.len < 3i64) {
+        drop warn(s, open.loc, PP + 30i64, "this #pragma needs a macro's name as a string, in brackets");
+        pass NO_SYM;
+    }
+    pass raw intern_at(s, name.at + 1i64, name.len - 2i64);
+};
+
+func:pop_macro = NIL(Session->:s, SymId:name) never fails {
+    int64:i = s.pushed.count;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        if (s.pushed[i].name.i == name.i) {
+            s.syms[name.i].macro_id = s.pushed[i].was;
+            discard(raw list_remove(@s.pushed, i));
+            pass NIL;
+        }
+    }
+    pass NIL;
+};
+
+// What a #pragma pack can say: 0, 1, 2, 4, 8 or 16; or -1.
+func:pack_number = int64(Session->:s, Token:t) never fails {
+    IntText:n = raw read_integer(s, t.at, t.len);
+    if (!n.fine || n.value > 16u64 || (n.value & (n.value -% 1u64)) != 0u64) { pass -1i64; }
+    pass n.value =>! int64;
+};
+
+// Back to what it was before the last push, or before the one that has this name.
+func:unpack = NIL(Session->:s, SymId:name, Loc:loc) never fails {
+    int64:last = s.pack_stack.count - 1i64;
+    if (last < 0i64) { pass raw warn(s, loc, PP + 33i64, "there's no #pragma pack(push) for this"); }
+    int64:to = last;
+    if (name.i != 0i64) {
+        while (to >= 0i64 && s.pack_stack[to].name.i != name.i) decreases to { to -= 1i64; }
+        if (to < 0i64) {
+            drop warn(s, loc, PP + 33i64, `there's no #pragma pack(push, &{raw name_of(s, name)}) for this, so it only undoes the last push`);
+            to = last;
+        }
+    }
+    s.pack = s.pack_stack[to].was;
+    drop list_truncate(@s.pack_stack, to);
+    pass NIL;
+};
+
+// #pragma pack: ( ), (N), (push), (push, N), (push, name), (push, name, N), (pop) and (pop, name); and (pop, N), as with Clang. There are no
+// macros in it, as with GCC. (Clang has them.)
+func:pack = NIL(Session->:s) never fails {
+    Token:t = raw lex(s);
+    if (t.kind != Tok.LParen) { pass raw warn(s, t.loc, PP + 31i64, "#pragma pack needs a ( after it, and is ignored"); }
+    t = raw lex(s);
+    Loc:loc = t.loc;
+    Word:how = Word.Plain;
+    SymId:name = NO_SYM;
+    int64:value = is (t.kind == Tok.RParen) : 0i64 : -1i64;
+    Token:number = t;
+    bool:fine = true;
+    if (t.kind == Tok.Ident) {
+        how = raw word_of(s, t);
+        if (how != Word.Push && how != Word.Pop) { pass raw warn(s, loc, PP + 31i64, `#pragma pack takes a number, push or pop, and not "&{raw name_of(s, t.sym)}", and is ignored`); }
+        t = raw lex(s);
+        while (t.kind == Tok.Comma) unbounded {             // to the end of the line at most
+            t = raw lex(s);
+            if (t.kind == Tok.Ident && name.i == 0i64) { name = t.sym; }
+            else if (t.kind == Tok.Number && number.kind != Tok.Number) { number = t; }
+            else { fine = false; break; }
+            t = raw lex(s);
+        }
+    }
+    else if (t.kind == Tok.Number) { t = raw lex(s); }
+    if (!fine || t.kind != Tok.RParen) { pass raw warn(s, t.loc, PP + 31i64, "this isn't what #pragma pack can say, so it's ignored"); }
+    if (number.kind == Tok.Number) {
+        value = raw pack_number(s, number);
+        if (value < 0i64) { pass raw warn(s, number.loc, PP + 32i64, "#pragma pack takes 1, 2, 4, 8 or 16, and is ignored"); }
+    }
+    t = raw lex(s);
+    if (t.kind != Tok.Newline) { drop warn(s, t.loc, PP + 1i64, "nothing belongs after the )"); }
+    if (how == Word.Push) { drop list_push(@s.pack_stack, PushedPack{ name: name, was: s.pack }); }
+    if (how == Word.Pop) { drop unpack(s, name, loc); }
+    if (value >= 0i64) { s.pack = value; }
+    pass NIL;
+};
+
+// #pragma GCC visibility push(hidden), and pop
+func:visibility = NIL(Session->:s) never fails {
+    Token:t = raw lex(s);
+    Word:w = raw word_of(s, t);
+    if (w == Word.Pop) {
+        if (s.shown_stack.count > 0i64) { s.shown = raw list_pop(@s.shown_stack); }
+        else { drop warn(s, t.loc, PP + 33i64, "there's no #pragma GCC visibility push for this"); }
+        pass NIL;
+    }
+    Token:open = raw lex(s);
+    string:which = raw spelling(s, raw lex(s));
+    if (w != Word.Push || open.kind != Tok.LParen) { pass raw warn(s, t.loc, PP + 31i64, "this #pragma isn't one that npkcee knows, and is ignored"); }
+    drop list_push(@s.shown_stack, s.shown);
+    if (raw which.eq("default")) { s.shown = Visibility.Default; }
+    else if (raw which.eq("hidden")) { s.shown = Visibility.Hidden; }
+    else if (raw which.eq("internal")) { s.shown = Visibility.Internal; }
+    else if (raw which.eq("protected")) { s.shown = Visibility.Protected; }
+    else { drop warn(s, t.loc, PP + 31i64, `"&{which}" is no visibility`); }
+    pass NIL;
+};
+
+// After #pragma GCC system_header the rest of this header counts as the system's.
+func:system_from_here = NIL(Session->:s, Loc:loc) never fails {
+    FileId:f = s.now.file;
+    if (f.i == s.main_file.i) { pass raw warn(s, loc, PP + 31i64, "#pragma GCC system_header is only for headers, and is ignored"); }
+    int64:offset = s.now.pos - s.files[f.i].at;
+    Place:p = raw place_of(s, raw loc_in_file(f, offset));
+    pass raw add_note(s, f, LineNote{ offset: offset, physical: p.physical, line: p.line, name: p.name, system: true });
+};
+
+// --- what's said to whoever compiles ----------------------------------------------------------------------------
+
+// The rest of the line with its macros expanded: `exp_count` tokens in `pool`, from `exp_first` on. `loc` is where the #pragma is,
+// for a __LINE__ in a macro.
+func:expanded_rest = Arg(Session->:s, Loc:loc) never fails {
+    int64:first = s.pool.count;
+    Token:t = raw lex(s);
+    while (t.kind != Tok.Newline) unbounded { drop list_push(@s.pool, t); t = raw lex(s); }         // the line has an end
+    drop list_push(@s.args, Arg{ first: first, count: s.pool.count - first, absent: false, expanded: false, exp_first: 0i64, exp_count: 0i64 });
+    Loc:end_was = s.outer_end;
+    s.outer_end = raw in_file(s, loc);
+    drop expand_argument(s, s.args.count - 1i64);
+    s.outer_end = end_was;
+    pass raw list_pop(@s.args);
+};
+
+#[derive(Copy)]
+enum:Form = { Fine; NoText; Open; };
+
+// What `"a" "b"` says, or `("a" "b")`, which is the rest of the line.
+func:said_there = string(Session->:s, Loc:loc, Form->:form) never fails {
+    Arg:rest = raw expanded_rest(s, loc);
+    int64:i = rest.exp_first;
+    int64:stop = i + rest.exp_count;
+    bool:open = i < stop && s.pool[i].kind == Tok.LParen;
+    if (open) { i += 1i64; }
+    int64:first = i;
+    int64:at = s.text.count;
+    while (i < stop && s.pool[i].kind == Tok.Str && raw prefix_of(s, s.pool[i]) == Prefix.None) decreases stop - i {
+        Token:t = s.pool[i];
+        int64:p = t.at + 1i64;
+        while (p < t.at + t.len - 1i64) decreases t.at + t.len - p {
+            Unit:u = raw unit_at(s, p, 1i64, t.loc);
+            if (u.code_point) { drop push_character(@s.text, u.value =>! uint32); } else { drop list_push(@s.text, (u.value & 255i64) =>! uint8); }
+            p = u.next;
+        }
+        i += 1i64;
+    }
+    string:text = raw text_of(s, at, s.text.count - at);
+    drop list_truncate(@s.text, at);
+    <-form = Form.Fine;
+    if (i == first) { <-form = Form.NoText; pass text; }
+    if (open) {
+        if (i == stop || s.pool[i].kind != Tok.RParen) { <-form = Form.Open; pass text; }
+        i += 1i64;
+    }
+    if (i < stop) { drop warn(s, s.pool[i].loc, PP + 1i64, "nothing belongs after the text"); }
+    pass text;
+};
+
+// #pragma message "text": as with GCC it's a note, which no option hides, and which says nothing if there's nothing in it.
+func:message = NIL(Session->:s, Loc:loc) never fails {
+    Form:form = Form.Fine;
+    string:text = raw said_there(s, loc, @form);
+    if (form == Form.NoText) { pass raw warn(s, loc, PP + 31i64, "#pragma message needs a string after it, and is ignored"); }
+    if (form == Form.Open) { pass raw warn(s, loc, PP + 31i64, "this #pragma message has no ) to end it, and is ignored"); }
+    if (text.len > 0i64) { drop note(s, loc, "#pragma message: " + text); }
+    pass NIL;
+};
+
+// #pragma GCC warning "text", and error
+func:complain = NIL(Session->:s, Word:how, Loc:loc) never fails {
+    Form:form = Form.Fine;
+    string:text = raw said_there(s, loc, @form);
+    string:which = is (how == Word.Err) : "error" : "warning";
+    if (form == Form.NoText) { pass raw err(s, loc, PP + 37i64, `#pragma GCC &{which} needs a string after it`); }
+    if (form == Form.Open) { pass raw err(s, loc, PP + 37i64, `this #pragma GCC &{which} has no ) to end it`); }
+    if (how == Word.Err) { pass raw err(s, loc, PP + 36i64, text); }
+    pass raw warn(s, loc, PP + 36i64, text);
+};
+
+// #pragma GCC poison a b: these names are nobody's to use from here on. What's defined already can have them in it.
+func:poison = NIL(Session->:s) never fails {
+    s.keep_unknown = true;                      // here they can stand
+    Token:t = raw lex(s);
+    while (t.kind == Tok.Ident) unbounded {     // the line has an end
+        if (s.syms[t.sym.i].macro_id.i != 0i64) {
+            drop warn(s, t.loc, PP + 38i64, `"&{raw name_of(s, t.sym)}" is a macro, and isn't any more once it's poisoned`);
+            s.syms[t.sym.i].macro_id = NO_MACRO;
+        }
+        if (s.syms[t.sym.i].poisoned.v == 0i64) { s.syms[t.sym.i].poisoned = t.loc; }
+        t = raw lex(s);
+    }
+    s.keep_unknown = false;
+    if (t.kind != Tok.Newline) { drop err(s, t.loc, PP + 37i64, `#pragma GCC poison takes names, and not "&{raw spelling(s, t)}"`); }
+    pass NIL;
+};
+
+// --- what's said to the linker ----------------------------------------------------------------------------------
+
+// #pragma weak f, and #pragma weak f = g
+func:weak = NIL(Session->:s, Loc:loc) never fails {
+    Token:name = raw lex(s);
+    Token:t = raw lex(s);
+    SymId:real = NO_SYM;
+    bool:fine = name.kind == Tok.Ident;
+    if (fine && t.kind == Tok.Eq) {
+        t = raw lex(s);
+        fine = t.kind == Tok.Ident;
+        real = t.sym;
+        if (fine) { t = raw lex(s); }
+    }
+    if (!fine) { pass raw warn(s, loc, PP + 31i64, "#pragma weak needs a name, or two with a = between them, and is ignored"); }
+    if (t.kind != Tok.Newline) { drop warn(s, t.loc, PP + 1i64, "nothing belongs after the name"); }
+    pass raw say_weak(s, name.sym, real, loc);
+};
+
+// #pragma redefine_extname f g: the linker calls f g.
+func:redefine_extname = NIL(Session->:s, Loc:loc) never fails {
+    Arg:rest = raw expanded_rest(s, loc);
+    int64:at = rest.exp_first;
+    if (rest.exp_count < 2i64 || s.pool[at].kind != Tok.Ident || s.pool[at + 1i64].kind != Tok.Ident) {
+        pass raw warn(s, loc, PP + 31i64, "#pragma redefine_extname needs two names, and is ignored");
+    }
+    if (rest.exp_count > 2i64) { drop warn(s, s.pool[at + 2i64].loc, PP + 1i64, "nothing belongs after the second name"); }
+    pass raw say_name(s, s.pool[at].sym, s.pool[at + 1i64].sym, loc);
+};
+
+// --- all of them ------------------------------------------------------------------------------------------------
+
+// A #pragma, after that word. What isn't known is ignored, as C17 6.10.6 has it.
+func:pragma = NIL(Session->:s) never fails {
+    Token:t = raw lex(s);
+    pick (raw word_of(s, t)) {
+        (Word.Once) { s.files[s.now.file.i].once = true; },
+        (Word.Pack) { drop pack(s); },
+        (Word.PushMacro) {
+            SymId:name = raw named_in_string(s);
+            if (name.i != 0i64) { drop list_push(@s.pushed, PushedMacro{ name: name, was: s.syms[name.i].macro_id }); }
+        },
+        (Word.PopMacro) {
+            SymId:name = raw named_in_string(s);
+            if (name.i != 0i64) { drop pop_macro(s, name); }
+        },
+        (Word.Gcc) {
+            Word:w = raw word_of(s, raw lex(s));
+            // Where it's from _Pragma, pragma_text sees to it.
+            if (w == Word.SystemHeader) { if (s.now.file.i == NO_FILE.i) { s.files[NO_FILE.i].system = true; } else { drop system_from_here(s, t.loc); } }
+            if (w == Word.Visibility) { drop visibility(s); }
+            if (w == Word.Poison) { drop poison(s); }
+            if (w == Word.Warn || w == Word.Err) { drop complain(s, w, t.loc); }
+        },
+        (Word.Message) { drop message(s, t.loc); },
+        (Word.Weak) { drop weak(s, t.loc); },
+        (Word.RedefineExtname) { drop redefine_extname(s, t.loc); },
+        (*) {
+            if (t.kind != Tok.Ident) { pass NIL; }
+            if (raw sym_reads(s, t.sym, "STDC")) { drop standard_pragma(s); }
+            // Without it the members of a struct would have other bytes than with GCC.
+            else if (raw sym_reads(s, t.sym, "scalar_storage_order") && raw (raw spelling(s, raw lex(s))).eq("big")) {
+                drop err(s, t.loc, TYP + 52i64, "npkcee can't do what #pragma scalar_storage_order big-endian asks for");
+            }
+        }
+    }
+    pass NIL;
+};
+
+// #pragma STDC FENV_ACCESS ON: C17 7.6.1. The other two say what's so anyway, or what npkcee doesn't do.
+func:standard_pragma = NIL(Session->:s) never fails {
+    Token:what = raw lex(s);
+    if (what.kind != Tok.Ident || !(raw sym_reads(s, what.sym, "FENV_ACCESS"))) { pass NIL; }
+    Token:how = raw lex(s);
+    s.rounds = how.kind == Tok.Ident && (raw sym_reads(s, how.sym, "ON") || raw sym_reads(s, how.sym, "DEFAULT") && s.opt.rounding);
+    if (s.rounds) { s.rounds_somewhere = true; }
+    pass NIL;
+};
+
+// Is the #pragma that comes next for the preprocessor alone, and does -E pass it on? What's for it alone is followed there too, and
+// isn't passed on, as with GCC and Clang. Only with -dD the reader still has to know what becomes of a macro. And the names that a
+// macro stands for are in what's passed on where GCC expands them: a reader has no macros any more.
+#[derive(Copy)]
+struct:Whose = { bool:ours; bool:passed; bool:expanded; };
+
+func:whose = Whose(Session->:s) never fails {
+    Input:was = s.now;
+    s.keep_unknown = true;                  // it's read again
+    Word:w = raw word_of(s, raw lex(s));
+    Word:second = is (w == Word.Gcc) : raw word_of(s, raw lex(s)) : Word.Plain;
+    s.keep_unknown = false;
+    s.now = was;
+    bool:of_macros = w == Word.PushMacro || w == Word.PopMacro;
+    bool:ours = w == Word.Once || of_macros || second == Word.SystemHeader || second == Word.Poison || second == Word.Warn || second == Word.Err;
+    pass Whose{
+        ours: ours, passed: s.opt.keep_pragmas && (!ours || of_macros && s.opt.keep_defines),
+        expanded: w == Word.Message || w == Word.RedefineExtname };
+};
+
+pub func:pragma_line = Token(int64:at, int64:len, Loc:loc) never fails {
+    pass Token{ kind: Tok.PragmaLine, flags: AT_BOL, sym: NO_SYM, at: at, len: len, loc: loc };
+};
+
+// The #pragma that comes next as it's passed on with its macros expanded.
+func:expanded_line = Token(Session->:s, Loc:loc) never fails {
+    Token:last = raw lex(s);
+    Arg:rest = raw expanded_rest(s, last.loc);
+    int64:at = s.text.count;
+    drop add_text(s, raw spelling(s, last));
+    for (int64:i in rest.exp_first...rest.exp_first + rest.exp_count) {
+        Token:t = s.pool[i];
+        if ((t.flags & SPACING) != 0i64 || raw would_join(s, last, t)) { drop list_push(@s.text, 32u8); }
+        drop add_text(s, raw spelling(s, t));
+        last = t;
+    }
+    int64:len = s.text.count - at;
+    drop list_push(@s.text, 10u8);
+    drop list_push(@s.text, 0u8);
+    pass raw pragma_line(at, len, loc);
+};
+
+// The line after `#pragma`. Gives a token back if -E passes it on.
+pub func:pragma_directive = Token(Session->:s, Token:hash) never fails {
+    int64:at = s.now.pos;
+    while (s.text[at] == 32u8 || s.text[at] == 9u8) unbounded { at += 1i64; }      // the line has an end
+    Whose:way = raw whose(s);
+    if (way.passed && way.expanded) { pass raw expanded_line(s, hash.loc); }
+    if (way.ours || !way.passed) { drop pragma(s); }
+    else { discard(raw lex(s)); }                       // it can have a quote that isn't closed
+    drop finish_line(s);
+    if (way.passed) { pass raw pragma_line(at, s.now.pos - at, hash.loc); }
+    pass raw nothing_more(hash.loc);
+};
+
+// The same from _Pragma: its text has been put in the session's, with a line's end after it.
+pub func:pragma_text = Token(Session->:s, int64:at, int64:len, Token:name) never fails {
+    Input:was = s.now;
+    FileId:file = s.now.file;
+    s.now.pos = at;
+    s.now.stop = at + len + 1i64;
+    s.in_directive = true;
+    // The places in it are of no file, so they're reported where _Pragma is.
+    s.now.file = NO_FILE;
+    Loc:end_was = s.outer_end;
+    s.outer_end = raw in_file(s, name.loc);
+    Whose:way = raw whose(s);
+    Token:whole = raw pragma_line(at, len, name.loc);
+    if (way.passed && way.expanded) { whole = raw expanded_line(s, name.loc); }
+    else if (way.ours || !way.passed) { drop pragma(s); }
+    s.in_directive = false;
+    s.outer_end = end_was;
+    s.now = was;
+    if (s.files[NO_FILE.i].once) { s.files[NO_FILE.i].once = false; s.files[file.i].once = true; }
+    if (s.files[NO_FILE.i].system) { s.files[NO_FILE.i].system = false; drop system_from_here(s, name.loc); }
+    if (way.passed) { pass whole; }
+    pass raw nothing_more(name.loc);
+};

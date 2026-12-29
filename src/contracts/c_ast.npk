@@ -255,6 +255,20 @@ pub fixed Decl:BLANK_DECL = Decl{
     alias: NO_SYM, cleanup: NO_DECL, slot: 0i64, slot_of: 0i64, init: 0i64, image: 0i64, body: 0i64
 };
 
+// What #pragma weak and #pragma redefine_extname say of a name that isn't declared yet.
+#[derive(Copy)]
+pub struct:Foretold = {
+    SymId:name;
+    bool:weak;
+    SymId:alias;        // it stands for this, if that's said
+    SymId:link_name;    // and this is what the linker calls it
+    Loc:loc;
+};
+
+// The linker's name for something has changed. In the first `before` bytes of the code it has the old one.
+#[derive(Copy)]
+pub struct:Renamed = { DeclId:decl; SymId:was; int64:before; };
+
 // What a name meant before the scope that changed it.
 #[derive(Copy)]
 pub struct:Binding = { SymId:sym; bool:is_tag; int64:was; int64:scope; };

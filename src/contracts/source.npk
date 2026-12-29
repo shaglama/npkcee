@@ -22,6 +22,8 @@ pub struct:Symbol = {
     RecordId:tag;       // and as a tag
     DeclId:shared;      // what the linker, or the rest of the file, knows by this name
     int64:bound;        // which of the bindings was its last, in a function
+    Loc:poisoned;       // where #pragma GCC poison says that nobody is to use it
+    int64:foretold;     // what a #pragma says of it before it's declared: a place in the session's list, or 0
 };
 
 pub struct:SourceFile = {
@@ -119,6 +121,10 @@ pub struct:Macro = {
 
 #[derive(Copy)]
 pub struct:PushedMacro = { SymId:name; MacroId:was; };
+
+// #pragma pack(push, name): the name is for a pop that says it.
+#[derive(Copy)]
+pub struct:PushedPack = { SymId:name; int64:was; };
 
 // Each time a macro was expanded. A token's place refers to one of these.
 #[derive(Copy)]

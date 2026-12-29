@@ -18,6 +18,7 @@ use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
 use "./directives.npk".*;
 use "./pp_lexer.npk".*;
+use "./pragmas.npk".*;
 
 fixed int64:MAX_ARGUMENT_DEPTH = 200i64;
 fixed int64:MAX_HELD = 4194304i64;          // the tokens that one macro and all in it can come to
@@ -115,6 +116,7 @@ func:paste = Pasted(Session->:s, Token:l, Token:r) never fails {
     t.flags = l.flags & SPACING;
     t.loc = l.loc;
     bool:fine = t.at == at && t.len == len;
+    if (fine && t.kind == Tok.Ident) { drop check_poison(s, t); }
     // After a comma there's nothing to glue, and nothing is said of it: GCC and Clang take it that way too.
     // In assembly they stay two, side by side: `.##name` is how it writes a section's.
     if (!fine && l.kind != Tok.Comma && !s.opt.assembly) {
@@ -192,7 +194,7 @@ func:collect = bool(Session->:s, MacroId:m, Token:name) never fails {
 };
 
 // An argument with its own macros expanded, as if nothing came after it.
-func:expand_argument = NIL(Session->:s, int64:i) never fails {
+pub func:expand_argument = NIL(Session->:s, int64:i) never fails {
     if (s.args[i].expanded) { pass NIL; }
     s.args[i].expanded = true;
     int64:first = s.args[i].first;
