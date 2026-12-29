@@ -32,8 +32,20 @@ struct:Rule = {
     List<int64>:seen;
 };
 
+// The name of a file without ./ in front, as it is in a rule with GCC and Clang.
+func:bare = SymId(Session->:s, SymId:path) never fails {
+    string:t = raw name_of(s, path) + "";
+    int64:i = 0i64;
+    while (i + 1i64 < t.len && t.ptr[i] == 46u8 && t.ptr[i + 1i64] == 47u8) decreases t.len - i {
+        i += 2i64;
+        while (i < t.len && t.ptr[i] == 47u8) decreases t.len - i { i += 1i64; }
+    }
+    pass is (i == 0i64) : path : raw intern(s, string_slice(t, i, t.len) ?| "");
+};
+
 // One more file, unless it's there already.
-func:add = NIL(Session->:s, Rule->:r, SymId:path) never fails {
+func:add = NIL(Session->:s, Rule->:r, SymId:given) never fails {
+    SymId:path = raw bare(s, given);
     string:name = raw name_of(s, path);
     if (raw name.eq("<built-in>") || raw name.eq("<command line>") || raw name.eq("<stdin>")) { pass NIL; }
     for (int64:j in 0i64...r.seen.count) { if (r.seen[j] == path.i) { pass NIL; } }
@@ -42,7 +54,7 @@ func:add = NIL(Session->:s, Rule->:r, SymId:path) never fails {
     if (r.column + word.len > 76i64) { r.t = r.t + " \\\n "; r.column = 1i64; }
     r.t = r.t + " " + word;
     r.column += word.len + 1i64;
-    if (r.phony && path.i != s.files[s.main_file.i].path.i) { r.rest = r.rest + "\n" + word + ":\n"; }
+    if (r.phony && path.i != (raw bare(s, s.files[s.main_file.i].path)).i) { r.rest = r.rest + "\n" + word + ":\n"; }
     pass NIL;
 };
 
