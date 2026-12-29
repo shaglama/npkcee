@@ -1,0 +1,18 @@
+// Making a file, for both of npkcee's programs.
+
+mod:writing;
+
+use "../../.nitpick/lib/nio.npk".*;
+
+// Everyone can read and write it, but for what the umask takes away, as with GCC and Clang. nio_create lets nobody
+// but the owner write to it, even where the umask is made for a group that works on the same files.
+pub func:new_writer = NioW(string:path) {
+    int64:how = (((O_WRONLY | O_CREAT) | O_TRUNC) => int32) => int64;
+    int64:who = ((((S_IRUSR | S_IWUSR) | (S_IRGRP | S_IWGRP)) | (S_IROTH | S_IWOTH)) => int32) => int64;
+    fd:sink = relay open(relay to_cstring(path), how, who);
+    NioW:w = raw nio_stdout();
+    w.sink = sink;
+    w.owned = true;
+    w.mode = NioMode.Full;
+    pass move(w);
+};

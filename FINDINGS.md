@@ -11,6 +11,7 @@ npkcee is a test of the language it's written in: 14,000 lines, 51 files, and pr
 3. **`is (c) : a : b` can't stand after an operator, or in a `for`'s range, without brackets.** nitsm83 found the same (its finding 2).
 4. **A bare `break` in a `pick` arm is refused**, and the message says to name the loop. That's the opposite of C, where it would leave the switch without a word. It cost nothing, and saved at least one mistake.
 5. **`raw f()` for functions that never fail.** Nearly all of npkcee's are `never fails`, so nearly every call has a `raw`, a `drop` or a `discard` in front: about 5,400 of them. It's clear and it's checked, but it's the largest part of the noise in the code.
+6. **`nio_create` makes files that only their owner can write to**, whatever the umask: it asks for 0644, where C's `fopen` asks for 0666. So the group couldn't write to what npkcee made, even with a umask of 002. `nio_writer`, which would take a file that's opened in another way, isn't `pub`. npkcee takes the writer for standard output and gives it a file of its own (`src/driver/writing.npk`).
 
 What fitted well: `pick` over an enum that has to name every case, when a new kind of expression meant going through a list of errors rather than looking for the places; numbers that trap when they overflow, in a program that works out other programs' numbers; and the borrow checker, in code that grows lists while it reads them.
 

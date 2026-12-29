@@ -11,6 +11,7 @@ use "../.nitpick/lib/nfs.npk".*;
 use "../.nitpick/lib/nio.npk".*;
 use "../.nitpick/lib/nsys.npk".sys_cwd;
 use "./driver/running.npk".*;
+use "./driver/writing.npk".*;
 
 error:Failed;                       // it has been said why
 
@@ -584,8 +585,7 @@ func:typed_in = string(Work->:w, string:ending) {
     if (w.only_told) { pass to; }
     string:text = raw read_typed(@w.watch);
     if (w.watch.stopped) { fail Failed; }
-    NioW:f = nio_create(to_cstring(to) ?! Failed, NioEnding.Lf) ?! Failed;
-    f.mode = NioMode.Full;
+    NioW:f = new_writer(to) ?! Failed;
     nio_put(@f, text) ?! Failed;
     nio_end(@f) ?! Failed;
     pass to;

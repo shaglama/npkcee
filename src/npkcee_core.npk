@@ -10,6 +10,7 @@ use "./contracts/session.npk".*;
 use "./contracts/source.npk".*;
 use "./driver/dependencies.npk".*;
 use "./driver/predefined.npk".*;
+use "./driver/writing.npk".*;
 use "./emit/module_text.npk".*;
 use "./parse/builtins.npk".*;
 use "./parse/declaration.npk".*;
@@ -385,7 +386,7 @@ func:start = NIL(Session->:s, Job->:job) never fails {
 
 // A file to write, or a message that it can't be written.
 func:file_for = NioW(Session->:s, string:path) {
-    Result<NioW>:r = nio_create(to_cstring(path) ?! CannotWrite, NioEnding.Lf);
+    Result<NioW>:r = new_writer(path);
     if (!r.is_error) { pass move(r.value); }
     drop fatal(s, NO_LOC, SRC + 3i64, `"&{path}" can't be written`);
     nio_end(@s.err) ?! CannotWrite;
