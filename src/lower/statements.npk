@@ -106,6 +106,13 @@ pub func:prepare_labels = NIL(Session->:s, StmtId:body) never fails {
 
 // --- variables ------------------------------------------------------------------------------------------
 
+// The variable `d` has no value yet.
+pub func:fill_variable = NIL(Session->:s, int64:d) never fails {
+    int64:slot = raw slot_for(s, d);
+    QT:ty = s.decls[d].ty;
+    pass raw fill_bytes(s, raw slot_address(s, slot), raw size_of(s, ty), 0i64, s.cir.slots[slot].align, raw number_kind(s, ty) == TKind.Bool);
+};
+
 func:local = NIL(Session->:s, Stmt:st) never fails {
     Decl:d = s.decls[st.n];
     s.decls[st.n].scope = s.cir.scope;
@@ -130,8 +137,15 @@ func:local = NIL(Session->:s, Stmt:st) never fails {
             z.m = a.n;
             discard(raw add(s, z));
         }
+        else if (s.opt.fills != 0i64 && !d.left_alone) { drop fill_bytes(s, raw load_m(s, M_PTR, raw slot_address(s, slot), 8i64, false), 0i64, raw value(s, size), a.n, false); }
+        if (raw needs_undo(s, st.n)) { s.cir.undo_now = s.decls[st.n].body; }
+        pass NIL;
     }
-    else if (st.item != 0i64) {
+    if (s.opt.fills != 0i64 && !d.left_alone) {
+        drop list_push(@s.cir.open, st.n);
+        if (st.item == 0i64) { drop fill_variable(s, st.n); }
+    }
+    if (st.item != 0i64) {
         Place:p = Place{ at: raw slot_address(s, slot), ty: raw unqual(d.ty), align: s.cir.slots[slot].align, width: 0i64, bit: 0i64 };
         drop fill_place(s, p, st.item);
     }
@@ -189,9 +203,20 @@ func:switch_to = NIL(Session->:s, Stmt:st) never fails {
     int64:otherwise = is (st.label.i != 0i64) : raw block_of(s, st.label.i) : done;
     if (s.cir.ins[v].op == IOp.Const) { drop go_to(s, raw case_for(s, st, s.cir.ins[v].v, m, otherwise)); } else { drop choose(s, st, v, m, otherwise); }
     drop push_leave(s, done, -1i64);
+    int64:before = s.cir.open_before;
+    s.cir.open_before = s.cir.open.count;
     drop statements(s, st.s1);
+    s.cir.open_before = before;
     drop pop_leave(s);
     drop start_block(s, done);
+    pass NIL;
+};
+
+// A jump to here goes past the declarations of what's in scope, or for a `case` of what the switch has in it.
+func:note_passed = NIL(Session->:s, int64:label) never fails {
+    int64:from = is (s.labels[label].name.i == 0i64) : s.cir.open_before : 0i64;
+    for (int64:i in from...s.cir.open.count) { drop list_push(@s.cir.passed, s.cir.open[i]); }
+    if (from < s.cir.open.count) { drop list_truncate(@s.cir.open, from); }
     pass NIL;
 };
 
@@ -290,6 +315,7 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
         (SOp.Switch) { drop switch_to(s, st); },
         (SOp.Labeled) {
             drop start_block(s, raw block_of(s, st.label.i));
+            drop note_passed(s, st.label.i);
             if (s.labels[st.label.i].taken) { s.cir.blocks[s.cir.now].taken = true; }
             drop statements(s, st.s1);
         },
@@ -315,11 +341,13 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
 // A chain of them. What they had to undo is undone at the end.
 pub func:statements = NIL(Session->:s, StmtId:first) never fails {
     int64:outer = s.cir.undo_now;
+    int64:open = s.cir.open.count;
     StmtId:i = first;
     while (i.i != 0i64) unbounded {             // the chain ends
         drop one(s, s.stmts[i.i]);
         i = s.stmts[i.i].next;
     }
+    if (s.cir.open.count > open) { drop list_truncate(@s.cir.open, open); }
     if (s.cir.now != 0i64) { drop undo_to(s, outer); }
     s.cir.undo_now = outer;
     pass NIL;

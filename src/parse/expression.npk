@@ -470,6 +470,12 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
 
 // --- postfix and unary ------------------------------------------------------------------------------------
 
+// The 1 that ++ and -- add to `e` or take from it. For a _BitInt it's one too, and the sum isn't an int's: that shows where -ftrapv ends the program.
+func:one_for = ExprId(Session->:s, ExprId:e, Loc:loc) never fails {
+    QT:ty = raw type_of(s, e);
+    pass raw int_of(s, 1i64, is (raw kind_of(s, ty) == TKind.BitInt) : ty.t : T_INT, loc);
+};
+
 func:postfix = ExprId(Session->:s, ExprId:first) {
     ExprId:e = first;
     suffixes: while (true) unbounded {          // each turn reads a suffix
@@ -496,7 +502,7 @@ func:postfix = ExprId(Session->:s, ExprId:first) {
             },
             (Tok.Inc, Tok.Dec) {
                 drop advance(s);
-                e = raw update(s, is (t.kind == Tok.Inc) : EOp.Add : EOp.Sub, e, raw int_of(s, 1i64, T_INT, t.loc), true, t.loc);
+                e = raw update(s, is (t.kind == Tok.Inc) : EOp.Add : EOp.Sub, e, raw one_for(s, e, t.loc), true, t.loc);
             },
             (*) { break suffixes; }
         }
@@ -630,7 +636,7 @@ pub func:unary = ExprId(Session->:s) {
             drop advance(s);
             ExprId:e = relay unary(s);
             s.nest -= 1i64;
-            pass raw update(s, is (t.kind == Tok.Inc) : EOp.Add : EOp.Sub, e, raw int_of(s, 1i64, T_INT, t.loc), false, t.loc);
+            pass raw update(s, is (t.kind == Tok.Inc) : EOp.Add : EOp.Sub, e, raw one_for(s, e, t.loc), false, t.loc);
         },
         (Tok.AndAnd) {
             drop advance(s);

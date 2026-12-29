@@ -254,7 +254,7 @@ func:clear_directly = string(Session->:s, int64:n, Ins:x) never fails {
         int64:align = is (x.m > one) : one : (is (x.m < 1i64) : 1i64 : x.m);
         string:to = is (at == 0i64) : base + "" : `%z&{n}.&{at}`;
         if (at > 0i64) { drop put(s, `  &{t}` + "\n" + `  &{to} = getelementptr i8, ptr &{base}, i64 &{at}` + "\n"); }
-        t = `store i&{one * 8i64} 0, ptr &{to}, align &{align}`;
+        t = `store &{raw arm_value(one * 8i64, x.v * (72340172838076673u128 >> ((64i64 - one * 8i64) =>! uint128)))}, ptr &{to}, align &{align}`;        // `v` in each byte
         at += one;
     }
     pass t;
@@ -272,6 +272,7 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
         (Intrin.Setjmp) { pass `call i32 @llvm.eh.sjlj.setjmp(&{a}) returns_twice`; },
         (Intrin.Longjmp) { pass `call void @llvm.eh.sjlj.longjmp(&{a})`; },
         (Intrin.Trap) { pass "call void @llvm.trap()"; },
+        (Intrin.Abort) { pass `call void @llvm.trap() "trap-func-name"="abort"`; },          // which is a call of that
         (Intrin.DebugTrap) { pass "call void @llvm.debugtrap()"; },
         (Intrin.Pause) { pass "call void @llvm.x86.sse2.pause()"; },
         (Intrin.LoadFence) { pass "call void @llvm.x86.sse2.lfence()"; },
@@ -324,6 +325,18 @@ func:asm_text = string(Session->:s, Ins:x) never fails {
         t = t + "]";
     }
     pass t;
+};
+
+// For a function whose result is a long double. To clear the registers of the x87 LLVM fills all eight of them, and doesn't mind that
+// the result is in one. So it's asked for the others, and these are cleared here, which makes it keep what's in them elsewhere meanwhile.
+func:clearing = string() never fails {
+    string:t = "  call void asm sideeffect \"";
+    string:gone = "~{fpsr},~{flags},~{st}";
+    for (int64:i in 0i64...8i64) { t = t + "fldz\\0A"; }
+    for (int64:i in 0i64...8i64) { t = t + "fstp %st(0)\\0A"; }
+    for (int64:i in 0i64...16i64) { t = t + `xorps %xmm&{i}, %xmm&{i}` + "\\0A"; gone = gone + `,~{xmm&{i}}`; }
+    for (int64:i in 1i64...8i64) { gone = gone + `,~{st(&{i})}`; }
+    pass t + "\", \"" + gone + "\"()\n";
 };
 
 func:arm_value = string(int64:m, uint128:v) never fails { pass raw machine_name(m) + " " + raw constant_text(m, v); };
@@ -404,7 +417,7 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
             t = "store " + (is (shared) : "atomic " : "") + vol + `&{raw typed(s, x.b)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}`;
         },
         (IOp.Copy) { t = `call void @llvm.memcpy.p0.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, ptr align &{x.m} &{raw operand(s, x.b)}, i64 &{x.n}, i1 &{x.is_volatile})`; },
-        (IOp.Clear) { t = `call void @llvm.memset.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, i8 0, i64 &{is (x.b != 0i64) : raw operand(s, x.b) : `&{x.n}`}, i1 &{x.is_volatile})`;
+        (IOp.Clear) { t = `call void @llvm.memset.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, i8 &{raw constant_text(M_I8, x.v)}, i64 &{is (x.b != 0i64) : raw operand(s, x.b) : `&{x.n}`}, i1 &{x.is_volatile})`;
             // Without an optimizer that would be a call, for a few bytes.
             if (s.opt.direct && x.b == 0i64 && x.n <= 64i64 && !x.is_volatile) { t = raw clear_directly(s, n, x); }
         },
@@ -436,6 +449,10 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         (IOp.Choose) { t = `select &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}`; },
         (IOp.Call) { drop put(s, made); made = ""; t = raw call_text(s, x); },
         (IOp.Intrinsic) { t = raw intrinsic_text(s, x); },
+        (IOp.Overflow) {
+            string:name = is (x.which == Intrin.SAddO) : "sadd" : (is (x.which == Intrin.SSubO) : "ssub" : "smul");
+            t = `call &{raw pair_name(x.ty, x.ty2)} @llvm.&{name}.with.overflow.&{raw machine_name(x.ty)}(&{raw typed(s, x.a)}, &{raw typed(s, x.b)})`;
+        },
         (IOp.Extract) { t = `extractvalue &{raw whole_name(s, x.a)} &{raw operand(s, x.a)}, &{x.n}`; },
         (IOp.Rmw) { t = "atomicrmw " + vol + `&{raw rmw_name(x.which)} &{raw typed(s, x.a)}, &{raw typed(s, x.b)} &{raw order_name(x.order)}`; },
         (IOp.Cas) {
@@ -447,6 +464,7 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
             t = raw asm_text(s, x);
         },
         (IOp.Ret) {
+            if (s.cir.clears) { drop put(s, raw clearing()); }
             if (x.ty2 != M_NONE) {
                 string:both = raw pair_name(x.ty, x.ty2);
                 drop put(s, `  %r&{n}.0 = insertvalue &{both} poison, &{raw typed(s, x.a)}, 0` + "\n");
@@ -543,6 +561,10 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (d.noreturn) { drop put(s, " noreturn"); }
     drop put(s, raw room_words(s, d));
     if (!d.unprotected && !d.naked) { drop put(s, s.opt.protector); }
+    string:clears = is (d.naked) : "skip" : (is (d.clears.i != 0i64) : raw name_of(s, d.clears) + "" : s.opt.clears + "");
+    s.cir.clears = raw clears.eq("all") && (s.cir.ret == M_F80 || s.cir.ret2 == M_F80);
+    if (s.cir.clears) { clears = "all-gpr"; }
+    if (clears.len > 0i64 && !(raw clears.eq("skip"))) { drop put(s, ` "zero-call-used-regs"="&{clears}"`); }
     drop put(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp #1" : " #0") + raw place_words(s, d) + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
     for (int64:k in 0i64...s.cir.order.count) {
         int64:b = s.cir.order[k];

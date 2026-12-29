@@ -28,7 +28,7 @@ func:fresh_code = NIL(Session->:s) never fails {
     drop list_clear(@s.cir.args); drop list_clear(@s.cir.params); drop list_clear(@s.cir.arms); drop list_clear(@s.cir.texts);
     drop list_clear(@s.cir.order); drop list_clear(@s.cir.leaves);
     drop list_clear(@s.cir.undo); drop list_push(@s.cir.undo, Undo{ outer: 0i64, decl: 0i64 });
-    drop list_clear(@s.fillings);
+    drop list_clear(@s.fillings); drop list_clear(@s.cir.open); drop list_clear(@s.cir.passed); s.cir.open_before = 0i64;
     s.cir.here = NO_LOC; s.cir.scope = 0i64; s.cir.function = 0i64;
     s.cir.now = 0i64; s.cir.undo_now = 0i64; s.cir.held = 0i64; s.cir.back = 0i64;
     pass NIL;
@@ -128,6 +128,14 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         drop receive_rooms(s, f.i);
     }
     drop prepare_labels(s, body);
+    int64:first = 0i64;
+    int64:fill = 0i64;
+    if (s.opt.fills != 0i64 && !s.decls[f.i].naked) {
+        fill = raw new_block(s);
+        first = raw new_block(s);
+        drop go_to(s, fill);
+        drop start_block(s, first);
+    }
     drop statements(s, body);
     // Off the end: main returns 0, and for others there's no telling, so it's 0 too.
     s.cir.here = s.tok.loc;                 // the last }
@@ -135,6 +143,12 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         if (s.decls[f.i].naked) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); } else { drop return_value(s, NO_EXPR); }
     }
     if (s.stopped) { pass NIL; }
+    if (fill != 0i64) {
+        // What a jump can go past the declaration of is filled at the start too. GCC and Clang leave such a variable as it was.
+        drop start_block(s, fill);
+        for (int64:i in 0i64...s.cir.passed.count) { drop fill_variable(s, s.cir.passed[i]); }
+        drop go_to(s, first);
+    }
     // A label whose address is taken can be in a part that's never lowered: `1 ? 1 : ({ a: 1; })`.
     for (int64:i in 1i64...s.labels.count) {
         if (!s.labels[i].taken) { continue; }

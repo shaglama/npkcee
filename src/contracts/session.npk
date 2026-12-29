@@ -118,6 +118,7 @@ pub struct:Options = {
     bool:pie;                   // and it's for a program
     bool:optimize;              // something after npkcee will: only __OPTIMIZE__ tells
     bool:wrapv;                 // signed arithmetic goes round
+    bool:trapv;                 // -ftrapv: the program ends where it doesn't fit
     bool:c94;                   // C90 with the amendment of 1994
     bool:c89;                   // no __STDC_VERSION__
     bool:gnu_inline;            // `inline` as GNU had it before C99
@@ -146,6 +147,8 @@ pub struct:Options = {
     int64:small;                // 1 for -Os, 2 for -Oz
     string:protector;           // -fstack-protector and its stronger kinds, as an attribute of LLVM's
     bool:probes;                // -fstack-clash-protection
+    string:clears;              // -fzero-call-used-regs: which registers a function clears before it goes back, as LLVM calls it, or ""
+    int64:fills;                // -ftrivial-auto-var-init: what a variable has that isn't given a value: 1 for zeros, 2 for bytes that stand out, or 0
     bool:guards_jumps;          // -fcf-protection=branch
     bool:guards_returns;        // -fcf-protection=return
     int64:strict_ends;          // -fstrict-flex-arrays: from 0, where any array at the end of a struct may be longer than it says, to 3, where only one without a length is
@@ -317,7 +320,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, guards_jumps: false, guards_returns: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
+        wrapv: false, trapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
     };
 };
 

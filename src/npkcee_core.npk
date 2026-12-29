@@ -14,6 +14,7 @@ use "./driver/predefined.npk".*;
 use "./driver/writing.npk".*;
 use "./emit/module_text.npk".*;
 use "./lower/overflows.npk".*;
+use "./parse/attributes.npk".*;
 use "./parse/builtins.npk".*;
 use "./parse/declaration.npk".*;
 use "./parse/tokens.npk".*;
@@ -114,13 +115,13 @@ func:long_number_after = int64(Session->:s, string:a, int64:from, int64:most) ne
 
 // These change what a program means, so doing nothing about them would be wrong.
 func:is_beyond = bool(string:a) never fails {
-    string[36]:known = [
+    string[35]:known = [
         "-fshort-enums", "-finstrument-functions", "-fpack-struct", "-fsanitize", "-fopenmp", "-fopenacc",
-        "-fnested-functions", "-fshort-wchar", "-m32", "-mx32", "-m16", "-mlong-double", "-ftrapv", "-funsigned-bitfields", "-fno-signed-bitfields",
+        "-fnested-functions", "-fshort-wchar", "-m32", "-mx32", "-m16", "-mlong-double", "-funsigned-bitfields", "-fno-signed-bitfields",
         "-fprofile", "-fcoverage", "-fsplit-stack", "-fno-asm", "-fgnu-tm", "-fblocks", "-mno-sse", "-msoft-float", "-mregparm", "-mrtd", "-mstackrealign",
         "-fleading-underscore", "-fsingle-precision-constant", "-fpcc-struct-return", "-freg-struct-return", "-fsso-struct", "-fcheck-pointer-bounds",
         "-fno-dollars-in-identifiers", "-fwide-exec-charset", "-gbtf", "-gctf" ];
-    for (int64:i in 0i64...36i64) { if (raw starts(a, known[i])) { pass true; } }
+    for (int64:i in 0i64...35i64) { if (raw starts(a, known[i])) { pass true; } }
     if (raw starts(a, "-mcmodel=")) { pass !(raw a.eq("-mcmodel=small")); }
     if (raw starts(a, "-fexec-charset=") || raw starts(a, "-finput-charset=")) {
         string:t = raw part(a, is (raw starts(a, "-fe")) : 15i64 : 16i64, a.len);
@@ -206,12 +207,57 @@ func:map_paths = NIL(Session->:s, string:a, List<PathMap>->:to) never fails {
     pass NIL;
 };
 
+// Does the command say anything of this one of the -f options?
+func:says = bool(cstring[]:argv, string:name) never fails {
+    for (int64:i in 1i64...argv.len) {
+        string:a = string_from_bytes(argv[i].ptr, argv[i].len);
+        if (raw starts(a, "-f" + name) || raw starts(a, "-fno-" + name)) { pass true; }
+    }
+    pass false;
+};
+
+// What the last -D or -U makes of a macro, and "" if there's none.
+func:given_as = string(string:setup, string:name) never fails {
+    string:last = "";
+    int64:from = 0i64;
+    for (int64:i in 0i64...setup.len) {
+        if (setup.ptr[i] != 10u8) { continue; }
+        string:line = raw part(setup, from, i) + " ";
+        if (raw starts(line, `#define &{name} `) || raw starts(line, `#undef &{name} `)) { last = move(line); }
+        from = i + 1i64;
+    }
+    pass last;
+};
+
+func:not_hardened = NIL(Session->:s, string:what, string:why) never fails { pass raw warn(s, NO_LOC, 2i64, `-fhardened doesn't turn on &{what}, since &{why}`); };
+
+// -fhardened: all that makes a program harder to attack, but for what the command says something of itself. As with GCC, it doesn't mind
+// if there's no -fstack-clash-protection. The rest is about the linker, and in npkcee.npk.
+func:harden = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
+    string:OTHERWISE = "the command says otherwise";
+    if (!(raw says(argv, "stack-protector"))) { s.opt.protector = " sspstrong"; }
+    if (!(raw says(argv, "stack-clash-protection"))) { s.opt.probes = true; }
+    if (!(raw says(argv, "cf-protection"))) { s.opt.guards_jumps = true; s.opt.guards_returns = true; }
+    if (!(raw says(argv, "trivial-auto-var-init"))) { s.opt.fills = 1i64; }
+    if (!(raw s.opt.protector.eq(" sspstrong"))) { drop not_hardened(s, "-fstack-protector-strong", OTHERWISE); }
+    if (!s.opt.guards_jumps || !s.opt.guards_returns) { drop not_hardened(s, "-fcf-protection=full", OTHERWISE); }
+    if (s.opt.fills != 1i64) { drop not_hardened(s, "-ftrivial-auto-var-init=zero", OTHERWISE); }
+    if (s.opt.preprocessed) { pass NIL; }
+    if ((raw given_as(job.setup, "_GLIBCXX_ASSERTIONS")).len == 0i64) { job.setup = job.setup + "#define _GLIBCXX_ASSERTIONS 1\n"; }
+    string:checks = raw given_as(job.setup, "_FORTIFY_SOURCE");
+    if (!s.opt.optimize) { drop not_hardened(s, "_FORTIFY_SOURCE", "nothing is optimized, and the C library's checks need that"); }
+    else if (checks.len == 0i64) { job.setup = job.setup + "#define _FORTIFY_SOURCE 3\n"; }
+    else if (!(raw checks.eq("#define _FORTIFY_SOURCE 3 "))) { drop not_hardened(s, "_FORTIFY_SOURCE=3", OTHERWISE); }
+    pass NIL;
+};
+
 func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     // The folders are looked in by kind: every -iquote, then every -I, then every -isystem, then every -idirafter.
     List<Root>:roots = raw list_init::<Root>(8i64);
     string:sysroot = "";
     List<PathMap>:files = raw list_init::<PathMap>(2i64);           // -ffile-prefix-map
     DebugAsked:debug = raw no_debug();
+    bool:hardened = false;
     int64:i = 1i64;
     while (i < argv.len && !s.stopped) decreases argv.len - i {
         string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
@@ -285,7 +331,10 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-ansi")) { drop set_standard(s, "ansi"); }
         else if (raw starts(a, "-std=")) { drop set_standard(s, raw part(a, 5i64, a.len)); }
         else if (raw starts(a, "-O")) { s.opt.optimize = !(raw a.eq("-O0")); s.opt.small = is (raw a.eq("-Os")) : 1i64 : (is (raw a.eq("-Oz")) : 2i64 : 0i64); }
-        else if (raw a.eq("-fwrapv") || raw a.eq("-fno-strict-overflow")) { s.opt.wrapv = true; }
+        // Of -fwrapv and -ftrapv the last one counts, as with GCC.
+        else if (raw a.eq("-fwrapv") || raw a.eq("-fno-strict-overflow")) { s.opt.wrapv = true; s.opt.trapv = false; }
+        else if (raw a.eq("-ftrapv")) { s.opt.trapv = true; s.opt.wrapv = false; }
+        else if (raw a.eq("-fno-trapv")) { s.opt.trapv = false; }
         else if (raw a.eq("-fno-wrapv") || raw a.eq("-fstrict-overflow")) { s.opt.wrapv = false; }
         else if (raw a.eq("-funsigned-char") || raw a.eq("-fno-signed-char")) { s.opt.plain_unsigned = true; }
         else if (raw a.eq("-fsigned-char") || raw a.eq("-fno-unsigned-char")) { s.opt.plain_unsigned = false; }
@@ -297,6 +346,17 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-fno-stack-protector")) { s.opt.protector = ""; }
         else if (raw a.eq("-fstack-clash-protection")) { s.opt.probes = true; }
         else if (raw a.eq("-fno-stack-clash-protection")) { s.opt.probes = false; }
+        else if (raw a.eq("-fhardened") || raw a.eq("-fno-hardened")) { hardened = raw a.eq("-fhardened"); }
+        else if (raw starts(a, "-fzero-call-used-regs=")) {
+            string:t = raw part(a, 22i64, a.len);
+            s.opt.clears = raw cleared(t);
+            if (s.opt.clears.len == 0i64) { drop complain(s, `npkcee doesn't know the "&{t}" in "&{a}"`); }
+        }
+        else if (raw starts(a, "-ftrivial-auto-var-init")) {
+            string:t = raw part(a, 23i64, a.len);
+            s.opt.fills = is (raw t.eq("=zero")) : 1i64 : (is (raw t.eq("=pattern")) : 2i64 : 0i64);
+            if (s.opt.fills == 0i64 && !(raw t.eq("=uninitialized"))) { drop complain(s, `"&{a}" isn't -ftrivial-auto-var-init= with zero, pattern or uninitialized after it`); }
+        }
         else if (raw a.eq("-fcf-protection") || raw starts(a, "-fcf-protection=")) {
             string:t = raw part(a, 15i64, a.len);
             bool:all = t.len == 0i64 || raw t.eq("=full");
@@ -339,6 +399,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (job.input.len > 0i64) { drop complain(s, `one file at a time: "&{job.input}", and not "&{a}" too`); }
         else { job.input = move(a); }
     }
+    if (hardened && !job.only_options) { drop harden(s, job, argv); }
     // With -MD or -MMD beside -M or -MM every header has to be there, as with GCC.
     if (job.deps_missing && !job.deps_beside) { s.opt.missing = is (job.deps_own) : Missing.ToldIfOwn : Missing.Told; }
     else if (job.deps_only && job.deps_own && !job.deps_beside) { s.opt.missing = Missing.WrongIfOwn; }

@@ -37,6 +37,15 @@ pub func:no_attrs = Attrs() never fails {
     pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, loc: NO_LOC };
 };
 
+// What -fzero-call-used-regs= and the attribute zero_call_used_regs take: the registers that a function clears before it goes back.
+fixed string[13]:CLEARED = [ "skip", "used", "used-gpr", "used-arg", "used-gpr-arg", "all", "all-gpr", "all-arg", "all-gpr-arg", "leafy", "leafy-gpr", "leafy-arg", "leafy-gpr-arg" ];
+
+// As LLVM calls it, or "". It has none of GCC's `leafy` ones, which spare a function that calls nothing some of what `all` clears.
+pub func:cleared = string(string:t) never fails {
+    for (int64:i in 0i64...13i64) { if (raw t.eq(CLEARED[i])) { pass CLEARED[is (i > 8i64) : i - 4i64 : i] + ""; } }
+    pass "";
+};
+
 // `( "text" )`, whose bytes become a name.
 func:string_argument = SymId(Session->:s) {
     relay expect(s, Tok.LParen, `"("`);
@@ -106,6 +115,14 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
         (Word.Section) { a.d.section = relay string_argument(s); pass NIL; },
         (Word.Alias, Word.Ifunc) { pass relay other_name(s, a, w == Word.Ifunc, name.loc); },
         (Word.Unprotected) { a.d.unprotected = true; },
+        (Word.LeftAlone) { a.d.left_alone = true; },
+        (Word.Clears) {
+            string:t = raw name_of(s, relay string_argument(s)) + "";
+            string:which = raw cleared(t);
+            if (which.len == 0i64) { drop err(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" can't have "&{t}"`); pass NIL; }
+            a.d.clears = raw intern(s, which);
+            pass NIL;
+        },
         (Word.AllocSize) {
             relay expect(s, Tok.LParen, `"("`);
             int64[2]:which = [ relay constant_value(s, "an attribute's argument"), 1i64 ];
@@ -276,6 +293,8 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     if (from.d.section.i != 0i64) { to.d.section = from.d.section; }
     drop stand_for(s, @to.d, from.d, NO_SYM, loc);
     to.d.unprotected = to.d.unprotected || from.d.unprotected;
+    to.d.left_alone = to.d.left_alone || from.d.left_alone;
+    if (from.d.clears.i != 0i64) { to.d.clears = from.d.clears; }
     if (from.d.room_by != 0i64) { to.d.room_by = from.d.room_by; to.d.room_times = from.d.room_times; }
     to.weakref = to.weakref || from.weakref;
     if (from.d.link_name.i != 0i64) { to.d.link_name = from.d.link_name; }

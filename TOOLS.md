@@ -126,7 +126,7 @@ And whatever the program itself has in its `asm`. Larger programs can have more,
 ## What a linker is given
 
 ```
-LD [--no-mmap-output-file --undefined-version] --hash-style=gnu --eh-frame-hdr -m elf_x86_64 KIND [--compress-debug-sections=…] [--sysroot=DIR] -o OUT
+LD [--no-mmap-output-file --undefined-version] --hash-style=gnu --eh-frame-hdr -m elf_x86_64 KIND [-z relro -z now] [--compress-debug-sections=…] [--sysroot=DIR] -o OUT
    START  WHAT WAS GIVEN  -L…  LIBRARIES  END
 ```
 
@@ -144,7 +144,7 @@ KIND, with the files that a program starts and ends with (from the C library's f
 | `-static-pie` | `-static -pie --no-dynamic-linker -z text` | `rcrt1.o crti.o crtbeginS.o` | `crtendS.o crtn.o` |
 | `-shared` | `-shared` | `crti.o crtbeginS.o` | `crtendS.o crtn.o` |
 
-`--compress-debug-sections=` is for `-gz`, and has `zlib`, `zstd` or `none` after it.
+`-z relro -z now` are for `-fhardened`: what the linker fills in at the start of a program can't be written to afterwards. `--compress-debug-sections=` is for `-gz`, and has `zlib`, `zstd` or `none` after it.
 
 With `--sysroot=DIR` the C library's folder is the first of these in DIR that has a `crti.o`, and each one that's there has a `-L`: `usr/lib/x86_64-linux-gnu`, `lib/x86_64-linux-gnu`, `usr/lib64`, `lib64`, `usr/lib` and `lib`. For musl the first two end in `x86_64-linux-musl`. GCC's folder is DIR's `usr/lib/gcc/x86_64-linux-gnu/N` if that's there, and otherwise this machine's. The linker gets `--sysroot=DIR` as well: the paths in DIR's `libc.so` are in DIR, and so is a `-L=/…`. `-L$SYSROOT/…` means the same, and LLVM's linker gets it with a `=`.
 

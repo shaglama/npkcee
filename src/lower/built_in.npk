@@ -33,13 +33,6 @@ func:smallest_normal = Real(int64:m) never fails {
     pass Real{ class: Class.Finite, neg: false, exp: is (m == M_F32) : -126i64 : (is (m == M_F64) : -1022i64 : -16382i64), sig: 1u128 << 127u128 };
 };
 
-func:select_m = int64(Session->:s, int64:c, int64:a, int64:b) never fails {
-    Ins:i = raw step(IOp.Choose, raw type_m(s, a), c, a);
-    i.b = a;
-    i.c = b;
-    pass raw add(s, i);
-};
-
 // A NaN whose highest bit after the leading one is 0. Its bits are looked at in memory, since using it as a number could make it quiet.
 func:is_signaling = int64(Session->:s, int64:a, int64:m) never fails {
     int64:slot = raw scratch(s, m);
@@ -146,6 +139,13 @@ func:bits_question = int64(Session->:s, Expr:x) never fails {
         }
     }
     pass raw resized(s, r, M_I32, true);
+};
+
+// What alloca gives. -ftrivial-auto-var-init is for that too, as with Clang. GCC leaves it out.
+func:filled_room = int64(Session->:s, Ins:alloca) never fails {
+    int64:at = raw add(s, alloca);
+    if (s.opt.fills != 0i64) { drop fill_bytes(s, at, 0i64, alloca.a, alloca.n, false); }
+    pass at;
 };
 
 // Worked out with room to spare, and then looked at: does it come back the same?
@@ -529,12 +529,12 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
         (Builtin.Alloca) {
             Ins:i = raw step(IOp.Alloca, M_PTR, raw arg(s, x, 0i64), 0i64);
             i.n = 16i64;
-            pass raw add(s, i);
+            pass raw filled_room(s, i);
         },
         (Builtin.AllocaAligned) {
             Ins:i = raw step(IOp.Alloca, M_PTR, raw arg(s, x, 0i64), 0i64);
             i.n = (s.exprs[s.elist[x.n + 1i64].i].v / 8u128) =>! int64;
-            pass raw add(s, i);
+            pass raw filled_room(s, i);
         },
         (Builtin.StackSave) { pass raw op2(s, IOp.StackSave, M_PTR, 0i64, 0i64); },
         (Builtin.StackRestore) { discard(raw op2(s, IOp.StackRestore, M_NONE, raw arg(s, x, 0i64), 0i64)); },

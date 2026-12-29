@@ -74,7 +74,7 @@ pub func:verify = NIL(Session->:s, DeclId:f) never fails {
                     if (s.cir.ins[x.a].ty != M_PTR || s.cir.ins[x.b].ty != what || s.cir.ins[x.c].ty != M_I64) { pass raw broken(s, f, i, "bytes to copy or fill that aren't where they should be"); }
                 },
                 (IOp.Clear, IOp.Offset, IOp.Index) { if (s.cir.ins[x.a].ty != M_PTR) { pass raw broken(s, f, i, "an address that isn't one"); } },
-                (IOp.Add, IOp.Sub, IOp.Mul, IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr) {
+                (IOp.Overflow, IOp.Add, IOp.Sub, IOp.Mul, IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr) {
                     if (!(raw is_int_m(raw elem_m(x.ty))) || s.cir.ins[x.a].ty != x.ty || s.cir.ins[x.b].ty != x.ty) { pass raw broken(s, f, i, "whole numbers that don't go together"); }
                 },
                 (IOp.FAdd, IOp.FSub, IOp.FMul, IOp.FDiv) {

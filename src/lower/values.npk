@@ -351,6 +351,27 @@ func:test_for = Test(EOp:op, int64:m, bool:uns) pure never fails {
     }
 };
 
+// -ftrapv: signed work, and the program ends where the result doesn't fit. GCC's calls abort, and Clang's has an instruction that nobody knows.
+pub func:sure_to_fit = int64(Session->:s, Intrin:which, int64:a, int64:b, QT:ty) never fails {
+    int64:m = raw type_m(s, a);
+    Ins:x = raw step(IOp.Overflow, m, a, b);
+    x.which = which;
+    x.ty2 = M_I1;
+    int64:both = raw add(s, x);
+    int64:all = raw extract(s, both, 0i64, m);
+    int64:wrong = raw extract(s, both, 1i64, M_I1);
+    int64:r = raw fit_bits(s, all, ty);
+    if (r != all) { wrong = raw op2(s, IOp.Or, M_I1, wrong, raw compare_m(s, Test.Ne, r, all)); }
+    int64:over = raw new_block(s);
+    int64:fits = raw new_block(s);
+    drop go_if(s, wrong, over, fits);
+    drop start_block(s, over);
+    discard(raw intrinsic(s, Intrin.Abort, M_NONE, 0i64, 0i64, 0i64));
+    drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64));
+    drop start_block(s, fits);
+    pass r;
+};
+
 // `a` op `b`, both already of the type `ty`.
 pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never fails {
     int64:m = raw type_m(s, a);
@@ -363,6 +384,11 @@ pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never 
         }
     }
     bool:uns = raw is_unsigned(s, ty);
+    if (s.opt.trapv && !uns && raw lanes_m(m) == 0i64) {
+        if (op == EOp.Add) { pass raw sure_to_fit(s, Intrin.SAddO, a, b, ty); }
+        if (op == EOp.Sub) { pass raw sure_to_fit(s, Intrin.SSubO, a, b, ty); }
+        if (op == EOp.Mul) { pass raw sure_to_fit(s, Intrin.SMulO, a, b, ty); }
+    }
     IOp:i = IOp.Add;
     pick (op) {
         (EOp.Add) { }, (EOp.Sub) { i = IOp.Sub; }, (EOp.Mul) { i = IOp.Mul; },
@@ -592,10 +618,10 @@ pub func:fill_place = NIL(Session->:s, Place:p, int64:first) never fails {
     while (raw is_array(s, inner) && !(raw has_q(inner, Q_VOLATILE))) unbounded { inner = raw elem_of(s, inner); }     // a type is no deeper than it was written
     bool:watched = raw has_q(inner, Q_VOLATILE);
     if (first == 0i64 || first == -1i64) { pass raw clear_bytes(s, p.at, raw size_of(s, p.ty), p.align, watched); }
-    // One value for all of it, or a string that fills it, needs no clearing.
+    // One value for all of it, or a string that fills it, needs no clearing. A long double leaves some bytes as they were, which -ftrivial-auto-var-init minds.
     Item:one = s.items[first];
     bool:covers = one.next == 0i64 && one.offset == 0i64 && one.width == 0i64 && !(raw is_void(s, one.ty))
-        && raw size_of(s, one.ty) == raw size_of(s, p.ty) && s.exprs[one.e.i].op != EOp.Str;
+        && raw size_of(s, one.ty) == raw size_of(s, p.ty) && s.exprs[one.e.i].op != EOp.Str && !(s.opt.fills != 0i64 && raw machine(s, one.ty) == M_F80);
     if (!covers) { drop clear_bytes(s, p.at, raw size_of(s, p.ty), p.align, watched); }
     int64:i = first;
     while (i > 0i64) unbounded {                // the chain ends

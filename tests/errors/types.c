@@ -64,6 +64,8 @@ x15;                            //~ error SYN-015
 int x16(...);
 int x17 __attribute__((mode(ABC))); //~ error TYP-051
 int x18 __attribute__((no_such_thing)); //~ warning TYP-052
+__attribute__((zero_call_used_regs("some"))) int x18a(void); //~ error TYP-052
+__attribute__((zero_call_used_regs("used-gpr"))) int x18b(void);
 int x19 __attribute__((vector_size(16)));
 _Static_assert(1 == 2, "one isn't two"); //~ error CEV-002
 _Static_assert(1 == 1, "one is one");
