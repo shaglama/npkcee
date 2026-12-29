@@ -4,6 +4,7 @@ mod:npkcee_core;
 
 use "../.nitpick/lib/nio.npk".*;
 use "./contracts/c_tokens.npk".*;
+use "./contracts/debug_words.npk".*;
 use "./contracts/diag_catalog.npk".*;
 use "./contracts/handles.npk".*;
 use "./contracts/session.npk".*;
@@ -107,13 +108,13 @@ func:long_number_after = int64(Session->:s, string:a, int64:from, int64:most) ne
 
 // These change what a program means, so doing nothing about them would be wrong.
 func:is_beyond = bool(string:a) never fails {
-    string[34]:known = [
+    string[36]:known = [
         "-fshort-enums", "-finstrument-functions", "-fpack-struct", "-fsanitize", "-fopenmp", "-fopenacc",
         "-fnested-functions", "-fshort-wchar", "-m32", "-mx32", "-m16", "-mlong-double", "-ftrapv", "-funsigned-bitfields", "-fno-signed-bitfields",
         "-fprofile", "-fcoverage", "-fsplit-stack", "-fno-asm", "-fgnu-tm", "-fblocks", "-mno-sse", "-msoft-float", "-mregparm", "-mrtd", "-mstackrealign",
         "-fleading-underscore", "-fsingle-precision-constant", "-fpcc-struct-return", "-freg-struct-return", "-fsso-struct", "-fcheck-pointer-bounds",
-        "-fno-dollars-in-identifiers", "-fwide-exec-charset" ];
-    for (int64:i in 0i64...34i64) { if (raw starts(a, known[i])) { pass true; } }
+        "-fno-dollars-in-identifiers", "-fwide-exec-charset", "-gbtf", "-gctf" ];
+    for (int64:i in 0i64...36i64) { if (raw starts(a, known[i])) { pass true; } }
     if (raw starts(a, "-mcmodel=")) { pass !(raw a.eq("-mcmodel=small")); }
     if (raw starts(a, "-fexec-charset=") || raw starts(a, "-finput-charset=")) {
         string:t = raw part(a, is (raw starts(a, "-fe")) : 15i64 : 16i64, a.len);
@@ -215,6 +216,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     // The folders are looked in by kind: every -iquote, then every -I, then every -isystem.
     List<Root>:roots = raw list_init::<Root>(8i64);
     List<PathMap>:files = raw list_init::<PathMap>(2i64);           // -ffile-prefix-map
+    DebugAsked:debug = raw no_debug();
     int64:i = 1i64;
     while (i < argv.len && !s.stopped) decreases argv.len - i {
         string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
@@ -270,8 +272,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-W")) { drop say_of_old(s, a); }
         else if (raw a.eq("-fpermissive")) { s.opt.permissive = true; }
         else if (raw a.eq("-fno-permissive")) { s.opt.permissive = false; }
-        else if (raw a.eq("-g0")) { s.opt.debug = false; }
-        else if (raw starts(a, "-g")) { s.opt.debug = true; }
+        else if (raw starts(a, "-g") && raw read_debug(@debug, a) != DebugWord.Unknown) { }
         else if (raw starts(a, "-fdebug-compilation-dir=")) { s.opt.folder = raw part(a, 24i64, a.len); }
         else if (raw starts(a, "-ffile-prefix-map=")) { drop map_paths(s, a, @files); drop map_paths(s, a, @s.opt.debug_paths); }
         else if (raw starts(a, "-fmacro-prefix-map=")) { drop map_paths(s, a, @s.opt.macro_paths); }
@@ -327,6 +328,11 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (job.input.len > 0i64) { drop complain(s, `one file at a time: "&{job.input}", and not "&{a}" too`); }
         else { job.input = move(a); }
     }
+    s.opt.debug = raw debug_level(@debug) > 0i64;
+    s.opt.variables = raw debug_level(@debug) > 1i64;
+    s.opt.dwarf = debug.version;
+    s.opt.wide_dwarf = debug.wide;
+    s.opt.name_list = move(debug.names);
     // For macros they count more than any -fmacro-prefix-map, wherever they stand, as with GCC.
     for (int64:j in 0i64...files.count) { drop list_push(@s.opt.macro_paths, PathMap{ was: files[j].was + "", now: files[j].now + "" }); }
     RootKind[3]:order = [ RootKind.Quote, RootKind.Angle, RootKind.System ];

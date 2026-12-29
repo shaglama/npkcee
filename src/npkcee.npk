@@ -10,6 +10,7 @@ mod:npkcee;
 use "../.nitpick/lib/nfs.npk".*;
 use "../.nitpick/lib/nio.npk".*;
 use "../.nitpick/lib/nsys.npk".sys_cwd;
+use "./contracts/debug_words.npk".*;
 use "./driver/assembling.npk".*;
 use "./driver/running.npk".*;
 use "./driver/writing.npk".*;
@@ -102,8 +103,7 @@ struct:Work = {
     List<string>:for_as;            // -Wa and -Xassembler
     List<string>:folders;           // -I, where assembly finds what it includes too
     List<string>:maps;              // -ffile-prefix-map and -fdebug-prefix-map
-    bool:lines;                     // -g
-    string:dwarf;                   // its version, for assembly
+    DebugAsked:debug;               // -g and the like
     string:folder;                  // -fdebug-compilation-dir
     bool:hushed;                    // -w itself. `quiet` is also what keeps away npkcee's own warnings, and nobody else's
     string:question;                // -dumpmachine, -print-file-name=... and the like
@@ -366,14 +366,6 @@ func:ask = NIL(Work->:w, string:word) never fails {
     pass NIL;
 };
 
-// -g for assembly, as with GCC: -g0 turns it off again, -gdwarf-4 says which version too, and -gz and the like don't ask for it.
-func:lines_by = NIL(Work->:w, string:a) never fails {
-    if (raw a.eq("-g0") || raw a.eq("-ggdb0")) { w.lines = false; }
-    else if (raw starts(a, "-gdwarf-") && a.len == 9i64 && a.ptr[8] >= 50u8 && a.ptr[8] <= 53u8) { w.lines = true; w.dwarf = raw part(a, 8i64, 9i64); }
-    else if (a.len == 2i64 || a.len == 3i64 && a.ptr[2] >= 49u8 && a.ptr[2] <= 51u8 || raw starts(a, "-ggdb") || raw a.eq("-gdwarf") || raw a.eq("-gline-tables-only")) { w.lines = true; }
-    pass NIL;
-};
-
 func:read_words = NIL(Work->:w, cstring[]:argv) {
     int64:i = 1i64;
     bool:typed = false;         // the program is what's typed in, and nothing says that it's C
@@ -414,7 +406,6 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { w.stage = Stage.Verify; }
             w.level = "0";
             w.llvm_text = true;
-            drop list_push(@w.core, "-g");
         }
         else if (raw a.eq("--nikos-entry")) { w.entry = relay next_word(argv, @i, a); }
         else if (raw a.eq("--sarif")) { w.sarif = relay next_word(argv, @i, a); }
@@ -502,7 +493,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             if (raw starts(a, "-fno-pi") || raw starts(a, "-fno-PI")) { w.pic = false; w.pie = false; }
             if (raw a.eq("-w")) { w.quiet = true; w.hushed = true; }
             if (raw starts(a, "-I")) { drop list_push(@w.folders, raw part(a, 2i64, a.len)); }
-            if (raw starts(a, "-g")) { drop lines_by(w, a); }
+            if (raw starts(a, "-g") && raw read_debug(@w.debug, a) == DebugWord.Gone) { drop say(`npkcee: warning: "&{a}" has no effect, since nobody makes that kind of debug information any more`); }
             if (raw starts(a, "-ffile-prefix-map=")) { drop list_push(@w.maps, raw part(a, 18i64, a.len)); }
             if (raw starts(a, "-fdebug-prefix-map=")) { drop list_push(@w.maps, raw part(a, 19i64, a.len)); }
             drop list_push(@w.core, move(a));
@@ -688,6 +679,7 @@ func:front = NIL(Work->:w, string:path, string:kind, string:to) {
     }
     string:now = raw clock(w);
     if (now.len > 0i64) { drop list_push(@words, "--now=" + now); }
+    if (w.stage == Stage.Verify) { drop list_push(@words, "-g"); }          // NIKOS has the types from there
     if (raw w.level.eq("0") && w.stage != Stage.Verify) { drop list_push(@words, "--direct"); }
     if (w.shared && !w.pic) { drop list_push(@words, "-fPIC"); }
     if (!w.pie && !w.pic && !w.shared) { drop list_push(@words, "-fno-pic"); }
@@ -702,16 +694,16 @@ func:front = NIL(Work->:w, string:path, string:kind, string:to) {
 };
 
 // What the assembler is asked for, in the words of GNU's: what npkcee's own options come to, as with GCC, and then what -Wa, says.
-// The lines for a debugger are only for what's `by_hand`: C has its own. -S doesn't come to -Wa, but what stands in an `asm` is
-// read there too.
+// C has its lines for a debugger already. Which version of DWARF they're in only shows from version 5 on, so an older one has to
+// be said. -S doesn't come to -gz or -Wa, but what stands in an `asm` is read there too.
 func:asked_for = NIL(Work->:w, bool:by_hand, List<string>->:words) never fails {
     if (w.hushed) { drop list_push(words, "-W"); }
     for (int64:i in 0i64...w.folders.count) { drop list_push(words, "-I"); drop list_push(words, w.folders[i] + ""); }
-    if (by_hand) {
-        if (w.lines) { drop list_push(words, "--gdwarf-" + w.dwarf); }
-        for (int64:i in 0i64...w.maps.count) { drop list_push(words, "--debug-prefix-map"); drop list_push(words, w.maps[i] + ""); }
-    }
-    if (w.stage != Stage.Assembly) { drop add(words, @w.for_as); }
+    if (raw debug_level(@w.debug) > 0i64 && (by_hand || w.debug.version < 5i64)) { drop list_push(words, `--gdwarf-&{w.debug.version}`); }
+    if (by_hand) { for (int64:i in 0i64...w.maps.count) { drop list_push(words, "--debug-prefix-map"); drop list_push(words, w.maps[i] + ""); } }
+    if (w.stage == Stage.Assembly) { pass NIL; }
+    if (w.debug.pressed.len > 0i64) { drop list_push(words, "--compress-debug-sections=" + w.debug.pressed); }
+    drop add(words, @w.for_as);
     pass NIL;
 };
 
@@ -744,6 +736,9 @@ func:back = NIL(Work->:w, string:from, string:to, bool:assembly) {
     drop list_push(@more, is (w.pic || w.pie || w.shared) : "-relocation-model=pic" : "-relocation-model=static");
     drop list_push(@more, is (assembly || apart) : "-filetype=asm" : "-filetype=obj");
     if (apart) { drop list_push(@more, "--no-integrated-as"); } else { drop add(@more, @asked.both); }
+    // GNU's assembler only reads the folder apart from the name from version 5 on.
+    if ((assembly || apart) && w.debug.version < 5i64) { drop list_push(@more, "--dwarf-directory=false"); }
+    if (w.debug.strict) { drop list_push(@more, "--strict-dwarf"); }
     drop list_push(@more, "--function-sections=false");
     // LLVM's quick way to give out registers loses results of an `asm goto` that jumps.
     if (raw w.level.eq("0") && raw exists(from + ".careful")) { drop list_push(@more, "-optimize-regalloc"); drop list_push(@more, "-regalloc=greedy"); }
@@ -771,6 +766,7 @@ func:assemble = NIL(Work->:w, string:from, string:to, bool:by_hand) {
         drop list_push(@words, "-triple=x86_64-linux-gnu");
         drop add(@words, @asked.both);
         drop add(@words, @asked.apart);
+        if (asked.dwarf.len > 0i64) { drop list_push(@words, "--dwarf-version=" + asked.dwarf); }
         if (by_hand) {
             drop add(@words, @asked.by_hand);
             if (w.folder.len > 0i64) { drop list_push(@words, "--fdebug-compilation-dir=" + w.folder); }
@@ -880,6 +876,7 @@ func:link = NIL(Work->:w, List<string>->:made) {
         drop list_push(@words, "-dynamic-linker");
         drop list_push(@words, is (w.musl) : "/lib/ld-musl-x86_64.so.1" : "/lib64/ld-linux-x86-64.so.2");
     }
+    if (w.debug.pressed.len > 0i64) { drop list_push(@words, "--compress-debug-sections=" + w.debug.pressed); }
     drop list_push(@words, "-o");
     drop list_push(@words, is (w.output.len > 0i64) : w.output + "" : "a.out");
     if (!w.no_start) {
@@ -1130,7 +1127,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), lines: false, dwarf: "5", folder: "", hushed: false, only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_weight: 0i64, deps_phony: false, deps_file: "", deps_for: "", musl: false, no_headers: false, only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), folder: "", hushed: false, only_told: false, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

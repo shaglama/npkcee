@@ -1,0 +1,68 @@
+// What the options that begin with -g ask for. npkcee_core reads them for C. npkcee reads them for assembly that
+// someone wrote, and for what the assembler and the linker have to know. It's as with GCC, and what only Clang has
+// is here too, where it's clear what comes of it.
+
+mod:debug_words;
+
+pub struct:DebugAsked = {
+    int64:level;            // 1 is for lines only, and 2 for variables and types too
+    bool:turned;            // -gtoggle, which counts after all the others
+    int64:version;          // DWARF's
+    bool:wide;              // its 64-bit form
+    bool:strict;            // nothing in it that only later versions have
+    string:names;           // which list of the names there is, as LLVM calls it
+    string:pressed;         // what -gz says: zlib, zstd, none, or nothing if it isn't there
+};
+
+pub enum:DebugWord = { Unknown; Known; Gone; };         // `Gone` is for what no compiler does any more
+
+// Nothing comes of these: they're about how GCC or Clang goes about it, or about C++. They don't ask for debug
+// information, and -gno-NAME is there as well.
+fixed string[14]:NO_MATTER = [ "column-info", "record-gcc-switches", "variable-location-views", "as-loc-support", "as-locview-support",
+    "statement-frontiers", "inline-points", "internal-reset-location-views", "describe-dies", "simple-template-names", "template-alias",
+    "split-dwarf", "modules", "embed-source" ];
+fixed string[5]:GONE = [ "stabs", "stabs+", "coff", "xcoff", "xcoff+" ];
+
+func:starts = bool(string:t, string:with_what) never fails {
+    if (t.len < with_what.len) { pass false; }
+    for (int64:i in 0i64...with_what.len) { if (t.ptr[i] != with_what.ptr[i]) { pass false; } }
+    pass true;
+};
+
+func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
+
+pub func:no_debug = DebugAsked() never fails {
+    pass DebugAsked{ level: 0i64, turned: false, version: 5i64, wide: false, strict: false, names: "None", pressed: "" };
+};
+
+// The level that it all comes to.
+pub func:debug_level = int64(DebugAsked->:d) never fails { pass is (d.turned) : (is (d.level == 0i64) : 2i64 : 0i64) : d.level; };
+
+// `a` starts with -g.
+pub func:read_debug = DebugWord(DebugAsked->:d, string:a) never fails {
+    bool:no = raw starts(a, "-gno-");
+    string:t = raw part(a, is (no) : 5i64 : 2i64, a.len);
+    // These two only have an opposite.
+    if (raw t.eq("modules") && !no) { d.level = 2i64; pass DebugWord.Known; }
+    if (raw t.eq("embed-source") && !no) { pass DebugWord.Unknown; }
+    for (int64:i in 0i64...14i64) { if (raw t.eq(NO_MATTER[i])) { pass DebugWord.Known; } }
+    if (raw t.eq("toggle")) { d.turned = !no; pass DebugWord.Known; }
+    if (raw t.eq("strict-dwarf")) { d.strict = !no; pass DebugWord.Known; }
+    if (raw t.eq("pubnames")) { d.names = is (no) : "None" : "Default"; pass DebugWord.Known; }
+    if (raw t.eq("gnu-pubnames")) { d.names = is (no) : "None" : "GNU"; pass DebugWord.Known; }
+    if (no) { pass DebugWord.Unknown; }
+    if (raw t.eq("variable-location-views=incompat5")) { pass DebugWord.Known; }
+    for (int64:i in 0i64...5i64) { if (raw t.eq(GONE[i])) { pass DebugWord.Gone; } }
+    if (raw t.eq("dwarf32") || raw t.eq("dwarf64")) { d.wide = raw t.eq("dwarf64"); pass DebugWord.Known; }
+    if (raw t.eq("z") || raw t.eq("z=zlib")) { d.pressed = "zlib"; pass DebugWord.Known; }
+    if (raw t.eq("z=zstd") || raw t.eq("z=none")) { d.pressed = raw part(t, 2i64, t.len); pass DebugWord.Known; }
+    if (raw t.eq("z=zlib-gnu")) { d.pressed = ""; pass DebugWord.Known; }           // an old way to press that GCC leaves out by now
+    if (raw t.eq("mlt") || raw t.eq("line-tables-only")) { d.level = 1i64; pass DebugWord.Known; }
+    if (raw starts(t, "dwarf-") && t.len == 7i64 && t.ptr[6] >= 50u8 && t.ptr[6] <= 53u8) { d.version = t.ptr[6] => int64 - 48i64; t = ""; }
+    else if (raw starts(t, "gdb")) { t = raw part(t, 3i64, t.len); }
+    // -gdwarf alone keeps the version that was said before.
+    if (t.len == 0i64 || raw t.eq("dwarf") || raw t.eq("full") || raw t.eq("used")) { d.level = 2i64; pass DebugWord.Known; }
+    if (t.len != 1i64 || t.ptr[0] < 48u8 || t.ptr[0] > 51u8) { pass DebugWord.Unknown; }
+    d.level = is (t.ptr[0] > 49u8) : 2i64 : t.ptr[0] => int64 - 48i64;
+    pass DebugWord.Known;
+};

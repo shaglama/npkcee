@@ -8,6 +8,7 @@ pub struct:Asked = {
     List<string>:both;              // llvm-mc, and llc when it writes the object file itself
     List<string>:apart;             // only llvm-mc has these, so C goes by way of it
     List<string>:by_hand;           // llvm-mc, for assembly that someone wrote: they mean nothing for C
+    string:dwarf;                   // the version of the lines for a debugger, or nothing when there are none
     string:wrong;                   // what's wrong with one of them, or nothing
 };
 
@@ -55,11 +56,9 @@ func:define = NIL(List<string>->:to, string:what) never fails {
 pub func:is_llvms = bool(string:name) never fails { pass raw starts(name, "llvm-mc"); };
 
 pub func:in_llvms_words = Asked(List<string>->:given) never fails {
-    Asked:a = Asked{ both: raw list_init::<string>(8i64), apart: raw list_init::<string>(4i64), by_hand: raw list_init::<string>(4i64), wrong: "" };
+    Asked:a = Asked{ both: raw list_init::<string>(8i64), apart: raw list_init::<string>(4i64), by_hand: raw list_init::<string>(4i64), dwarf: "", wrong: "" };
     string:warnings = "";
     string:pressed = "";
-    bool:lines = false;
-    string:dwarf = "5";
     int64:i = 0i64;
     while (i < given.count) decreases given.count - i {      // each turn takes a word, or two
         string:word = (<-given)[i] + "";
@@ -98,14 +97,14 @@ pub func:in_llvms_words = Asked(List<string>->:given) never fails {
         else if (raw t.eq("-compress-debug-sections") || raw t.eq("-compress-debug-sections=zlib") || raw t.eq("-compress-debug-sections=zlib-gabi")) { pressed = "zlib"; }
         else if (raw t.eq("-compress-debug-sections=zstd")) { pressed = "zstd"; }
         else if (raw t.eq("-compress-debug-sections=none") || raw t.eq("-nocompress-debug-sections")) { pressed = ""; }
-        else if (raw t.eq("-g") || raw t.eq("-gen-debug")) { lines = true; }
-        else if (raw starts(t, "-gdwarf-") && t.len == 9i64 && t.ptr[8] >= 50u8 && t.ptr[8] <= 53u8) { lines = true; dwarf = raw part(t, 8i64, 9i64); }
+        else if (raw t.eq("-g") || raw t.eq("-gen-debug")) { if (a.dwarf.len == 0i64) { a.dwarf = "5"; } }
+        else if (raw starts(t, "-gdwarf-") && t.len == 9i64 && t.ptr[8] >= 50u8 && t.ptr[8] <= 53u8) { a.dwarf = raw part(t, 8i64, 9i64); }
         // It says which assembler it is, and makes nothing, like GNU's.
         else if (raw t.eq("-version")) { drop put(@a.apart, "--version", ""); }
         else if (!(raw is_no_matter(t))) { a.wrong = `npkcee doesn't know the option "&{word}" for LLVM's assembler. With --as-path=as it uses GNU's`; pass move(a); }
     }
     if (warnings.len > 0i64) { drop list_push(@a.both, move(warnings)); }
-    if (lines) { drop list_push(@a.by_hand, "-g"); drop list_push(@a.by_hand, "--dwarf-version=" + dwarf); }
+    if (a.dwarf.len > 0i64) { drop list_push(@a.by_hand, "-g"); }
     if (pressed.len > 0i64) { drop list_push(@a.apart, "--compress-debug-sections=" + pressed); }
     pass move(a);
 };

@@ -531,13 +531,13 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
             }
             for (int64:i in 1i64...s.cir.slots.count) {
                 int64:v = s.cir.slots[i].decl;
-                if (!s.opt.debug || v == 0i64) { continue; }
+                if (!s.opt.variables || v == 0i64) { continue; }
                 int64:number = 0i64;
                 for (int64:p in 0i64...s.param_count) { if (s.pdecls[s.first_param + p].i == v) { number = p + 1i64; } }
                 drop put(s, raw variable_line(s, v, i, number, s.cir.function));
             }
             for (int64:i in 1i64...s.cir.slots.count) {
-                if (s.opt.debug && s.cir.slots[i].decl != 0i64) { drop put(s, raw length_line(s, s.cir.slots[i].decl, i, s.cir.function)); }
+                if (s.opt.variables && s.cir.slots[i].decl != 0i64) { drop put(s, raw length_line(s, s.cir.slots[i].decl, i, s.cir.function)); }
             }
         }
         for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
