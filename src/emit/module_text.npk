@@ -193,7 +193,7 @@ func:write_variable = NIL(Session->:s, NioW->:out, int64:n) {
     }
     relay nio_put(out, `&{raw global_name(s, n)} = &{weak}&{raw look(s, d, true)}&{tls}&{kind}`);
     relay write_data(s, out, d);
-    pass relay nio_put(out, `&{place}, align &{raw object_align(s, d)}&{is (s.opt.debug) : raw lasting_words(s, n) : ""}` + "\n");
+    pass relay nio_put(out, `&{place}, align &{raw object_align(s, d)}&{is (s.opt.variables) : raw lasting_words(s, n) : ""}` + "\n");
 };
 
 // --- functions ---------------------------------------------------------------------------------------------------
@@ -365,8 +365,9 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     if (s.opt.guards_jumps) { flags = flags + `!7 = !{i32 8, !"cf-protection-branch", i32 1}` + "\n"; list = list + ", !7"; }
     if (s.opt.guards_returns) { flags = flags + `!8 = !{i32 8, !"cf-protection-return", i32 1}` + "\n"; list = list + ", !8"; }
     if (s.opt.debug) {
-        flags = flags + `!5 = !{i32 7, !"Dwarf Version", i32 5}` + "\n" + `!6 = !{i32 2, !"Debug Info Version", i32 3}` + "\n";
+        flags = flags + `!5 = !{i32 7, !"Dwarf Version", i32 &{s.opt.dwarf}}` + "\n" + `!6 = !{i32 2, !"Debug Info Version", i32 3}` + "\n";
         list = list + ", !5, !6";
+        if (s.opt.wide_dwarf) { flags = flags + `!9 = !{i32 7, !"DWARF64", i32 1}` + "\n"; list = list + ", !9"; }
         string:whole = raw unit_text(s);
         relay write_pool(out, @s.dbg.shared, 0i64, s.dbg.shared.count);
         for (int64:i in 0i64...s.globals.count) {

@@ -5,22 +5,24 @@
 
 For each tests/debug/NAME.c, or NAME.S, gdb runs NAME.gdb on the program from npkcee and on
 the one from Clang, both at -O0. All that gdb says has to be the same, but for addresses and
-the compiler's name. Then every program of tests/run and tests/debug is compiled with -g at
--O0 and -O2: LLVM's checker has to find nothing wrong with the DWARF.
+the compiler's name. It's the same with -gdwarf-4. Then every program of tests/run and
+tests/debug is compiled in nine ways, with -g1 and in older versions of DWARF too: LLVM's
+checker has to find nothing wrong with it.
 """
 import concurrent.futures, os, re, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NPKCEE = os.path.join(HERE, "..", "build", "npkcee")
+LEVELS = "-g -O0", "-g -O2", "-gdwarf-4 -O0", "-gdwarf-4 -O2", "-gdwarf-3 -O0", "-gdwarf-2 -O2", "-g1 -O2", "-g -gz -O0", "-gdwarf-4 -O2 --as-path=as -fno-integrated-as"
 
 
 def run(words, **more):
     return subprocess.run(words, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=100, **more)
 
 
-def talk(tmp, compiler, source, script):
-    out = os.path.join(tmp, os.path.basename(compiler) + "-" + os.path.basename(source)[:-2])
-    r = run([compiler, "-g", "-O0", "-w", source, "-o", out, "-lm"])
+def talk(tmp, compiler, source, script, options):
+    out = os.path.join(tmp, os.path.basename(compiler) + options + "-" + os.path.basename(source)[:-2])
+    r = run([compiler, options, "-O0", "-w", source, "-o", out, "-lm"])
     if r.returncode:
         return "doesn't compile: " + r.stdout[:500]
     r = run(["gdb", "-batch", "-nx", "-x", script, out], stdin=subprocess.DEVNULL)
@@ -30,24 +32,24 @@ def talk(tmp, compiler, source, script):
     return t
 
 
-def one_talk(tmp, name):
+def one_talk(tmp, name, options):
     source = next(s for s in (os.path.join(HERE, "debug", name + e) for e in (".c", ".S")) if os.path.exists(s))
     script = os.path.join(HERE, "debug", name + ".gdb")
-    mine, theirs = (talk(tmp, c, source, script) for c in (NPKCEE, "clang-20"))
+    mine, theirs = (talk(tmp, c, source, script, options) for c in (NPKCEE, "clang-20"))
     if "Error in sourced command file" in theirs or theirs.count("\n") < 5:
-        return f"{name}: gdb's own script doesn't work: {theirs[-200:]}"
+        return f"{name} {options}: gdb's own script doesn't work: {theirs[-200:]}"
     if mine == theirs:
         return ""
     a, b = mine.split("\n"), theirs.split("\n")
     at = next((i for i in range(min(len(a), len(b))) if a[i] != b[i]), min(len(a), len(b)))
-    return f"{name}, line {at + 1} of what gdb says:\n    npkcee:   {a[at:at + 2]}\n    Clang: {b[at:at + 2]}"
+    return f"{name} {options}, line {at + 1} of what gdb says:\n    npkcee:   {a[at:at + 2]}\n    Clang: {b[at:at + 2]}"
 
 
 def one_check(tmp, source, level):
-    out = os.path.join(tmp, os.path.basename(source)[:-2] + level + ".o")
+    out = os.path.join(tmp, os.path.basename(source)[:-2] + level.replace(" ", "") + ".o")
     with open(source) as f:
         options = re.findall(r"/\* npkcee: (.*?) \*/", f.readline())
-    r = run([NPKCEE, "-g", level, "-w", "-c", source, "-o", out] + " ".join(options).split())
+    r = run([NPKCEE, *level.split(), "-w", "-c", source, "-o", out] + " ".join(options).split())
     if r.returncode:
         return f"{source} {level}: doesn't compile: {r.stdout[:300]}"
     r = run(["llvm-dwarfdump-20", "--verify", out])
@@ -87,13 +89,13 @@ def main():
     names = sorted(f[:-4] for f in os.listdir(os.path.join(HERE, "debug")) if f.endswith(".gdb"))
     sources = [os.path.join(HERE, d, f) for d in ("run", "debug") for f in sorted(os.listdir(os.path.join(HERE, d))) if f.endswith((".c", ".S"))]
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
-        jobs = [pool.submit(one_talk, tmp, n) for n in names]
-        jobs += [pool.submit(one_check, tmp, s, l) for s in sources for l in ("-O0", "-O2")]
+        jobs = [pool.submit(one_talk, tmp, n, o) for n in names for o in ("-g", "-gdwarf-4")]
+        jobs += [pool.submit(one_check, tmp, s, l) for s in sources for l in LEVELS]
         jobs += [pool.submit(one_list, tmp, s) for s in sources if s.endswith(".c")]
         bad = [j.result() for j in jobs if j.result()]
     for b in bad:
         print(b)
-    print(f"{len(names)} talks with gdb and {2 * len(sources)} files checked, {len(bad)} wrong")
+    print(f"{2 * len(names)} talks with gdb and {len(LEVELS) * len(sources)} files checked, {len(bad)} wrong")
     return bool(bad)
 
 

@@ -29,7 +29,7 @@ A program is made in these steps, and stops at the first that doesn't give 0:
 | `npkcee_core` | C | LLVM IR |
 | `opt` | LLVM IR | better LLVM IR |
 | `llc` | that | an object file, or assembly |
-| the assembler | `.s`, and `.S` after `npkcee_core -E`. What `llc` writes too, with `-fno-integrated-as` or when `-Wa,` asks for what only an assembler can do | an object file |
+| the assembler | `.s`, and `.S` after `npkcee_core -E`. What `llc` writes too, with `-fno-integrated-as` or when `-Wa,` or `-gz` asks for what only an assembler can do | an object file |
 | the linker | object files and libraries | a program or a library |
 
 ## Which ones
@@ -52,12 +52,13 @@ A program that's asked for and isn't there is an error when it's needed, and not
 AS --64 [what npkcee's own options ask for] [what -Wa, and -Xassembler say] -o OUT.o IN.s
 ```
 
-That's as GCC has it for GNU's `as`. These are the options of npkcee's own that ask for something, and the last two only do for assembly that someone wrote:
+That's as GCC has it for GNU's `as`. These are the options of npkcee's own that ask for something. For what comes of C, `-g` only does with a version before 5, and the last one doesn't:
 
 | npkcee's option | What the assembler gets |
 |---|---|
 | `-w` | `-W` |
 | `-I DIR` | `-I DIR`, for `.include` and `.incbin` |
+| `-gz`, `-gz=KIND` | `--compress-debug-sections=zlib`, `=KIND` |
 | `-g`, `-gdwarf-N` | `--gdwarf-5`, `--gdwarf-N` |
 | `-ffile-prefix-map=OLD=NEW`, `-fdebug-prefix-map=OLD=NEW` | `--debug-prefix-map OLD=NEW` |
 
@@ -82,7 +83,7 @@ llvm-mc -filetype=obj -triple=x86_64-linux-gnu [all of that in LLVM's words] IN.
 | `--compress-debug-sections`, `=zlib`, `=zstd` | `--compress-debug-sections=zlib`, `=zstd` | it goes by way of the assembler |
 | `--version` | `--version` | it goes by way of the assembler |
 | `--noexecstack` | `--no-exec-stack` | nothing: what comes of C always says so |
-| `-g`, `--gen-debug`, `--gdwarf-N` | `-g --dwarf-version=N` | nothing: C has its own lines |
+| `-g`, `--gen-debug`, `--gdwarf-N` | `-g --dwarf-version=N` | `--dwarf-version=N` when it goes by way of the assembler: C has its own lines |
 | `--debug-prefix-map OLD=NEW` | `--fdebug-prefix-map=OLD=NEW` | nothing: the same |
 
 Of `--warn`, `--no-warn` and `--fatal-warnings` the last one counts, and of two `--defsym` for one name the first, as with GNU's. Some 50 other words make no difference to LLVM's assembler, such as `--64` and `-O2`, and are left out: they're in [assembling.npk](src/driver/assembling.npk). Any other word is an error, which is said before anything is made. LLVM's assembler also gets `--fdebug-compilation-dir=DIR` when npkcee does. GNU's has nothing like it.
@@ -96,7 +97,7 @@ IN.s is one file in AT&T's syntax, without macros of C's. What's left of a `.S` 
 - `.text` `.data` `.bss` `.section` `.pushsection` `.type` `.size` `.globl` `.local` `.weak` `.comm` `.set` `.file` `.ident` `.p2align`
 - `.byte` `.short` `.long` `.quad` `.zero` `.ascii` `.asciz`
 - `.cfi_…`: `startproc`, `endproc`, `def_cfa`, `def_cfa_offset`, `def_cfa_register`, `offset`, `adjust_cfa_offset`, `restore`
-- with `-g`: `.loc`, `.uleb128`, `.file` with a number, and the sections `.debug_abbrev`, `_info`, `_str`, `_str_offsets`, `_addr`, `_line`, `_loclists` and `_rnglists`, all of DWARF 5
+- with `-g`: `.loc`, `.uleb128`, `.file` with a number, and the sections `.debug_abbrev`, `_info`, `_str`, `_str_offsets`, `_addr`, `_line`, `_loclists` and `_rnglists`, all of DWARF 5. With `-gdwarf-4` or an older one there's no `.file 0`, and `_loc` and `_ranges` take the place of the last two
 - `@PLT`, `@GOTPCREL`, `@TPOFF`, `@TLSLD` and `@DTPOFF` after names
 - sections with `"a"`, `"aw"`, `"awT"`, and `"aM"` and `"aMS"` with a size, and of the types `@progbits`, `@nobits`, `@init_array` and `@fini_array`
 
@@ -105,7 +106,7 @@ And whatever the program itself has in its `asm`. Larger programs can have more,
 ## What a linker is given
 
 ```
-LD [--undefined-version] --hash-style=gnu --eh-frame-hdr -m elf_x86_64 KIND -o OUT
+LD [--undefined-version] --hash-style=gnu --eh-frame-hdr -m elf_x86_64 KIND [--compress-debug-sections=…] -o OUT
    START  WHAT WAS GIVEN  -L…  LIBRARIES  END
 ```
 
@@ -121,7 +122,9 @@ KIND, with the files that a program starts and ends with (from the C library's f
 | `-static-pie` | `-static -pie --no-dynamic-linker -z text` | `rcrt1.o crti.o crtbeginS.o` | `crtendS.o crtn.o` |
 | `-shared` | `-shared` | `crti.o crtbeginS.o` | `crtendS.o crtn.o` |
 
-`-r` is another matter: `LD -m elf_x86_64 -r -o OUT FILES -L…`, and nothing else.
+`--compress-debug-sections=` is for `-gz`, and has `zlib`, `zstd` or `none` after it.
+
+`-r` is another matter: `LD -m elf_x86_64 -r [--compress-debug-sections=…] -o OUT FILES -L…`, and nothing else.
 
 WHAT WAS GIVEN is in the order it was given in: object files, `.a`, `.so` and linker scripts by name, `-lNAME`, `-LDIR`, the words of `-Wl,` and `-Xlinker` as they are, `-u NAME`, `-z WORD`, `-T FILE`, `--export-dynamic` for `-rdynamic` and `--strip-all` for `-s`. A `-L` counts for every `-l`, whichever comes first.
 

@@ -7,6 +7,7 @@ import concurrent.futures, datetime, itertools, time, os, re, shutil, subprocess
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NPKCEE = ROOT + "/build/npkcee"
+WITH_GNUS = NPKCEE + " --as-path=as"              # and GNU's assembler
 bad = []
 count = 0
 FILES = {
@@ -588,7 +589,6 @@ ASKED = {
     "lines.S": '#include "start.inc"\nf: START\n\n nop\n#include "more.inc"\n ret\n.section .text.two, "ax", @progbits\n nop\n', "start.inc": "#define START mov $1, %eax\n", "more.inc": " nop\n\n nop\n", "a=b/s.S": " nop\n",
     "main.c": "int f(void); int main(void) { return f(); }\n", "more": "-Wa,--noexecstack -Xassembler -L\n"}
 ASKED["all.S"], ASKED["care.S"], ASKED["in.S"] = ASKED["all.s"], ASKED["care.s"], ASKED["in.s"]
-WITH_GNUS = NPKCEE + " --as-path=as"
 
 
 def asked_for(compiler, options, *files):
@@ -700,7 +700,7 @@ for options in "-S -Ik in.c", "-S -O2 -Wa,--nosuch -I k in.c", "-S -Ik -fno-inte
     code, out, err = run(folder, NPKCEE, *options.split(), "-o", "-")
     check(options, code == 0 and out and not err, err)
 # C only goes by way of the assembler when it's needed.
-for words, wanted in ([], False), (["-Wa,-L"], False), (["-Wa,--fatal-warnings,--noexecstack,-march=generic64"], False), (["-Isub", "-w", "-g"], False), (["-Wa,--defsym,N=1"], True), (["-Wa,-msse2avx"], True), (["-g", "-Wa,--compress-debug-sections"], True):
+for words, wanted in ([], False), (["-Wa,-L"], False), (["-Wa,--fatal-warnings,--noexecstack,-march=generic64"], False), (["-Isub", "-w", "-g"], False), (["-gdwarf-4", "-gz=none"], False), (["-g", "-gz"], True), (["-Wa,--defsym,N=1"], True), (["-Wa,-msse2avx"], True), (["-g", "-Wa,--compress-debug-sections"], True):
     for own in [], ["--as-path=as"]:
         err = run(folder, NPKCEE, "-v", *own, *words, "-c", "all.c")[2]
         check(f"{' '.join(own + words)}: does C need the assembler?", any(os.path.basename(line.split(" ")[0]).startswith("as" if own else "llvm-mc") for line in err.splitlines() if line[0] == "/") == wanted, err)
@@ -717,6 +717,65 @@ for words in [], ["-Wa,--noexecstack"], ["-Xassembler", "--noexecstack"]:
         code, out, err = run(folder, *compiler, *words, "main.c", "all.s", "-Wl,--defsym=away=0", "-o", "prog")
         told.append((code, re.findall(r"GNU_STACK.* (R\w+) ", run(folder, "readelf", "-lW", "prog")[1])))
     check(f"can the stack be run? {' '.join(words)}", told[0] == told[1] and (not words or told[0] == (0, ["RW"])), str(told))
+shutil.rmtree(folder)
+
+# What -g and its like ask for: in C, in assembly, and of the linker. Of all these words only -g0 did what it says, and any other one gave all there is, in version 5.
+folder = fresh()
+put("m.c", "".join(f"struct a_long_name_for_a_struct_{n} {{ int a_long_name_for_a_member_{n}; }} a_long_name_for_a_variable_{n};\n" for n in range(40)) + "static int twice(int n) { return n + n; }\nint main(void) { return twice(4) != 8; }\n")
+put("a.s", '.globl g\ng: nop\n ret\n.section .debug_str,"MS",@progbits,1\n' + "".join(f'.string "a long name for a variable {n}"\n' for n in range(40)) + '.section .note.GNU-stack,"",@progbits\n')
+run(folder, "gcc", "-g", "-c", "m.c", "-o", "g.o")
+before = files_in(folder)
+
+
+def debug_in(compiler, options, name):
+    """How it goes, which files come of it, what a debugger finds there, and what was said."""
+    at = fresh()
+    shutil.copytree(folder, at, dirs_exist_ok=True)
+    out = "x" if name == "g.o" else "x.o"
+    code, said, err = run(at, *compiler.split(), *options.split(), *["-c"] * (name != "g.o"), name, "-o", out)
+    new, read = sorted(set(files_in(at)) - set(before)), lambda *words: run(at, "readelf", *words, out)[1]
+    found = None
+    if code == 0:
+        info, sections = read("--debug-dump=info"), read("-tW")
+        unit = re.search(r"Length: .*\((\d+)-bit\)\n +Version: +(\d)", info)
+        found = {"version": unit and unit[2], "bits": unit and unit[1], "types": "(DW_TAG_base_type)" in info and "(DW_TAG_variable)" in info, "lines": bool(re.search(r"^\S+ +\d+ +(?:0x)?[0-9a-f]+", read("--debug-dump=decodedline"), re.M)),
+                 "pressed": sorted(set(re.findall("ZLIB|ZSTD", sections))), "names": sorted(set(re.findall(r"\.debug_(?:gnu_)?(?:pub)?names", sections)))}
+    shutil.rmtree(at)
+    return code == 0, new, found, err
+
+
+AS_GCC = """-g|-g0|-g2|-g3|-ggdb|-ggdb0|-ggdb2|-ggdb3|-gdwarf|-gdwarf-2|-gdwarf-3|-gdwarf-4|-gdwarf-5|-gdwarf-4 -g|-g -gdwarf-4|-gdwarf-4 -gdwarf|-gdwarf-4 -g0 -g|-g0 -gdwarf-4|-gdwarf-4 -g0|-gdwarf-4 -gdwarf-3|-g1 -g|-g1 -gdwarf-4|-g3 -g0|-g0 -g3|-O2 -g|-O2 -gdwarf-3
+-gz|-g -gz|-gz -g|-g -gz=zlib|-g -gz=zstd|-g -gz=none|-gz=zlib -g -gz=none|-gz=zstd|-gz=none|-gdwarf-4 -gz|-O2 -g -gz|-g -gz=zlib-gnu|-g0 -gz|-g -gz -Wa,--nocompress-debug-sections -Wl,--compress-debug-sections=none|-gdwarf32|-gdwarf64|-g -gdwarf32
+-gstrict-dwarf|-gno-strict-dwarf|-g -gstrict-dwarf|-gdwarf-2 -gstrict-dwarf|-gcolumn-info|-gno-column-info|-g -gno-column-info|-grecord-gcc-switches|-gno-record-gcc-switches|-gpubnames|-ggnu-pubnames|-gno-pubnames|-gno-gnu-pubnames|-gtoggle|-g -gtoggle|-gtoggle -g|-g0 -gtoggle|-gtoggle -gtoggle|-gno-toggle
+-gvariable-location-views|-gno-variable-location-views|-gvariable-location-views=incompat5|-gas-loc-support|-gno-as-loc-support|-gas-locview-support|-gstatement-frontiers|-gno-statement-frontiers|-ginline-points|-gno-inline-points|-gdescribe-dies|-gno-describe-dies|-ginternal-reset-location-views|-gno-split-dwarf
+-gstabs|-gstabs+|-gcoff|-gxcoff|-gxcoff+|-gstabs -g""".replace("\n", "|").split("|")
+ONLY_LLVMS = "-g -gdwarf64|-gdwarf-4 -gdwarf64|-gdwarf-3 -gdwarf64|-g -gdwarf64 -gdwarf32".split("|")
+AS_CLANG = """-g1|-ggdb1|-g -g1|-g3 -g1|-gdwarf-4 -g1|-O2 -g1|-gline-tables-only|-gmlt|-gdwarf-4 -gmlt|-gfull|-gused|-gmodules|-gno-modules|-gsimple-template-names|-gno-simple-template-names|-gtemplate-alias|-gno-template-alias|-gno-embed-source|-g -gz=none -gz=zlib|-gz=zstd -g -gz=zlib
+-fno-integrated-as -g|-fno-integrated-as -gdwarf-4|-fno-integrated-as -gdwarf-2 -gz|-g -gpubnames|-g -ggnu-pubnames|-gdwarf-4 -gpubnames|-gdwarf-4 -ggnu-pubnames|-g -gpubnames -gno-pubnames""".replace("\n", "|").split("|")
+REFUSED = "-g4|-g10|-ggdb4|-ggdbx|-gdwarf-1|-gdwarf-6|-gdwarf4|-gdwarf-|-gdwarf-44|-gnosuch|-gg|-g=3|-g-|-gno|-gno-|-gno-nosuch|-gomit-frame-pointer|-gzlib|-gz=|-g -gz=nosuch|-gembed-source|-gkey-instructions|-gstabs2".split("|")
+wanted = [(o, name, mine, theirs) for options, mine, theirs, names in ((AS_GCC, NPKCEE, "gcc", ("m.c", "a.s", "g.o")), (AS_GCC, WITH_GNUS, "gcc", ("m.c", "a.s")), (ONLY_LLVMS, NPKCEE, "gcc", ("m.c", "a.s")), (AS_CLANG, NPKCEE, "clang-20", ("m.c", "a.s", "g.o")),
+          (REFUSED, NPKCEE, "gcc", ("m.c", "a.s", "g.o")), (REFUSED, NPKCEE, "clang-20", ("m.c",))) for o in options for name in names]
+with concurrent.futures.ThreadPoolExecutor(8) as pool:
+    for (options, name, mine, theirs), got, right in zip(wanted, pool.map(lambda w: debug_in(w[2], w[0], w[1]), wanted), pool.map(lambda w: debug_in(w[3], w[0], w[1]), wanted)):
+        check(f"{options} {name}" + " with GNU's" * (mine == WITH_GNUS), got[:3] == right[:3] and got[0] == (options not in REFUSED) and (got[0] or got[3].count("error:") == 1), f"\n  npkcee  {got}\n  {theirs:7} {right}")
+        if "stabs" in options and got[0] or "coff" in options:
+            check(f"{options} {name} has a warning", got[3].count("warning:") == right[3].count("warning:") == 1 and options.split()[0] in got[3], got[3])
+    # Formats that npkcee has nothing for. Clang refuses them, and to GCC they are what's made in place of DWARF.
+    for name in "m.c", "a.s", "g.o":
+        for options, got in zip(("-gbtf", "-gctf", "-gctf2"), pool.map(lambda o: debug_in(NPKCEE, o, name), ("-gbtf", "-gctf", "-gctf2"))):
+            check(f"{options} {name}", not got[0] and not got[1] and f'"{options}" asks for' in got[3], str(got))
+# GNU's assembler reads what -S writes, in every version.
+for version in "2345":
+    for level in "-O0", "-O2":
+        code, out, err = run(folder, "sh", "-c", f"{NPKCEE} -gdwarf-{version} {level} -S m.c -o m.s && as --64 m.s -o m.o")
+        check(f"-S -gdwarf-{version} {level}", code == 0 and re.findall(r"^ +Version: +(\d)", run(folder, "readelf", "--debug-dump=info", "m.o")[1], re.M) == [version], err)
+check("-S and -gz", len({run(folder, NPKCEE, "-S", "-g", *words, "m.c", "-o", "-")[1] for words in ([], ["-gz"], ["-gz=zstd"], ["-Wa,-L"])}) == 1)
+check("-gstrict-dwarf is for llc", all(("--strict-dwarf" in run(folder, NPKCEE, "-###", "-g", "-c", *words, "m.c")[2]) == bool(words) for words in ([], ["-gstrict-dwarf"])))
+# NIKOS has the types from there, whatever is said.
+for options in "", "-g0", "-g1":
+    for words in ["--nikos-verify", *options.split()], [*options.split(), "--nikos-verify"]:
+        told = [w for line in run(folder, NPKCEE, "-###", *words, "m.c")[2].splitlines() if "npkcee_core" in line for w in re.findall(r'"([^"]*)"', line) if w.startswith("-g")]
+        check(" ".join(words), told[-1:] == ["-g"], str(told))
 shutil.rmtree(folder)
 
 # What -E says of where each line is from: after a #line too, and whatever the file is called. Both ways, with GCC.
@@ -1227,6 +1286,10 @@ told = heard("as", *WORDS, "other.s")
 check("and with more options", told == ["--64", "-W", "-I", "sub", "-I", "places", "--gdwarf-5", "--debug-prefix-map", "/a=/b", "--debug-prefix-map", "/c=/d", "--noexecstack", "-L", "--defsym", "N=1", "-o", "x.o", "other.s"], str(told))
 told = heard("as", *WORDS, "both.c")
 check("and for C", told[:-1] == ["--64", "-W", "-I", "sub", "-I", "places", "--noexecstack", "-L", "--defsym", "N=1", "-o", "x.o"], str(told))
+told = heard("as", "--as-path=./told", "-Wa,-L", "-gz=zstd", "-gdwarf-4", "-c", "both.c", "-o", "x.o")
+check("and of debug information in C", told[:-1] == ["--64", "--gdwarf-4", "--compress-debug-sections=zstd", "-L", "-o", "x.o"], str(told))
+told = heard("ld", "--ld-path=./told", "-Wl,--compress-debug-sections=none", "-gz", "both.c", "other.s", "-o", "both")
+check("what -gz tells a linker", told.index("--compress-debug-sections=zlib") < told.index("-o") < told.index("--compress-debug-sections=none"), str(told))
 told = heard("ld", "--ld-path=./told", "both.c", "other.s", "-o", "both")
 check("what a linker is told", told[:4] == ["--hash-style=gnu", "--eh-frame-hdr", "-m", "elf_x86_64"] and "--undefined-version" not in told and told[told.index("-o") + 1] == "both", str(told))
 # -B is for the C library's files too.

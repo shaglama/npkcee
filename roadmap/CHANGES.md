@@ -202,3 +202,11 @@ The documents in [research/](../research) are the plan as it was written, and st
     - *Quiet until now:* **what `-Wp,` and `-Xpreprocessor` say comes after all the other options**, as with GCC and Clang. `-Wp,-DX=1 -DX=2` gave 2, and it's 1. Such words are only looked at when C is read, as with GCC.
     - Fine now as well: `-no-canonical-prefixes`, `-no-integrated-cpp`, `-dynamic`, and options for libraries that nothing in C needs, such as `-static-libstdc++`.
     - `tests/command.py` has 65 more checks, 46 of them beside GCC. With the npkcee before, 48 fail.
+104. **What `-g…` asks for.** *Quiet until now:* only `-g0` did what it says, and every other word that starts with `-g` gave all there is, in version 5 of DWARF. So `-gdwarf-4` gave version 5, `-gz` turned debug information on and compressed nothing, and `-gnosuch` was fine. Now they count as with GCC, for C, for assembly and for the linker.
+    - **The version**, from `-gdwarf-2` to `-gdwarf-5`, stays when a plain `-g` comes after it. `-gdwarf64` gives DWARF's 64-bit form.
+    - **`-gz`**, `=zlib`, `=zstd` and `=none` compress what's in object files and programs, or don't. For that, C goes by way of the assembler, which takes a tenth more time at `-O0`.
+    - **`-g1`** gives the lines and no variables or types, as with Clang. GCC also names the functions there. `-ggdb0`, `-gtoggle`, `-gstrict-dwarf`, `-gpubnames` and `-ggnu-pubnames` do what they say as well.
+    - Options about how it's done, such as `-gcolumn-info` or `-grecord-gcc-switches`, no longer turn it on. `-gstabs` and other old kinds have a warning, as with GCC, and `-gbtf` and `-gctf` are refused, as with Clang.
+    - What `-S` writes with `-gdwarf-4` or an older version can be read by GNU's assembler too.
+    - `-gsplit-dwarf` still makes no `.dwo` file: everything stays in the object file.
+    - `tests/command.py` has 655 more checks, 594 of them beside GCC or Clang. With the npkcee before, 331 fail. `tests/debug.py` has gdb read version 4 as well, and LLVM's checker look at nine kinds of debug information in place of two.
