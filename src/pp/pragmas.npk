@@ -337,11 +337,28 @@ func:redefine_extname = NIL(Session->:s, Loc:loc) never fails {
 
 // --- all of them ------------------------------------------------------------------------------------------------
 
+fixed string:STRANGE = " unknown-pragmas all ";
+
+func:unknown = NIL(Session->:s, string:name, Loc:loc) never fails {
+    if (raw is_asked(s, loc, STRANGE)) { drop warn_as(s, loc, STRANGE, PP + 63i64, `npkcee doesn't know "#pragma &{name}", and does nothing with it`); }
+    pass NIL;
+};
+
+// The ones after `GCC` that npkcee does nothing with, and that only ask for speed or are for C++.
+func:one_of_gnus = bool(string:t) never fails {
+    string[11]:known = [ "optimize", "push_options", "pop_options", "reset_options", "target", "ivdep", "unroll", "novector", "java_exceptions", "interface", "implementation" ];
+    for (int64:i in 0i64...11i64) { if (raw t.eq(known[i])) { pass true; } }
+    pass false;
+};
+
 // A #pragma, after that word. What isn't known is ignored, as C17 6.10.6 has it.
 func:pragma = NIL(Session->:s) never fails {
     Token:t = raw lex(s);
     pick (raw word_of(s, t)) {
-        (Word.Once) { s.files[s.now.file.i].once = true; },
+        (Word.Once) {
+            s.files[s.now.file.i].once = true;
+            if (s.now.file.i == s.main_file.i) { drop warn_as(s, t.loc, " pragma-once-outside-header ", PP + 62i64, "#pragma once is for headers, and this is the main file"); }
+        },
         (Word.Pack) { drop pack(s); },
         (Word.PushMacro) {
             SymId:name = raw named_in_string(s);
@@ -352,7 +369,9 @@ func:pragma = NIL(Session->:s) never fails {
             if (name.i != 0i64) { drop pop_macro(s, name); }
         },
         (Word.Gcc) {
-            Word:w = raw word_of(s, raw lex(s));
+            Token:which = raw lex(s);
+            Word:w = raw word_of(s, which);
+            if (w == Word.Plain && !(raw one_of_gnus(raw spelling(s, which)))) { drop unknown(s, `GCC &{raw spelling(s, which)}`, t.loc); }
             // Where it's from _Pragma, pragma_text sees to it.
             if (w == Word.SystemHeader) { if (s.now.file.i == NO_FILE.i) { s.files[NO_FILE.i].system = true; } else { drop system_from_here(s, t.loc); } }
             if (w == Word.Visibility) { drop visibility(s); }
@@ -371,6 +390,7 @@ func:pragma = NIL(Session->:s) never fails {
             else if (raw sym_reads(s, t.sym, "scalar_storage_order") && raw (raw spelling(s, raw lex(s))).eq("big")) {
                 drop err(s, t.loc, TYP + 52i64, "npkcee can't do what #pragma scalar_storage_order big-endian asks for");
             }
+            else if (!(raw sym_reads(s, t.sym, "scalar_storage_order")) && !(raw sym_reads(s, t.sym, "region")) && !(raw sym_reads(s, t.sym, "endregion")) && !(raw sym_reads(s, t.sym, "mark"))) { drop unknown(s, raw spelling(s, t), t.loc); }
         }
     }
     pass NIL;
@@ -379,7 +399,11 @@ func:pragma = NIL(Session->:s) never fails {
 // #pragma STDC FENV_ACCESS ON: C17 7.6.1. The other two say what's so anyway, or what npkcee doesn't do.
 func:standard_pragma = NIL(Session->:s) never fails {
     Token:what = raw lex(s);
-    if (what.kind != Tok.Ident || !(raw sym_reads(s, what.sym, "FENV_ACCESS"))) { pass NIL; }
+    if (what.kind != Tok.Ident || !(raw sym_reads(s, what.sym, "FENV_ACCESS"))) {
+        string:name = raw spelling(s, what);
+        if (!(raw name.eq("FP_CONTRACT")) && !(raw name.eq("CX_LIMITED_RANGE"))) { drop unknown(s, `STDC &{name}`, what.loc); }
+        pass NIL;
+    }
     Token:how = raw lex(s);
     s.rounds = how.kind == Tok.Ident && (raw sym_reads(s, how.sym, "ON") || raw sym_reads(s, how.sym, "DEFAULT") && s.opt.rounding);
     if (s.rounds) { s.rounds_somewhere = true; }

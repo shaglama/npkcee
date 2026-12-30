@@ -40,12 +40,15 @@ pub struct:Spec = {
     bool:whole;         // it says something without a name after it: one with a tag, an enum, or attributes alone
     bool:infer;         // __auto_type, or C23's `auto` with no type
     int64:written;      // how the type was written: a typedef's name
+    DeclId:shunned;     // a typedef that nobody is to use any more, or a struct, union or enum
+    TypeId:shunned_type;
+    Loc:shunned_at;
     Attrs:at;
     Loc:loc;
 };
 
 pub func:no_spec = Spec(Loc:loc) never fails {
-    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, is_noreturn: false, is_constexpr: false, stated: 0i64, with_auto: false, unnamed: false, whole: false, infer: false, written: 0i64, at: raw no_attrs(), loc: loc };
+    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, is_noreturn: false, is_constexpr: false, stated: 0i64, with_auto: false, unnamed: false, whole: false, infer: false, written: 0i64, shunned: NO_DECL, shunned_type: NO_TYPE, shunned_at: NO_LOC, at: raw no_attrs(), loc: loc };
 };
 
 // C17 6.7.5p4: _Alignas can only ask for more than a type has already.
@@ -141,7 +144,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         // A struct or union with no name: its members are this one's.
         if (raw is_record(s, p.ty) && (p.unnamed || s.opt.ms)) {
             Field:f = Field{
-                m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64 },
+                m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM },
                 asked: p.at.d.align, packed: p.at.packed, loc: p.loc };
             drop check_member(s, @f, false);
             if (raw is_record(s, f.m.ty) && raw clashes(s, fields, f.m.ty)) { drop err(s, p.loc, TYP + 66i64, "one of these members has a name that's here already"); }
@@ -158,13 +161,17 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         Declared:d = Declared{ name: NO_SYM, ty: p.ty, loc: loc, first_op: 0i64, op_count: 0i64, written: p.written };
         if (!(raw at(s, Tok.Colon))) { d = relay declarator(s, p.ty, p.written, true, @a); drop no_words(s, d.first_op, d.op_count); drop list_truncate(@s.dops, d.first_op); }
         Field:f = Field{
-            m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written },
+            m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written, format: 0i64, shunned: 0i64, advice: NO_SYM },
             asked: 0i64, packed: false, loc: d.loc };
         if (raw accept(s, Tok.Colon)) { relay bit_width(s, @f); }
         relay attributes(s, @a);
         int64:lanes = a.vector;
         drop merge_attrs(s, @a, @p.at, d.loc);
         f.asked = a.d.align;
+        f.m.format = a.d.format;
+        f.m.shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
+        f.m.advice = a.d.advice;
+        drop tell_shunned(s, @p, a.d);
         drop check_stated(s, @p, d.ty, d.loc);
         f.packed = a.packed;
         drop check_member(s, @f, false);
@@ -186,8 +193,9 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     relay deeper(s);
     while (!(raw at(s, Tok.RBrace))) unbounded {            // each turn reads a line, and the file ends
         if (raw at(s, Tok.Eof)) { relay wrong(s, 1i64, `there should be "}" before the end of the file`); }
+        int64:aside = s.aside;
         Result<NIL>:line = member_line(s, @fields);
-        if (line.is_error) { drop skip_statement(s); }
+        if (line.is_error) { s.aside = aside; drop skip_statement(s); }
     }
     s.nest -= 1i64;
     int64:pack = s.pack;                // before the next token, which can be a #pragma's
@@ -203,6 +211,8 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     }
     drop lay_out(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack);
     s.records[r.i].transparent = a.transparent;
+    s.records[r.i].shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
+    s.records[r.i].advice = a.d.advice;
     pass NIL;
 };
 
@@ -333,6 +343,10 @@ func:enum_specifier = QT(Session->:s) {
         d.loc = at_name;
         d.v = next;
         d.same = r.i;
+        d.unused = mine.d.unused;
+        d.deprecated = mine.d.deprecated;
+        d.unavailable = mine.d.unavailable;
+        d.advice = mine.d.advice;
         discard(raw declare_here(s, d));
         next = next +% 1u128;
         below = neg;
@@ -364,6 +378,8 @@ func:enum_specifier = QT(Session->:s) {
         }
     }
     s.records[r.i].complete = true;
+    s.records[r.i].shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
+    s.records[r.i].advice = a.d.advice;
     pass raw plain(TypeId{ i: t });
 };
 
@@ -442,6 +458,14 @@ func:from_words = QT(Session->:s, Words->:w, Loc:loc) never fails {
 
 pub func:specifiers = Spec(Session->:s, bool:storage) { pass relay specifiers_after(s, raw no_spec(s.tok.loc), storage); };
 
+fixed string:LATE_WORD = " old-style-declaration extra ";
+fixed string:TWO_WORDS = " duplicate-decl-specifier all ";
+
+pub func:doubt_twice = NIL(Session->:s, int64:had, int64:which, Token:t) never fails {
+    if ((had & which) != 0i64 && !(raw is_expansion(t.loc)) && raw is_asked(s, t.loc, TWO_WORDS)) { drop warn_as(s, t.loc, TWO_WORDS, TYP + 283i64, `"&{raw spelling(s, t)}" is here twice`); }
+    pass NIL;
+};
+
 // `before` has the attributes that were read when it wasn't known yet what they belong to.
 pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
     Spec:p = before;
@@ -452,19 +476,18 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
         Token:t = s.tok;
         TypeId:base = NO_TYPE;
         pick (t.kind) {
-            (Tok.KwTypedef) { drop set_storage(s, @p, Storage.Typedef); },
-            (Tok.KwExtern) { drop set_storage(s, @p, Storage.Extern); },
-            (Tok.KwStatic) { drop set_storage(s, @p, Storage.Static); },
-            (Tok.KwAuto) { drop set_storage(s, @p, Storage.Auto); },
-            (Tok.KwRegister) { drop set_storage(s, @p, Storage.Register); },
+            (Tok.KwTypedef, Tok.KwExtern, Tok.KwStatic, Tok.KwAuto, Tok.KwRegister) {
+                if ((worded || q != 0i64 || p.ty.t.i != 0i64) && raw is_asked(s, t.loc, LATE_WORD)) { drop warn_as(s, t.loc, LATE_WORD, TYP + 282i64, `"&{raw spelling(s, t)}" comes first in a declaration, by custom`); }
+                drop set_storage(s, @p, is (t.kind == Tok.KwTypedef) : Storage.Typedef : (is (t.kind == Tok.KwExtern) : Storage.Extern : (is (t.kind == Tok.KwStatic) : Storage.Static : (is (t.kind == Tok.KwAuto) : Storage.Auto : Storage.Register))));
+            },
             (Tok.KwThreadLocal) { p.tls = true; },
             (Tok.KwInline) { p.is_inline = true; },
             (Tok.KwNoreturn) { p.at.d.noreturn = true; p.is_noreturn = true; },
             (Tok.KwConstexpr) { p.is_constexpr = true; },
             (Tok.KwExtension) { },
-            (Tok.KwConst) { q = q | Q_CONST; },
-            (Tok.KwVolatile) { q = q | Q_VOLATILE; },
-            (Tok.KwRestrict) { q = q | Q_RESTRICT; },
+            (Tok.KwConst) { drop doubt_twice(s, q, Q_CONST, t); q = q | Q_CONST; },
+            (Tok.KwVolatile) { drop doubt_twice(s, q, Q_VOLATILE, t); q = q | Q_VOLATILE; },
+            (Tok.KwRestrict) { drop doubt_twice(s, q, Q_RESTRICT, t); q = q | Q_RESTRICT; },
             (Tok.KwAttribute) { relay attributes(s, @p.at); continue; },
             (Tok.LBracket) {
                 if ((raw peek(s)).kind != Tok.LBracket) { break words; }
@@ -493,6 +516,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                     if (p.ty.q != 0i64) { drop err(s, within, TYP + 75i64, `"_Atomic( )" takes a type without "const" and the like, and not a "&{raw type_text(s, p.ty)}"`); }
                     relay expect(s, Tok.RParen, `")"`);
                 }
+                else { drop doubt_twice(s, q, Q_ATOMIC, t); }
                 q = q | Q_ATOMIC;
                 continue;
             },
@@ -526,15 +550,22 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
             (Tok.KwStruct, Tok.KwUnion, Tok.KwEnum, Tok.KwTypeof, Tok.KwTypeofUnqual, Tok.KwAutoType) {
                 if (worded || p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
                 if (t.kind == Tok.KwAutoType) { p.infer = true; drop advance(s); worded = true; continue; }
+                bool:tag_only = (raw peek(s)).kind == Tok.Ident;
                 if (t.kind == Tok.KwEnum) { p.ty = relay enum_specifier(s); p.whole = true; }
                 else if (t.kind == Tok.KwStruct || t.kind == Tok.KwUnion) { p.ty = relay record_specifier(s, @p.at); p.unnamed = s.records[(raw desc(s, p.ty)).rec.i].tag.i == 0i64; p.whole = !p.unnamed; }
-                else { p.ty = relay typeof_specifier(s); }
+                else { p.ty = relay typeof_specifier(s); tag_only = false; }
+                if (tag_only && s.records[(raw desc(s, p.ty)).rec.i].shunned != 0i64) { p.shunned_type = p.ty.t; p.shunned_at = t.loc; }
                 continue;
             },
             (Tok.Ident) {
                 // Only the first can be a typedef's: in `T T;` the second is a new name.
                 if (worded || p.ty.t.i != 0i64 || p.infer || !(raw is_type_name(s, t))) { break words; }
                 Decl:d = s.decls[s.syms[t.sym.i].decl.i];
+                s.decls[s.syms[t.sym.i].decl.i].seen = true;
+                if (d.deprecated || d.unavailable) { p.shunned = s.syms[t.sym.i].decl; p.shunned_at = t.loc; }
+                // What a function's type says of its parameters goes with the typedef.
+                if (d.format != 0i64) { p.at.d.format = d.format; }
+                p.at.d.nonnull = p.at.d.nonnull | d.nonnull;
                 p.ty = d.ty;
                 p.written = raw written_name(s, s.syms[t.sym.i].decl);
             },
@@ -582,6 +613,21 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
     pass p;
 };
 
+// Tells of the type that nobody is to use any more, once, unless what's declared with it is no better.
+pub func:tell_shunned = NIL(Session->:s, Spec->:p, Decl:by) never fails {
+    if (p.shunned.i == 0i64 && p.shunned_type.i == 0i64) { pass NIL; }
+    bool:gone = is (p.shunned.i != 0i64) : s.decls[p.shunned.i].unavailable : s.records[s.types[p.shunned_type.i].rec.i].shunned == 2i64;
+    if (by.unavailable || by.deprecated && !gone) { pass NIL; }
+    if (p.shunned.i != 0i64) { drop shun(s, p.shunned, p.shunned_at); }
+    else {
+        Record:r = s.records[s.types[p.shunned_type.i].rec.i];
+        drop shun_name(s, raw type_text(s, raw plain(p.shunned_type)), r.shunned, r.advice, r.loc, p.shunned_at);
+    }
+    p.shunned = NO_DECL;
+    p.shunned_type = NO_TYPE;
+    pass NIL;
+};
+
 // `inline` and `_Noreturn` say something of a function, and this isn't one.
 pub func:no_function = NIL(Session->:s, Spec->:p, Loc:loc) never fails {
     if (p.is_inline || p.is_noreturn) { drop warn(s, loc, SYN + 63i64, `only a function can be "&{is (p.is_inline) : "inline" : "_Noreturn"}"`); }
@@ -604,7 +650,10 @@ func:typeof_specifier = QT(Session->:s) {
     QT:ty = NO_QT;
     if (raw starts_type(s, s.tok)) { ty = relay type_name(s); }
     else {
+        s.aside += 1i64;
         ExprId:e = relay expression(s);
+        s.aside -= 1i64;
+        drop mark_read(s, e);
         ty = raw type_of(s, e);
         if (raw is_bit_field(s, e)) { drop err(s, s.exprs[e.i].loc, TYP + 113i64, "a bit-field has no type that something else could have"); }
         // C23 6.7.2.5: like sizeof, but it's enough that the type has a length in it.

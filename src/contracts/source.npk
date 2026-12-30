@@ -116,6 +116,7 @@ pub struct:Macro = {
     int64:count;
     bool:plain;         // its body can be read as it is: no parameters or `##` in it
     bool:active;        // it's being expanded, so its name stays as it is
+    bool:used;          // somebody has used it, or asked if it's there
     Special:special;
     Loc:loc;
 };

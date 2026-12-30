@@ -145,7 +145,7 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop word(s, "__has_include_next", Word.HasIncludeNext); drop word(s, "__has_embed", Word.HasEmbed);
     drop word(s, "__has_c_attribute", Word.HasCAttribute); drop word(s, "__has_attribute", Word.HasAttribute);
     drop word(s, "__has_builtin", Word.HasBuiltin); drop word(s, "__has_feature", Word.HasFeature);
-    drop word(s, "__has_extension", Word.HasFeature);
+    drop word(s, "__has_extension", Word.HasExtension);
     drop word(s, "__VA_ARGS__", Word.VaArgs); drop word(s, "__VA_OPT__", Word.VaOpt); drop word(s, "_Pragma", Word.PragmaOp);
     drop word(s, "__pragma", Word.Plain); drop word(s, "true", Word.True); drop word(s, "false", Word.False);
     drop word(s, "once", Word.Once); drop word(s, "pack", Word.Pack); drop word(s, "push", Word.Push); drop word(s, "pop", Word.Pop);
@@ -167,14 +167,15 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop word_both(s, "noinline", Word.NoInline); drop word_both(s, "gnu_inline", Word.GnuInline);
     drop word_both(s, "transparent_union", Word.TransparentUnion); drop word_both(s, "may_alias", Word.MayAlias);
     drop word_both(s, "tls_model", Word.TlsModel); drop word_both(s, "fallthrough", Word.Fallthrough);
-    drop word_both(s, "deprecated", Word.Deprecated); drop word_both(s, "nodiscard", Word.Nodiscard);
+    drop word_both(s, "deprecated", Word.Deprecated); drop word_both(s, "format", Word.Format); drop word_both(s, "format_arg", Word.FormatArg);
+    drop word_both(s, "nonnull", Word.NonNull); drop word_both(s, "sentinel", Word.Sentinel); drop word_both(s, "warn_unused_result", Word.MustUse); drop word_both(s, "nodiscard", Word.Nodiscard);
     drop word_both(s, "maybe_unused", Word.MaybeUnused); drop word_both(s, "artificial", Word.Artificial);
     drop known(s, "cold"); drop known(s, "hot"); drop word_both(s, "nothrow", Word.Nothrow); drop known(s, "leaf"); drop known(s, "pure");
-    drop known(s, "malloc"); drop known(s, "format"); drop known(s, "format_arg"); drop known(s, "nonnull");
-    drop known(s, "warn_unused_result"); drop known(s, "sentinel"); drop word_both(s, "alloc_size", Word.AllocSize); drop known(s, "alloc_align");
+    drop known(s, "malloc");
+    drop word_both(s, "alloc_size", Word.AllocSize); drop known(s, "alloc_align");
     drop known(s, "assume_aligned"); drop known(s, "returns_nonnull"); drop word_both(s, "no_instrument_function", Word.Unwatched); drop word_both(s, "stack_protect", Word.Guarded);
     drop known(s, "no_sanitize"); drop known(s, "no_sanitize_address"); drop word_both(s, "unavailable", Word.Unavailable); drop known(s, "flatten");
-    drop known(s, "bounded"); drop known(s, "nonstring"); drop word(s, "__error__", Word.Err); drop word(s, "__warning__", Word.Warn);
+    drop known(s, "bounded"); drop word_both(s, "nonstring", Word.NonString); drop word(s, "__error__", Word.Err); drop word(s, "__warning__", Word.Warn);
     drop word_both(s, "no_stack_protector", Word.Unprotected); drop word_both(s, "uninitialized", Word.LeftAlone); drop word_both(s, "zero_call_used_regs", Word.Clears); drop known(s, "sysv_abi"); drop known(s, "gcc_struct"); drop word_both(s, "ifunc", Word.Ifunc);
     drop word_both(s, "ms_abi", Word.Beyond); drop word_both(s, "ms_struct", Word.Beyond); drop word_both(s, "vectorcall", Word.Beyond); drop word_both(s, "naked", Word.Naked);
     drop word_both(s, "interrupt", Word.Beyond); drop word_both(s, "scalar_storage_order", Word.Beyond); drop word_both(s, "address_space", Word.Beyond); drop word_both(s, "symver", Word.Symver);

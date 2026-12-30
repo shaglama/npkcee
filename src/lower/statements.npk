@@ -148,6 +148,7 @@ func:local = NIL(Session->:s, Stmt:st) never fails {
         drop list_push(@s.cir.open, st.n);
         if (st.item == 0i64) { drop fill_variable(s, st.n); }
     }
+    if (st.item == 0i64 && (raw is_scalar(s, d.ty) || raw is_bad(d.ty)) && d.cleanup.i == 0i64) { drop list_push(@s.cir.births, Birth{ before: s.cir.ins.count, slot: slot }); }
     if (st.item != 0i64) {
         Place:p = Place{ at: raw slot_address(s, slot), ty: raw unqual(d.ty), align: s.cir.slots[slot].align, width: 0i64, bit: 0i64 };
         drop fill_place(s, p, st.item);
@@ -191,6 +192,7 @@ func:choose = NIL(Session->:s, Stmt:st, int64:v, int64:m, int64:otherwise) never
         drop start_block(s, next);
     }
     Ins:w = raw step(IOp.Switch, M_NONE, v, 0i64);
+    if (st.item == 1i64 || st.label.i == 0i64) { w.which = Intrin.Expect; }          // see lower/ways.npk
     w.n = s.cir.arms.count;
     w.count = arms.count;
     w.m = otherwise;
@@ -206,6 +208,7 @@ func:switch_to = NIL(Session->:s, Stmt:st) never fails {
     int64:otherwise = is (st.label.i != 0i64) : raw block_of(s, st.label.i) : done;
     if (s.cir.ins[v].op == IOp.Const) { drop go_to(s, raw case_for(s, st, s.cir.ins[v].v, m, otherwise)); } else { drop choose(s, st, v, m, otherwise); }
     drop push_leave(s, done, -1i64);
+    s.cir.did = NO_LOC;
     int64:before = s.cir.open_before;
     s.cir.open_before = s.cir.open.count;
     drop statements(s, st.s1);
@@ -280,16 +283,23 @@ func:in_scope = NIL(Session->:s, Stmt:st, bool:again) never fails {
     pass NIL;
 };
 
+// For the session's `did`: a branch has just begun. A `case` right here is jumped to, and nothing goes on into it but the branch.
+fixed Loc:AT_BRANCH = Loc{ v: 1i64 };
+
 func:choice_of = NIL(Session->:s, Stmt:st) never fails {
     int64:done = raw new_block(s);
     Stmt:x = st;
+    Loc:goes_on = NO_LOC;                       // some branch but the last one does, and that isn't said to be meant
     // A chain of `else if` can be thousands long, so this goes along it and not into it.
     while (true) unbounded {
         int64:yes = raw new_block(s);
         int64:no = is (x.s2.i != 0i64) : raw new_block(s) : done;
         drop branch(s, x.a, yes, no);
         drop start_block(s, yes);
+        s.cir.did = AT_BRANCH;
         drop statements(s, x.s1);
+        if (s.cir.now != 0i64 && s.cir.did.v != 0i64 || x.s2.i == 0i64) { goes_on = x.loc; }
+        s.cir.did = x.loc;
         if (x.s2.i == 0i64) { break; }
         drop go_to(s, done);
         drop start_block(s, no);
@@ -298,15 +308,22 @@ func:choice_of = NIL(Session->:s, Stmt:st) never fails {
         s.cir.here = other.loc;
         x = other;
     }
+    if (goes_on.v != 0i64) { s.cir.did = goes_on; }
     pass raw start_block(s, done);
 };
 
 func:one = NIL(Session->:s, Stmt:st) never fails {
     if (st.loc.v != 0i64) { s.cir.here = st.loc; }
+    if (st.op == SOp.Empty) { if (st.n == 1i64) { s.cir.did = NO_LOC; } }               // [[fallthrough]];
+    else if (st.op != SOp.Block && st.op != SOp.Labeled && !(st.op == SOp.Local && st.item == 0i64)) { s.cir.did = st.loc; }
     pick (st.op) {
         (SOp.Empty) { },
         (SOp.Expr) { discard(raw value(s, st.a)); },
-        (SOp.Block) { drop in_scope(s, st, false); },
+        (SOp.Block) {
+            drop in_scope(s, st, false);
+            // As with GCC, a block with variables of its own goes on as a whole.
+            if (s.cir.did.v != 0i64 && s.stmts[st.s1.i].op == SOp.Local && s.stmts[s.stmts[st.s1.i].next.i].op != SOp.Empty) { s.cir.did = st.loc; }
+        },
         (SOp.Local) { drop local(s, st); },
         (SOp.If) { drop choice_of(s, st); },
         (SOp.While, SOp.DoWhile, SOp.For) {
@@ -314,9 +331,17 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
             if (st.op == SOp.For) { drop in_scope(s, st, true); } else { drop loop_of(s, st); }
             drop undo_to(s, outer);
             s.cir.undo_now = outer;
+            s.cir.did = is (st.op == SOp.DoWhile) : s.exprs[st.a.i].loc : st.loc;
         },
-        (SOp.Switch) { drop switch_to(s, st); },
+        (SOp.Switch) { drop switch_to(s, st); s.cir.did = st.loc; },
         (SOp.Labeled) {
+            if (s.labels[st.label.i].name.i == 0i64) {
+                SOp:next = s.stmts[(is (st.s1.i != 0i64) : st.s1 : st.next).i].op;
+                bool:short = next == SOp.Break || next == SOp.Goto || next == SOp.Continue;
+                if (s.cir.now != 0i64 && s.cir.did.v != 0i64 && s.cir.did.v != AT_BRANCH.v && !s.labels[st.label.i].falls && !short) { drop list_push(@s.cir.falls, Fall{ block: s.cir.now, loc: s.cir.did, next: st.loc }); }
+                s.cir.did = NO_LOC;
+            }
+            else if (s.labels[st.label.i].falls || s.cir.now == 0i64) { s.cir.did = NO_LOC; }
             drop start_block(s, raw block_of(s, st.label.i));
             drop note_passed(s, st.label.i);
             if (s.labels[st.label.i].taken) { s.cir.blocks[s.cir.now].taken = true; }

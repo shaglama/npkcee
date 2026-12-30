@@ -20,6 +20,7 @@ use "./overflows.npk".*;
 use "./statements.npk".*;
 use "./values.npk".*;
 use "./verify.npk".*;
+use "./ways.npk".*;
 
 func:fresh_code = NIL(Session->:s) never fails {
     drop list_clear(@s.cir.ins); drop list_push(@s.cir.ins, BLANK_INS);
@@ -29,6 +30,7 @@ func:fresh_code = NIL(Session->:s) never fails {
     drop list_clear(@s.cir.order); drop list_clear(@s.cir.leaves);
     drop list_clear(@s.cir.undo); drop list_push(@s.cir.undo, Undo{ outer: 0i64, decl: 0i64, pad: 0i64, rest: 0i64 });
     drop list_clear(@s.fillings); drop list_clear(@s.cir.open); drop list_clear(@s.cir.passed); s.cir.open_before = 0i64;
+    drop list_clear(@s.cir.reads); drop list_clear(@s.cir.births); drop list_clear(@s.cir.falls); drop list_clear(@s.cir.strays); s.cir.did = NO_LOC;
     s.cir.here = NO_LOC; s.cir.scope = 0i64; s.cir.function = 0i64;
     s.cir.now = 0i64; s.cir.undo_now = 0i64; s.cir.flight = 0i64; s.cir.held = 0i64; s.cir.back = 0i64;
     pass NIL;
@@ -139,6 +141,7 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     drop statements(s, body);
     // Off the end: main returns 0, and for others there's no telling, so it's 0 too.
     s.cir.here = s.tok.loc;                 // the last }
+    int64:off = s.cir.now;
     if (s.cir.now != 0i64) {
         if (s.decls[f.i].naked) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); } else { drop return_value(s, NO_EXPR); }
     }
@@ -160,6 +163,13 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     }
     drop find_reached(s);
     drop tell_overflows(s);
+    drop tell_of_strays(s);
+    if (raw asks_of_ways(s)) {
+        drop tell_of_end(s, f, off, s.cir.here);
+        drop tell_of_falls(s);
+        drop tell_of_no_value(s);
+        drop tell_of_endless(s, f);
+    }
     drop verify(s, f);
     pass raw write_function(s, f, notes);
 };

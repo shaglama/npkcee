@@ -12,6 +12,7 @@ use "../contracts/builtin_list.npk".*;
 use "../lex/literals.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "./directives.npk".*;
 use "./embed.npk".*;
 use "./macro_expand.npk".*;
@@ -85,6 +86,18 @@ func:has_header = Num(Session->:s, Reading->:r, bool:next, bool:is_embed) {
     pass raw truth(f.found);
 };
 
+// Clang's __has_feature, which GCC has since 14: what's in the standard that's asked for, or with __has_extension what npkcee has in any case.
+func:has_feature = bool(Session->:s, string:given, bool:extension) never fails {
+    string:name = given + "";
+    if (name.len > 4i64 && raw (string_slice(name, 0i64, 2i64) ?| "").eq("__") && raw (string_slice(name, name.len - 2i64, name.len) ?| "").eq("__")) { name = (string_slice(name, 2i64, name.len - 2i64) ?| "") + ""; }
+    string[7]:c11 = [ "c_alignas", "c_alignof", "c_atomic", "c_generic_selections", "c_static_assert", "c_thread_local", "c_generic_selection_with_controlling_type" ];
+    for (int64:i in 0i64...7i64) { if (raw name.eq(c11[i])) { pass is (i == 6i64) : extension : extension || !s.opt.c89 && s.opt.std >= 11i64; } }
+    string[8]:always = [ "attribute_deprecated_with_message", "attribute_unavailable_with_message", "enumerator_attributes", "tls", "gnu_asm", "statement_attributes_with_gnu_syntax", "gnu_asm_goto_with_outputs", "attribute_overloadable" ];
+    for (int64:i in 0i64...7i64) { if (raw name.eq(always[i])) { pass true; } }
+    if (raw name.eq("c_fixed_enum") || raw name.eq("cxx_binary_literals")) { pass extension || s.opt.std >= 23i64; }
+    pass false;
+};
+
 // The number that __has_c_attribute gives, or __has_attribute, or __has_builtin.
 func:has_name = Num(Session->:s, Reading->:r, Word:which) {
     Token:t = raw next_plain(s);
@@ -94,7 +107,8 @@ func:has_name = Num(Session->:s, Reading->:r, Word:which) {
     if (t.kind != Tok.Ident) { relay wrong(s, t.loc, PP + 40i64, `a name belongs here, not "&{raw spelling(s, t)}"`); }
     Symbol:y = s.syms[t.sym.i];
     int64:v = 0i64;
-    if (which == Word.HasBuiltin) { v = is (y.builtin != Builtin.None || y.tok != Tok.Ident) : 1i64 : 0i64; }
+    if (which == Word.HasFeature || which == Word.HasExtension) { v = is (raw has_feature(s, raw spelling(s, t), which == Word.HasExtension)) : 1i64 : 0i64; }
+    else if (which == Word.HasBuiltin) { v = is (y.builtin != Builtin.None || y.tok != Tok.Ident) : 1i64 : 0i64; }
     else {
         bool:standard = false;
         pick (y.word) {
@@ -104,7 +118,7 @@ func:has_name = Num(Session->:s, Reading->:r, Word:which) {
             (Word.Noreturn) { v = 202202i64; standard = true; },
             (Word.Packed, Word.Aligned, Word.Unused, Word.Used, Word.Section, Word.Alias, Word.Visibility, Word.Constructor, Word.Destructor,
              Word.ReturnsTwice, Word.Weak, Word.AlwaysInline, Word.NoInline, Word.GnuInline, Word.Common, Word.NoCommon,
-             Word.KnownAttribute, Word.Unavailable, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias, Word.Weakref, Word.Ifunc, Word.Naked, Word.Symver, Word.Err, Word.Warn, Word.Unprotected, Word.Guarded, Word.Unwatched, Word.Nothrow, Word.LeftAlone, Word.Clears, Word.AllocSize, Word.VectorSize, Word.Const, Word.TlsModel) { v = 1i64; },
+             Word.KnownAttribute, Word.Unavailable, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias, Word.Weakref, Word.Ifunc, Word.Naked, Word.Symver, Word.Err, Word.Warn, Word.Unprotected, Word.Guarded, Word.Unwatched, Word.Nothrow, Word.LeftAlone, Word.Clears, Word.Format, Word.FormatArg, Word.NonNull, Word.Sentinel, Word.MustUse, Word.NonString, Word.AllocSize, Word.VectorSize, Word.Const, Word.TlsModel) { v = 1i64; },
             (*) { }                 // nothing else is an attribute that means something to npkcee
         }
         if (which == Word.HasAttribute) { v = is (v > 0i64) : 1i64 : 0i64; }
@@ -121,15 +135,18 @@ func:has_name = Num(Session->:s, Reading->:r, Word:which) {
     pass raw of(v);
 };
 
-func:name = Num(Session->:s, Reading->:r) {
+func:name = Num(Session->:s, Reading->:r, bool:live) {
     Word:w = s.syms[r.t.sym.i].word;
     pick (w) {
         (Word.Defined) { pass relay defined(s, r); },
         (Word.HasInclude) { pass relay has_header(s, r, false, false); },
         (Word.HasIncludeNext) { pass relay has_header(s, r, true, false); },
         (Word.HasEmbed) { pass relay has_header(s, r, false, true); },
-        (Word.HasCAttribute, Word.HasAttribute, Word.HasBuiltin) { pass relay has_name(s, r, w); },
-        (*) { }                     // any other name is a 0
+        (Word.HasCAttribute, Word.HasAttribute, Word.HasBuiltin, Word.HasFeature, Word.HasExtension) { pass relay has_name(s, r, w); },
+        // Any other name is a 0.
+        (*) {
+            if (live && w != Word.True && w != Word.False && raw is_asked(s, r.t.loc, " undef ")) { drop warn_as(s, r.t.loc, " undef ", PP + 61i64, `"&{raw spelling(s, r.t)}" is no macro here, and so it counts as 0`); }
+        }
     }
     drop step(s, r);
     pass raw truth(w == Word.True && s.opt.std >= 23i64);
@@ -165,7 +182,7 @@ func:unary_here = Num(Session->:s, Reading->:r, bool:live) {
             pass Num{ bits: n.value, uns: n.uns || (n.value >> 63u64) != 0u64 };
         },
         (Tok.Char)  { CharText:c = raw read_char(s, t); drop step(s, r); pass Num{ bits: c.value =>! uint64, uns: c.prefix != Prefix.None && c.prefix != Prefix.Wide }; },
-        (Tok.Ident) { pass relay name(s, r); },
+        (Tok.Ident) { pass relay name(s, r, live); },
         (Tok.Newline, Tok.Eof) { relay wrong(s, t.loc, PP + 47i64, "a value is missing at the end of this condition"); },
         (*)         { relay wrong(s, t.loc, PP + 47i64, `a value belongs here, not "&{raw spelling(s, t)}"`); }
     }

@@ -42,9 +42,9 @@ pub struct:Declared = {
 func:pointer_words = int64(Session->:s, Attrs->:a) {
     int64:q = 0i64;
     while (true) unbounded {                    // each turn reads a word
-        if (raw at(s, Tok.KwConst)) { q = q | Q_CONST; }
-        else if (raw at(s, Tok.KwVolatile)) { q = q | Q_VOLATILE; }
-        else if (raw at(s, Tok.KwRestrict)) { q = q | Q_RESTRICT; }
+        if (raw at(s, Tok.KwConst)) { drop doubt_twice(s, q, Q_CONST, s.tok); q = q | Q_CONST; }
+        else if (raw at(s, Tok.KwVolatile)) { drop doubt_twice(s, q, Q_VOLATILE, s.tok); q = q | Q_VOLATILE; }
+        else if (raw at(s, Tok.KwRestrict)) { drop doubt_twice(s, q, Q_RESTRICT, s.tok); q = q | Q_RESTRICT; }
         else if (raw at(s, Tok.KwAtomic)) { q = q | Q_ATOMIC; }
         else if (raw at(s, Tok.KwAttribute) || raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) { relay attributes(s, a); continue; }
         else { break; }
@@ -164,6 +164,13 @@ func:parameter = DeclId(Session->:s) {
     v.defined = true;
     v.is_register = p.storage == Storage.Register;
     v.unused = a.d.unused || p.at.d.unused;
+    v.was_array = raw is_array(s, d.ty);
+    if (raw is_variable(s, d.ty) && raw is_asked(s, d.loc, " vla ")) { drop warn_as(s, d.loc, " vla ", TYP + 280i64, "the length of this array is only known when the program runs"); }
+    v.format = is (a.d.format != 0i64) : a.d.format : p.at.d.format;
+    v.deprecated = a.d.deprecated;
+    v.unavailable = a.d.unavailable;
+    v.advice = a.d.advice;
+    drop tell_shunned(s, @p, v);
     if (raw is_void(s, v.ty) && d.name.i != 0i64) {
         drop err(s, d.loc, TYP + 83i64, `a parameter can't be "void"`);
         v.ty = raw plain(T_INT);
@@ -175,6 +182,17 @@ func:parameter = DeclId(Session->:s) {
     pass raw declare_here(s, v);
 };
 
+// `int f(struct new *p);` makes a type that only this list knows: nobody can call f with one.
+func:tell_hidden_tags = NIL(Session->:s, int64:mark) never fails {
+    for (int64:i in mark...s.bindings.count) {
+        Binding:b = s.bindings[i];
+        if (!b.is_tag || b.scope != s.scope) { continue; }
+        Record:r = s.records[s.syms[b.sym.i].tag.i];
+        drop warn_as(s, r.loc, " visibility ", TYP + 325i64, `"&{raw type_text(s, raw plain(r.ty))}" is new, and only known in this list of parameters`);
+    }
+    pass NIL;
+};
+
 func:function_suffix = NIL(Session->:s) {
     DOp:op = raw new_op(DOpKind.Function, s.tok.loc);
     drop advance(s);
@@ -184,6 +202,7 @@ func:function_suffix = NIL(Session->:s) {
     int64:sizes = s.sizes.count;
     int64:mark = raw open_scope(s);
     Result<NIL>:r = parameter_list(s, @op, @mine);
+    if (!r.is_error) { drop tell_hidden_tags(s, mark); }
     // After the ones of any function in there.
     op.kept = s.kept.count;
     drop keep_for_body(s, mark);
@@ -202,9 +221,12 @@ func:function_suffix = NIL(Session->:s) {
     pass NIL;
 };
 
+fixed string:NO_LIST = " strict-prototypes ";
+
 func:parameter_list = NIL(Session->:s, DOp->:op, List<DeclId>->:mine) {
     if (raw accept(s, Tok.RParen)) {
         op.proto = is (s.opt.std >= 23i64) : Proto.Fixed : Proto.Open;
+        if (s.opt.std < 23i64 && raw is_asked(s, op.loc, NO_LIST)) { drop warn_as(s, op.loc, NO_LIST, TYP + 285i64, `"()" says nothing of the parameters. If there are none, "(void)" says so`); }
         pass NIL;
     }
     if (raw at(s, Tok.KwVoid) && (raw peek(s)).kind == Tok.RParen) {
@@ -323,6 +345,8 @@ func:variable_array = QT(Session->:s, QT:elem, ExprId:length, Loc:loc) never fai
     pass raw make_array(s, elem, VLA_LEN, keeper);
 };
 
+fixed string:NOTHING = " ignored-qualifiers extra ";
+
 func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
     QT:ty = base;
     int64:i = from + count;
@@ -362,6 +386,7 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
                     drop err(s, op.loc, TYP + 87i64, `a function can't return a "&{raw type_text(s, ty)}"`);
                     ty = raw plain(T_INT);
                 }
+                if ((ty.q & (Q_CONST | Q_VOLATILE | Q_RESTRICT)) != 0i64 && raw is_asked(s, op.loc, NOTHING)) { drop warn_as(s, op.loc, NOTHING, TYP + 284i64, `what a function returns is a value, so "const" and the like say nothing of it`); }
                 if (op.names_only) { ty = raw function_of(s, raw unqual(ty), Proto.Open, 0i64); }
                 else {
                     for (int64:k in 0i64...op.count) { drop list_push(@s.params, raw unqual(s.decls[s.pdecls[op.first + k].i].ty)); }
@@ -419,6 +444,7 @@ pub func:only_a_type = NIL(Session->:s, Spec->:p) never fails {
 // A type's name, and what else was written with it.
 pub func:type_with = QT(Session->:s, Spec->:with_it) {
     Spec:p = relay specifiers(s, true);
+    drop tell_shunned(s, @p, BLANK_DECL);
     <-with_it = p;
     if (p.infer) { relay wrong(s, 15i64, "there's no type here"); }
     Attrs:a = raw no_attrs();

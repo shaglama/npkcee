@@ -103,7 +103,7 @@ pub func:string_literal = ExprId(Session->:s) never fails {
         (Prefix.Utf32) { elem = T_UINT; },
         (Prefix.Wide) { elem = T_INT; }
     }
-    pass raw string_expr(s, lit, raw plain(elem), loc);
+    pass raw string_expr(s, lit, QT{ t: elem, q: is (s.opt.const_strings) : Q_CONST : 0i64 }, loc);
 };
 
 // A string that's an argument of an attribute, as a name. An `_Static_assert`'s message too.

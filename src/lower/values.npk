@@ -488,13 +488,74 @@ func:uses_held = bool(Session->:s, ExprId:e) never fails {
     pass s.exprs[at.i].op == EOp.Held;
 };
 
+// What's at `e` is read or written here. Is it an element that its array doesn't have? At the end of a struct that a pointer points at there can be more
+// than the struct says.
+func:note_strays = NIL(Session->:s, ExprId:e) never fails {
+    if (s.opt.quiet) { pass NIL; }
+    ExprId:p = e;
+    while (true) unbounded {                    // the tree ends
+        Expr:x = s.exprs[p.i];
+        if (x.op == EOp.Member) { p = x.a; continue; }
+        if (x.op != EOp.Deref) { pass NIL; }
+        Expr:q = s.exprs[x.a.i];
+        int64:index = 0i64;
+        if (q.op == EOp.PtrAdd) {
+            if (!(raw is_int(s, q.b)) || q.c.i != 0i64) { q = s.exprs[q.a.i]; index = -2i64; }
+            else {
+                index = raw small_value(s, q.b);
+                if (index == -2i64) { index = -1i64; }
+                q = s.exprs[q.a.i];
+            }
+        }
+        bool:known = index != -2i64;
+        ExprId:whole = NO_EXPR;
+        if (q.op == EOp.AddrOf) { whole = q.a; }
+        else if (q.op == EOp.Cast && q.count > 0i64) {
+            // A row of an array of arrays.
+            Expr:row = raw node(EOp.Deref, raw elem_of(s, raw type_of(s, q.a)), q.a, NO_EXPR, x.loc);
+            whole = raw add_expr(s, row);
+        }
+        if (whole.i == 0i64 || !(raw is_array(s, raw type_of(s, whole)))) { pass NIL; }
+        QT:ty = raw type_of(s, whole);
+        int64:len = (raw desc(s, ty)).len;
+        if (known && len >= 0i64 && (index < 0i64 || index >= len) && !(raw may_go_on(s, whole))) {
+            drop list_push(@s.cir.strays, Stray{ block: s.cir.now, loc: x.loc, index: index, type: ty.t.i });
+        }
+        p = whole;
+    }
+    pass NIL;
+};
+
+// Is this the last member of a struct, and one that old programs use for more: of 0 or 1, or by a pointer to the struct?
+func:may_go_on = bool(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op != EOp.Member) { pass false; }
+    Record:r = s.records[(raw desc(s, raw type_of(s, x.a))).rec.i];
+    if (!r.is_union && x.n != r.first + r.count - 1i64) { pass false; }
+    if ((raw desc(s, x.ty)).len <= 1i64) { pass true; }
+    ExprId:root = x.a;
+    while (s.exprs[root.i].op == EOp.Member) unbounded { root = s.exprs[root.i].a; }        // the tree ends
+    pass s.exprs[root.i].op != EOp.Var && s.opt.strict_ends < 3i64;
+};
+
+// The step `v` is what reads the variable `e`, if it's one: see lower/ways.npk.
+func:note_reading = NIL(Session->:s, ExprId:e, int64:v) never fails {
+    if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64 || s.exprs[e.i].op != EOp.Var || s.decls[s.exprs[e.i].n].lasting) { pass NIL; }
+    int64:at = v;
+    while (at > 0i64 && s.cir.ins[at].op != IOp.Load && s.cir.ins[at].op != IOp.SlotAddr && s.cir.ins[at].a > 0i64) unbounded { at = s.cir.ins[at].a; }       // each is after what it's made of
+    if (s.cir.ins[at].op == IOp.Load) { drop list_push(@s.cir.reads, ReadStep{ at: at, loc: s.exprs[e.i].loc }); }
+    pass NIL;
+};
+
 // `a` op= `b`, and ++ and --. `post` is whether the old value is what counts.
 func:updated = int64(Session->:s, Expr:x, bool:post) never fails {
     int64:b = raw value(s, x.b);
+    drop note_strays(s, x.a);
     Place:p = raw place_of(s, x.a);
     QT:ty = raw unqual(p.ty);
     if (raw has_q(p.ty, Q_ATOMIC) && p.width == 0i64 && raw machine(s, ty) != M_NONE) { pass raw updated_atomically(s, x, p, b, post); }
     int64:was = raw read_place(s, p);
+    drop note_reading(s, x.a, was);
     // Where it is, is no value once something else is there.
     if (post && raw is_complex(s, ty)) { was = raw kept_parts(s, raw read_parts(s, was, ty), ty); }
     int64:now = raw next_value(s, x, was, b, ty);
@@ -532,10 +593,20 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
             pass is (x.lval || m == M_NONE) : p.at : raw read_place(s, p);
         },
         (EOp.AddrOf) { pass (raw thing(s, x.a)).at; },
-        (EOp.Load) { pass raw read_place(s, raw place_of(s, x.a)); },
+        (EOp.Load) {
+            drop note_strays(s, x.a);
+            int64:v = raw read_place(s, raw place_of(s, x.a));
+            drop note_reading(s, x.a, v);
+            pass v;
+        },
         (EOp.Cast) {
+            int64:reads = s.cir.reads.count;
             int64:v = raw value(s, x.a);
-            if (raw is_void(s, x.ty)) { pass 0i64; }
+            if (raw is_void(s, x.ty)) {
+                // `(void)x;` says that x isn't used, and doesn't want to know its value.
+                if (s.exprs[x.a.i].op == EOp.Load && s.cir.reads.count > reads) { drop list_truncate(@s.cir.reads, reads); }
+                pass 0i64;
+            }
             pass raw converted_m(s, v, s.exprs[x.a.i].ty, x.ty);
         },
         (EOp.Neg) {
@@ -584,6 +655,7 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
         (EOp.Comma) { discard(raw value(s, x.a)); pass raw value(s, x.b); },
         (EOp.Assign) {
             int64:v = raw value(s, x.b);
+            drop note_strays(s, x.a);
             Place:p = raw place_of(s, x.a);
             pass raw write_place(s, p, v);
         },

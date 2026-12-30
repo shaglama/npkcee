@@ -13,6 +13,7 @@ use "../sema/linker_names.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "./unused.npk".*;
 
 // The answer is for close_scope.
 pub func:open_scope = int64(Session->:s) never fails {
@@ -20,7 +21,10 @@ pub func:open_scope = int64(Session->:s) never fails {
     pass s.bindings.count;
 };
 
-pub func:close_scope = NIL(Session->:s, int64:mark) never fails { pass raw back_to_scope(s, mark, s.scope - 1i64); };
+pub func:close_scope = NIL(Session->:s, int64:mark) never fails {
+    drop tell_unused(s, mark);
+    pass raw back_to_scope(s, mark, s.scope - 1i64);
+};
 
 // `int f(struct S { int a; } *p, enum { A } e) { ... }`: S and A are the body's too. They're
 // what has been bound since there were `mark` bindings, but for the parameters.
@@ -157,6 +161,37 @@ pub func:declare_here = DeclId(Session->:s, Decl:new) never fails {
     pass id;
 };
 
+// What only warnings go by.
+pub func:keep_words = NIL(Decl->:to, Decl:from) never fails {
+    to.deprecated = to.deprecated || from.deprecated;
+    if (from.advice.i != 0i64) { to.advice = from.advice; }
+    to.must_use = to.must_use || from.must_use;
+    if (from.format != 0i64) { to.format = from.format; }
+    if (from.format_arg != 0i64) { to.format_arg = from.format_arg; }
+    to.nonnull = to.nonnull | from.nonnull;
+    to.no_string = to.no_string || from.no_string;
+    if (from.sentinel != 0i64) { to.sentinel = from.sentinel; }
+    pass NIL;
+};
+
+// Something that nobody is to use any more is used here.
+pub func:shun = NIL(Session->:s, DeclId:d, Loc:loc) never fails {
+    Decl:x = s.decls[d.i];
+    pass raw shun_name(s, raw name_of(s, x.name), is (x.unavailable) : 2i64 : 1i64, x.advice, x.loc, loc);
+};
+
+// `how` is 1 for what's deprecated, and 2 for what isn't available. It says so at `said`.
+pub func:shun_name = NIL(Session->:s, string:name, int64:how, SymId:advice, Loc:said, Loc:loc) never fails {
+    if (s.fun.i != 0i64 && (s.decls[s.fun.i].unavailable || s.decls[s.fun.i].deprecated && how == 1i64)) { pass NIL; }
+    string:why = is (advice.i != 0i64) : ": " + raw name_of(s, advice) : "" + "";
+    if (how == 2i64) { drop err(s, loc, TYP + 179i64, `"&{name}" isn't available any more&{why}`); }
+    else {
+        drop warn_as(s, loc, " deprecated-declarations ", TYP + 265i64, `"&{name}" is deprecated&{why}`);
+        if (!s.said) { pass NIL; }
+    }
+    pass raw note(s, said, "it says so here");
+};
+
 func:keep = NIL(Session->:s, Decl->:to, Decl:from) never fails {
     to.is_inline = to.is_inline || from.is_inline;
     to.is_extern = to.is_extern || from.is_extern;
@@ -174,6 +209,7 @@ func:keep = NIL(Session->:s, Decl->:to, Decl:from) never fails {
     to.weak = to.weak || from.weak;
     to.returns_twice = to.returns_twice || from.returns_twice;
     to.unavailable = to.unavailable || from.unavailable;
+    drop keep_words(to, from);
     to.nocommon = to.nocommon || from.nocommon;
     to.common = to.common || from.common;
     if (from.ctor != 0i64) { to.ctor = from.ctor; }

@@ -1,0 +1,144 @@
+// Two things in one expression that C puts in no order: `i = i++`, `a[i] = i++`, `f(i++, i)`. C17 6.5p2.
+//
+// Each part of an expression comes with what it reads and writes. Where two parts stand side by side, neither may write what the other one touches.
+
+mod:sequence;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+use "./doubts.npk".*;
+
+fixed string:ORDER = " sequence-point unsequenced all ";
+
+// `over`: it's done before anyone has the value that it's a part of, as what's left of a comma, or an argument once the function is called.
+#[derive(Copy)]
+struct:Touch = { ExprId:place; bool:writes; bool:over; Loc:loc; };
+
+fixed int64:MOST = 200i64;                      // of a larger expression nobody has the overview anyway
+
+func:add = NIL(List<Touch>->:to, ExprId:place, bool:writes, Loc:loc) never fails {
+    if (to.count < MOST) { drop list_push(to, Touch{ place: place, writes: writes, over: false, loc: loc }); }
+    pass NIL;
+};
+
+func:tell_of_two = NIL(Session->:s, Touch:a, Touch:b) never fails {
+    Loc:loc = is (a.writes) : a.loc : b.loc;
+    if (!(raw is_asked(s, loc, ORDER))) { pass NIL; }
+    for (int64:i in 0i64...s.told_order.count) { if (s.told_order[i].v == loc.v) { pass NIL; } }
+    drop list_push(@s.told_order, loc);
+    Expr:x = s.exprs[a.place.i];
+    if (x.op == EOp.Var && s.decls[x.n].name.i == 0i64) { pass NIL; }                // npkcee's own, for a length
+    string:name = is (x.op == EOp.Var) : `"&{raw name_of(s, s.decls[x.n].name)}"` : "this" + "";
+    pass raw warn_as(s, loc, ORDER, TYP + 299i64, `C doesn't say in which order &{name} is written here and used in the rest of the expression`);
+};
+
+// The touches from `from` to `middle` stand beside those from there to the end.
+func:beside = NIL(Session->:s, List<Touch>->:all, int64:from, int64:middle) never fails {
+    for (int64:i in from...middle) {
+        for (int64:k in middle...all.count) {
+            if (((<-all)[i].writes || (<-all)[k].writes) && raw same_expression(s, (<-all)[i].place, (<-all)[k].place)) { drop tell_of_two(s, (<-all)[i], (<-all)[k]); }
+        }
+    }
+    pass NIL;
+};
+
+func:finish = NIL(List<Touch>->:all, int64:from) never fails {
+    for (int64:i in from...all.count) { (<-all)[i].over = true; }
+    pass NIL;
+};
+
+// What it takes to know where the thing `e` is.
+func:to_place = NIL(Session->:s, ExprId:e, List<Touch>->:all) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Member || x.op == EOp.Part) { pass raw is_lval_place(s, x.a, all); }
+    if (x.op == EOp.Deref) { drop visit(s, x.a, all); }
+    pass NIL;
+};
+
+func:is_lval_place = NIL(Session->:s, ExprId:e, List<Touch>->:all) never fails {
+    if (s.exprs[e.i].lval) { pass raw to_place(s, e, all); }
+    pass raw visit(s, e, all);
+};
+
+func:visit = NIL(Session->:s, ExprId:e, List<Touch>->:all) never fails {
+    if (e.i == 0i64 || all.count >= MOST) { pass NIL; }
+    Expr:x = s.exprs[e.i];
+    int64:from = all.count;
+    pick (x.op) {
+        (EOp.Bad, EOp.Int, EOp.Flt, EOp.Str, EOp.Var, EOp.Fun, EOp.Held, EOp.StmtExpr, EOp.Compound, EOp.LabelAddr) { },
+        (EOp.Load) {
+            drop to_place(s, x.a, all);
+            drop add(all, x.a, false, x.loc);
+        },
+        (EOp.AddrOf) { drop is_lval_place(s, x.a, all); },
+        (EOp.Assign, EOp.AssignOp, EOp.PostOp) {
+            drop to_place(s, x.a, all);
+            int64:middle = all.count;
+            drop visit(s, x.b, all);
+            drop beside(s, all, from, middle);
+            // What it writes itself comes after both, but not after what those do besides.
+            Touch:own = Touch{ place: x.a, writes: true, over: false, loc: x.loc };
+            for (int64:i in from...all.count) {
+                Touch:t = (<-all)[i];
+                if (t.writes && !t.over && raw same_expression(s, t.place, x.a)) { drop tell_of_two(s, own, t); }
+            }
+            drop add(all, x.a, true, x.loc);
+        },
+        (EOp.Comma) {
+            drop visit(s, x.a, all);
+            drop finish(all, from);
+            drop visit(s, x.b, all);
+        },
+        (EOp.LogAnd, EOp.LogOr) {
+            drop visit(s, x.a, all);
+            drop finish(all, from);
+            drop visit(s, x.b, all);
+        },
+        (EOp.Cond) {
+            drop visit(s, x.a, all);
+            drop finish(all, from);
+            drop visit(s, x.b, all);
+            drop visit(s, x.c, all);
+        },
+        (EOp.Call, EOp.BuiltinCall) {
+            if (x.op == EOp.Call) { drop visit(s, x.a, all); }
+            for (int64:i in 0i64...x.count) {
+                int64:middle = all.count;
+                drop visit(s, s.elist[x.n + i], all);
+                drop beside(s, all, from, middle);
+            }
+            drop finish(all, from);
+        },
+        (*) {
+            drop visit(s, x.a, all);
+            int64:middle = all.count;
+            drop visit(s, x.b, all);
+            drop beside(s, all, from, middle);
+            middle = all.count;
+            drop visit(s, x.c, all);
+            drop beside(s, all, from, middle);
+        }
+    }
+    pass NIL;
+};
+
+// `e` is all of an expression, and what's in it is done when the next one starts.
+pub func:doubt_order = NIL(Session->:s, ExprId:e) never fails {
+    if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64 || e.i == 0i64 || s.aside > 0i64 || raw is_quiet_all(s, e)) { pass NIL; }
+    List<Touch>:all = raw list_init::<Touch>(16i64);
+    drop list_clear(@s.told_order);
+    pass raw visit(s, e, @all);
+};
+
+// Most expressions write one thing at most, and that's seen at once.
+func:is_quiet_all = bool(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    pass x.op == EOp.Int || x.op == EOp.Flt || x.op == EOp.Load && s.exprs[x.a.i].op == EOp.Var;
+};

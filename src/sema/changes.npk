@@ -1,0 +1,244 @@
+// Conversions that C does on its own and that can change a number: from a long to an int, below 0 to a type without a sign, from 0.1 to a float.
+// GCC has -Wconversion for them, and -Wsign-conversion, -Wfloat-conversion and -Wdouble-promotion in it.
+//
+// It's what the value can be that counts, as far as the expression shows it: `n & 7` goes into anything, and `c + 1` into a char if `c` is one.
+
+mod:changes;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/warnings.npk".*;
+use "./convert.npk".*;
+use "./doubts.npk".*;
+use "./softfloat.npk".*;
+use "./types.npk".*;
+
+fixed string:CHANGES = " conversion ";
+fixed string:SIGN = " sign-conversion conversion ";
+fixed string:FRACTION = " float-conversion conversion ";
+fixed string:TO_DOUBLE = " double-promotion ";
+
+// From the lowest value to the highest.
+#[derive(Copy)]
+struct:Span = { int128:low; int128:high; };
+
+func:span_of_type = Span(Session->:s, QT:ty) never fails { pass Span{ low: raw lowest_of(s, ty), high: raw highest_of(s, ty) }; };
+
+func:is_in = bool(Span:a, Span:b) pure never fails { pass a.low >= b.low && a.high <= b.high; };
+
+func:kept_in = Span(Span:a, Span:all) pure never fails { pass is (raw is_in(a, all)) : a : all; };
+
+func:smaller = int128(int128:a, int128:b) pure never fails { pass is (a < b) : a : b; };
+func:greater = int128(int128:a, int128:b) pure never fails { pass is (a > b) : a : b; };
+
+// All ones up to the highest bit of `v`.
+func:filled = int128(int128:v) pure never fails {
+    int128:r = 0i128;
+    while (r < v) unbounded { r = r * 2i128 + 1i128; }
+    pass r;
+};
+
+fixed int128:FAR = 4611686018427387904i128;            // 2 to the 62nd: past that nobody multiplies
+
+func:times = Span(Span:a, Span:b, Span:all) pure never fails {
+    if (a.low < 0i128 - FAR || a.high > FAR || b.low < 0i128 - 4294967296i128 || b.high > 4294967296i128) { pass all; }
+    int128[4]:p = [ a.low * b.low, a.low * b.high, a.high * b.low, a.high * b.high ];
+    Span:r = Span{ low: p[0i64], high: p[0i64] };
+    for (int64:i in 1i64...4i64) { r.low = raw smaller(r.low, p[i]); r.high = raw greater(r.high, p[i]); }
+    pass r;
+};
+
+// What the whole number `e` can be.
+func:span = Span(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    Span:all = raw span_of_type(s, x.ty);
+    if (raw bits_of(s, x.ty) > 64i64) { pass all; }
+    pick (x.op) {
+        (EOp.Int) { int128:v = x.v =>! int128; pass Span{ low: v, high: v }; },
+        (EOp.Cast) { pass is (raw is_integer(s, raw type_of(s, x.a))) : raw kept_in(raw span(s, x.a), all) : all; },
+        (EOp.Eq, EOp.Ne, EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge, EOp.LogNot, EOp.LogAnd, EOp.LogOr) { pass Span{ low: 0i128, high: 1i128 }; },
+        (EOp.Load) {
+            if (!(raw is_bit_field(s, e))) { pass all; }
+            int64:width = s.members[s.exprs[x.a.i].n].width - (is (raw is_unsigned(s, x.ty)) : 0i64 : 1i64);
+            int128:high = ((1u128 << (width =>! uint128)) -% 1u128) =>! int128;
+            pass Span{ low: is (raw is_unsigned(s, x.ty)) : 0i128 : 0i128 - high - 1i128, high: high };
+        },
+        (EOp.Cond) {
+            Span:a = raw span(s, x.b);
+            Span:b = raw span(s, x.c);
+            pass Span{ low: raw smaller(a.low, b.low), high: raw greater(a.high, b.high) };
+        },
+        (EOp.Comma, EOp.Assign) { pass raw kept_in(raw span(s, x.b), all); },
+        (EOp.Neg) { Span:a = raw span(s, x.a); pass raw kept_in(Span{ low: 0i128 - a.high, high: 0i128 - a.low }, all); },
+        (EOp.BitNot) { Span:a = raw span(s, x.a); pass raw kept_in(Span{ low: -1i128 - a.high, high: -1i128 - a.low }, all); },
+        (EOp.Add, EOp.Sub, EOp.Mul, EOp.Div, EOp.Rem, EOp.BitAnd, EOp.BitOr, EOp.BitXor, EOp.Shl, EOp.Shr) { },
+        (*) { pass all; }
+    }
+    Span:a = raw span(s, x.a);
+    Span:b = raw span(s, x.b);
+    pick (x.op) {
+        (EOp.Add) { pass raw kept_in(Span{ low: a.low + b.low, high: a.high + b.high }, all); },
+        (EOp.Sub) { pass raw kept_in(Span{ low: a.low - b.high, high: a.high - b.low }, all); },
+        (EOp.Mul) { pass raw kept_in(raw times(a, b, all), all); },
+        (EOp.Div) {
+            if (b.low <= 0i128) {               // at most as far from 0 as before
+                int128:most = raw greater(0i128 - a.low, a.high);
+                pass raw kept_in(Span{ low: is (a.low >= 0i128 && raw is_unsigned(s, x.ty)) : 0i128 : 0i128 - most, high: most }, all);
+            }
+            pass Span{ low: is (a.low < 0i128) : a.low / b.low : a.low / b.high, high: is (a.high < 0i128) : a.high / b.high : a.high / b.low };
+        },
+        (EOp.Rem) {
+            if (b.low <= 0i128) { pass is (a.low >= 0i128) : Span{ low: 0i128, high: a.high } : all; }
+            pass Span{ low: is (a.low >= 0i128) : 0i128 : raw greater(a.low, 1i128 - b.high), high: raw greater(0i128, raw smaller(a.high, b.high - 1i128)) };
+        },
+        (EOp.BitAnd) {
+            if (a.low >= 0i128 && b.low >= 0i128) { pass Span{ low: 0i128, high: raw smaller(a.high, b.high) }; }
+            if (a.low >= 0i128) { pass Span{ low: 0i128, high: a.high }; }
+            if (b.low >= 0i128) { pass Span{ low: 0i128, high: b.high }; }
+            pass all;
+        },
+        (EOp.BitOr, EOp.BitXor) {
+            if (a.low < 0i128 || b.low < 0i128) {           // the sign fills all that neither has
+                int128:most = raw filled(raw greater(raw greater(-1i128 - a.low, a.high), raw greater(-1i128 - b.low, b.high)));
+                pass raw kept_in(Span{ low: -1i128 - most, high: most }, all);
+            }
+            pass raw kept_in(Span{ low: 0i128, high: raw filled(raw greater(a.high, b.high)) }, all);
+        },
+        (EOp.Shr) {
+            if (b.low < 0i128 || b.high > 63i128) { pass is (a.low >= 0i128) : Span{ low: 0i128, high: a.high } : all; }
+            pass Span{ low: is (a.low < 0i128) : a.low >> b.low : a.low >> b.high, high: is (a.high < 0i128) : a.high >> b.high : a.high >> b.low };
+        },
+        (*) {
+            if (b.low != b.high || b.low < 0i128 || b.low > 62i128) { pass all; }
+            pass raw kept_in(raw times(a, Span{ low: 1i128 << b.low, high: 1i128 << b.low }, all), all);
+        }
+    }
+};
+
+// Does the expression show that it's never below 0?
+pub func:is_above = bool(Session->:s, ExprId:e) never fails { pass raw is_integer(s, raw type_of(s, e)) && (raw span(s, e)).low >= 0i128; };
+
+// Does nobody expect a warning when `e` becomes a `to`? As with GCC, `c + 1` is fine for a char if `c` is.
+func:goes_in = bool(Session->:s, ExprId:e, QT:to, Span:room) never fails {
+    if (raw is_in(raw span(s, e), room)) { pass true; }
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Sub && raw is_int(s, x.b)) {        // `c - 128` is `c + -128`
+        int128:less = 0i128 - (s.exprs[x.b.i].v =>! int128);
+        if (less >= room.low && less <= room.high) { pass raw goes_in(s, x.a, to, room); }
+    }
+    pick (x.op) {
+        (EOp.Cast) { pass raw is_integer(s, raw type_of(s, x.a)) && x.written != EOp.Cast && raw goes_in(s, x.a, to, room); },
+        (EOp.Add, EOp.Sub, EOp.Mul, EOp.Div, EOp.Rem, EOp.BitAnd, EOp.BitOr, EOp.BitXor) { pass raw goes_in(s, x.a, to, room) && raw goes_in(s, x.b, to, room); },
+        (EOp.Shl, EOp.Shr, EOp.Neg, EOp.BitNot) { pass raw goes_in(s, x.a, to, room); },
+        (EOp.Cond) { pass raw goes_in(s, x.b, to, room) && raw goes_in(s, x.c, to, room); },
+        (*) { pass false; }
+    }
+};
+
+func:exponent_room = int64(TKind:k) pure never fails { pass is (k == TKind.Float) : 24i64 : (is (k == TKind.Double) : 53i64 : 64i64); };
+
+// Is every whole number of this span one that a floating-point number with so many digits can be?
+func:all_exact = bool(Span:a, int64:digits) pure never fails {
+    int128:most = 1i128 << (digits =>! int128);
+    pass a.low >= 0i128 - most && a.high <= most;
+};
+
+// A number `e` becomes a `to`, without anybody having written that.
+pub func:doubt_change = NIL(Session->:s, ExprId:e, QT:to, Loc:loc) never fails {
+    if (s.aside > 0i64 || s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass NIL; }
+    Expr:x = s.exprs[e.i];
+    QT:from = x.ty;
+    if (raw number_kind(s, to) == TKind.Bool || raw is_bad(from) || from.t.i == to.t.i) { pass NIL; }
+    if (x.op == EOp.Cond) {
+        drop doubt_change(s, x.b, to, loc);
+        pass raw doubt_change(s, x.c, to, loc);
+    }
+    TKind:p = raw kind_of(s, from);
+    TKind:q = raw kind_of(s, to);
+    string:both_types = "";
+    if (raw is_integer(s, from) && raw is_integer(s, to)) {
+        // An enum's values are small numbers, and what has one isn't told of but for its sign.
+        if (p == TKind.Enum && raw is_unsigned(s, from) || q == TKind.Enum || raw bits_of(s, from) > 64i64 || raw bits_of(s, to) > 64i64) { pass NIL; }
+        if (!(raw is_asked(s, loc, SIGN)) && !(raw is_asked(s, loc, CHANGES))) { pass NIL; }
+        Span:room = raw span_of_type(s, to);
+        if (raw goes_in(s, e, to, room)) { pass NIL; }
+        // With the other sign it may have as many bits as it needs.
+        int64:bits = raw bits_of(s, to);
+        Span:other = is (raw is_unsigned(s, to)) : Span{ low: 0i128 - (1i128 << ((bits - 1i64) =>! int128)), high: (1i128 << ((bits - 1i64) =>! int128)) - 1i128 } : Span{ low: 0i128, high: (1i128 << (bits =>! int128)) - 1i128 };
+        Span:have = raw span(s, e);
+        // GCC has -Wconversion for a number that's known.
+        if (raw is_in(have, other) && !(x.op == EOp.Int && !(raw is_unsigned(s, to)) && raw bits_of(s, from) > bits)) {
+            if (!(raw is_asked(s, loc, SIGN))) { pass NIL; }
+            pass raw warn_as(s, loc, SIGN, TYP + 310i64, `this goes &{raw both(s, from, to)}, and &{is (raw is_unsigned(s, to)) : "what's below 0 becomes a large number" : "a large number becomes one below 0"}`); }
+        if (x.op == EOp.Int && !(raw is_in(have, Span{ low: raw smaller(room.low, other.low), high: raw greater(room.high, other.high) }))) { pass NIL; }          // that's told of in any case
+        if (p != TKind.Enum && raw is_asked(s, loc, CHANGES)) { drop warn_as(s, loc, CHANGES, TYP + 311i64, `this goes &{raw both(s, from, to)}, where not all of it fits`); }
+        pass NIL;
+    }
+    if (raw is_float_kind(p) && raw is_integer(s, to)) {
+        if (!(raw is_asked(s, loc, FRACTION))) { pass NIL; }
+        if (x.op == EOp.Flt) {
+            Whole:w = raw to_integer(raw real_of(s, e));
+            Real:back = raw from_integer(w.value, false);
+            Real:was = raw real_of(s, e);
+            was.neg = false;
+            if (!w.fits) { pass NIL; }                      // that's told of in any case
+            int128:v = w.value =>! int128;
+            Real:whole = raw from_integer(is (v < 0i128) : (0i128 - v) =>! uint128 : w.value, false);
+            if (raw real_compare(was, whole) == Compared.Same) { pass NIL; }
+        }
+        pass raw warn_as(s, loc, FRACTION, TYP + 312i64, `this goes &{raw both(s, from, to)}, and what's after the point is lost`);
+    }
+    if (raw is_integer(s, from) && raw is_float_kind(q)) {
+        if (p == TKind.Enum) { pass NIL; }
+        if (!(raw is_asked(s, loc, is (x.op == EOp.Int) : FRACTION + "" : CHANGES + "")) || raw bits_of(s, from) > 64i64) { pass NIL; }
+        if (raw all_exact(raw span(s, e), raw exponent_room(q))) { pass NIL; }
+        if (x.op == EOp.Int) {
+            // A large number can be exact all the same.
+            ExprId:there = raw cast_to(s, e, to);
+            Whole:w = raw to_integer(raw real_of(s, there));
+            if (w.fits && w.value == x.v) { pass NIL; }
+        }
+        pass raw warn_as(s, loc, is (x.op == EOp.Int) : FRACTION + "" : CHANGES + "", TYP + 313i64, `this goes &{raw both(s, from, to)}, which has fewer digits`);
+    }
+    if (raw is_float_kind(p) && raw is_float_kind(q) && raw exponent_room(q) < raw exponent_room(p)) {
+        if (!(raw is_asked(s, loc, FRACTION))) { pass NIL; }
+        if (x.op == EOp.Flt) {
+            Real:there = raw unpack(raw pack(raw real_of(s, e), raw float_kind(s, to)), raw float_kind(s, to));
+            Compared:c = raw real_compare(there, raw real_of(s, e));
+            if (c == Compared.Same || (raw real_of(s, e)).class == Class.Nan) { pass NIL; }
+        }
+        pass raw warn_as(s, loc, FRACTION, TYP + 313i64, `this goes &{raw both(s, from, to)}, which has fewer digits`);
+    }
+    pass NIL;
+};
+
+// One side of an operator becomes a `ty`, which the other one brings along.
+pub func:doubt_side = NIL(Session->:s, ExprId:e, QT:ty, Loc:loc) never fails {
+    if (s.aside > 0i64 || s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass NIL; }
+    QT:from = raw type_of(s, e);
+    if (from.t.i == ty.t.i) { pass NIL; }
+    if (raw kind_of(s, from) == TKind.Float && !(raw is_constant(s, e)) && raw is_float(s, ty) && raw is_asked(s, loc, TO_DOUBLE)) {
+        pass raw warn_as(s, loc, TO_DOUBLE, TYP + 314i64, `this "float" becomes a "&{raw type_text(s, ty)}" here, since the other side is one`);
+    }
+    if (raw is_integer(s, from) && raw is_integer(s, ty)) {
+        if (raw is_unsigned(s, from) || !(raw is_unsigned(s, ty)) || raw never_negative(s, e)) { pass NIL; }
+        pass raw doubt_change(s, e, ty, loc);
+    }
+    if (raw is_integer(s, from) && !(raw is_constant(s, e))) { pass raw doubt_change(s, e, ty, loc); }
+    pass NIL;
+};
+
+fixed string:KINDS = " enum-conversion extra ";
+
+// A constant of one enum for a variable of another.
+pub func:doubt_enums = NIL(Session->:s, ExprId:e, QT:to) never fails {
+    if (raw kind_of(s, to) != TKind.Enum || s.aside > 0i64 || s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass NIL; }
+    QT:from = raw enum_of(s, e);
+    if (from.t.i == 0i64 || from.t.i == to.t.i || !(raw is_asked(s, s.exprs[e.i].loc, KINDS))) { pass NIL; }
+    pass raw warn_as(s, s.exprs[e.i].loc, KINDS, TYP + 315i64, `a "&{raw type_text(s, from)}" goes to a "&{raw type_text(s, raw unqual(to))}"`);
+};

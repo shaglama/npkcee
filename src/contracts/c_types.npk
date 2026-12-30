@@ -98,6 +98,9 @@ pub struct:Member = {
     int64:bit;          // and its first bit, from `offset`
     int64:align;
     int64:written;      // how its type was written, for a debugger
+    int64:format;       // of a pointer to a function: see a Decl's
+    int64:shunned;      // 1 for the attribute `deprecated`, 2 for `unavailable`
+    SymId:advice;
 };
 
 pub struct:Record = {
@@ -114,6 +117,8 @@ pub struct:Record = {
     int64:depth;        // of the scope it's in
     Loc:loc;
     SymId:known_as;     // the first typedef of one without a tag
+    int64:shunned;      // 1 for the attribute `deprecated`, 2 for `unavailable`
+    SymId:advice;
 };
 
 pub func:is_integer_kind = bool(TKind:k) pure never fails {

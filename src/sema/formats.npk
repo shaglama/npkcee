@@ -1,0 +1,463 @@
+// What a printf shows and a scanf reads, beside the arguments that it's given: C17 7.21.6 and 7.27.3.5, and GNU's.
+//
+//     printf("%d", a_long);
+//     printf("%s\n");
+//
+// It's for the C library's own functions, and for those that have the attribute `format`. GCC and Clang have -Wformat for it.
+
+mod:formats;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+use "../source/warnings.npk".*;
+use "./convert.npk".*;
+use "./settled.npk".*;
+use "./types.npk".*;
+
+fixed string:FORMAT = " format all ";
+fixed string:TOO_MANY = " format-extra-args format all ";
+fixed string:SIGNS = " format-signedness ";
+
+// --- which functions ----------------------------------------------------------------------------------------------
+
+// What the attribute `format` says is one number: what sort of format it is, which parameter has it, from 1 on, and from which one on there's what it
+// shows, or 0 if that isn't there to be looked at, as with a va_list.
+pub fixed int64:PRINTS = 1i64;
+pub fixed int64:SCANS = 2i64;
+pub fixed int64:TIMES = 3i64;
+pub fixed int64:MONEY = 4i64;
+
+pub func:format_of = int64(int64:sort, int64:at, int64:from) pure never fails { pass sort + at * 16i64 + from * 65536i64; };
+
+// The library's own, by their names, which have a space on each side.
+fixed string[14]:KNOWN = [
+    " printf printf_unlocked ", " fprintf dprintf fprintf_unlocked asprintf sprintf ", " snprintf ", " vprintf ", " vfprintf vsprintf vdprintf vasprintf ", " vsnprintf ",
+    " scanf ", " fscanf sscanf ", " vscanf ", " vfscanf vsscanf ", " strftime ", " strfmon ", " strfmon_l ", " strftime_l " ];
+fixed int64[14]:KNOWN_AS = [ 131089i64, 196641i64, 262193i64, 17i64, 33i64, 49i64, 131090i64, 196642i64, 18i64, 34i64, 51i64, 262196i64, 327748i64, 51i64 ];
+
+func:has_word = bool(string:names, string:name) never fails {
+    int64:from = 1i64;
+    for (int64:i in 1i64...names.len) {
+        if (names.ptr[i] != 32u8) { continue; }
+        if (raw name.eq(string_slice(names, from, i) ?| "")) { pass true; }
+        from = i + 1i64;
+    }
+    pass false;
+};
+
+// The format of what this function is given, as above, or 0.
+pub func:format_for = int64(Session->:s, Decl:d) never fails {
+    if (d.format != 0i64) { pass d.format; }
+    if (s.opt.no_builtin || d.kind != DKind.Func || d.linkage != Linkage.External) { pass 0i64; }
+    string:name = raw name_of(s, d.name);
+    if (name.len < 5i64) { pass 0i64; }
+    for (int64:i in 0i64...14i64) { if (raw has_word(KNOWN[i], name)) { pass KNOWN_AS[i]; } }
+    pass 0i64;
+};
+
+// --- one conversion --------------------------------------------------------------------------------------------------
+
+// hh h l ll L z t j, in numbers. A `q` is an ll.
+#[derive(Copy)]
+enum:Size = { None; Char; Short; Long; LongLong; Large; Size; Diff; Max; Bits; Fast; };
+
+struct:Course = {
+    Fixed:text;
+    int64:at;
+    int64:next;             // which argument comes next, from 0
+    int64:from;             // the first of them, or -1 if there are none to look at
+    int64:used;             // how far they've been used, with %2$d
+    bool:numbered;          // there's a %2$d
+    bool:counted;           // and there's one without a number
+    bool:reads;             // it's a scanf's
+    bool:stops;             // nobody knows how it goes on
+    int64:start;            // where this conversion starts
+    Loc:loc;
+};
+
+func:here = int64(Session->:s, Course->:r) never fails { pass raw letter(s, r.text, r.at); };
+
+// The conversion as it stands in the format, for a message.
+func:as_written = string(Session->:s, Course->:r) never fails {
+    string:t = "";
+    for (int64:i in r.start...r.at) {
+        int64:c = raw letter(s, r.text, i);
+        if (c < 32i64 || c > 126i64) { t = t + "?"; continue; }
+        int64:n = s.text.count;
+        drop list_push(@s.text, c =>! uint8);
+        t = t + raw text_of(s, n, 1i64);
+        drop list_truncate(@s.text, n);
+    }
+    pass t;
+};
+
+func:say = NIL(Session->:s, Course->:r, int64:code, string:message) never fails { pass raw warn_as(s, r.loc, FORMAT, TYP + code, message); };
+
+// Digits, if there are any, or -1.
+func:digits = int64(Session->:s, Course->:r) never fails {
+    int64:n = -1i64;
+    int64:c = raw here(s, r);
+    while (c >= 48i64 && c <= 57i64) unbounded {                // each turn goes on by a letter
+        n = (is (n < 0i64) : 0i64 : n) * 10i64 + c - 48i64;
+        if (n > 1000000i64) { n = 1000000i64; }
+        r.at += 1i64;
+        c = raw here(s, r);
+    }
+    pass n;
+};
+
+// The argument that this conversion is about, or NO_EXPR if it's not there. That's told of.
+func:argument = ExprId(Session->:s, Course->:r, Expr:call, int64:number, QT:want) never fails {
+    if (r.from < 0i64) { pass NO_EXPR; }
+    int64:i = r.next;
+    if (number >= 0i64) { i = r.from + number - 1i64; } else { r.next += 1i64; }
+    if (i >= r.used) { r.used = i + 1i64; }
+    if (i >= call.count || i < 0i64) {
+        if (!r.stops) { drop say(s, r, 250i64, `"&{raw as_written(s, r)}" in this format needs &{is (raw is_void(s, want)) : "an argument" : "a \"" + raw type_text(s, want) + "\""}, and there's none for it`); }
+        r.stops = true;
+        pass NO_EXPR;
+    }
+    pass s.elist[call.n + i];
+};
+
+// The kind of a whole number, whatever its sign is. To a format `long` and `long long` are two.
+func:signless = TKind(TKind:k) pure never fails {
+    pick (k) {
+        (TKind.UInt) { pass TKind.Int; }, (TKind.ULong) { pass TKind.Long; }, (TKind.ULLong) { pass TKind.LLong; }, (TKind.UShort) { pass TKind.Short; },
+        (TKind.SChar, TKind.UChar) { pass TKind.Char; }, (TKind.UInt128) { pass TKind.Int128; }, (*) { pass k; }
+    }
+};
+
+func:goes_with = bool(Session->:s, QT:want, QT:have) never fails {
+    if (raw is_pointer(s, want)) {
+        if (raw kind_of(s, have) == TKind.Nullptr) { pass true; }
+        if (!(raw is_pointer(s, have))) { pass false; }
+        QT:p = raw unqual(raw elem_of(s, want));
+        QT:q = raw unqual(raw elem_of(s, have));
+        if (raw is_void(s, p)) { pass true; }
+        if (raw is_pointer(s, p)) { pass raw goes_with(s, p, q); }
+        if (raw is_integer(s, p) && raw is_integer(s, q) && raw kind_of(s, q) == TKind.Enum) { pass raw size_of(s, p) == raw size_of(s, q); }
+        pass raw signless(raw kind_of(s, p)) == raw signless(raw kind_of(s, q));
+    }
+    if (raw is_float(s, want)) { pass raw kind_of(s, want) == raw kind_of(s, have); }
+    pass raw is_integer(s, have) && raw signless(raw number_kind(s, want)) == raw signless(raw number_kind(s, have));
+};
+
+func:compare = NIL(Session->:s, Course->:r, ExprId:e, QT:want) never fails {
+    if (e.i == 0i64 || raw is_bad_expr(s, e)) { pass NIL; }
+    QT:have = raw unqual(raw type_of(s, e));
+    if (raw goes_with(s, want, have)) {
+        bool:differ = raw is_integer(s, want) && raw is_integer(s, have) && raw is_unsigned(s, want) != raw is_unsigned(s, have) && !(raw is_int(s, e) && (s.exprs[e.i].v =>! int128) >= 0i128);
+        if (differ && raw is_asked(s, r.loc, SIGNS)) { drop warn_as(s, r.loc, SIGNS, TYP + 251i64, `"&{raw as_written(s, r)}" in this format is for a "&{raw type_text(s, want)}", and its argument is a "&{raw type_text(s, have)}"`); }
+        if (r.reads && raw is_pointer(s, have) && raw has_q(raw elem_of(s, have), Q_CONST)) { drop say(s, r, 252i64, `"&{raw as_written(s, r)}" in this format writes to where its argument points, and that's const`); }
+        pass NIL;
+    }
+    pass raw say(s, r, 251i64, `"&{raw as_written(s, r)}" in this format is for a "&{raw type_text(s, want)}", and its argument is a "&{raw type_text(s, have)}"`);
+};
+
+func:size_here = Size(Session->:s, Course->:r) never fails {
+    int64:c = raw here(s, r);
+    int64:d = raw letter(s, r.text, r.at + 1i64);
+    r.at += 1i64;
+    if (c == 104i64) { if (d == 104i64) { r.at += 1i64; pass Size.Char; } pass Size.Short; }                    // h
+    if (c == 108i64) { if (d == 108i64) { r.at += 1i64; pass Size.LongLong; } pass Size.Long; }                 // l
+    if (c == 113i64) { pass Size.LongLong; }                                                                    // q
+    if (c == 76i64) { pass Size.Large; }                                                                        // L
+    if (c == 122i64 || c == 90i64) { pass Size.Size; }                                                          // z Z
+    if (c == 116i64) { pass Size.Diff; }                                                                        // t
+    if (c == 106i64) { pass Size.Max; }                                                                         // j
+    if (c == 119i64) {                                                                                          // C23's w32 and wf32
+        bool:fast = d == 102i64;
+        if (fast) { r.at += 1i64; }
+        int64:n = raw digits(s, r);
+        pass is (n == 8i64) : Size.Char : (is (n == 16i64) : (is (fast) : Size.Long : Size.Short) : (is (n == 32i64) : (is (fast) : Size.Long : Size.None) : Size.Long));
+    }
+    r.at -= 1i64;
+    pass Size.None;
+};
+
+// The whole number that such a size stands for.
+func:whole = QT(Size:z, bool:uns) pure never fails {
+    TypeId:t = is (uns) : T_UINT : T_INT;
+    pick (z) {
+        (Size.Char) { t = is (uns) : T_UCHAR : T_SCHAR; },
+        (Size.Short) { t = is (uns) : T_USHORT : T_SHORT; },
+        (Size.LongLong, Size.Large) { t = is (uns) : T_ULLONG : T_LLONG; },
+        (Size.Long, Size.Size, Size.Diff, Size.Max) { t = is (uns) : T_ULONG : T_LONG; },
+        (*) { }
+    }
+    pass QT{ t: t, q: 0i64 };
+};
+
+// As it's passed: nothing narrower than an int is.
+func:passed = QT(Session->:s, QT:ty) never fails { pass raw default_promoted(s, ty); };
+
+func:pointer_or = QT(Session->:s, Course->:r, QT:ty) never fails { pass is (r.reads) : raw pointer_to(s, ty) : raw passed(s, ty); };
+
+// Is `c` one of the letters of `t`?
+func:one_of = bool(int64:c, string:t) never fails {
+    for (int64:i in 0i64...t.len) { if ((t.ptr[i] => int64) == c) { pass true; } }
+    pass false;
+};
+
+func:letter_text = string(Session->:s, int64:c) never fails {
+    int64:n = s.text.count;
+    drop list_push(@s.text, c =>! uint8);
+    string:t = raw text_of(s, n, 1i64);
+    drop list_truncate(@s.text, n);
+    pass t;
+};
+
+// --- a whole format -----------------------------------------------------------------------------------------------------
+
+// The `2$` of %2$d, or -1. The reading goes back if it isn't one.
+func:number_first = int64(Session->:s, Course->:r) never fails {
+    int64:at = r.at;
+    int64:n = raw digits(s, r);
+    if (n > 0i64 && raw here(s, r) == 36i64) { r.at += 1i64; r.numbered = true; pass n; }
+    r.at = at;
+    pass -1i64;
+};
+
+// A `*`, for how wide something is or how exactly it's shown.
+func:star = NIL(Session->:s, Course->:r, Expr:call) never fails {
+    r.at += 1i64;
+    int64:number = raw number_first(s, r);
+    ExprId:e = raw argument(s, r, call, number, raw plain(T_INT));
+    if (e.i == 0i64) { pass NIL; }
+    QT:have = raw unqual(raw type_of(s, e));
+    if (raw is_integer(s, have) && raw signless(raw number_kind(s, have)) == TKind.Int || raw is_bad(have)) { pass NIL; }
+    pass raw say(s, r, 251i64, `a "*" in this format is for an "int", and its argument is a "&{raw type_text(s, have)}"`);
+};
+
+// The flags that go with a conversion, and which letters say how it's shown.
+func:check_flags = NIL(Session->:s, Course->:r, string:flags, int64:c, bool:precise, bool:wide) never fails {
+    bool:numbers = raw one_of(c, "dioxXubB");
+    bool:reals = raw one_of(c, "fFeEgGaA");
+    for (int64:i in 0i64...flags.len) {
+        int64:f = flags.ptr[i] => int64;
+        for (int64:k in 0i64...i) { if (flags.ptr[k] == flags.ptr[i]) { drop say(s, r, 253i64, `"&{raw as_written(s, r)}" in this format has "&{raw letter_text(s, f)}" twice`); pass NIL; } }
+        bool:fine = true;
+        if (f == 43i64 || f == 32i64) { fine = reals || c == 100i64 || c == 105i64; }               // + and a space
+        if (f == 35i64) { fine = reals || raw one_of(c, "oxXbB"); }                                 // #
+        if (f == 48i64) { fine = reals || numbers; }                                                // 0
+        if (f == 39i64) { fine = raw one_of(c, "diufFgG"); }                                        // '
+        if (f == 45i64) { fine = c != 110i64; }                                                     // -
+        if (!fine) { drop say(s, r, 253i64, `"&{raw letter_text(s, f)}" does nothing for "&{raw letter_text(s, c)}" in a format, or nobody knows what`); pass NIL; }
+        if (f == 48i64 && (raw one_of(45i64, flags) || precise && numbers)) { drop say(s, r, 253i64, `the "0" of "&{raw as_written(s, r)}" does nothing beside the rest of it`); pass NIL; }
+        if (f == 32i64 && raw one_of(43i64, flags)) { drop say(s, r, 253i64, `the space in "&{raw as_written(s, r)}" does nothing beside the "+"`); pass NIL; }
+    }
+    if (precise && raw one_of(c, "cpnCm") && c != 109i64) { drop say(s, r, 253i64, `a "." does nothing for "&{raw letter_text(s, c)}" in a format, or nobody knows what`); }
+    if (wide && c == 110i64) { drop say(s, r, 253i64, `"%n" shows nothing, so it has no width`); }
+    pass NIL;
+};
+
+func:fits_size = bool(int64:c, Size:z) never fails {
+    if (z == Size.None || raw one_of(c, "dioxXubBn")) { pass true; }
+    if (raw one_of(c, "fFeEgGaA")) { pass z == Size.Long || z == Size.Large; }
+    pass raw one_of(c, "cs[") && z == Size.Long;
+};
+
+// After a `%` of a printf.
+func:shown = NIL(Session->:s, Course->:r, Expr:call) never fails {
+    int64:number = raw number_first(s, r);
+    List<uint8>:flags = raw list_init::<uint8>(4i64);
+    int64:c = raw here(s, r);
+    while (raw one_of(c, " +#0-'I")) unbounded { drop list_push(@flags, c =>! uint8); r.at += 1i64; c = raw here(s, r); }         // each turn goes on by a letter
+    bool:wide = false;
+    if (c == 42i64) { drop star(s, r, call); wide = true; } else { wide = raw digits(s, r) >= 0i64; }
+    bool:precise = false;
+    if (raw here(s, r) == 46i64) {
+        r.at += 1i64;
+        precise = true;
+        if (raw here(s, r) == 42i64) { drop star(s, r, call); }
+        else {
+            if (raw here(s, r) == 45i64) { r.at += 1i64; }
+            discard(raw digits(s, r));
+        }
+    }
+    Size:z = raw size_here(s, r);
+    c = raw here(s, r);
+    r.at += 1i64;
+    if (c <= 0i64) {
+        r.stops = true;
+        r.at -= 1i64;
+        if (c == 0i64) { drop say(s, r, 254i64, `this format ends in the middle of a "%"`); }
+        pass NIL;
+    }
+    string:marks = "";
+    if (flags.count > 0i64) { uint8[]:view = flags[0i64...flags.count]; string:lent = string_from_bytes(view.ptr, view.len); marks = lent + ""; }
+    if (c == 37i64) {
+        if (r.at - r.start > 2i64) { drop say(s, r, 253i64, `"&{raw as_written(s, r)}" in this format is only a "%"`); }
+        pass NIL;
+    }
+    if (!(raw one_of(c, "dioxXubBfFeEgGaAcspnmCS"))) {
+        drop say(s, r, 255i64, `"&{raw as_written(s, r)}" means nothing in this format`);
+        r.stops = !(raw one_of(c, "hkvwy")) && r.stops;
+        pass NIL;
+    }
+    drop check_flags(s, r, marks, c, precise, wide);
+    if (!(raw fits_size(c, z))) { drop say(s, r, 256i64, `the size in "&{raw as_written(s, r)}" does nothing for "&{raw letter_text(s, c)}" in a format, or nobody knows what`); z = Size.None; }
+    if (c == 109i64) { pass NIL; }                              // %m
+    QT:want = raw plain(T_INT);
+    if (raw one_of(c, "di")) { want = raw passed(s, raw whole(z, false)); }
+    else if (raw one_of(c, "oxXubB")) { want = raw passed(s, raw whole(z, true)); }
+    else if (raw one_of(c, "fFeEgGaA")) { want = raw plain(is (z == Size.Large) : T_LDOUBLE : T_DOUBLE); }
+    else if (c == 99i64 && z == Size.Long || c == 67i64) { want = raw plain(T_UINT); }
+    else if (c == 115i64 && z == Size.Long || c == 83i64) { want = raw pointer_to(s, raw plain(is (s.opt.short_wchar) : T_USHORT : T_INT)); }
+    else if (c == 115i64) { want = raw pointer_to(s, raw plain(T_CHAR)); }
+    else if (c == 112i64) { want = raw pointer_to(s, raw plain(T_VOID)); }
+    else if (c == 110i64) { want = raw pointer_to(s, raw whole(z, false)); }
+    if (number < 0i64) { r.counted = true; }
+    pass raw compare(s, r, raw argument(s, r, call, number, want), want);
+};
+
+// After a `%` of a scanf.
+func:scanned = NIL(Session->:s, Course->:r, Expr:call) never fails {
+    int64:number = raw number_first(s, r);
+    bool:skips = false;
+    bool:makes = false;
+    int64:c = raw here(s, r);
+    while (c == 42i64 || c == 39i64 || c == 73i64) unbounded { if (c == 42i64) { skips = true; } r.at += 1i64; c = raw here(s, r); }               // * ' I
+    int64:width = raw digits(s, r);
+    if (width == 0i64) { drop say(s, r, 253i64, "a width of 0 makes no sense in a format for scanf"); }
+    if (raw here(s, r) == 109i64) { makes = true; r.at += 1i64; }                       // m: scanf makes room itself
+    Size:z = raw size_here(s, r);
+    c = raw here(s, r);
+    r.at += 1i64;
+    if (c <= 0i64) {
+        r.stops = true;
+        r.at -= 1i64;
+        if (c == 0i64) { drop say(s, r, 254i64, `this format ends in the middle of a "%"`); }
+        pass NIL;
+    }
+    if (c == 91i64) {
+        // %[abc], where a ] that comes first is one of them.
+        if (raw here(s, r) == 94i64) { r.at += 1i64; }
+        if (raw here(s, r) == 93i64) { r.at += 1i64; }
+        while (raw here(s, r) > 0i64 && raw here(s, r) != 93i64) unbounded { r.at += 1i64; }
+        if (raw here(s, r) <= 0i64) { r.stops = true; drop say(s, r, 254i64, `there's no "]" for the "%[" in this format`); pass NIL; }
+        r.at += 1i64;
+    }
+    if (c == 37i64) { pass NIL; }
+    if (!(raw one_of(c, "dioxXubBfFeEgGaAcspnCS["))) { drop say(s, r, 255i64, `"&{raw as_written(s, r)}" means nothing in this format`); pass NIL; }
+    if (!(raw fits_size(c, z))) { drop say(s, r, 256i64, `the size in "&{raw as_written(s, r)}" does nothing for "&{raw letter_text(s, c)}" in a format, or nobody knows what`); z = Size.None; }
+    if (skips) { pass NIL; }
+    QT:what = raw plain(T_CHAR);
+    if (raw one_of(c, "din")) { what = raw whole(z, false); }
+    else if (raw one_of(c, "oxXubB")) { what = raw whole(z, true); }
+    else if (raw one_of(c, "fFeEgGaA")) { what = raw plain(is (z == Size.Large) : T_LDOUBLE : (is (z == Size.Long) : T_DOUBLE : T_FLOAT)); }
+    else if (z == Size.Long || c == 67i64 || c == 83i64) { what = raw plain(is (s.opt.short_wchar) : T_USHORT : T_INT); }
+    else if (c == 112i64) { what = raw pointer_to(s, raw plain(T_VOID)); }
+    if (makes) { what = raw pointer_to(s, what); }
+    QT:want = raw pointer_to(s, what);
+    if (number < 0i64) { r.counted = true; }
+    pass raw compare(s, r, raw argument(s, r, call, number, want), want);
+};
+
+// After a `%` of a strftime.
+func:timed = NIL(Session->:s, Course->:r) never fails {
+    int64:c = raw here(s, r);
+    while (raw one_of(c, "_-0^#+") || c >= 49i64 && c <= 57i64) unbounded {             // each turn goes on by a letter
+        if (c == 43i64 && raw letter(s, r.text, r.at + 1i64) <= 0i64) { break; }
+        r.at += 1i64;
+        c = raw here(s, r);
+    }
+    if (c == 69i64 || c == 79i64) { r.at += 1i64; c = raw here(s, r); }                 // E O
+    r.at += 1i64;
+    if (c <= 0i64) { r.stops = true; r.at -= 1i64; if (c == 0i64) { drop say(s, r, 254i64, `this format ends in the middle of a "%"`); } pass NIL; }
+    if (!(raw one_of(c, "aAbBcCdDeFgGhHIjmMnpPrRsStTuUVwWxXyYzZkl%+"))) { drop say(s, r, 255i64, `"&{raw as_written(s, r)}" means nothing in this format`); pass NIL; }
+    if (raw one_of(c, "yDgcx") && raw is_asked(s, r.loc, " format-y2k format-2 ")) {
+        drop warn_as(s, r.loc, " format-y2k format-2 ", TYP + 257i64, `"&{raw as_written(s, r)}" can show only the last two digits of a year`);
+    }
+    pass NIL;
+};
+
+// The text that a format is, which can be one of two, as in `n == 1 ? "a line" : "%d lines"`, or go through a function like gettext.
+func:look_at = NIL(Session->:s, ExprId:e, Expr:call, int64:format) never fails {
+    Expr:x = s.exprs[e.i];
+    int64:sort = format % 16i64;
+    int64:from = format / 65536i64 - 1i64;
+    if (x.op == EOp.Cond) {
+        Truth:t = raw truth_of(s, raw settled(s, x.a, true));
+        if (t != Truth.No) { drop look_at(s, x.b, call, format); }
+        if (t != Truth.Yes) { drop look_at(s, x.c, call, format); }
+        pass NIL;
+    }
+    if (x.op == EOp.Cast && raw is_pointer(s, raw type_of(s, x.a))) { pass raw look_at(s, x.a, call, format); }
+    if (x.op == EOp.Call) {
+        Expr:f = s.exprs[x.a.i];
+        if (f.op == EOp.AddrOf && s.exprs[f.a.i].op == EOp.Fun) {
+            Decl:d = s.decls[s.exprs[f.a.i].n];
+            string:name = raw name_of(s, d.name);
+            int64:which = d.format_arg;
+            if (which == 0i64 && !s.opt.no_builtin && d.linkage == Linkage.External) { which = is (raw name.eq("gettext")) : 1i64 : (is (raw name.eq("dgettext") || raw name.eq("dcgettext")) : 2i64 : 0i64); }
+            if (which > 0i64 && which <= x.count) { pass raw look_at(s, s.elist[x.n + which - 1i64], call, format); }
+        }
+    }
+    // Where it's written is where a message is about, but for what's written elsewhere.
+    Expr:base = x;
+    while (base.op == EOp.PtrAdd) unbounded { base = s.exprs[base.a.i]; }
+    bool:is_text = base.op == EOp.AddrOf && s.exprs[base.a.i].op == EOp.Str;
+    Loc:loc = is (is_text) : s.exprs[base.a.i].loc : x.loc;
+    if (is_text && (raw is_expansion(loc) && raw is_systems(s, loc))) { loc = call.loc; }
+    if (is_text && s.strs[s.exprs[base.a.i].n].width != 1i64) { pass raw warn_as(s, loc, FORMAT, TYP + 258i64, "this format has wide characters, and the function wants others"); }
+    Course:r = Course{ text: raw fixed_value(s, e), at: 0i64, next: from, from: from, used: from, numbered: false, counted: false, reads: sort == SCANS, stops: false, start: 0i64, loc: loc };
+    if (raw is_int(s, e)) { pass NIL; }                                     // a null pointer
+    if ((raw here(s, @r)) < 0i64 && base.op == EOp.AddrOf && raw is_array(s, raw type_of(s, base.a)) && (raw qualifiers_of(s, raw type_of(s, base.a)) & Q_CONST) != 0i64) { pass NIL; }              // a text that nobody changes
+    if ((raw here(s, @r)) < 0i64) { pass raw unknown_format(s, e, call, sort, from); }
+    if ((raw here(s, @r)) == 0i64) {
+        if (sort == PRINTS || sort == SCANS) { drop warn_as(s, loc, " format-zero-length format all ", TYP + 259i64, "this format is empty"); }
+    }
+    while (!r.stops) unbounded {                // each turn goes on by a letter
+        int64:c = raw here(s, @r);
+        if (c < 0i64) { pass NIL; }
+        if (c == 0i64) { break; }
+        r.start = r.at;
+        r.at += 1i64;
+        if (c != 37i64) { continue; }
+        pick (sort) {
+            (1i64) { drop shown(s, @r, call); },
+            (2i64) { drop scanned(s, @r, call); },
+            (3i64) { drop timed(s, @r); },
+            (*) { pass NIL; }                   // nobody uses strfmon
+        }
+    }
+    if (is_text && !r.stops && r.text.add + r.at < s.strs[s.exprs[base.a.i].n].len - 1i64) {
+        pass raw warn_as(s, loc, " format-contains-nul format all ", TYP + 260i64, "there's a 0 in this format, and it ends there");
+    }
+    if (r.numbered && r.counted) { pass raw say(s, @r, 261i64, `some of this format says which argument it shows, as "%2$d" does, and some doesn't`); }
+    if (r.stops || from < 0i64 || sort > 2i64) { pass NIL; }
+    int64:used = is (r.used > r.next) : r.used : r.next;
+    if (used < call.count) { drop warn_as(s, loc, TOO_MANY, TYP + 262i64, `there are more arguments here than this format &{is (sort == SCANS) : "reads" : "shows"}`); }
+    pass NIL;
+};
+
+func:unknown_format = NIL(Session->:s, ExprId:e, Expr:call, int64:sort, int64:from) never fails {
+    if (sort > 2i64) { pass NIL; }
+    // A function can pass on a format that it's given itself.
+    if (from >= 0i64 && from >= call.count) {
+        drop warn_as(s, call.loc, " format-security format-2 format ", TYP + 263i64, `this format isn't known, and nothing comes after it: a "%" in it would show what isn't there`);
+        pass NIL;
+    }
+    if (from >= 0i64 && raw is_asked(s, call.loc, " format-nonliteral format-2 ")) { drop warn_as(s, call.loc, " format-nonliteral format-2 ", TYP + 264i64, "this format isn't known, so nobody can say if its arguments go with it"); }
+    pass NIL;
+};
+
+// `call` is one of a function whose format is `format`: see format_of.
+pub func:doubt_format = NIL(Session->:s, Expr:call, int64:format) never fails {
+    int64:at = format % 65536i64 / 16i64 - 1i64;
+    if (format == 0i64 || at < 0i64 || at >= call.count || s.aside > 0i64 || s.opt.quiet) { pass NIL; }
+    // With __builtin_va_arg_pack() at the end there can be any number of arguments.
+    ExprId:last = s.elist[call.n + call.count - 1i64];
+    bool:open = s.exprs[last.i].op == EOp.BuiltinCall && s.exprs[last.i].bi == Builtin.VaArgPack;
+    pass raw look_at(s, s.elist[call.n + at], call, is (open) : format % 65536i64 : format);
+};
