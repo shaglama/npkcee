@@ -554,9 +554,9 @@ if subprocess.run(["unshare", "-Urm", "mount", "-t", "tmpfs", "none", "/mnt"], c
     kinds = ["-g -c", "-g -O2", "-static", "-shared -fPIC", "-r", "-E", "-S", "-MM", "-g -O2 -fuse-ld=bfd", "-c -fno-integrated-as", "-g -gsplit-dwarf -c", "-g -gsplit-dwarf -c --as-path=as -fno-integrated-as"]
     with concurrent.futures.ThreadPoolExecutor(5) as pool:
         for words, (code, err, new, out) in zip(kinds, pool.map(lambda words: said_of(NPKCEE, "unshare -Urm bash -c " + shlex.quote(FULL_DISK.replace("WORDS", words))), kinds)):
-            steps = [line.split(" ", 3) for line in out.splitlines()]
+            steps = [line.split(" ", 3) for line in re.split(r"\n(?=\d+ \d+ )", out.strip("\n"))]
             all_there = ".:m.cout" + "out.dwo" * ("split" in words) + "/mnt/t:"
-            check(f"{words} on a disk with little room", len(steps) == 10 and all(s[1:] == ["0", all_there, ""] or s[1:3] == ["1", ".:m.c/mnt/t:"] and s[3].count(FULL) == 1 for s in steps) and steps[-1][1] == "0", f"{code} {err!r} {out}")
+            check(f"{words} on a disk with little room", len(steps) == 10 and all(s[1:] == ["0", all_there, ""] or s[1:3] == ["1", ".:m.c/mnt/t:"] and (s[3].count(FULL) == 1 or "Assembler messages" in s[3] and FULL in s[3]) for s in steps) and steps[-1][1] == "0", f"{code} {err!r} {out}")
 
 def comes_of(files, compiler, line):
     """What comes of a shell's line where $CC is the compiler, in a folder with these files: how it ends, what it prints and says, and what's new there or isn't as it was."""
@@ -2438,6 +2438,34 @@ theirs = {int(n): (re.findall(r"did you mean '(\w+)'\?", line) + [None])[0] for 
 for n in range(9, 22): check(f"the name that's meant in line {n} of meant.c", mine.get(n, "no error") == theirs.get(n, "no error"), f"npkcee has {mine.get(n, 'no error')}, and GCC {theirs.get(n, 'no error')}")
 says = subprocess.run([NPKCEE, "-std=c99", "-fsyntax-only", "-xc", "-"], input="int f(void) { return INT_MAX; }\nint g(void) { return strlen(NULL); }\n", capture_output=True, text=True).stderr
 for words in ("it's in <limits.h>", "it's in <string.h>", "it's in <stddef.h>"): check("a header that's missing", words in says, says)
+
+# Parameters of GCC's optimizer: those that it has, and one that means something here too.
+with open(folder + "/room.c", "w") as f: f.write("void g(char *);\nvoid f(void) { char a[6]; g(a); }\nvoid h(void) { char a[12]; g(a); }\n")
+for size, many in (("4", 2), ("8", 1), ("16", 0)):
+    code, out, said = run(folder, NPKCEE, "-O2", "-fstack-protector", "--param", "ssp-buffer-size=" + size, "-S", "room.c", "-o", "-")
+    check("--param ssp-buffer-size=" + size, code == 0 and len(re.findall(r"call.*__stack_chk_fail", out)) == many, said)
+for words, fine in ((["--param=align-loop-iterations=3"], True), (["--param", "parloops-schedule=static"], True), (["--param=allow-store-data-races=0"], False), (["--param=foo=1"], False),
+                    (["--param", "ssp-buffer-size"], False), (["--param=max-inline-insns-single=x"], False)):
+    check(" ".join(words), (run(folder, NPKCEE, *words, "-c", "room.c", "-o", "x.o")[0] == 0) == fine)
+
+check("-fdirectives-only", run(folder, NPKCEE, "-fdirectives-only", "-c", "room.c", "-o", "x.o")[0] == 0 and run(folder, NPKCEE, "-fdirectives-only", "-E", "room.c")[0] != 0)
+
+# The last of these counts, whichever it is.
+with open(folder + "/pic.c", "w") as f: f.write("#ifdef __PIE__\npie __PIE__\n#elif defined(__PIC__)\npic __PIC__\n#else\nneither\n#endif\n")
+for words in ("-fno-PIE -fPIC", "-fno-pic -fpic", "-fPIC -fno-PIE", "-fPIE -fPIC", "-fPIC -fPIE", "-fpie -fno-pie", "-fPIC -fno-pic", "-fno-pie", "-fpie -fno-pic -fPIE"):
+    mine, theirs = (run(folder, cc, *words.split(), "-E", "-P", "pic.c")[1].strip() for cc in (NPKCEE, "gcc"))
+    check(words, mine == theirs, f"npkcee has {mine}, and GCC {theirs}")
+
+# A variable that somebody wants to have is only there if its function is.
+with open(folder + "/inner.c", "w") as f: f.write("""extern int a, b, c;
+static inline void f1(void) { static void *x __attribute__((used)) = &a; }
+static inline void f2(void) { static void *x __attribute__((used)) = &b; }
+static void *f3 __attribute__((used)) = &c;
+int g(void) { f2(); return 1; }
+""")
+for level in ("-O0", "-O2"):
+    run(folder, NPKCEE, "-w", level, "-c", "inner.c", "-o", "inner.o")
+    check("variables of functions " + level, re.findall(r" U (\w+)", run(folder, "nm", "inner.o")[1]) == ["b", "c"])
 
 shutil.rmtree(folder)
 

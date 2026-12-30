@@ -78,3 +78,18 @@ void a3(int a, int b) {
         g0(2);
 }
 int last = ; //~ error SYN-032
+// What the Linux kernel does, and means.
+int as_meant(int x, unsigned y, _Bool b, int *p) {
+  int n = x * 100 ?: 3;
+  n += (x << 2) ?: 4;
+  n += (x ? 2 : 3) ?: 4;
+  p = &x ?: p; //~ warning TYP-218
+  n += !!x == n;
+  n += !!(y & 4) != n;
+  n += !b != n;
+  n += !x == n; //~ warning TYP-212
+  n += !!!x == n; //~ warning TYP-212
+  switch (x) { case 0xCDEF0123: return 1; case 4294967295u: return 2; }
+  switch (x) { case 0x1CDEF0123: return 1; } //~ warning TYP-225
+  return n;
+}

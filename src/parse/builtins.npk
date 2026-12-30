@@ -1517,7 +1517,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         },
         (Builtin.Assume) {
             relay count_args(s, args, 1i64, 1i64, loc);
-            ExprId:e = raw condition(s, (<-args)[0i64]);
+            ExprId:e = raw condition(s, (<-args)[0i64], loc);
             if (raw is_bad_expr(s, e)) { pass e; }
             pass is (raw is_quiet(s, e)) : raw taken_for_granted(s, e, loc) : raw cast_to(s, raw int_of(s, 0i64, T_INT, loc), none);
         },
@@ -1710,7 +1710,9 @@ func:by_float = ExprId(Session->:s, SymId:name, List<ExprId>->:args, Loc:loc) ne
     for (int64:i in 0i64...3i64) { if (raw t.eq(by_pointer[i])) { pass NO_EXPR; } }
     SymId:other = raw intern(s, string_slice(t, 0i64, t.len - 2i64) ?| "");
     if (s.syms[other.i].builtin != Builtin.Library) { pass NO_EXPR; }
-    ExprId:e = raw library_value(s, raw call_with(s, raw library_node(s, other, loc), args, loc));
+    ExprId:called = raw call_with(s, raw library_node(s, other, loc), args, loc);
+    s.exprs[called.i].written = EOp.Cast;                       // the float is a step on the way
+    ExprId:e = raw library_value_as(s, called, raw plain(T_HALF));
     if (!(raw is_bad_expr(s, e)) && raw is_complex(s, raw type_of(s, e))) { pass raw cast_to(s, e, raw complex_of(s, raw plain(T_HALF))); }
     pass is (raw is_bad_expr(s, e) || !(raw is_float(s, raw type_of(s, e)))) : e : raw cast_to(s, e, raw plain(T_HALF));
 };

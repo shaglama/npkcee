@@ -93,7 +93,7 @@ func:rounding_text = string(Session->:s, ExprId:e, bool:only_quiet, Loc:loc) nev
     pass "";
 };
 
-func:template_text = string(Session->:s, AsmStmt:x, int64:before, List<int64>->:sizes, Loc:loc) never fails {
+func:template_text = string(Session->:s, AsmStmt:x, int64:before, List<int64>->:sizes, List<int64>->:shown, Loc:loc) never fails {
     string:t = "";
     int64:labels = x.outs + x.ins + raw twice(s, x);
     int64:i = 0i64;
@@ -144,6 +144,9 @@ func:template_text = string(Session->:s, AsmStmt:x, int64:before, List<int64>->:
         if (n < labels && n >= x.outs + x.ins) { n = raw both_named(s, x, n - x.outs - x.ins); }
         if ((raw how_shown.eq("R") || raw how_shown.eq("r")) && n >= x.outs && n < x.outs + x.ins) { t = t + raw rounding_text(s, s.asm_operands[x.first + n].e, raw how_shown.eq("r"), loc); continue; }
         int64:size = is (n < sizes.count) : (<-sizes)[n] : 0i64;
+        if (how_shown.len == 0i64 && n < shown.count && (<-shown)[n] > 0i64) {
+            how_shown = is ((<-shown)[n] == 1i64) : "b" + "" : (is ((<-shown)[n] == 2i64) : "w" + "" : (is ((<-shown)[n] <= 4i64) : "k" + "" : "q" + ""));
+        }
         if (x.intel && how_shown.len == 0i64 && !(raw says_ptr(t))) { t = t + raw how_large(size % SEGMENT); }
         // LLVM doesn't say which segment it's in.
         if (size >= SEGMENT) { t = t + (is (x.intel) : "" : "%") + (is (size / SEGMENT == 1i64) : "fs:" : "gs:"); }
@@ -236,8 +239,10 @@ func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:
         if (c == 38u8) { early = true; continue; }
         if (c == 44u8 || c == 35u8) { break; }                               // the first alternative is enough
         if (raw digits_at(c)) {
+            int64:from = i - 1i64;
+            while (i < o.len && raw digits_at(s.text[o.at + i])) decreases o.len - i { i += 1i64; }
             w.tied = true;
-            w.text = raw text_of(s, o.at + i - 1i64, 1i64);
+            w.text = raw text_of(s, o.at + from, i - from);
             continue;
         }
         if (c == 91u8 && !is_out) {                                          // "[name]": where that operand is
@@ -368,8 +373,48 @@ func:room_at = int64(Session->:s, QT:ty) never fails {
     pass is (n > 0i64) : n : 1i64;
 };
 
+// Which result the input `o` is in the same place as: "0" or "[name]". -1 for none.
+func:tied_to = int64(Session->:s, AsmStmt:x, AsmOperand:o) never fails {
+    int64:i = 0i64;
+    while (i < o.len && s.text[o.at + i] != 44u8) decreases o.len - i {
+        uint8:c = s.text[o.at + i];
+        int64:n = 0i64;
+        if (raw digits_at(c)) {
+            while (i < o.len && raw digits_at(s.text[o.at + i])) decreases o.len - i { if (n < 1000i64) { n = n * 10i64 + ((s.text[o.at + i] - 48u8) => int64); } i += 1i64; }
+            pass is (n < x.outs) : n : -1i64;
+        }
+        if (c == 91u8) {
+            int64:from = i + 1i64;
+            while (i < o.len && s.text[o.at + i] != 93u8) decreases o.len - i { i += 1i64; }
+            for (int64:k in 0i64...x.outs) {
+                SymId:name = s.asm_operands[x.first + k].name;
+                if (name.i != 0i64 && raw (raw name_of(s, name)).eq(raw text_of(s, o.at + from, i - from))) { pass k; }
+            }
+            pass -1i64;
+        }
+        i += 1i64;
+    }
+    pass -1i64;
+};
+
+func:is_whole = bool(int64:m) pure never fails { pass raw is_int_m(m) || m == M_PTR; };
+
+// What the result `n` comes in. An `int` whose place is a pointer's before that has a register with room for the pointer.
+func:result_machine = int64(Session->:s, AsmStmt:x, int64:n) never fails {
+    int64:m = raw operand_machine(s, s.asm_operands[x.first + n]);
+    if (!(raw is_whole(m)) || raw m_bytes(m) >= 8i64) { pass m; }
+    for (int64:i in 0i64...x.ins) {
+        AsmOperand:o = s.asm_operands[x.first + x.outs + i];
+        if ((raw tied_to(s, x, o)) != n) { continue; }
+        int64:its = raw operand_machine(s, o);
+        if (raw is_whole(its) && raw m_bytes(its) > raw m_bytes(m) && raw m_bytes(its) <= 8i64) { m = is (its == M_PTR) : M_I64 : its; }
+    }
+    pass m;
+};
+
 pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     AsmStmt:x = s.asms[n];
+    List<int64>:shown = raw list_init::<int64>(8i64);           // how many bytes a register's name in the text is about, where that isn't what LLVM has there
     string:list = "";
     string:returns = "";
     List<int64>:sizes = raw list_init::<int64>(4i64);
@@ -384,11 +429,12 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
         AsmOperand:o = s.asm_operands[x.first + i];
         Wanted:w = raw constraint(s, x, o, true, s.exprs[o.e.i].loc);
         Place:p = raw place_of(s, o.e);
-        int64:m = raw operand_machine(s, o);
+        int64:m = raw result_machine(s, x, i);
         int64:vector = is (raw is_vector(s, p.ty) && !w.memory) : raw size_of(s, p.ty) : 0i64;
         if ((vector == 32i64 || vector == 64i64) && !(raw in_wide(s, vector))) { drop not_here(s, x.loc, "an operand of this asm", is (vector == 64i64) : CPU_AVX512 : CPU_AVX); }
         if (list.len > 0i64) { list = list + ","; }
         list = list + "=" + w.text;
+        drop list_push(@shown, is (!w.memory && raw is_whole(m) && raw m_bytes(m) > raw size_of(s, p.ty)) : raw size_of(s, p.ty) : 0i64);
         drop list_push(@sizes, is (w.memory || m == M_NONE) : (is (m == M_F80) : 10i64 : raw size_of(s, p.ty)) + raw segment_mark(s, p.ty) : 0i64);
         if (w.memory || m == M_NONE) {
             Pass:a = raw pass_of(raw bare_address(s, p.at), M_PTR);
@@ -414,6 +460,10 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
         Wanted:w = raw constraint(s, x, o, false, s.exprs[o.e.i].loc);
         if (list.len > 0i64) { list = list + ","; }
         list = list + w.text;
+        int64:which = is (w.tied) : raw tied_to(s, x, o) : -1i64;
+        int64:into = is (which >= 0i64) : raw result_machine(s, x, which) : M_NONE;
+        bool:grows = into != M_NONE && raw is_whole(into) && raw is_whole(raw operand_machine(s, o)) && raw m_bytes(into) > raw size_of(s, s.exprs[o.e.i].ty);
+        drop list_push(@shown, is (grows) : raw size_of(s, s.exprs[o.e.i].ty) : 0i64);
         drop list_push(@sizes, is (!w.memory) : 0i64 : (is (raw machine(s, s.exprs[o.e.i].ty) == M_F80) : 10i64 : raw size_of(s, s.exprs[o.e.i].ty)) + raw segment_mark(s, s.exprs[o.e.i].ty));
         if (w.memory) {
             Pass:a = raw pass_of(0i64, M_PTR);
@@ -432,16 +482,13 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
             continue;
         }
         int64:v = raw value(s, is (s.exprs[o.e.i].lval) : raw value_of(s, o.e) : o.e);
-        int64:held = raw operand_machine(s, is (w.tied && s.text[o.at] >= 48u8 && (s.text[o.at] => int64) - 48i64 < x.outs) : s.asm_operands[x.first + (s.text[o.at] => int64) - 48i64] : o);
+        int64:held = is (which >= 0i64 && !(raw is_whole(into))) : into : raw operand_machine(s, o);
         if (raw machine(s, s.exprs[o.e.i].ty) == M_NONE && held != M_NONE) { v = raw load_m(s, held, v, 1i64, false); }
         v = raw as_held(s, v, held);
         // One that's tied to a result has to be as wide.
-        if (w.tied) {
-            int64:which = (s.text[o.at] => int64) - 48i64;
-            if (which >= 0i64 && which < x.outs) {
-                int64:m = raw operand_machine(s, s.asm_operands[x.first + which]);
-                if (raw is_int_m(m) && raw is_int_m(raw type_m(s, v))) { v = raw resized(s, v, m, true); }
-            }
+        if (which >= 0i64 && raw is_int_m(into)) {
+            if (raw type_m(s, v) == M_PTR) { v = raw op2(s, IOp.PToI, M_I64, v, 0i64); }
+            if (raw is_int_m(raw type_m(s, v))) { v = raw resized(s, v, into, raw is_unsigned(s, s.exprs[o.e.i].ty)); }
         }
         drop list_push(@args, raw pass_of(v, raw type_m(s, v)));
     }
@@ -457,7 +504,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     a.n = s.cir.texts.count;
     a.wraps = x.intel;
     a.is_volatile = x.is_volatile || x.outs == 0i64 || x.label_count > 0i64;
-    drop list_push(@s.cir.texts, raw template_text(s, x, x.outs + x.ins + late.count, @sizes, x.loc));
+    drop list_push(@s.cir.texts, raw template_text(s, x, x.outs + x.ins + late.count, @sizes, @shown, x.loc));
     drop list_push(@s.cir.texts, move(list));
     drop list_push(@s.cir.texts, is (result_count > 1i64) : `&{"{"} &{returns} &{"}"}` : (is (result_count == 1i64) : returns + "" : "void"));
     a.m = s.cir.args.count;
@@ -489,7 +536,11 @@ func:keep_results = NIL(Session->:s, int64:r, List<Place>:to, List<int64>:kinds)
         int64:m = kinds[i];
         int64:v = is (to.count == 1i64) : r : raw extract(s, r, i, m);
         if (raw machine(s, p.ty) == M_NONE) { drop store_m(s, p.at, v, 1i64, false); }
-        else { discard(raw write_place(s, p, raw as_held(s, v, raw machine(s, p.ty)))); }
+        else {
+            int64:own = raw machine(s, p.ty);
+            if (raw is_int_m(m) && raw is_int_m(own)) { v = raw resized(s, v, own, true); }
+            discard(raw write_place(s, p, raw as_held(s, v, own)));
+        }
     }
     pass NIL;
 };

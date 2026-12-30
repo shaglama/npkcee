@@ -55,6 +55,12 @@ func:is_made_here = bool(Session->:s, int64:d) never fails {
     pass name.len > 6i64 && raw (string_slice(name, 0i64, 6i64) ?| "").eq("__omp_");
 };
 
+// What `defaultmap` says of a variable of this type.
+pub func:rest_of = Unnamed(Session->:s, Region:g, QT:ty) never fails {
+    if (raw is_pointer(s, ty)) { pass g.pointers; }
+    pass is (raw is_scalar(s, ty)) : g.numbers : g.wholes;
+};
+
 // Does the region of the function `f` have a copy of `d`, which is `there` in the function around it?
 func:is_copied = bool(Session->:s, int64:f, int64:d, int64:there) never fails {
     int64:r = s.decls[f].region;
@@ -66,6 +72,7 @@ func:is_copied = bool(Session->:s, int64:f, int64:d, int64:there) never fails {
         if (n.region == r && (n.decl == d || n.decl == there)) { pass n.copied; }
     }
     if (!(raw is_made_here(s, d))) {
+        if (g.kind == RegionKind.Target) { g.rest = raw rest_of(s, g, s.decls[d].ty); }
         if (g.rest == Unnamed.Copied || g.rest == Unnamed.Fresh) { pass true; }
         if (g.rest != Unnamed.Usual) { pass false; }
     }

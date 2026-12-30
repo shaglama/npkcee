@@ -1,0 +1,327 @@
+// Loops of a directive that have something in between, and what `tile` and `unroll partial` make of loops. See openmp.npk.
+//
+//     #pragma omp for collapse(2)
+//     for (int i = 0; i < 3; i++) {
+//         int x = f(i);
+//         #pragma omp tile sizes(4)
+//         for (int j = 0; j < 10; j++) g(i, j, x);
+//         h(i);
+//     }
+//
+// The directive gets the heads of two loops here: the first one, and the one that goes from tile to tile. What was around and between them goes back to the parser without
+// these heads, and with what takes the place of the others. So it's all in each turn, as it is with GCC:
+//
+//     { int x = f(i); { for (t = ...) { int j = ...; g(i, j, x); } } h(i); }
+
+mod:omp_nests;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./omp_loops.npk".*;
+use "./omp_words.npk".*;
+use "./openmp.npk".*;
+use "./tokens.npk".*;
+
+pub func:remakes = bool(Session->:s, Token:t) never fails {
+    pass t.kind == Tok.Omp && (raw reads(s, t.at, t.at + t.len, "tile") || raw reads(s, t.at, t.at + t.len, "unroll"));
+};
+
+// --- what's between two loops -------------------------------------------------------------------------------------------------------
+
+// Everything up to the next loop, which begins like a statement does, and maybe in a block.
+pub func:read_between = NIL(Session->:s, Directive->:d, int64:many) {
+    int64:from = d.nest.count;
+    bool:begins = true;
+    int64:open = 0i64;
+    while (true) unbounded {                                    // the file ends
+        Token:t = s.tok;
+        if (begins && (t.kind == Tok.KwFor || raw remakes(s, t))) { break; }
+        if (t.kind == Tok.Eof) { relay wrong(s, 1i64, "the file ends in the middle of this"); }
+        // `[[]] for`
+        if (begins && t.kind == Tok.LBracket && (raw peek(s)).kind == Tok.LBracket) {
+            List<Token>:said = raw list_init::<Token>(4i64);
+            relay collect(s, @said);
+            if (!(raw at(s, Tok.KwFor))) { for (int64:i in 0i64...said.count) { drop list_push(@d.nest, said[i]); } }
+            continue;
+        }
+        bool:block = begins && t.kind == Tok.LBrace;
+        // Blocks in it can end, but not the one that it all is.
+        if (!block && open == 0i64 || t.kind == Tok.RBrace && open == 1i64 || t.kind == Tok.Omp) {
+            drop err(s, t.loc, SYN + 112i64, `this is about &{many} loops, one in another, and here's something else`);
+            fail Syntax;
+        }
+        if (t.kind == Tok.KwFor || t.kind == Tok.KwWhile || t.kind == Tok.KwDo) { drop err(s, t.loc, SYN + 112i64, NO_LOOP); fail Syntax; }
+        if (d.strict && !block && t.kind != Tok.Semi && t.kind != Tok.RBrace) { drop err(s, t.loc, SYN + 112i64, is (d.whole == 0i64) : "there can't be anything between the loops that `tile` is about" : "where turns wait for others, there can't be anything between the loops"); fail Syntax; }
+        if (!block && raw opens(t.kind)) { relay collect(s, @d.nest); begins = t.kind == Tok.LBrace; continue; }
+        drop list_push(@d.nest, t);
+        drop advance(s);
+        begins = block || t.kind == Tok.Semi || t.kind == Tok.RBrace;
+        if (block) { open += 1i64; } else if (t.kind == Tok.RBrace) { open -= 1i64; }
+    }
+    pass raw note_declared(s, d, from);
+};
+
+pub fixed string:NO_LOOP = "OpenMP allows no other loop between those that a directive is about";
+
+// The names that are declared there. How often the loops further in go round can't depend on them, as that's worked out before.
+func:note_declared = NIL(Session->:s, Directive->:d, int64:from) never fails {
+    List<Token>:all = raw list_init::<Token>(16i64);
+    for (int64:i in from...d.nest.count) { drop list_push(@all, d.nest[i]); }
+    pass raw names_declared(s, @all, 0i64, @d.declared);
+};
+
+// Which variables these tokens declare. `level` is 1 if they're all in one declaration, whose beginning may not be there.
+pub func:names_declared = NIL(Session->:s, List<Token>->:all, int64:level, List<SymId>->:to) never fails {
+    int64:n = all.count;
+    bool:begins = level == 0i64;
+    bool:declares = level == 1i64;
+    bool:value = false;
+    int64:i = 0i64;
+    while (i < n) unbounded {                                   // each turn goes on
+        Token:t = (<-all)[i];
+        if (begins) { declares = raw starts_declaration(s, t); value = false; }
+        begins = level == 0i64 && (t.kind == Tok.Semi || t.kind == Tok.LBrace || t.kind == Tok.RBrace);
+        i += 1i64;
+        if (!declares || begins) { continue; }
+        if (raw opens(t.kind)) {
+            int64:open = 1i64;
+            while (i < n && open > 0i64) unbounded {
+                if (raw opens((<-all)[i].kind)) { open += 1i64; }
+                if (raw closes((<-all)[i].kind)) { open -= 1i64; }
+                i += 1i64;
+            }
+            continue;
+        }
+        if (t.kind == Tok.Eq) { value = true; }
+        if (t.kind == Tok.Comma) { value = false; }
+        if (value || t.kind != Tok.Ident || i >= n) { continue; }
+        Tok:next = (<-all)[i].kind;
+        if (next == Tok.Eq || next == Tok.Semi || next == Tok.Comma || next == Tok.LBracket) { drop list_push(to, t.sym); }
+    }
+    pass NIL;
+};
+
+pub func:check_known = NIL(Session->:s, Directive->:d, Head:h) {
+    for (int64:i in 0i64...d.declared.count) {
+        SymId:name = d.declared[i];
+        if (!(raw in_head(s, h, name)) && !(h.type_count == 0i64 && h.name.i == name.i)) { continue; }
+        drop err(s, h.loc, SYN + 112i64, `how often this loop goes round has to be known before the one around it begins, and "&{raw name_of(s, name)}" is declared between them`);
+        fail Syntax;
+    }
+    pass NIL;
+};
+
+// --- back to the parser -------------------------------------------------------------------------------------------------------------
+
+// In `nest`, where the head of the loop `j` was.
+pub func:mark_loop = NIL(Directive->:d, int64:j) never fails { pass raw list_push(@d.nest, Token{ kind: Tok.OmpBody, flags: FROM_OMP, sym: NO_SYM, at: -1i64 - j, len: 0i64, loc: NO_LOC }); };
+
+// What has been made since `mark` goes to `to`.
+pub func:move_made = NIL(Session->:s, int64:mark, List<Token>->:to) never fails {
+    for (int64:i in mark...s.omp_out.count) { drop list_push(to, s.omp_out[i]); }
+    pass raw list_truncate(@s.omp_out, mark);
+};
+
+// The program's statement that comes next, with `after` behind it.
+func:put_inside = NIL(Session->:s, int64:braces, string:after) never fails {
+    drop put_body_of(s, braces, true, 0i64, 0i64, 0i64);
+    int64:b = s.omp_bodies.count - 1i64;
+    int64:from = s.omp_out.count;
+    drop put(s, after);
+    s.omp_bodies[b].count = s.omp_out.count - from;
+    s.omp_bodies[b].between = true;
+    pass NIL;
+};
+
+// All the loops have been read. Where only braces can be around them, their number says it all.
+pub func:settle_nest = NIL(Session->:s, Directive->:d) never fails {
+    bool:plain = true;
+    for (int64:i in 0i64...d.nest.count) {
+        Token:t = d.nest[i];
+        if (t.kind == Tok.LBrace) { d.braces += 1i64; plain = plain && d.strict; }
+        else if (t.kind != Tok.Semi && (t.kind != Tok.OmpBody || t.at >= 0i64)) { plain = false; }
+    }
+    if (plain) { pass raw list_clear(@d.nest); }
+    d.braces = 0i64;
+    int64:mark = s.omp_out.count;
+    for (int64:i in 0i64...d.nest.count) {
+        Token:t = d.nest[i];
+        if (t.kind != Tok.OmpBody || t.at >= 0i64) { drop put_token(s, t); continue; }
+        // The loop's own variable is there only from here on: before that, its name is another one's.
+        int64:j = -1i64 - t.at;
+        Head:h = d.loops[j];
+        if (h.type_count == 0i64) { drop put(s, "do"); drop put_inside(s, 0i64, "while (0);"); continue; }
+        SymId:own = raw intern(s, `__omp_v_&{d.k}_&{j}`);
+        drop put(s, "{");
+        drop put_own(s, h.type_first, h.type_count);
+        drop put_around(s, "", h.name, " = ");
+        drop put_name(s, own);
+        drop put_around(s, "; (void) ", h.name, "; do");
+        drop put_inside(s, 0i64, "while (0); }");
+        d.loops[j].name = own;
+        for (int64:m in j + 1i64...d.loops.count) {
+            Head:x = d.loops[m];
+            drop rename(s, x.from, x.from_count, h.name, own);
+            drop rename(s, x.to, x.to_count, h.name, own);
+            drop rename(s, x.step, x.step_count, h.name, own);
+        }
+    }
+    drop list_clear(@d.nest);
+    pass raw move_made(s, mark, @d.nest);
+};
+
+func:rename = NIL(Session->:s, int64:first, int64:count, SymId:name, SymId:own) never fails {
+    for (int64:i in first...first + count) {
+        if (raw is_name(s, i, first + count, name) && !(i > first && (s.omp_tokens[i - 1i64].kind == Tok.Dot || s.omp_tokens[i - 1i64].kind == Tok.Arrow))) { s.omp_tokens[i].sym = own; }
+    }
+    pass NIL;
+};
+
+// The parser goes on with all that, up to the statement that it's at. `braces` is how many were open where the loops began.
+pub func:give_nest = NIL(Session->:s, Directive->:d, int64:braces) never fails {
+    int64:i = d.nest.count;
+    if (i == 0i64) { pass NIL; }
+    drop list_push(@s.ahead, s.tok);
+    int64:last = -1i64;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        drop list_push(@s.ahead, d.nest[i]);
+        if (last < 0i64 && d.nest[i].kind == Tok.OmpBody) { last = d.nest[i].at; }
+    }
+    if (last >= 0i64) { s.omp_bodies[last].between = false; }
+    drop advance(s);
+    s.braces = braces;
+    pass NIL;
+};
+
+// --- tile and unroll ------------------------------------------------------------------------------------------------------------------
+
+// `tile sizes(4, 8)`, `unroll partial(4)`: how many turns of each loop go together. With no number, that's for npkcee to say.
+func:read_sizes = NIL(Session->:s, Token:t, List<int64>->:sizes) {
+    int64:i = t.at + 1i64;
+    int64:stop = t.at + t.len;
+    bool:tiles = raw reads(s, t.at, stop, "tile");
+    bool:full = false;
+    while (i < stop) unbounded {                                // each turn goes on
+        if (raw is_kind(s, i, stop, Tok.Comma)) { i += 1i64; continue; }
+        bool:known = is (tiles) : raw reads(s, i, stop, "sizes") : raw reads(s, i, stop, "partial") || raw reads(s, i, stop, "full");
+        if (!known) { drop err(s, s.omp_tokens[i].loc, SYN + 111i64, is (tiles) : "`tile` is followed by how large the tiles are: `sizes(4, 8)`" : "`unroll` can be followed by `full`, `partial` or `partial(4)`"); fail Syntax; }
+        if (sizes.count > 0i64 || full) { drop err(s, s.omp_tokens[i].loc, SYN + 111i64, "that has been said before"); fail Syntax; }
+        if (raw reads(s, i, stop, "full")) { full = true; i += 1i64; continue; }
+        i += 1i64;
+        if (!(raw is_kind(s, i, stop, Tok.LParen))) {
+            if (tiles) { i = stop; break; }
+            drop list_push(sizes, 1i64);
+            continue;
+        }
+        int64:last = (raw past_brackets(s, i, stop)) - 1i64;
+        while (i < last) unbounded {                            // each turn reads a number
+            int64:next = raw next_of(s, i + 1i64, last, Tok.Comma);
+            if (next == i + 1i64) { drop err(s, t.loc, SYN + 111i64, "how many turns of a loop go together has to be a number from 1 on, and here's nothing"); fail Syntax; }
+            int64:size = relay number_for(s, i + 1i64, next - i - 1i64, "how many turns of a loop go together");
+            if (size < 1i64) { drop err(s, s.omp_tokens[i + 1i64].loc, SYN + 111i64, "how many turns of a loop go together has to be a number from 1 on"); fail Syntax; }
+            drop list_push(sizes, size);
+            i = next;
+        }
+        if (!tiles && sizes.count != 1i64) { drop err(s, t.loc, SYN + 111i64, "`unroll partial` is about one loop, so there's one number"); fail Syntax; }
+        i = last + 1i64;
+    }
+    if (tiles && sizes.count == 0i64) { drop err(s, t.loc, SYN + 111i64, "`tile` has to be followed by how large the tiles are: `sizes(4, 8)`"); fail Syntax; }
+    pass NIL;
+};
+
+// Loops go from tile to tile, and others in them go through the turns of a tile. A directive before that is about the ones from tile to tile, of which it needs `room`.
+pub func:read_remade = NIL(Session->:s, Directive->:d, Token:t, int64:room) {
+    List<int64>:sizes = raw list_init::<int64>(2i64);
+    relay read_sizes(s, t, @sizes);
+    int64:many = sizes.count;
+    if (many == 0i64) { drop err(s, t.loc, SYN + 112i64, "another directive can be about what `unroll` makes of a loop only if that's `unroll partial`"); fail Syntax; }
+    if (many < room) { drop err(s, t.loc, SYN + 112i64, `the directive before this one is about &{room} more loops, one in another, and this makes &{many}`); fail Syntax; }
+    Directive:own = raw new_directive(s, 0i64, t.loc);
+    own.alone = d.alone;
+    own.strict = true;
+    for (int64:i in 0i64...d.around.count) { drop list_push(@own.around, d.around[i]); }
+    for (int64:i in 0i64...d.loops.count) { drop list_push(@own.around, d.loops[i].name); }
+    for (int64:i in 0i64...d.declared.count) { drop list_push(@own.declared, d.declared[i]); }
+    for (int64:i in 0i64...d.mine.count) { drop list_push(@own.mine, d.mine[i]); }
+    own.together = many;
+    relay read_loops(s, @own, many);
+    bool:varies = own.varies;
+    for (int64:i in 0i64...own.around.count) { for (int64:j in 0i64...many) { if (raw in_head(s, own.loops[j], own.around[i])) { varies = true; } } }
+    if (varies) { drop err(s, t.loc, SYN + 113i64, `npkcee can't do this with loops of which an inner one isn't as long every time`); fail Syntax; }
+
+    // How often they go round is worked out before everything else.
+    for (int64:i in 0i64...own.before.count) { drop list_push(@d.before, own.before[i]); }
+    for (int64:i in 0i64...own.after.count) { drop list_push(@d.after, own.after[i]); }
+    int64:mark = s.omp_out.count;
+    drop put_counts(s, @own);
+    drop move_made(s, mark, @d.before);
+
+    for (int64:j in 0i64...room) {
+        List<Token>:head = raw list_init::<Token>(32i64);
+        drop put(s, raw tile_head(@own, j, sizes[j]));
+        drop move_made(s, mark, @head);
+        int64:from = raw keep_tokens(s, @head);
+        Head:h = relay read_head(s, from, s.omp_tokens.count, t.loc);
+        drop list_push(@d.loops, h);
+    }
+    drop put(s, "{");
+    for (int64:j in room...many) { drop put(s, "for " + raw tile_head(@own, j, sizes[j])); }
+    for (int64:j in 0i64...many) {
+        string:n = `&{own.k}_&{j}`;
+        string:size = `&{sizes[j]}`;
+        drop put(s, `for (unsigned long long __omp_t_&{n} = __omp_f_&{n}, __omp_u_&{n} = __omp_n_&{n} - __omp_f_&{n} < &{size} ? __omp_n_&{n} : __omp_f_&{n} + &{size}; __omp_t_&{n} < __omp_u_&{n}; __omp_t_&{n}++)`);
+    }
+    drop put(s, "{");
+    for (int64:j in 0i64...many) {
+        Head:h = own.loops[j];
+        bool:there = own.alone;
+        for (int64:i in 0i64...own.mine.count) { if (own.mine[i].i == h.name.i) { there = true; } }
+        if (h.type_count > 0i64) { drop put_own(s, h.type_first, h.type_count); }
+        else if (!there) { drop put_around(s, "__typeof_unqual__(", h.name, ")"); }
+        drop put_around(s, "", h.name, " = " + raw value_at(@own, j, `__omp_t_&{own.k}_&{j}`) + ";");
+        if (h.type_count > 0i64 || !there) { drop put_around(s, "(void) ", h.name, ";"); }
+    }
+    drop put_inside(s, own.braces, "} }");
+    drop move_made(s, mark, @d.nest);
+    for (int64:i in 0i64...own.nest.count) { drop list_push(@d.nest, own.nest[i]); }
+    if (!own.alone) { pass NIL; }
+    // After the loops their variables are what they are without the directive.
+    for (int64:j in 0i64...many) {
+        Head:h = own.loops[j];
+        if (h.type_count == 0i64) { drop put_around(s, "", h.name, " = " + raw value_at(@own, j, `__omp_n_&{own.k}_&{j}`) + ";"); }
+    }
+    pass raw move_made(s, mark, @d.after);
+};
+
+func:tile_head = string(Directive->:d, int64:j, int64:size) never fails {
+    string:f = `__omp_f_&{d.k}_&{j}`;
+    pass `(unsigned long long &{f} = 0; &{f} < __omp_n_&{d.k}_&{j}; &{f} += &{size})`;
+};
+
+// One of them that no other directive is about.
+pub func:put_remade = NIL(Session->:s, Token:t) {
+    if (raw reads(s, t.at, t.at + t.len, "unroll")) {
+        // LLVM unrolls loops as it sees fit.
+        List<int64>:sizes = raw list_init::<int64>(2i64);
+        relay read_sizes(s, t, @sizes);
+        if (!(raw at(s, Tok.KwFor)) && !(raw remakes(s, s.tok))) { drop err(s, s.tok.loc, SYN + 112i64, "there should be a `for` after this directive"); fail Syntax; }
+        pass raw put_body(s, 0i64);
+    }
+    Directive:d = raw new_directive(s, 0i64, t.loc);
+    d.alone = true;
+    int64:braces = s.braces;
+    relay read_remade(s, @d, t, 0i64);
+    drop give_nest(s, @d, braces);
+    drop put(s, "{");
+    for (int64:i in 0i64...d.before.count) { drop put_token(s, d.before[i]); }
+    drop put_body_of(s, 0i64, true, 0i64, d.k, 0i64);
+    s.omp_bodies[s.omp_bodies.count - 1i64].between = true;
+    for (int64:i in 0i64...d.after.count) { drop put_token(s, d.after[i]); }
+    pass raw put(s, "}");
+};

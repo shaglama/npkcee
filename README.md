@@ -11,7 +11,7 @@ A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp
 - **C89 to C23**, and what's known of C2y: `_Defer`, `if` with a declaration, `_Countof`, loops with names. `-pedantic` says what isn't in the one that's followed.
 - **GNU C** as real programs use it: statement expressions, inline assembly, vectors, functions inside others, labels as values, over a hundred attributes, and the builtins.
 - **MMX, SSE, AVX, AVX2 and AVX-512**, AES, SHA, FMA and the other sets of instructions with their functions in `<immintrin.h>` and by GCC's own names, `target(...)` and `ifunc`.
-- **OpenMP 5.0** and much of 5.1 and 5.2, with GCC's `libgomp`.
+- **OpenMP**, with what GCC 15 has of 5.1, 5.2 and 6.0, and GCC's `libgomp`.
 - **Numbers**: `__int128`, `_BitInt` up to 65,535 bits, `_Float16`, `__bf16`, `__float128`, complex numbers, and decimal floating point.
 - **Checks** that go into a program: `-fsanitize=` for addresses, threads, leaks, memory without a value and C's own rules, `_FORTIFY_SOURCE`, stack protectors, and `--coverage`.
 - **Warnings** with GCC's names, over 150 of them, and messages in plain words.
@@ -87,7 +87,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 
 | | |
 |---|---|
-| OpenMP | All 530 of [GCC's own tests](tests/openmp.py) for it that are programs for this machine are right. In 8,400 random loops with every kind of schedule each turn is done once, with the right values |
+| OpenMP | All 633 of [GCC 15's own tests](tests/openmp.py) for it that are programs for this machine are right, and of 893 that are only compiled npkcee takes and refuses all but [76](tests/openmp_known.txt) as GCC does. In 13,000 random loops with every kind of schedule, tiles, and code between them, each turn is done once, with the right values |
 | Decimal floating point | 4,800 [random sums](tests/decimals.py) and conversions give GCC's bytes, as constants and when the program runs, and so do GCC's own tests that are programs |
 | MMX, SSE to SSE4.2, AES, AVX, AVX2, FMA, F16C | [each of the 555 functions](tests/sse.py) up to AES and of the [410 others](tests/avx.py) gives what Clang's gives |
 | AVX-512 and what came after it | So does [each of 3,900 functions](tests/avx512.py) of its first five sets. The other 1,300 are for processors that the machine used doesn't have: they come to the same instructions as with Clang |
@@ -100,7 +100,8 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Processors, macros, sizes and profiles | In [6,000 random mixes](tests/options.py) of `-march=`, `-msse4.2` and their like, npkcee refuses the same names as GCC and tells a program of the same instructions, 105 sets of them. Other options change the same macros, sizes, stack frames and tables, programs with 6 GB of arrays run, and gprof counts the same calls |
 | Checks of lengths | [1,000 random programs](tests/fortified.py) with `_FORTIFY_SOURCE` at levels 1 to 3 write up to the end of 30 places each and past it. npkcee's never stop where neither GCC's nor Clang's do, and they stop where both do, but for one rare kind of pointer |
 | Atomic work, and what LLVM is told about memory | [765 kinds of atomic work](tests/atomics.py) keep the order that Clang's code keeps, and [86,000 random accesses](tests/accesses.py) are as wide as Clang's and promise no more about their address. Mistakes in these are seldom seen when a program runs: one was found in each, and both are corrected |
-| Assembly in C | [4,000 random `asm` statements](tests/asm_words.py) ask LLVM for the same registers, memory and constants as Clang's |
+| Assembly in C | [4,000 random `asm` statements](tests/asm_words.py) ask LLVM for the same registers, memory and constants as Clang's, and 2,000 [random programs](tests/asm_runs.py) with others do what GCC's do |
+| `<math.h>` in constants | 60,000 [random calls](tests/mathematics.py) such as `static const double x = atan2(1, 3);`, in five sizes of number: npkcee works out those that GCC does, with the same bytes |
 
 ### Warnings
 
@@ -118,7 +119,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Debugging | gdb says the same of npkcee's programs as of Clang's, word for word, in [four talks](tests/debug) about lines, scopes, variables and types, one of them with a program in assembly |
 | [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads npkcee's code. Its own 436 tests in C have the right answers, but for two where [npkcee's code says more or less than Clang's](tests/nikos.py) |
 | Being stopped | INT, TERM and HUP at any moment, to npkcee alone or to all that it runs: [no folder, no program and no half of a file](tests/stopping.py) is left |
-| Broken C | 2,441 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
+| Broken C | 2,611 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 | Date and time | `__TIMESTAMP__` is right at [278,000 times](tests/clock.py) from 1901 to 2242, in 1,198 time zones, by as many random rules and with as many made-up files: it's what the C library says |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.

@@ -839,7 +839,7 @@ pub fixed string:COMMAND_LINE = "<command line>";
 // Reads all of a text that isn't the program's: the macros that are built in, or -D's.
 pub func:read_setup = NIL(Session->:s, string:name, string:content) never fails {
     SymId:sym = raw intern(s, name);
-    FileId:f = raw add_file(s, sym, sym, content, -1i64, true, NO_LOC);
+    FileId:f = raw add_file(s, sym, sym, content, -1i64, !(raw name.eq(COMMAND_LINE)), NO_LOC);
     drop start_reading(s, f);
     while ((raw pp_next(s)).kind != Tok.Eof) unbounded { }      // each turn reads a token
     pass NIL;

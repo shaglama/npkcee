@@ -1,0 +1,355 @@
+// What OpenMP doesn't allow, where it can be seen from the directive and its clauses. See openmp.npk. Without that a program could be compiled, and do something else than
+// what it seems to say, or wait forever.
+
+mod:omp_rules;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./omp_meta.npk".stands_alone;
+use "./omp_words.npk".*;
+use "./openmp.npk".*;
+use "./tokens.npk".*;
+
+func:not_so = NIL(Session->:s, Loc:loc, string:message) { drop err(s, loc, SYN + 111i64, message); fail Syntax; };
+
+// --- clauses ------------------------------------------------------------------------------------------------------------------------------
+
+// A number that's written there, with a sign or without. `known` is false for anything else.
+#[derive(Copy)]
+struct:Known = { bool:known; int64:v; };
+
+func:number_at = Known(Session->:s, int64:first, int64:stop) never fails {
+    bool:below = raw is_kind(s, first, stop, Tok.Minus);
+    int64:i = is (below) : first + 1i64 : first;
+    if (i + 1i64 != stop || !(raw is_kind(s, i, stop, Tok.Number))) { pass Known{ known: false, v: 0i64 }; }
+    string:t = raw spelling(s, s.omp_tokens[i]);
+    int64:v = 0i64;
+    for (int64:k in 0i64...t.len) {
+        if (t.ptr[k] < 48u8 || t.ptr[k] > 57u8 || k > 15i64 || k == 0i64 && t.len > 1i64 && t.ptr[0i64] == 48u8) { pass Known{ known: false, v: 0i64 }; }
+        v = v * 10i64 + ((t.ptr[k] - 48u8) => int64);
+    }
+    pass Known{ known: true, v: is (below) : -v : v };
+};
+
+// `a[2:n]`, with the type of `a`: where a part begins can't be before the array, and it can't go on past its end.
+func:check_part = NIL(Session->:s, Clause:c, int64:name, int64:stop) {
+    QT:ty = (raw decl_of(s, s.omp_tokens[name].sym)).ty;
+    int64:i = name + 1i64;
+    bool:some = c.of == Of.Reduction || c.of == Of.InReduction || c.of == Of.TaskReduction || c.of == Of.Depend;
+    while (raw is_kind(s, i, stop, Tok.LBracket)) unbounded {                   // each turn reads a pair of brackets
+        int64:last = (raw past_brackets(s, i, stop)) - 1i64;
+        int64:colon = raw next_of(s, i + 1i64, last, Tok.Colon);
+        bool:fixed_one = raw is_array(s, ty);
+        if (!fixed_one && !(raw is_pointer(s, ty))) { pass NIL; }
+        int64:many = is (fixed_one) : s.types[ty.t.i].len : -1i64;
+        ty = s.types[ty.t.i].elem;
+        Known:from = raw number_at(s, i + 1i64, colon);
+        bool:counted = colon < last;
+        int64:next = is (counted) : raw next_of(s, colon + 1i64, last, Tok.Colon) : last;           // `a[0:n:2]`
+        Known:some_of = raw number_at(s, colon + 1i64, next);
+        int64:first = is (from.known) : from.v : 0i64;
+        Loc:loc = s.omp_tokens[i].loc;
+        if (counted && fixed_one && from.known && from.v < 0i64) { relay not_so(s, loc, "this part begins before the array does"); }
+        if (counted && some_of.known && some_of.v < 0i64) { relay not_so(s, loc, "a part of an array can't have less than nothing in it"); }
+        if (counted && some_of.known && some_of.v == 0i64 && some) { relay not_so(s, loc, "there's nothing in this part of the array"); }
+        if (counted && many >= 0i64 && (first > many || some_of.known && next == last && first + some_of.v > many)) { relay not_so(s, loc, `the array has &{many} elements, and this goes on past them`); }
+        if (counted && !fixed_one && colon + 1i64 == last && c.of != Of.Affinity) { relay not_so(s, loc, "nobody knows how much there is behind a pointer, so the part needs a length"); }
+        i = last + 1i64;
+    }
+    pass NIL;
+};
+
+// `target data` and its like say where variables go, and there's no use in one that doesn't.
+pub func:check_mapped = NIL(Session->:s, Directive->:d, string:which, Loc:loc) {
+    bool:some = raw has_clause(d, Of.Map) || raw which.eq("data") && (raw has_clause(d, Of.UseDevicePtr) || raw has_clause(d, Of.UseDeviceAddr));
+    if (!some) { relay not_so(s, loc, "nothing says which variables this is about: there's no `map`"); }
+    if (raw which.eq("data")) { pass NIL; }
+    bool:enters = raw which.eq("enter");
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        int64:colon = raw next_of(s, c.first, c.first + c.count, Tok.Colon);
+        if (c.of != Of.Map || colon == c.first + c.count) { continue; }
+        string[4]:wrong = [ "from", "release", "delete", "" ];
+        if (!enters) { wrong = [ "to", "alloc", "storage", "" ]; }
+        for (int64:k in c.first...colon) { for (int64:n in 0i64...3i64) { if (raw reads(s, k, colon, wrong[n])) { relay not_so(s, s.omp_tokens[k].loc, is (enters) : "variables go to the device here: `to`, `alloc` or `tofrom`" : "variables come back here: `from`, `release`, `delete` or `tofrom`"); } } }
+    }
+    pass NIL;
+};
+
+func:is_named = bool(Session->:s, Directive->:d, Of:of, SymId:name) never fails {
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        if (c.of != of) { continue; }
+        for (int64:k in c.first...c.first + c.count) {
+            if (s.omp_tokens[k].kind == Tok.Ident && s.omp_tokens[k].sym.i == name.i && (k == c.first || raw starts_item(s.omp_tokens[k - 1i64].kind))) { pass true; }
+        }
+    }
+    pass false;
+};
+
+func:starts_item = bool(Tok:before) never fails { pass before == Tok.Comma || before == Tok.Colon || before == Tok.LParen; };
+
+pub func:check_clauses = NIL(Session->:s, Directive->:d) {
+    // `if (parallel: x) if (task: y)`
+    List<string>:about = raw list_init::<string>(2i64);
+    string[12]:names = [ "parallel", "task", "taskloop", "simd", "teams", "target", "cancel", "", "", "", "", "" ];
+    int64[12]:parts = [ PARALLEL, TASK, TASKLOOP, SIMD, TEAMS, TARGET, CANCEL, 0i64, 0i64, 0i64, 0i64, 0i64 ];
+    int64:bare = 0i64;
+    int64:said = 0i64;
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        int64:stop = c.first + c.count;
+        if (c.of == Of.If) {
+            int64:colon = c.first;
+            while (colon < stop && s.omp_tokens[colon].kind == Tok.Ident) decreases stop - colon { colon += 1i64; }
+            if (colon == c.first || !(raw is_kind(s, colon, stop, Tok.Colon))) { bare += 1i64; continue; }
+            int64:which = -1i64;
+            for (int64:k in 0i64...7i64) { if (raw reads(s, c.first, stop, names[k])) { which = k; } }
+            if (which < 0i64 || (d.whole & parts[which]) == 0i64) { relay not_so(s, c.loc, `this directive has no "&{raw spelling(s, s.omp_tokens[c.first])}" that the condition could be about`); }
+            if ((said & (1i64 << which)) != 0i64) { relay not_so(s, c.loc, `there is an "if" about "&{names[which]}" already`); }
+            said = said | 1i64 << which;
+            continue;
+        }
+        bool:listed = false;
+        bool:once = false;
+        pick (c.of) {
+            (Of.Nontemporal, Of.IsDevicePtr, Of.HasDeviceAddr, Of.UseDevicePtr, Of.UseDeviceAddr, Of.Aligned) { listed = true; once = true; },
+            (Of.Reduction, Of.InReduction, Of.TaskReduction, Of.Depend, Of.Affinity, Of.Map) { listed = true; },
+            (Of.Allocate) {
+                int64:from = raw next_of(s, c.first, stop, Tok.Colon);
+                int64:from_here = is (from < stop) : from + 1i64 : c.first;
+                for (int64:k in from_here...stop) {
+                    if (s.omp_tokens[k].kind != Tok.Ident) { continue; }
+                    SymId:name = s.omp_tokens[k].sym;
+                    bool:own = false;
+                    Of[7]:all = [ Of.Private, Of.First, Of.Last, Of.Reduction, Of.InReduction, Of.TaskReduction, Of.Linear ];
+                    for (int64:n in 0i64...7i64) { if (raw is_named(s, d, all[n], name)) { own = true; } }
+                    if (!own) { relay not_so(s, s.omp_tokens[k].loc, `no clause here says that anybody has a "&{raw name_of(s, name)}" for himself, so there's no memory to ask for`); }
+                }
+            },
+            (*) { }
+        }
+        if (!listed) { continue; }
+        if (c.of == Of.Depend && d.whole == TASKWAIT && raw reads(s, c.first, stop, "mutexinoutset")) { relay not_so(s, c.loc, "a `taskwait` changes nothing, so it's no use that nobody else does at the same time"); }
+        int64:k = c.first;
+        int64:colon = raw next_of(s, c.first, stop, Tok.Colon);
+        if (c.of != Of.Aligned && c.of != Of.Nontemporal && colon < stop) {
+            // `depend(iterator(i = 0:n), in: a[i])`
+            if (raw reads(s, c.first, stop, "iterator") && raw is_kind(s, c.first + 1i64, stop, Tok.LParen)) { colon = raw next_of(s, raw past_brackets(s, c.first + 1i64, stop), stop, Tok.Colon); }
+            k = is (colon < stop) : colon + 1i64 : c.first;
+        }
+        int64:list_stop = is (c.of == Of.Aligned) : colon : stop;
+        while (k < list_stop) unbounded {                       // each turn reads one
+            int64:next = raw next_of(s, k, list_stop, Tok.Comma);
+            if (s.omp_tokens[k].kind == Tok.Ident && (raw decl_of(s, s.omp_tokens[k].sym)).kind == DKind.Var) {
+                SymId:name = s.omp_tokens[k].sym;
+                Decl:v = raw decl_of(s, name);
+                if (once) {
+                    for (int64:m in k + 1i64...list_stop) { if (raw starts_item(s.omp_tokens[m - 1i64].kind) && raw is_kind(s, m, list_stop, Tok.Ident) && s.omp_tokens[m].sym.i == name.i) { relay not_so(s, s.omp_tokens[m].loc, `"&{raw name_of(s, name)}" is in this clause twice`); } }
+                    for (int64:n in i + 1i64...d.clauses.count) { if (d.clauses[n].of == c.of) { for (int64:m in d.clauses[n].first...d.clauses[n].first + d.clauses[n].count) { if (s.omp_tokens[m].kind == Tok.Ident && s.omp_tokens[m].sym.i == name.i) { relay not_so(s, s.omp_tokens[m].loc, `"&{raw name_of(s, name)}" is in such a clause already`); } } } }
+                }
+                if ((c.of == Of.Aligned || c.of == Of.IsDevicePtr || c.of == Of.UseDevicePtr) && !(raw is_pointer(s, v.ty)) && !(raw is_array(s, v.ty))) { relay not_so(s, s.omp_tokens[k].loc, `"&{raw name_of(s, name)}" is no pointer and no array`); }
+                if (c.of == Of.Map && (raw is_named(s, d, Of.Private, name) || raw is_named(s, d, Of.First, name)) && (d.whole & (TARGET | PARALLEL | TEAMS | SHARES)) == TARGET) { relay not_so(s, s.omp_tokens[k].loc, `"&{raw name_of(s, name)}" is in a "map" and in another clause, and it can't be both`); }
+                relay check_part(s, c, k, next);
+            }
+            k = next + 1i64;
+        }
+    }
+    if (bare > 0i64 && said != 0i64) { relay not_so(s, d.loc, "one `if` here says what it's about and another one doesn't"); }
+    int64:how = raw clause_at(d, Of.Schedule);
+    if (how >= 0i64 && raw has_clause(d, Of.Ordered) && raw reads(s, d.clauses[how].first, d.clauses[how].first + d.clauses[how].count, "nonmonotonic")) { relay not_so(s, d.clauses[how].loc, "with `ordered` the turns are handed out in their order, so the schedule can't be nonmonotonic"); }
+    pass NIL;
+};
+
+// --- where a directive can be ----------------------------------------------------------------------------------------------------------------
+
+// The innermost directive around this one that has threads, teams, tasks or a loop, and which one that is.
+pub func:check_nesting = NIL(Session->:s, int64:parts, Loc:loc) {
+    int64:i = s.omp_open.count;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        int64:around = s.omp_bodies[s.omp_open[i].body].kind;
+        if (around == 0i64) { continue; }
+        // In the last part of `teams`, and not in `teams distribute`
+        if ((around & TEAMS) != 0i64 && (around & (DISTRIBUTE | PARALLEL | LOOP)) == 0i64 && (parts & (DISTRIBUTE | PARALLEL | LOOP)) == 0i64) {
+            drop err(s, loc, SYN + 116i64, "right in a `teams` there can only be `distribute`, `parallel` and `loop`: a team is no more than one thread yet");
+            fail Syntax;
+        }
+        if ((parts & TEAMS) != 0i64 && (parts & TARGET) == 0i64 && (around & TARGET) == 0i64) {
+            drop err(s, loc, SYN + 116i64, "`teams` can only be right in a `target`, or in no other directive");
+            fail Syntax;
+        }
+        pass NIL;
+    }
+    pass NIL;
+};
+
+// `cancel for` in the loop that it's about. Things of another kind around it are in the way.
+pub func:check_cancel = NIL(Session->:s, int64:what, string:name, Loc:loc) {
+    int64[9]:kinds = [ 0i64, PARALLEL, FOR, 0i64, SECTIONS, 0i64, 0i64, 0i64, TASK | TASKLOOP ];
+    int64:i = s.omp_open.count;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        int64:around = s.omp_bodies[s.omp_open[i].body].kind;
+        if (around == 0i64) { continue; }
+        // The last word of `parallel for` is what's right around it.
+        int64[6]:order = [ SIMD, TASKLOOP, FOR | SECTIONS | LOOP, MASTER | SINGLE | CRITICAL | ORDERED | SCOPE | TASKGROUP | TASK, PARALLEL, DISTRIBUTE | TEAMS | TARGET ];
+        for (int64:k in 0i64...6i64) {
+            if ((around & order[k]) == 0i64) { continue; }
+            if ((around & order[k] & kinds[what]) != 0i64) { pass NIL; }
+            drop err(s, loc, SYN + 112i64, `this isn't right in a "&{name}" that it could be about`);
+            fail Syntax;
+        }
+    }
+    pass NIL;
+};
+
+// --- what a program promises ------------------------------------------------------------------------------------------------------------------
+
+fixed string:DIRECTIVES = " parallel for sections single task taskloop taskyield teams distribute loop simd target scope master masked critical barrier taskwait taskgroup atomic flush ordered cancel cancellation dispatch interop tile unroll scan depobj section error metadirective nothing allocate assume assumes declare requires threadprivate begin end ";
+fixed string:NO_DEEDS = " metadirective allocate assume assumes declare requires threadprivate begin end ";
+
+func:is_one_of = bool(string:all, string:name) never fails {
+    if (name.len == 0i64) { pass false; }
+    for (int64:i in 1i64...all.len - name.len) { if (all.ptr[i - 1i64] == 32u8 && all.ptr[i + name.len] == 32u8 && raw name.eq(string_slice(all, i, i + name.len) ?| "")) { pass true; } }
+    pass false;
+};
+
+// `assume no_openmp holds(n > 0) absent(parallel)`
+pub func:check_assumed = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
+    int64:i = first;
+    string:had = " ";
+    string:meant = " ";
+    if (i == stop) { relay not_so(s, loc, "there should be something that's assumed after this"); }
+    while (i < stop) unbounded {                                // each turn reads a clause
+        if (raw is_kind(s, i, stop, Tok.Comma)) { i += 1i64; continue; }
+        string:word = raw spelling(s, s.omp_tokens[i]) + "";
+        Loc:at = s.omp_tokens[i].loc;
+        bool:lists = raw word.eq("absent") || raw word.eq("contains");
+        bool:holds = raw word.eq("holds");
+        if (!lists && !holds && !(raw word.eq("no_openmp")) && !(raw word.eq("no_openmp_routines")) && !(raw word.eq("no_openmp_constructs")) && !(raw word.eq("no_parallelism"))) {
+            if (word.len > 4i64 && raw (string_slice(word, 0i64, 4i64) ?| "").eq("ext_")) { drop warn_as(s, at, " unknown-pragmas all ", SYN + 117i64, "nothing is known of this extension"); i = is (raw is_kind(s, i + 1i64, stop, Tok.LParen)) : raw past_brackets(s, i + 1i64, stop) : i + 1i64; continue; }
+            relay not_so(s, at, "what can be assumed is absent(...), contains(...), holds(...), no_openmp, no_openmp_constructs, no_openmp_routines and no_parallelism");
+        }
+        if (!lists && !holds) { if (raw is_one_of(had, word)) { relay not_so(s, at, `"&{word}" has been said before`); } had = had + word + " "; i += 1i64; continue; }
+        if (!(raw is_kind(s, i + 1i64, stop, Tok.LParen))) { relay not_so(s, at, `"&{word}" has to say something in brackets`); }
+        int64:last = (raw past_brackets(s, i + 1i64, stop)) - 1i64;
+        if (last <= i + 2i64) { relay not_so(s, at, `"&{word}" has to say something in brackets`); }
+        int64:k = i + 2i64;
+        while (lists && k < last) unbounded {                   // each turn reads a directive's name
+            int64:next = raw next_of(s, k, last, Tok.Comma);
+            string:name = raw spelling(s, s.omp_tokens[is (k < last) : k : i]) + "";
+            // `enter data` and its like have two words or three.
+            bool:two = raw name.eq("target") && (raw reads(s, k + 1i64, next, "data") || raw reads(s, k + 1i64, next, "enter") || raw reads(s, k + 1i64, next, "exit") || raw reads(s, k + 1i64, next, "update")) || raw name.eq("cancellation") || raw name.eq("declare") || raw name.eq("begin") || raw name.eq("end");
+            if (next == k || !(raw is_one_of(DIRECTIVES, name)) || !two && next != k + 1i64) { relay not_so(s, s.omp_tokens[is (k < last) : k : i].loc, "there should be the name of a directive here, of one that isn't put together from others"); }
+            if (raw is_one_of(NO_DEEDS, name)) { relay not_so(s, s.omp_tokens[k].loc, `"&{name}" is no directive that does anything, so there's nothing to say about it`); }
+            for (int64:m in k + 1i64...next) { name = name + "-" + raw spelling(s, s.omp_tokens[m]); }
+            if (raw is_one_of(meant, name)) { relay not_so(s, s.omp_tokens[k].loc, "something has been said about this directive before"); }
+            meant = meant + name + " ";
+            k = next + 1i64;
+        }
+        i = last + 1i64;
+    }
+    pass NIL;
+};
+
+// `begin declare target` and its `end`: which ones are open, as 1 for `declare target` and 2 for `assumes`.
+pub func:open_pair = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
+    bool:begins = raw reads(s, first, stop, "begin");
+    bool:ends = raw reads(s, first, stop, "end");
+    int64:i = is (begins || ends) : first + 1i64 : first;
+    int64:what = is (raw reads(s, i, stop, "assumes")) : 2i64 : (is (raw reads(s, i, stop, "declare") && raw reads(s, i + 1i64, stop, "target")) : 1i64 : 0i64);
+    if (what == 0i64) { pass NIL; }
+    string:name = is (what == 1i64) : "declare target" : "assumes";
+    if (ends) {
+        if (s.omp_pairs.count == 0i64 || s.omp_pairs[s.omp_pairs.count - 1i64].what != what) { drop err(s, loc, SYN + 110i64, `there's no "begin &{name}" for this "end &{name}"`); fail Syntax; }
+        drop list_truncate(@s.omp_pairs, s.omp_pairs.count - 1i64);
+        pass NIL;
+    }
+    // `declare target` with nothing after it begins one as well.
+    if (begins || what == 1i64 && i + 2i64 == stop) { drop list_push(@s.omp_pairs, OmpPair{ what: what, loc: loc }); }
+    pass NIL;
+};
+
+pub func:check_pairs = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...s.omp_pairs.count) {
+        string:name = is (s.omp_pairs[i].what == 1i64) : "declare target" : "assumes";
+        drop err(s, s.omp_pairs[i].loc, SYN + 110i64, `there's no "end &{name}" for this`);
+    }
+    pass NIL;
+};
+
+// `requires reverse_offload, atomic_default_mem_order(seq_cst)`
+pub func:check_required = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
+    int64:i = first;
+    string:had = " ";
+    if (i == stop) { relay not_so(s, loc, "there should be something that's required after this"); }
+    while (i < stop) unbounded {                                // each turn reads a clause
+        if (raw is_kind(s, i, stop, Tok.Comma)) { i += 1i64; continue; }
+        string:word = raw spelling(s, s.omp_tokens[i]) + "";
+        Loc:at = s.omp_tokens[i].loc;
+        bool:order = raw word.eq("atomic_default_mem_order");
+        if (!order && !(raw is_one_of(" unified_address unified_shared_memory reverse_offload dynamic_allocators self_maps ", word))) { relay not_so(s, at, "what can be required is reverse_offload, unified_address, unified_shared_memory, self_maps, dynamic_allocators and atomic_default_mem_order(...)"); }
+        if (raw is_one_of(had, word)) { relay not_so(s, at, `"&{word}" has been said before`); }
+        had = had + word + " ";
+        i += 1i64;
+        if (!order) { continue; }
+        bool:fine = raw is_kind(s, i, stop, Tok.LParen) && raw is_kind(s, i + 2i64, stop, Tok.RParen) && raw is_one_of(" seq_cst acq_rel acquire release relaxed ", raw spelling(s, s.omp_tokens[i + 1i64]));
+        if (!fine) { relay not_so(s, at, "atomic_default_mem_order is seq_cst, acq_rel, acquire, release or relaxed"); }
+        i += 3i64;
+    }
+    pass NIL;
+};
+
+// `flush`, `flush(x, y)`, `flush release`
+pub func:check_flush = NIL(Session->:s, int64:first, int64:stop) {
+    int64:i = is (raw is_kind(s, first, stop, Tok.Comma)) : first + 1i64 : first;
+    if (i < stop && raw is_one_of(" seq_cst acq_rel acquire release ", raw spelling(s, s.omp_tokens[i]))) { pass relay nothing_after(s, i + 1i64, stop); }
+    if (i == stop) { pass NIL; }
+    if (!(raw is_kind(s, i, stop, Tok.LParen))) { relay not_so(s, s.omp_tokens[i].loc, "after `flush` there can be variables in brackets, or seq_cst, acq_rel, acquire or release"); }
+    int64:last = (raw past_brackets(s, i, stop)) - 1i64;
+    i += 1i64;
+    while (i >= 0i64) unbounded { Listed:x = relay listed_at(s, i, last); relay only_a_name(s, x); i = x.next; }          // the list ends
+    pass relay nothing_after(s, last + 1i64, stop);
+};
+
+// A reduction puts together two values that it's given, and can't look at others.
+pub func:check_reducer = NIL(Session->:s, int64:first, int64:count, string:one, string:other) {
+    for (int64:i in first...first + count) {
+        Token:t = s.omp_tokens[i];
+        if (t.kind != Tok.Ident || i > first && (s.omp_tokens[i - 1i64].kind == Tok.Dot || s.omp_tokens[i - 1i64].kind == Tok.Arrow)) { continue; }
+        string:name = raw spelling(s, t);
+        if (raw name.eq(one) || raw name.eq(other)) { continue; }
+        Decl:v = s.decls[s.syms[t.sym.i].decl.i];
+        if (v.kind == DKind.Var && !v.lasting) { relay not_so(s, t.loc, `this is about "&{one}" and "&{other}", and can't look at "&{name}"`); }
+    }
+    pass NIL;
+};
+
+// `declare simd uniform(n) linear(i: 1) simdlen(8)`
+pub func:check_vector_form = NIL(Session->:s, int64:first, int64:stop) {
+    int64:i = first;
+    string:had = " ";
+    while (i < stop) unbounded {                                // each turn reads a clause
+        if (raw is_kind(s, i, stop, Tok.Comma)) { i += 1i64; continue; }
+        string:word = raw spelling(s, s.omp_tokens[i]) + "";
+        Loc:at = s.omp_tokens[i].loc;
+        if (!(raw is_one_of(" simdlen linear aligned uniform inbranch notinbranch ", word))) { relay not_so(s, at, `there's no clause "&{word}" for this directive`); }
+        bool:bare = raw word.eq("inbranch") || raw word.eq("notinbranch");
+        if ((bare || raw word.eq("simdlen")) && raw is_one_of(had, word)) { relay not_so(s, at, `the clause "&{word}" is here twice`); }
+        if (raw word.eq("inbranch") && raw is_one_of(had, "notinbranch") || raw word.eq("notinbranch") && raw is_one_of(had, "inbranch")) { relay not_so(s, at, "the calls can't be always in a branch, and never"); }
+        had = had + word + " ";
+        i += 1i64;
+        if (bare) { continue; }
+        if (!(raw is_kind(s, i, stop, Tok.LParen)) || raw is_kind(s, i + 1i64, stop, Tok.RParen)) { relay not_so(s, at, `the clause "&{word}" has to say something in brackets`); }
+        i = raw past_brackets(s, i, stop);
+    }
+    pass NIL;
+};

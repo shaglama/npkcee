@@ -41,6 +41,7 @@ step "limits" tests/limits.py
 step "damaged C" tests/malformed.py $(pick 1000 20000)
 step "c-testsuite" tests/programs.py build/suites/c-testsuite/tests/single-exec/*.c
 step "floating constants, against Clang" tests/softfloat.py $(pick 20000 1000000)
+step "what <math.h> gives in a constant, against GCC" tests/mathematics.py $(pick 2000 40000)
 step "structs and calls, against Clang" tests/abi.py $(pick 200 10000)
 step "structs and calls, against GCC" tests/abi.py $(pick 50 1000) 5000 --other gcc
 step "structs and calls in Windows' way, against GCC" tests/abi.py $(pick 50 1500) 1 --other gcc --ms
@@ -62,6 +63,7 @@ step "long programs that programs write" tests/long.py $(pick 3000 20000)
 step "what atomic work promises, against Clang" tests/atomics.py
 step "what accesses to memory promise" tests/accesses.py 500
 step "what asm asks for" tests/asm_words.py 500
+step "asm that runs, against GCC" tests/asm_runs.py $(pick 40 2000)
 step "which names a file has" tests/linkage.py 200
 step "which operator goes first, against Clang" tests/precedence.py $(pick 1000 5000)
 step "types beside types, against Clang" tests/type_pairs.py $(pick 3000 40000)

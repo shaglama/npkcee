@@ -382,6 +382,11 @@ func:bits_compared = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never
     Expr:x = s.exprs[(raw before_widening(s, is (raw is_int(s, a)) : b : a)).i];
     if (x.op != EOp.BitAnd && x.op != EOp.BitOr || raw is_int(s, x.a) == raw is_int(s, x.b)) { pass NIL; }
     uint128:mask = s.exprs[(is (raw is_int(s, x.a)) : x.a : x.b).i].v;
+    // One of them can be an int and below 0, and the other the same bits without a sign.
+    int64:bits = raw bits_of(s, raw type_of(s, is (raw is_int(s, a)) : b : a));
+    if (raw bits_of(s, raw type_of(s, is (raw is_int(s, a)) : a : b)) > bits) { bits = raw bits_of(s, raw type_of(s, is (raw is_int(s, a)) : a : b)); }
+    want = raw extended(want, bits, true);
+    mask = raw extended(mask, bits, true);
     bool:apart = is (x.op == EOp.BitAnd) : (mask & want) != want : (mask | want) != want;
     if (apart && raw is_asked(s, loc, SAME)) {
         drop warn_as(s, loc, SAME, TYP + 228i64, `"&{raw op_text(x.op)}" with a number like this never gives the other one, so this is &{raw always(op == EOp.Ne)}`);
@@ -462,12 +467,14 @@ func:sizes_divided = NIL(Session->:s, ExprId:x, ExprId:y, Loc:loc) never fails {
 // --- true or false ----------------------------------------------------------------------------------------------
 
 // `x` as it was written, and `a` its value, where only whether it's true counts.
-pub func:doubt_truth = NIL(Session->:s, ExprId:x, ExprId:a) never fails {
+pub func:doubt_truth = NIL(Session->:s, ExprId:x, ExprId:a, Loc:loc) never fails {
     Expr:e = s.exprs[x.i];
     if (e.written == EOp.Assign && !e.paren && raw is_asked(s, e.loc, BRACKETS)) {
         drop warn_as(s, e.loc, BRACKETS, TYP + 221i64, `this is "=" and not "==". If that's meant, another pair of brackets shows it`);
     }
-    if (raw is_pointer(s, raw type_of(s, a)) && raw is_somewhere(s, a, false) && s.exprs[x.i].op != EOp.Str && raw is_asked(s, s.exprs[a.i].loc, PLACES)) {
+    // A macro that asks doesn't know what it's given. Only for a variable or a function GCC says it there too.
+    bool:by_macro = (raw is_expansion(s.exprs[a.i].loc) || raw is_expansion(loc)) && (raw whose_address(s, a)).ptr[0i64] != 34u8;
+    if (raw is_pointer(s, raw type_of(s, a)) && !by_macro && raw is_somewhere(s, a, true) && s.exprs[x.i].op != EOp.Str && raw is_asked(s, s.exprs[a.i].loc, PLACES)) {
         drop warn_as(s, s.exprs[a.i].loc, PLACES, TYP + 218i64, `&{raw whose_address(s, a)}, so this is always true`);
     }
     if (raw is_integer(s, raw type_of(s, a))) { drop doubt_number_as_truth(s, a); drop doubt_text_equal(s, a, s.exprs[a.i].loc); }
@@ -698,14 +705,10 @@ pub func:number_text = string(uint128:v, bool:uns) never fails {
 fixed string:TOO_LARGE = " overflow constant-conversion ";
 
 // The number `e` goes to a `to` with `width` bits, or all that the type has if that's 0. As with GCC nothing is said of 200 for a `signed char`, or of -1
-// for an `unsigned`: those have the bits that somebody wanted.
+// for an `unsigned`: those have the bits that somebody wanted. Nor of the sides of a `c ? a : b`: `c ? n & 255 : ~0` is a usual way to say that there's none.
 pub func:doubt_number = NIL(Session->:s, ExprId:e, QT:to, int64:width) never fails {
     Expr:x = s.exprs[e.i];
     if (x.op == EOp.Comma) { pass raw doubt_number(s, x.b, to, width); }
-    if (x.op == EOp.Cond) {
-        drop doubt_number(s, x.b, to, width);
-        pass raw doubt_number(s, x.c, to, width);
-    }
     if (s.aside > 0i64 || x.op != EOp.Int || !(raw is_integer(s, to)) || !(raw is_integer(s, x.ty)) || raw number_kind(s, to) == TKind.Bool) { pass NIL; }
     int64:bits = is (width > 0i64) : width : raw bits_of(s, to);
     bool:uns = raw is_unsigned(s, to);

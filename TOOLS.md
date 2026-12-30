@@ -44,7 +44,7 @@ A program is made in these steps, and stops at the first that doesn't give 0:
 | `-fuse-ld=NAME` | `ld.NAME`, or else `NAME`, in `-B`'s folders and then on `$PATH`. `-fuse-ld=lld` is LLVM 20's |
 | `-B DIR` | `ld` and `as` from DIR, if they're there. The C library's and GCC's files that a program starts and ends with too, and DIR is looked in for libraries before the system's folders. More than one can be given, and as with GCC, DIR can also be what the names start with |
 | `--as-path=PROGRAM` | the assembler: a path, or a name to look for on `$PATH`. GCC and Clang don't have this one |
-| `-fno-integrated-as` | C goes by way of the assembler too, where `llc` would write the object file itself |
+| `-fno-integrated-as` | C goes by way of the assembler too, where `llc` would write the object file itself. If nothing else is said that's GNU's `as` then, where there is one |
 | `$COMPILER_PATH` | more folders for `ld` and `as`, with a `:` between them, after those of `-B` |
 | `$NPKCEE_LLVM` | the folder that `opt`, `llc`, `llvm-mc` and `ld.lld` are in |
 | `$NPKCEE_HOME` | the folder that `npkcee_core` is in |

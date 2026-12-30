@@ -86,7 +86,7 @@ pub func:tell_unused_of_file = NIL(Session->:s) never fails {
     }
     for (int64:i in 0i64...s.globals.count) {
         Decl:d = s.decls[s.globals[i].i];
-        if (d.linkage != Linkage.Internal || d.depth != 0i64 || d.owner != 0i64 || d.seen || d.weakref || raw is_spared(d) || raw is_bad(d.ty) || d.ctor != 0i64 || d.dtor != 0i64) { continue; }
+        if (d.linkage != Linkage.Internal || d.depth != 0i64 || d.owner != 0i64 || d.seen || d.used || d.weakref || raw is_spared(d) || raw is_bad(d.ty) || d.ctor != 0i64 || d.dtor != 0i64) { continue; }
         if (d.kind == DKind.Func) {
             if (d.is_inline) { continue; }
             drop say_unused(s, d.loc, " unused-function unused all ", d.name, is (d.defined) : "is a function that's only this file's, and nobody uses it" : "is a function that's only this file's, and it isn't written anywhere");

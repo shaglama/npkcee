@@ -204,7 +204,7 @@ pub func:declare_here = DeclId(Session->:s, Decl:new) never fails {
     }
     Decl:d = new;
     d.depth = s.scope;
-    if (d.kind == DKind.Var && !d.lasting) { d.home = s.fun.i; }
+    if (d.kind == DKind.Var) { if (d.lasting) { d.owner = s.fun.i; } else { d.home = s.fun.i; } }
     DeclId:id = raw add_decl(s, d);
     drop bind(s, new.name, id);
     pass id;
@@ -340,6 +340,10 @@ func:enum_beside = bool(Session->:s, QT:a, QT:b) never fails {
 // neither `static` nor anything that settles it.
 pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
     if (s.omp_waiting > 0i64 && new.kind == DKind.Func) { drop has_variants(s, new.name); }
+    if (s.omp_formed.v != 0i64) {
+        if (new.kind != DKind.Func) { drop err(s, s.omp_formed, SYN + 110i64, "this is about the function that's declared next, and there's something else"); }
+        s.omp_formed = NO_LOC;
+    }
     string:name = raw name_of(s, new.name);
     DeclId:clash = raw here_already(s, new.name);
     DeclId:was = s.syms[new.name.i].shared;

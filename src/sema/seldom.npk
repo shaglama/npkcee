@@ -155,7 +155,7 @@ func:can_be_in = bool(Session->:s, QT:part, QT:whole, int64:deep) never fails {
 
 // `*(float *)&i`, or `((struct t *)&s)->a`. npkcee reads what's there, whatever its type is. Others take it that a float is never where an int is.
 pub func:doubt_alias = NIL(Session->:s, ExprId:e) never fails {
-    if (raw is_quiet_here(s) || !s.opt.optimize) { pass NIL; }
+    if (raw is_quiet_here(s) || s.opt.aliases == 2i64 || !s.opt.goes_far && s.opt.aliases == 0i64) { pass NIL; }
     Expr:x = s.exprs[e.i];
     if (x.op != EOp.Cast || x.written != EOp.Cast || !(raw is_pointer(s, x.ty))) { pass NIL; }
     Expr:a = s.exprs[x.a.i];

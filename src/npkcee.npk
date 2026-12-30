@@ -13,6 +13,7 @@ use "../.nitpick/lib/nsys.npk".sys_cwd;
 use "./contracts/debug_words.npk".*;
 use "./driver/assembling.npk".*;
 use "./driver/leftover.npk".*;
+use "./driver/params.npk".*;
 use "./driver/machine.npk".*;
 use "./driver/profiles.npk".*;
 use "./driver/running.npk".*;
@@ -118,7 +119,7 @@ struct:Work = {
     string:ld_path;                 // --ld-path
     string:ld_name;                 // -fuse-ld
     string:as_path;                 // --as-path
-    bool:as_apart;                  // -fno-integrated-as: C goes by way of the assembler too
+    bool:as_apart;                  // -fno-integrated-as: C goes by way of the assembler too, and that's GNU's if nothing else is said
     List<string>:places;            // -B
     List<string>:for_as;            // -Wa and -Xassembler
     List<string>:folders;           // -I, where assembly finds what it includes too
@@ -346,6 +347,8 @@ func:find_linker = string(Work->:w) never fails {
 func:find_assembler = string(Work->:w) never fails {
     if (w.as_path.len > 0i64) { pass raw program_called(w, w.as_path); }
     string:b = raw in_their_place(w, "as");
+    // -fno-integrated-as is for GNU's, as with Clang, where there is one.
+    if (b.len == 0i64 && w.as_apart) { b = raw find_program(w, "as"); }
     pass is (b.len > 0i64) : b + "" : raw find_llvm(w, "llvm-mc");
 };
 
@@ -571,9 +574,14 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             drop list_push(@w.link, move(value));
         }
         else if (raw starts(a, "-T") || raw starts(a, "-z") || raw starts(a, "-u") && !(raw starts(a, "-un"))) { drop list_push(@w.link, move(a)); }
-        else if (raw a.eq("--param")) { string:unread = relay next_word(argv, @i, a); }                  // for GCC's own optimizer
+        else if (raw a.eq("--param") || raw starts(a, "--param=")) {
+            string:given = is (raw a.eq("--param")) : relay next_word(argv, @i, a) : raw part(a, 8i64, a.len);
+            string:problem = raw param_wrong(given);
+            if (problem.len > 0i64) { drop say(problem); fail Failed; }
+            if (raw starts(given, "ssp-buffer-size=")) { drop list_push(@w.core, "--param=" + given); }
+        }
         // About how GCC goes about it, or what npkcee does anyway.
-        else if (raw starts(a, "--param=") || raw a.eq("-pass-exit-codes") || raw a.eq("-no-canonical-prefixes") || raw a.eq("-canonical-prefixes") || raw a.eq("-no-integrated-cpp") || raw a.eq("-dynamic")) { }
+        else if (raw a.eq("-pass-exit-codes") || raw a.eq("-no-canonical-prefixes") || raw a.eq("-canonical-prefixes") || raw a.eq("-no-integrated-cpp") || raw a.eq("-dynamic")) { }
         else if (raw a.eq("-Qunused-arguments") || raw a.eq("-Wno-unused-command-line-argument")) { w.quiet = true; }          // Clang's
         else if (raw read_profile(@w.profile, a)) { if (w.profile.wrong.len > 0i64) { drop say(w.profile.wrong); fail Failed; } }
         else if (raw starts(a, "-Wp,") || raw a.eq("-Xpreprocessor")) {
@@ -633,7 +641,8 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             drop list_push(@w.core, move(value));
         }
         else {
-            if (raw starts(a, "-fno-pi") || raw starts(a, "-fno-PI")) { w.pic = false; w.pie = false; }
+            if (raw starts(a, "-fno-pi") || raw starts(a, "-fno-PI")) { w.pic = false; if (!w.by_hand) { w.pie = false; } }
+            if (raw a.eq("-fpic") || raw a.eq("-fPIC") || raw a.eq("-fpie") || raw a.eq("-fPIE")) { w.pic = true; if (!w.by_hand) { w.pie = true; } }
             if (raw a.eq("-w")) { w.quiet = true; w.hushed = true; }
             if (raw starts(a, "-W")) { drop read_limit(@w.limits, a); }
             if (raw a.eq("-ffast-math") || raw a.eq("-funsafe-math-optimizations")) { w.fast = true; }

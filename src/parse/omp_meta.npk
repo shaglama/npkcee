@@ -1,0 +1,162 @@
+// `#pragma omp metadirective when(user={condition(n > 100)}: parallel for) otherwise(simd)`: one directive or another. See openmp.npk, and omp_variants.npk for what's in
+// front of the colons.
+//
+// Most of what a selector asks about is known now. Then the directive that fits best is followed as if nothing else had been there. A condition can also be about something
+// that only the running program knows. Then there's an `if` with the program's statement in each branch, after another directive.
+
+mod:omp_meta;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./omp_loops.npk".collect;
+use "./omp_variants.npk".*;
+use "./omp_words.npk".*;
+use "./openmp.npk".*;
+use "./tokens.npk".*;
+
+#[derive(Copy)]
+struct:Choice = { Selector:asks; int64:points; int64:at; int64:len; };          // where the directive is, in `omp_tokens`
+
+// Is there no statement that this directive is about?
+pub func:stands_alone = bool(Session->:s, int64:at, int64:stop) never fails {
+    if (at >= stop) { pass false; }
+    string[17]:words = [ "barrier", "taskwait", "taskyield", "flush", "cancel", "cancellation", "depobj", "error", "interop", "threadprivate", "declare", "requires", "assumes", "begin", "end", "scan", "allocate" ];
+    for (int64:i in 0i64...17i64) { if (raw reads(s, at, stop, words[i])) { pass true; } }
+    if (raw reads(s, at, stop, "target")) { pass raw reads(s, at + 1i64, stop, "update") || raw reads(s, at + 1i64, stop, "enter") || raw reads(s, at + 1i64, stop, "exit"); }
+    if (raw reads(s, at, stop, "ordered")) { for (int64:i in at + 1i64...stop) { if (raw reads(s, i, stop, "depend") || raw reads(s, i, stop, "doacross")) { pass true; } } }
+    pass false;
+};
+
+// The parser's tokens up to the end of the statement that begins here.
+pub func:collect_statement = NIL(Session->:s, List<Token>->:to) {
+    while (true) unbounded {                                    // each turn takes what can be before a statement, or ends
+        Token:t = s.tok;
+        Tok:next = (raw peek(s)).kind;
+        if (t.kind == Tok.Eof || t.kind == Tok.RBrace) { relay wrong(s, 110i64, "there should be a statement after this directive"); }
+        if (t.kind == Tok.LBrace) { pass relay collect(s, to); }
+        if (t.kind == Tok.LBracket && next == Tok.LBracket) { relay collect(s, to); continue; }
+        drop list_push(to, t);
+        drop advance(s);
+        pick (t.kind) {
+            (Tok.Omp) { if (raw stands_alone(s, t.at, t.at + t.len)) { pass NIL; } continue; },
+            (Tok.KwFor, Tok.KwWhile, Tok.KwSwitch) { if (raw at(s, Tok.LParen)) { relay collect(s, to); } continue; },
+            (Tok.KwIf) {
+                if (raw at(s, Tok.LParen)) { relay collect(s, to); }
+                relay collect_statement(s, to);
+                if (!(raw at(s, Tok.KwElse))) { pass NIL; }
+                drop list_push(to, s.tok);
+                drop advance(s);
+                continue;
+            },
+            (Tok.KwDo) { relay collect_statement(s, to); },
+            (Tok.Semi) { pass NIL; },
+            (*) { if (t.kind == Tok.Ident && next == Tok.Colon) { drop list_push(to, s.tok); drop advance(s); continue; } }
+        }
+        bool:label = t.kind == Tok.KwCase || t.kind == Tok.KwDefault;
+        while (!(raw at(s, Tok.Semi)) && !(label && raw at(s, Tok.Colon))) unbounded {            // the statement ends, or the file does
+            if (raw at(s, Tok.Eof) || raw at(s, Tok.RBrace)) { relay wrong(s, 1i64, "this statement has no end"); }
+            if (raw opens(s.tok.kind)) { relay collect(s, to); continue; }
+            drop list_push(to, s.tok);
+            drop advance(s);
+        }
+        drop list_push(to, s.tok);
+        drop advance(s);
+        if (!label) { pass NIL; }
+    }
+    pass NIL;
+};
+
+// A label in the statement can be there once in a function, so in each copy after the first one it has another name.
+func:put_copy_of = NIL(Session->:s, List<Token>->:all, int64:copy) never fails {
+    int64:n = all.count;
+    List<SymId>:labels = raw list_init::<SymId>(1i64);
+    if (copy > 0i64) {
+        for (int64:i in 1i64...n) {
+            Tok:before = is (i > 1i64) : (<-all)[i - 2i64].kind : Tok.Semi;
+            if ((<-all)[i].kind != Tok.Colon || (<-all)[i - 1i64].kind != Tok.Ident) { continue; }
+            if (before == Tok.Semi || before == Tok.LBrace || before == Tok.RBrace || before == Tok.Colon || before == Tok.RParen || before == Tok.KwElse || before == Tok.KwDo) { drop list_push(@labels, (<-all)[i - 1i64].sym); }
+        }
+    }
+    for (int64:i in 0i64...n) {
+        Token:t = (<-all)[i];
+        Tok:before = is (i > 0i64) : (<-all)[i - 1i64].kind : Tok.Semi;
+        Tok:after = is (i + 1i64 < n) : (<-all)[i + 1i64].kind : Tok.Semi;
+        if (t.kind == Tok.Ident && (before == Tok.KwGoto || before == Tok.AndAnd || after == Tok.Colon && before != Tok.Question)) {
+            bool:own = false;
+            for (int64:k in 0i64...labels.count) { if (labels[k].i == t.sym.i) { own = true; } }
+            if (own) {
+                SymId:name = raw intern(s, `&{raw name_of(s, t.sym)}.&{copy}`);
+                t.sym = name;
+            }
+        }
+        drop put_token(s, t);
+    }
+    pass NIL;
+};
+
+pub func:put_metadirective = NIL(Session->:s, int64:first, int64:stop, Token:t) {
+    // The best one comes first, and of two that are as good the one that was written first.
+    List<Choice>:all = raw list_init::<Choice>(4i64);
+    bool:otherwise = false;
+    int64:i = first;
+    while (i < stop) decreases stop - i {
+        if (raw is_kind(s, i, stop, Tok.Comma)) { i += 1i64; continue; }
+        bool:asks = raw reads(s, i, stop, "when");
+        if (!asks && !(raw reads(s, i, stop, "otherwise")) && !(raw reads(s, i, stop, "default")) || !(raw is_kind(s, i + 1i64, stop, Tok.LParen))) {
+            drop err(s, s.omp_tokens[i].loc, SYN + 110i64, "a metadirective has when(...) and otherwise(...)");
+            fail Syntax;
+        }
+        if (otherwise) { drop err(s, s.omp_tokens[i].loc, SYN + 111i64, "`otherwise` comes once, and last"); fail Syntax; }
+        int64:end_at = raw past_brackets(s, i + 1i64, stop);
+        Choice:one = Choice{ asks: FITS, points: 1i64, at: i + 2i64, len: 0i64 };
+        if (asks) {
+            int64:colon = raw next_of(s, one.at, end_at - 1i64, Tok.Colon);
+            one.asks = relay read_selector(s, one.at, colon);
+            one.points = (raw points_here(s, one.asks)) + 1i64;
+            one.at = colon + 1i64;
+        }
+        else { otherwise = true; }
+        one.len = is (one.at < end_at - 1i64) : end_at - 1i64 - one.at : 0i64;
+        if (raw reads(s, one.at, one.at + one.len, "metadirective")) { drop err(s, s.omp_tokens[one.at].loc, SYN + 111i64, "a metadirective can't be about another one"); fail Syntax; }
+        i = end_at;
+        if (one.points == 0i64) { continue; }
+        int64:to = all.count;
+        while (to > 0i64 && all[to - 1i64].points < one.points) decreases to { to -= 1i64; }
+        drop list_insert(@all, to, one);
+    }
+    if (!otherwise) { drop list_push(@all, Choice{ asks: FITS, points: 0i64, at: stop, len: 0i64 }); }
+    // Those after the first one that fits in any case are never meant.
+    int64:many = 1i64;
+    while (raw is_asked_later(all[many - 1i64].asks)) unbounded { many += 1i64; }
+
+    if (many == 1i64) {
+        Token:one = t;
+        one.at = all[0i64].at;
+        one.len = all[0i64].len;
+        if (one.len == 0i64 || raw reads(s, one.at, one.at + one.len, "nothing")) { pass raw put(s, ""); }
+        pass relay follow_directive(s, one);
+    }
+    bool:has_body = false;
+    for (int64:k in 0i64...many) { if (all[k].len > 0i64 && !(raw reads(s, all[k].at, all[k].at + all[k].len, "nothing")) && !(raw stands_alone(s, all[k].at, all[k].at + all[k].len))) { has_body = true; } }
+    List<Token>:body = raw list_init::<Token>(64i64);
+    int64:braces = s.braces;
+    if (has_body) { relay collect_statement(s, @body); }
+    s.braces = braces;
+    drop put(s, "{");
+    for (int64:k in 0i64...many) {
+        if (k + 1i64 < many) { drop put(s, "if ("); drop put_asked(s, all[k].asks); drop put(s, ")"); }
+        drop put(s, "{");
+        Token:one = t;
+        one.at = all[k].at;
+        one.len = all[k].len;
+        if (one.len > 0i64 && !(raw reads(s, one.at, one.at + one.len, "nothing"))) { drop put_token(s, one); }
+        drop put_copy_of(s, @body, k);
+        drop put(s, is (k + 1i64 < many) : "} else" : "}");
+    }
+    pass raw put(s, "}");
+};

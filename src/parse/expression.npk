@@ -37,7 +37,7 @@ use "./declarator.npk".*;
 use "./specifiers.npk".*;
 use "./initializer.npk".*;
 use "./openmp.npk".*;
-use "./omp_variants.npk".variant_of;
+use "./omp_variants.npk".called_variant;
 use "./scope.npk".*;
 use "./statement.npk".*;
 use "./strings.npk".*;
@@ -292,7 +292,9 @@ func:named = ExprId(Session->:s, Token:t) {
                 own.sym = raw intern(s, "__builtin_" + raw name_of(s, t.sym));
                 pass relay builtin_name(s, own);
             }
-            pass raw function_node(s, is (s.omp_variants.count > 0i64 && raw at(s, Tok.LParen)) : raw variant_of(s, d, t.loc) : d, t.loc);
+            if (s.omp_open.count > 0i64) { drop check_called(s, d, t); }
+            if (s.omp_variants.count > 0i64 && raw at(s, Tok.LParen) && (t.flags & NO_VARIANT) == 0i64) { pass relay called_variant(s, d, t.loc); }
+            pass raw function_node(s, d, t.loc);
         },
         (DKind.Var) {
             if (raw is_bad(x.ty)) { pass raw bad_expr(s, t.loc); }
@@ -837,7 +839,7 @@ func:size_or_align = ExprId(Session->:s, bool:align, Loc:loc) {
         if (e.i == 0i64) { drop need_alignment(s, ty, loc); }
         int64:a = raw align_of(s, ty);
         if (e.i != 0i64 && s.exprs[e.i].op == EOp.Member) { a = s.members[s.exprs[e.i].n].align; }
-        if (e.i != 0i64 && (s.exprs[e.i].op == EOp.Var || s.exprs[e.i].op == EOp.Fun) && s.decls[s.exprs[e.i].n].align > 0i64) { a = s.decls[s.exprs[e.i].n].align; }
+        if (e.i != 0i64 && (s.exprs[e.i].op == EOp.Var || s.exprs[e.i].op == EOp.Fun) && s.decls[s.exprs[e.i].n].align > 0i64 && !s.decls[s.exprs[e.i].n].evened) { a = s.decls[s.exprs[e.i].n].align; }
         pass raw int_of(s, a, T_ULONG, loc);
     }
     if (raw is_void(s, ty) || raw is_function(s, ty)) {             // GNU's
@@ -877,7 +879,13 @@ pub func:unary = ExprId(Session->:s) {
                 (Tok.Plus) { pass raw plus(s, e, t.loc); },
                 (Tok.Minus) { ExprId:o = raw minus(s, e, t.loc); s.exprs[o.i].written = EOp.Neg; pass o; },
                 (Tok.Tilde) { ExprId:o = raw inverted(s, e, t.loc); s.exprs[o.i].written = EOp.BitNot; pass o; },
-                (Tok.Bang) { ExprId:o = raw opposite(s, e, t.loc); s.exprs[o.i].written = EOp.LogNot; pass o; },
+                (Tok.Bang) {
+                    // `!!x == y` says what it means.
+                    bool:twice = !s.exprs[e.i].paren && s.exprs[e.i].written == EOp.LogNot;
+                    ExprId:o = raw opposite(s, e, t.loc);
+                    s.exprs[o.i].written = is (twice) : EOp.Bad : EOp.LogNot;
+                    pass o;
+                },
                 (Tok.Star) { drop doubt_alias(s, e); pass raw target(s, e, t.loc); },
                 (Tok.Amp) { pass raw address(s, e, t.loc); },
                 (*) { pass e; }

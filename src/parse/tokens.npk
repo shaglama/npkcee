@@ -17,6 +17,7 @@ use "../pp/macro_expand.npk".*;
 use "../sema/beside_cpp.npk".doubt_word;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "./omp_brackets.npk".omp_brackets;
 
 pub error:Syntax;
 
@@ -43,7 +44,7 @@ func:from_blob = Token(Session->:s) never fails {
     pass t;
 };
 
-func:fetch = Token(Session->:s) never fails {
+pub func:fetch = Token(Session->:s) never fails {
     // After a message that ends it all, there's nothing more.
     if (s.stopped) { pass NO_TOKEN; }
     if (s.blob_at < s.blob_stop) { pass raw from_blob(s); }
@@ -67,9 +68,11 @@ func:fetch = Token(Session->:s) never fails {
 };
 
 pub func:advance = NIL(Session->:s) never fails {
-    if (s.tok.kind == Tok.LBrace) { s.braces += 1i64; } else if (s.tok.kind == Tok.RBrace) { s.braces -= 1i64; }
+    Token:before = s.tok;
+    if (before.kind == Tok.LBrace) { s.braces += 1i64; } else if (before.kind == Tok.RBrace) { s.braces -= 1i64; }
     if (s.ahead.count > 0i64) { s.tok = raw list_pop(@s.ahead); }
     else { s.tok = raw fetch(s); }
+    if (s.tok.kind == Tok.LBracket && s.opt.openmp) { drop omp_brackets(s, before); }
     // The message can have come just now.
     if (s.stopped) { s.tok = NO_TOKEN; }
     pass NIL;
