@@ -376,3 +376,14 @@ The documents in [research/](../research) are the plan as it was written, and st
     - *Quiet until now:* `-fhosted` and `-fno-freestanding` didn't take `-ffreestanding` back, and `-fno-hosted` wasn't the same.
     - What's still *quiet*: with `-fexceptions` a function's cleanups should also be run when an exception of C++ or the end of a cancelled thread passes through it, and they aren't. So `__EXCEPTIONS` isn't defined, and the C library does without that.
     - `tests/options.py` is new: every processor, random mixes of these options, and what they change, beside GCC. Of 991 mixes 693 come out wrong with the npkcee before. With 123 to 129, six more of GCC's own tests (`gcc.dg`) go as they should.
+130. **What's said of a variable counts, wherever its type comes from.** *Quiet until now:*
+    - **`__auto_type`, and `auto` in C23, lost everything else.** `__attribute__((cleanup(f))) __auto_type x = …;` never cleaned up, `_Thread_local` gave all threads the same variable, and `_Alignas`, `section` and `weak` did nothing. These variables go the way of all others now. Attributes and `asm("name")` can also come after the name, where npkcee refused them.
+    - So what's wrong with one is an error as well: a second one of the same name at the top of a file, which was taken, and the last value counted, `typedef auto t = 5;`, `register` out of a function, or a value that's `void`.
+    - **`[[gnu::cleanup(f)]] int x = …;` in a function lost what's in the brackets**, whatever the type: also `aligned` and `vector_size`. At the top of a file it didn't.
+    - `tests/run/inferred.c`, `tests/run/in_front.c` and `tests/errors/inferred.c` are new.
+131. **Declarations that declare nothing** were taken without a word.
+    - `int;`, `struct { int a; };`, `static struct s;` and `typedef enum { A };` get a warning, with Clang's name `-Wmissing-declarations`. `int inline;` and `_Noreturn struct s { int a; };` are errors. So it is with GCC and Clang.
+    - `inline` or `_Noreturn` on a variable, a typedef or a parameter gets a warning, as with GCC. npkcee took most of them, and refused `inline int x;` at the top of a file.
+    - `extern int x = 5;` gets a warning, as with GCC and Clang. Clang's name for it is `-Wextern-initializer`.
+    - *Quiet until now:* a parameter could be `_Thread_local`, and in an old definition such as `int f(a) static int a; { … }` also `static`, `extern`, `typedef` or `_Alignas`. Those are errors.
+    - `tests/errors/nameless.c` is new.

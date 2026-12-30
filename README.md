@@ -69,7 +69,7 @@ Another linker or assembler can take the place of LLVM's: `--ld-path=`, `-fuse-l
 | Processors, macros, sizes and profiles | In [6,000 random mixes](tests/options.py) of `-march=`, `-msse4.2` and their like, npkcee refuses the same names as GCC and tells a program of the same instructions, but for AVX. Other options change the same macros, sizes, stack frames and tables, programs with 6 GB of arrays run, and gprof counts the same calls |
 | Programs of one line | [611 of them](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for five that are marked with the reason |
 | Being stopped | INT, TERM and HUP at any moment, to npkcee alone or to all that it runs: [no folder, no program and no half of a file](tests/stopping.py) is left |
-| Broken C | 798 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
+| Broken C | 860 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
 

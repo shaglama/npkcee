@@ -32,10 +32,12 @@ pub struct:Spec = {
     Storage:storage;
     bool:tls;
     bool:is_inline;
+    bool:is_noreturn;   // the word, and not the attribute
     bool:is_constexpr;
     int64:stated;       // the largest _Alignas
     bool:with_auto;     // `auto` was written, and in C23
     bool:unnamed;       // a struct or union without a tag, written out here
+    bool:whole;         // it says something without a name after it: one with a tag, an enum, or attributes alone
     bool:infer;         // __auto_type, or C23's `auto` with no type
     int64:written;      // how the type was written: a typedef's name
     Attrs:at;
@@ -43,7 +45,7 @@ pub struct:Spec = {
 };
 
 pub func:no_spec = Spec(Loc:loc) never fails {
-    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, is_constexpr: false, stated: 0i64, with_auto: false, unnamed: false, infer: false, written: 0i64, at: raw no_attrs(), loc: loc };
+    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, is_noreturn: false, is_constexpr: false, stated: 0i64, with_auto: false, unnamed: false, whole: false, infer: false, written: 0i64, at: raw no_attrs(), loc: loc };
 };
 
 // C17 6.7.5p4: _Alignas can only ask for more than a type has already.
@@ -438,8 +440,11 @@ func:from_words = QT(Session->:s, Words->:w, Loc:loc) never fails {
     pass is (w.cplx) : raw complex_of(s, raw plain(t)) : raw plain(t);
 };
 
-pub func:specifiers = Spec(Session->:s, bool:storage) {
-    Spec:p = raw no_spec(s.tok.loc);
+pub func:specifiers = Spec(Session->:s, bool:storage) { pass relay specifiers_after(s, raw no_spec(s.tok.loc), storage); };
+
+// `before` has the attributes that were read when it wasn't known yet what they belong to.
+pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
+    Spec:p = before;
     Words:w = Words{ base: NO_TYPE, longs: 0i64, short_one: false, signed_one: false, unsigned_one: false, cplx: false, bits: 0i64 };
     bool:worded = false;                // a word that's part of a type has come
     int64:q = 0i64;
@@ -454,7 +459,7 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
             (Tok.KwRegister) { drop set_storage(s, @p, Storage.Register); },
             (Tok.KwThreadLocal) { p.tls = true; },
             (Tok.KwInline) { p.is_inline = true; },
-            (Tok.KwNoreturn) { p.at.d.noreturn = true; },
+            (Tok.KwNoreturn) { p.at.d.noreturn = true; p.is_noreturn = true; },
             (Tok.KwConstexpr) { p.is_constexpr = true; },
             (Tok.KwExtension) { },
             (Tok.KwConst) { q = q | Q_CONST; },
@@ -521,8 +526,8 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
             (Tok.KwStruct, Tok.KwUnion, Tok.KwEnum, Tok.KwTypeof, Tok.KwTypeofUnqual, Tok.KwAutoType) {
                 if (worded || p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
                 if (t.kind == Tok.KwAutoType) { p.infer = true; drop advance(s); worded = true; continue; }
-                if (t.kind == Tok.KwEnum) { p.ty = relay enum_specifier(s); }
-                else if (t.kind == Tok.KwStruct || t.kind == Tok.KwUnion) { p.ty = relay record_specifier(s, @p.at); p.unnamed = s.records[(raw desc(s, p.ty)).rec.i].tag.i == 0i64; }
+                if (t.kind == Tok.KwEnum) { p.ty = relay enum_specifier(s); p.whole = true; }
+                else if (t.kind == Tok.KwStruct || t.kind == Tok.KwUnion) { p.ty = relay record_specifier(s, @p.at); p.unnamed = s.records[(raw desc(s, p.ty)).rec.i].tag.i == 0i64; p.whole = !p.unnamed; }
                 else { p.ty = relay typeof_specifier(s); }
                 continue;
             },
@@ -548,6 +553,7 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
     if (p.ty.t.i == 0i64) {
         if (raw at(s, Tok.Semi) && storage && q == 0i64 && p.storage == Storage.None && !p.tls && !p.is_inline && !p.is_constexpr) {
             p.ty = raw plain(T_INT);        // attributes alone, of no statement at all
+            p.whole = true;
             pass p;
         }
         if (p.with_auto || p.is_constexpr && raw at(s, Tok.Ident)) {
@@ -555,14 +561,14 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
             p.ty = QT{ t: NO_TYPE, q: q };
             pass p;
         }
-        if (raw at(s, Tok.Semi) && (storage || q != 0i64)) { drop warn(s, p.loc, SYN + 15i64, "this declares nothing"); }          // `const;`
+        if (raw at(s, Tok.Semi) && (storage || q != 0i64)) { }                      // `const;`: what follows says that it declares nothing
         else if (s.opt.std >= 23i64 || !storage && q == 0i64) { drop err(s, p.loc, SYN + 15i64, "there's no type here"); }
         else { drop once_fine(s, p.loc, OLD_INT, SYN + 15i64, `there's no type here, so it's "int"`); }
         p.ty = raw plain(T_INT);
     }
     if (p.at.mode != 0i64) { p.ty = raw of_mode(s, p.ty, p.at.mode); }
     if (p.at.vector != 0i64) { p.ty = raw vector_over(s, p.ty, p.at.vector, p.at.loc); }
-    if (!storage && (p.storage != Storage.None || p.is_inline || p.tls)) {
+    if (!storage && (p.storage != Storage.None || p.is_inline || p.is_noreturn || p.tls)) {
         drop err(s, p.loc, SYN + 17i64, "only a type belongs here");
     }
     if ((q & Q_RESTRICT) != 0i64 && !(raw is_bad(p.ty)) && !(raw is_pointer(s, raw innermost(s, p.ty)))) {
@@ -574,6 +580,21 @@ pub func:specifiers = Spec(Session->:s, bool:storage) {
         drop err(s, p.loc, SYN + 16i64, `npkcee's _Atomic is for numbers, pointers and structs. This is a "&{raw type_text(s, raw unqual(p.ty))}"`);
     }
     pass p;
+};
+
+// `inline` and `_Noreturn` say something of a function, and this isn't one.
+pub func:no_function = NIL(Session->:s, Spec->:p, Loc:loc) never fails {
+    if (p.is_inline || p.is_noreturn) { drop warn(s, loc, SYN + 63i64, `only a function can be "&{is (p.is_inline) : "inline" : "_Noreturn"}"`); }
+    pass NIL;
+};
+
+// There's no name after them, as in `struct s { int a; };`. In that one `s` is what's new. In `int;` nothing is.
+pub func:nameless = NIL(Session->:s, Spec->:p) never fails {
+    if (p.is_inline || p.is_noreturn) { pass raw err(s, p.loc, SYN + 63i64, `only a function can be "&{is (p.is_inline) : "inline" : "_Noreturn"}", and there's none here`); }
+    if (p.is_constexpr) { pass raw err(s, p.loc, CEV + 4i64, "a constexpr has to have a value, and there's nothing here that has one"); }
+    if (!p.whole) { pass raw warn(s, p.loc, SYN + 66i64, "this declares nothing"); }
+    if (p.storage != Storage.None || p.tls || p.ty.q != 0i64 || p.stated > 0i64) { pass raw warn(s, p.loc, SYN + 66i64, "some of this is about a variable, and there's none here"); }
+    pass NIL;
 };
 
 func:typeof_specifier = QT(Session->:s) {

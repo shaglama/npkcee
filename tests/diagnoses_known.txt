@@ -159,6 +159,7 @@ gnu99-static-1
 init-bad-4
 init-desig-obs-3
 init-empty-3
+inline-12
 inline-25
 inline-9
 label-compound-stmt-1
@@ -379,7 +380,6 @@ c11-atomic-1
 c11-stdarg-2
 c11-stdarg-3
 c23-attr-syntax-8
-c2x-auto-1
 c2x-nullptr-5
 c2x-qual-7
 c2x-stdatomic-1
@@ -461,7 +461,6 @@ iec-559-macros-5
 iec-559-macros-6
 iec-559-macros-7
 iec-559-macros-8
-inline-11
 inline-28
 inline-29
 inline-30

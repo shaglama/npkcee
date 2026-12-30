@@ -56,7 +56,7 @@ long short x7;                  //~ error SYN-011
 unsigned double x8;             //~ error SYN-011
 int char x9;                    //~ error SYN-011
 static extern int x10;          //~ error SYN-010
-inline int x11;                 //~ error SYN-063
+inline int x11;                 //~ warning SYN-063
 _BitInt(100) x12;               //~ error SYN-012
 _Alignas(3) int x13;            //~ error TYP-050
 _Alignas(1 << 30) int x14;      //~ error TYP-050

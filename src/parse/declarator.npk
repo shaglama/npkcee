@@ -134,11 +134,17 @@ pub func:adjusted = QT(Session->:s, QT:ty, int64:q) never fails {
     pass ty;
 };
 
+// What a parameter's type was written with, when it isn't only a type.
+pub func:of_parameter = NIL(Session->:s, Spec->:p) never fails {
+    if (p.stated != 0i64) { drop err(s, p.loc, TYP + 55i64, "_Alignas is for variables and members, and not for this"); }
+    if (p.storage != Storage.None && p.storage != Storage.Register || p.tls || p.is_constexpr) { drop err(s, p.loc, SYN + 20i64, `a parameter can be "register", and nothing else of that sort`); }
+    pass raw no_function(s, p, p.loc);
+};
+
 func:parameter = DeclId(Session->:s) {
     if (!(raw starts_declaration(s, s.tok)) && !(raw at(s, Tok.LBracket)) && s.opt.std < 23i64) { relay wrong(s, 15i64, "there's no type here"); }
     Spec:p = relay specifiers(s, true);
-    if (p.stated != 0i64) { drop err(s, p.loc, TYP + 55i64, "_Alignas is for variables and members, and not for this"); }
-    if (p.storage != Storage.None && p.storage != Storage.Register) { drop err(s, p.loc, SYN + 20i64, `a parameter can be "register", and nothing else of that sort`); }
+    drop of_parameter(s, @p);
     int64:first = s.dops.count;
     Attrs:a = raw no_attrs();
     Declared:d = relay declarator(s, p.ty, p.written, false, @a);
