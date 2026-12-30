@@ -14,11 +14,13 @@ use "../sema/exact.npk".*;
 use "../sema/counted.npk".*;
 use "../sema/layout.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/orders.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
 use "../sema/written.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/source_map.npk".in_file;
 use "../source/warnings.npk".*;
 use "./attributes.npk".*;
 use "./declarator.npk".*;
@@ -138,6 +140,8 @@ func:bit_width = NIL(Session->:s, Field->:f, bool:says_signed) {
 };
 
 func:has_name_in = bool(Session->:s, List<Field>->:fields, SymId:name) never fails {
+    // As long as there was no struct inside this one, each name knows whose member it was last.
+    if (s.member_turn == s.members_here) { pass s.syms[name.i].member == s.members_here; }
     for (int64:i in 0i64...fields.count) {
         Member:m = (<-fields)[i].m;
         if (m.name.i == name.i) { pass true; }
@@ -171,6 +175,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
             drop check_member(s, @f, false);
             if (raw is_record(s, f.m.ty) && raw clashes(s, fields, f.m.ty)) { drop err(s, p.loc, TYP + 66i64, "one of these members has a name that's here already"); }
             drop list_push(fields, f);
+            s.member_turn += 1i64;                  // the names in it are members here too
         }
         else { drop warn(s, p.loc, TYP + 67i64, "this declares no member"); }
         if (raw at(s, Tok.RBrace)) { pass raw warn(s, s.tok.loc, SYN + 1i64, `there should be ";" before "}"`); }
@@ -203,11 +208,12 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         drop check_promises(s, @a, f.m.ty, d.name);
         if (a.mode != 0i64) { drop check_mode(s, @a, f.m.ty, d.loc); f.m.ty = raw of_mode(s, f.m.ty, a.mode); }
         if (lanes != 0i64) { f.m.ty = raw vector_over(s, f.m.ty, lanes, d.loc); }
-        f.m.ty = raw with_calls(s, f.m.ty, a.calls);
+        f.m.ty = raw with_calls(s, raw with_order(s, f.m.ty, a.order, d.loc), a.calls);
         if (d.name.i != 0i64 && raw has_name_in(s, fields, d.name)) {
             drop err(s, d.loc, TYP + 68i64, `there's a member called "&{raw name_of(s, d.name)}" already`);
         }
         drop list_push(fields, f);
+        s.syms[d.name.i].member = s.members_here;
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
     // Everybody else only warns about the last one's.
@@ -246,6 +252,9 @@ pub func:is_flexible = bool(Session->:s, QT:ty) never fails { pass raw is_record
 func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     List<Field>:fields = raw list_init::<Field>(16i64);
     relay deeper(s);
+    int64:around = s.members_here;
+    s.member_turn += 1i64;
+    s.members_here = s.member_turn;
     while (!(raw at(s, Tok.RBrace))) unbounded {            // each turn reads a line, and the file ends
         if (raw at(s, Tok.Eof)) { relay wrong(s, 1i64, `there should be "}" before the end of the file`); }
         int64:aside = s.aside;
@@ -256,7 +265,9 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
         if (line.is_error) { s.aside = aside; drop skip_statement(s); }
     }
     s.nest -= 1i64;
+    s.members_here = around;
     int64:pack = s.pack;                // before the next token, which can be a #pragma's
+    bool:swapped = s.swapped && !(raw is_later(s, s.records[r.i].loc));
     drop advance(s);
     relay attributes(s, a);
     drop check_places(s, a, is (s.records[r.i].is_union) : Sort.Union : Sort.Struct, s.records[r.i].loc);
@@ -272,6 +283,8 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     if (raw some_vary(s, @fields)) { drop lay_out_varying(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack, s.records[r.i].loc); }
     else { drop lay_out(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack, a.layout == 2i64 || s.opt.ms_layout && a.layout != 1i64); }
     for (int64:i in 0i64...fields.count) { if (raw is_modified(s, fields[i].m.ty)) { s.records[r.i].modified = true; } }
+    s.records[r.i].swapped = is (a.order != 0i64) : a.order == 2i64 : swapped;
+    drop turn_members(s, r);
     s.records[r.i].squeezed = pack > 0i64;
     s.records[r.i].transparent = a.transparent;
     drop check_counts(s, r);
@@ -282,6 +295,9 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     s.records[r.i].attrs_too = a.d.attrs_too;
     pass NIL;
 };
+
+// Is this in one of npkcee's own headers? What the program says of its structs is nothing to theirs.
+func:is_later = bool(Session->:s, Loc:loc) never fails { pass s.files[(raw loc_file(raw in_file(s, loc))).i].later; };
 
 // The record that a tag stands for here, which is made if it has to be.
 func:tagged = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_enum, bool:new_here, Loc:loc) never fails {
@@ -839,7 +855,7 @@ func:typeof_specifier = QT(Session->:s) {
         ExprId:e = relay expression(s);
         s.aside -= 1i64;
         drop mark_read(s, e);
-        ty = raw type_of(s, e);
+        ty = raw without_order(s, raw type_of(s, e));
         if (raw is_bit_field(s, e)) { drop err(s, s.exprs[e.i].loc, TYP + 113i64, "a bit-field has no type that something else could have"); }
         // C23 6.7.2.5: like sizeof, but it's enough that the type has a length in it.
         if (s.scope > 0i64 && raw is_modified(s, ty) && !(raw is_quiet(s, e))) { drop worked_out(s, raw value_of(s, e), s.exprs[e.i].loc); }

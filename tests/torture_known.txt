@@ -17,12 +17,6 @@ bitfld-5.c
 pr32244-1.c
 pr34971.c
 
-# scalar_storage_order, an attribute of GCC's alone
-pr86659-1.c
-pr87623.c
-20230630-2.c
-20230630-4.c
-
 # it includes a file of another suite
 pr105777.c
 pr30314.c
@@ -47,6 +41,3 @@ pr51447.c
 
 # __builtin_longjmp to another stack: Clang fails it too
 pr64242.c
-
-# decimal floating point
-pr80692.c

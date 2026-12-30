@@ -16,6 +16,7 @@ use "../sema/convert.npk".*;
 use "../sema/decimal.npk".*;
 use "../sema/called.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/orders.npk".*;
 use "../sema/room.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/softfloat.npk".*;
@@ -418,7 +419,7 @@ func:offset_of = ExprId(Session->:s, Loc:loc) {
     drop advance(s);
     if (raw is_bad_expr(s, e)) { pass e; }
     if (raw is_bit_field(s, e)) { drop err(s, loc, TYP + 18i64, "a bit-field has no address of its own"); pass raw bad_expr(s, loc); }
-    ExprId:r = raw cast_to(s, raw address(s, e, loc), raw plain(T_ULONG));
+    ExprId:r = raw cast_to(s, raw address_as(s, e, raw pointer_to(s, raw type_of(s, e)), loc), raw plain(T_ULONG));
     if (raw is_int(s, r) && tight) { s.exprs[r.i].loose = false; }          // it's a constant to C, however it's worked out
     pass r;
 };
@@ -581,6 +582,14 @@ func:pass_sizes_on = NIL(Session->:s, Expr:call) never fails {
     pass NIL;
 };
 
+// Is the function whose address this is one of C's library? What memcpy copies has the order that it had.
+func:is_the_library = bool(Session->:s, Expr:f) never fails {
+    if (f.op != EOp.AddrOf || s.exprs[f.a.i].op != EOp.Fun || s.opt.no_builtin) { pass false; }
+    string:name = raw name_of(s, s.decls[s.exprs[f.a.i].n].name);
+    for (int64:i in 0i64...s.library.count) { if (raw name.eq(s.library[i].name)) { pass true; } }
+    pass false;
+};
+
 pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc:loc) never fails {
     ExprId:f = raw value_of(s, callee);
     if (raw is_bad_expr(s, f)) { pass f; }
@@ -611,7 +620,10 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
         if (i < d.count) {
             QT:to = raw unqual(s.params[d.first + i]);
             if (raw is_record(s, to) && s.records[(raw desc(s, to)).rec.i].transparent && (raw type_of(s, a)).t.i != to.t.i) { a = raw to_transparent(s, a, to, loc); }
-            else { a = raw assign_to(s, a, to, "an argument"); }
+            else {
+                if (raw orders_differ(s, raw type_of(s, a), to) && !(raw is_null(s, a)) && !(raw is_the_library(s, whom))) { drop doubt_order(s, a, to, "an argument"); }
+                a = raw assign_to(s, a, to, "an argument");
+            }
         }
         else {
             if (raw kind_of(s, raw type_of(s, a)) == TKind.Float && raw is_asked(s, s.exprs[a.i].loc, " double-promotion ")) { drop warn_as(s, s.exprs[a.i].loc, " double-promotion ", TYP + 314i64, `this "float" becomes a "double", as all do that are passed where nothing says what they should be`); }

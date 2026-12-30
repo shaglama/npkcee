@@ -57,13 +57,13 @@ pub func:is_for_others = bool(string:a) never fails {
 
 // These change what a program means, so doing nothing about them would be wrong.
 pub func:is_beyond = bool(string:a) never fails {
-    string[33]:known = [
+    string[32]:known = [
         "-mfpmath=3", "-mfpmath=b", "-mfpmath=sse,", "-mfpmath=sse+",             // a long double's registers for all of it
         "-fopenacc", "-fnested-functions", "-m32", "-mx32", "-m16",
-        "-fprofile", "-fcoverage", "-fsplit-stack", "-fgnu-tm", "-fblocks", "-fleading-underscore", "-fsso-struct", "-fcheck-pointer-bounds",
+        "-fprofile", "-fcoverage", "-fsplit-stack", "-fgnu-tm", "-fblocks", "-fleading-underscore", "-fcheck-pointer-bounds",
         "-fplugin", "-gbtf", "-gctf", "-fstack-limit", "-fwide-exec-charset", "-fgimple",
         "-mforce-indirect-call", "-mnop-mcount", "-mrecord-", "-minstrument-return", "-mfentry-", "-mstack-arg-probe",      // LLVM has no words for these
         "-mbionic", "-mandroid", "-mmusl", "-muclibc" ];
-    for (int64:i in 0i64...33i64) { if (raw starts(a, known[i])) { pass true; } }
+    for (int64:i in 0i64...32i64) { if (raw starts(a, known[i])) { pass true; } }
     pass false;
 };

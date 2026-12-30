@@ -14,6 +14,7 @@ use "../source/warnings.npk".*;
 use "./called.npk".*;
 use "./changes.npk".*;
 use "./doubts.npk".*;
+use "./orders.npk".*;
 use "./settled.npk".*;
 use "./decimal.npk".*;
 use "./softfloat.npk".*;
@@ -372,23 +373,29 @@ pub func:unread_value = ExprId(Session->:s, ExprId:e) never fails {
     pass is (s.exprs[e.i].op == EOp.Assign || s.exprs[e.i].op == EOp.Comma) : e : raw value_of(s, e);
 };
 
+// The array `e` as the pointer `to` its first element.
+pub func:first_element = ExprId(Session->:s, ExprId:e, QT:to) never fails {
+    Expr:x = s.exprs[e.i];
+    // Of an array in an array in an array each length counts, so every step stays: see sema/room.npk.
+    bool:deeper = x.op == EOp.Deref && s.exprs[x.a.i].op == EOp.Cast && s.exprs[x.a.i].count > 0i64;
+    ExprId:first = is (deeper) : raw add_expr(s, raw node(EOp.Cast, to, x.a, NO_EXPR, x.loc)) : raw address_as(s, e, to, x.loc);
+    if (x.op == EOp.Deref && s.exprs[first.i].op == EOp.Cast) { s.exprs[first.i].count = 1i64; }
+    pass first;
+};
+
 // What an expression is worth where a value is wanted.
 pub func:value_of = ExprId(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (x.lval || x.op == EOp.Assign || x.op == EOp.Comma) { drop mark_read(s, e); }
     pick (raw kind_of(s, x.ty)) {
-        (TKind.Array) {
-            QT:to = raw pointer_to(s, raw elem_of(s, x.ty));
-            // Of an array in an array in an array each length counts, so every step stays: see sema/room.npk.
-            bool:deeper = x.op == EOp.Deref && s.exprs[x.a.i].op == EOp.Cast && s.exprs[x.a.i].count > 0i64;
-            ExprId:first = is (deeper) : raw add_expr(s, raw node(EOp.Cast, to, x.a, NO_EXPR, x.loc)) : raw address_as(s, e, to, x.loc);
-            if (x.op == EOp.Deref && s.exprs[first.i].op == EOp.Cast) { s.exprs[first.i].count = 1i64; }
-            pass first;
-        },
+        (TKind.Array) { pass raw first_element(s, e, raw first_of(s, x.ty, x.loc)); },
         (TKind.Function) { pass raw address_as(s, e, raw pointer_to(s, x.ty), x.loc); },
         (*) { }
     }
-    if (!x.lval) { pass e; }
+    if (!x.lval) {
+        // A number in a struct that's a value is still in memory, and may be there the other way round.
+        pass is (raw has_q(x.ty, Q_SWAPPED)) : raw add_expr(s, raw node(EOp.Load, raw unqual(x.ty), e, NO_EXPR, x.loc)) : e;
+    }
     if ((x.op == EOp.Var || x.op == EOp.Compound) && s.decls[x.n].known && !(raw is_pointer(s, x.ty))) {   // a null pointer that's no null pointer constant
         Expr:c = raw node(is (raw is_float(s, x.ty)) : EOp.Flt : EOp.Int, raw unqual(x.ty), NO_EXPR, NO_EXPR, x.loc);
         c.v = s.decls[x.n].v;
@@ -499,7 +506,10 @@ pub func:joined_type = QT(Session->:s, QT:p, QT:q) never fails {
 // --- as if by assignment: C17 6.5.16.1 ----------------------------------------------------------------------------
 
 pub func:both = string(Session->:s, QT:from, QT:to) never fails {
-    pass `from "&{raw type_text(s, from)}" to "&{raw type_text(s, to)}"`;
+    string:a = raw type_text(s, from);
+    string:b = raw type_text(s, to);
+    bool:other = raw a.eq(b) && raw is_record(s, from) && raw is_record(s, to) && s.records[(raw desc(s, from)).rec.i].swapped != s.records[(raw desc(s, to)).rec.i].swapped;
+    pass `from "&{a}" to "&{b}"&{is (other) : " with another storage order" : ""}`;
 };
 
 // The value `e` as a `to`, which it's being given to. `what` says where, for a message: "an argument".
@@ -540,6 +550,7 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
             drop doubt_packed(s, e, raw elem_of(s, to));
             QT:p = raw elem_of(s, to);
             QT:q = raw elem_of(s, x.ty);
+            if (!(raw what.eq("an argument"))) { drop doubt_order(s, e, to, what); }             // of those the call knows more
             if (raw segment_of(s, p) != raw segment_of(s, q)) {
                 drop err(s, x.loc, TYP + 354i64, `&{what} goes &{raw both(s, x.ty, to)}: only a cast makes a pointer into a segment one that isn't, or the other way round`);
                 pass raw bad_expr(s, x.loc);

@@ -133,6 +133,7 @@ pub struct:Case = {
 #[derive(Copy)]
 pub struct:Label = {
     SymId:name;         // none for a case
+    int64:before;       // the one before this that has the same name, or 0
     bool:placed;
     bool:taken;         // `&&name`
     bool:spared;        // it has the attribute `unused`

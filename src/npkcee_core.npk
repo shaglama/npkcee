@@ -459,6 +459,12 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             if (s.opt.pack != 1i64 && s.opt.pack != 2i64 && s.opt.pack != 4i64 && s.opt.pack != 8i64 && s.opt.pack != 16i64) { drop complain(s, `"&{a}" isn't -fpack-struct= with 1, 2, 4, 8 or 16 after it`); }
             s.pack = s.opt.pack;
         }
+        else if (raw starts(a, "-fsso-struct=")) {
+            string:order = string_slice(a, 13i64, a.len) ?| "";
+            s.opt.swapped = raw order.eq("big-endian");
+            s.swapped = s.opt.swapped;
+            if (!s.opt.swapped && !(raw order.eq("little-endian")) && !(raw order.eq("native"))) { drop complain(s, `"&{a}" isn't -fsso-struct= with big-endian, little-endian or native after it`); }
+        }
         else if (raw a.eq("-mstackrealign") || raw a.eq("-mno-stackrealign")) { s.opt.realigns = raw a.eq("-mstackrealign"); }
         // They're about how a 32-bit program calls a function. GCC says so too.
         else if (raw a.eq("-mrtd") || raw starts(a, "-mregparm=")) { drop warn(s, NO_LOC, 2i64, `"&{a}" changes nothing, since this is for x86-64`); }

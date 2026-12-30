@@ -12,6 +12,7 @@ use "../contracts/source.npk".Later;
 use "../sema/convert.npk".*;
 use "../sema/exact.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/orders.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/static_data.npk".*;
 use "../sema/slips.npk".*;
@@ -98,7 +99,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     drop tell_shunned(s, p, v);
     if (p.at.mode == 0i64 && a.mode != 0i64) { drop check_mode(s, a, d.ty, d.loc); v.ty = raw of_mode(s, d.ty, a.mode); }
     if (lanes != 0i64) { v.ty = raw vector_over(s, v.ty, lanes, d.loc); }
-    v.ty = raw with_calls(s, v.ty, a.calls);
+    v.ty = raw with_calls(s, raw with_order(s, v.ty, a.order, d.loc), a.calls);
     v.kind = is (raw is_function(s, v.ty)) : DKind.Func : DKind.Var;
     if (p.storage == Storage.Typedef) { v.kind = DKind.Typedef; }
     Sort:sort = raw sort_for(s, v.ty, Sort.Global, Sort.FuncPointer);
@@ -542,7 +543,7 @@ pub func:read_later = NIL(Session->:s, SymId:name) never fails {
     Token:tok = s.tok;
     int64:ahead = s.ahead.count;
     int64:mark = s.bindings.count;
-    int64:scope = s.scope; int64:lenient = s.lenient; int64:pack = s.pack; int64:cpu = s.opt.cpu; int64:omp_loops = s.omp_loops;
+    int64:scope = s.scope; int64:lenient = s.lenient; int64:pack = s.pack; bool:swapped = s.swapped; int64:cpu = s.opt.cpu; int64:omp_loops = s.omp_loops;
     bool:rounds = s.rounds; bool:tens = s.tens; bool:no_fusing = s.no_fusing; bool:exact = s.exact; bool:no_string = s.no_string; bool:has_else = s.has_else;
     ExprId:literal = s.literal; ExprId:literal_before = s.literal_before; ExprId:letter = s.letter;
     Loc:falling = s.falling;
@@ -551,7 +552,7 @@ pub func:read_later = NIL(Session->:s, SymId:name) never fails {
     s.in_force = mark;
     Waiting:w = raw made_to_wait(s);
     s.fun = NO_DECL;
-    s.scope = 0i64; s.lenient = 0i64; s.pack = 0i64; s.opt.cpu = l.cpu; s.nest = 0i64; s.omp_loops = 0i64;
+    s.scope = 0i64; s.lenient = 0i64; s.pack = 0i64; s.swapped = false; s.opt.cpu = l.cpu; s.nest = 0i64; s.omp_loops = 0i64;
     s.rounds = s.opt.rounding; s.tens = false; s.no_fusing = false; s.exact = false; s.no_string = false; s.falling = NO_LOC;
     drop put_ahead(s, l);
     drop advance(s);
@@ -560,7 +561,7 @@ pub func:read_later = NIL(Session->:s, SymId:name) never fails {
     drop goes_on(s, w);
     drop list_truncate(@s.ahead, ahead);
     s.tok = tok;
-    s.scope = scope; s.lenient = lenient; s.pack = pack; s.opt.cpu = cpu; s.omp_loops = omp_loops;
+    s.scope = scope; s.lenient = lenient; s.pack = pack; s.swapped = swapped; s.opt.cpu = cpu; s.omp_loops = omp_loops;
     s.rounds = rounds; s.tens = tens; s.no_fusing = no_fusing; s.exact = exact; s.no_string = no_string; s.has_else = has_else; s.falling = falling;
     s.literal = literal; s.literal_before = literal_before; s.letter = letter;
     s.in_force = in_force;

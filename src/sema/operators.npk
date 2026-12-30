@@ -17,6 +17,7 @@ use "./complex_ops.npk".*;
 use "./changes.npk".*;
 use "./convert.npk".*;
 use "./doubts.npk".*;
+use "./orders.npk".*;
 use "./settled.npk".*;
 use "./decimal.npk".*;
 use "./softfloat.npk".*;
@@ -289,6 +290,7 @@ pub func:target = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
 
 // a[b]
 pub func:indexed = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
+    if (raw is_array(s, raw type_of(s, b)) && raw is_integer(s, raw type_of(s, a))) { pass raw indexed(s, b, a, loc); }               // 1[v]
     drop doubt_index(s, b);
     // `v[2] = 1` only gives an array something, and reads nothing of it.
     ExprId:p = a;
@@ -298,7 +300,9 @@ pub func:indexed = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails 
         while (s.exprs[root.i].op == EOp.Member || s.exprs[root.i].op == EOp.Deref || s.exprs[root.i].op == EOp.PtrAdd || s.exprs[root.i].op == EOp.AddrOf || s.exprs[root.i].op == EOp.Cast) unbounded { root = s.exprs[root.i].a; }        // the tree ends
         int64:d = is (s.exprs[root.i].op == EOp.Var) : s.exprs[root.i].n : 0i64;
         bool:was = s.decls[d].read;
-        p = raw value_of(s, a);
+        // The elements of an array in a struct can have the other storage order, which only this goes by: see sema/orders.npk.
+        bool:swapped = (raw qualifiers_of(s, raw type_of(s, a)) & Q_SWAPPED) != 0i64;
+        p = is (swapped) : raw first_element(s, a, raw pointer_to(s, raw elem_of(s, raw type_of(s, a)))) : raw value_of(s, a);
         s.decls[d].read = was;
     }
     ExprId:e = raw target(s, raw binary(s, EOp.Add, p, b, loc), loc);
@@ -320,6 +324,11 @@ pub func:address = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
         drop err(s, loc, TYP + 18i64, "a bit-field has no address of its own");
         pass raw bad_expr(s, loc);
     }
+    if (raw is_out_of_reach(s, x)) {
+        drop err(s, loc, TYP + 396i64, "a number in a struct with the other storage order has no address: a pointer to it wouldn't say how its bytes are stored");
+        pass raw bad_expr(s, loc);
+    }
+    drop doubt_address(s, e.ty, loc);
     // Neither has a part of what's in a register.
     ExprId:whole = x;
     while (s.exprs[whole.i].op == EOp.Member) unbounded { whole = s.exprs[whole.i].a; }        // the tree ends

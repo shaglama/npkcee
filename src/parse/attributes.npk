@@ -43,6 +43,7 @@ pub struct:Attrs = {
     bool:tail;          // and `musttail`, a return's
     ExprId:assumed;     // assume(...), which is a statement's too: this is so
     int64:layout;       // where a struct's bit-fields go: 1 for `gcc_struct` and 2 for `ms_struct`, or 0
+    int64:order;        // scalar_storage_order: 1 for "little-endian" and 2 for "big-endian", or 0
     int64:calls;        // how the function is called: 1 for `sysv_abi` and 2 for `ms_abi`, or 0
     SymId:counted;      // counted_by(NAME)
     Loc:counted_at;
@@ -50,7 +51,7 @@ pub struct:Attrs = {
 };
 
 pub func:no_attrs = Attrs() never fails {
-    pass Attrs{ mode_floats: false, d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
+    pass Attrs{ mode_floats: false, d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, order: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
 };
 
 // The sorts of things that attributes are given to, in the order of the bits in the table.
@@ -318,10 +319,12 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
             a.calls = calls;
         },
         (Word.Beyond) {
-            string:which = raw name_of(s, name.sym) + "";
-            bool:usual = false;
-            if (raw at(s, Tok.LParen) && raw which.eq("scalar_storage_order")) { usual = raw (raw name_of(s, relay string_argument(s))).eq("little-endian"); }
-            if (!usual) { drop err(s, name.loc, TYP + 52i64, `npkcee can't do what the attribute "&{which}" asks for`); }
+            drop err(s, name.loc, TYP + 52i64, `npkcee can't do what the attribute "&{raw name_of(s, name.sym)}" asks for`);
+        },
+        (Word.StorageOrder) {
+            string:first = raw name_of(s, relay string_argument(s)) + "";
+            a.order = is (raw first.eq("big-endian")) : 2i64 : 1i64;
+            if (a.order == 1i64 && !(raw first.eq("little-endian"))) { drop err(s, name.loc, TYP + 52i64, `the attribute "scalar_storage_order" is for "big-endian" or "little-endian", and not for "&{first}"`); }
         },
         (Word.Err, Word.Warn) {
             if (!(raw at(s, Tok.LParen)) || (raw peek(s)).kind != Tok.Str) {
@@ -576,6 +579,7 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     if (from.d.align > to.d.align) { to.d.align = from.d.align; }
     if (from.calls != 0i64 && to.calls != 0i64 && from.calls != to.calls) { drop err(s, loc, TYP + 352i64, "a function can't be called in both ways, that of Windows and that of the others"); }
     if (to.calls == 0i64) { to.calls = from.calls; }
+    if (to.order == 0i64) { to.order = from.order; }
     to.d.noreturn = to.d.noreturn || from.d.noreturn;
     to.d.naked = to.d.naked || from.d.naked;
     if (from.d.not_called.i != 0i64) { to.d.not_called = from.d.not_called; to.d.disliked = from.d.disliked; }

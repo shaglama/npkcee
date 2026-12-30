@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Random structs and unions whose members are where someone wants them, against Clang and GCC.
+"""Random structs and unions whose members are where someone wants them, against GCC, with Clang's answer beside it.
 
     tests/layouts.py [HOW MANY] [SEED] [ms]
 
 Bit-fields of every type with and without a name, `packed` and `aligned` on the whole and on a
 member, and `#pragma pack`: how large each is, how it's aligned, and which bits each member has.
-Where Clang and GCC don't agree there's nothing to compare, and it says how many those are.
-With `ms` they have Windows' bit-fields, by the attribute `ms_struct`, and GCC's answer is the one that counts.
+Where the two don't agree it's GCC's that counts, since that's what a system's libraries are compiled with, and it says how many those are.
+With `ms` they have Windows' bit-fields, by the attribute `ms_struct`.
 """
 import concurrent.futures, os, random, subprocess, sys, tempfile
 
@@ -74,7 +74,7 @@ def one(seed, count, folder, ms):
     for a, b, c, g in zip(*said):
         if c != g and c.split()[0] == g.split()[0]:
             unlike += 1
-        if ms and (a != g or b != g) or a not in (c, g) or b not in (c, g):
+        if a != g or b != g:
             wrong.append((a, c, g))
     if wrong:
         n = wrong[0][0].split(":")[0].split(" ")[0]

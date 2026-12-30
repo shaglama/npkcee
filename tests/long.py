@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Programs as other programs write them: thousands of cases, of `else if`, of terms, of things.
 npkcee has to take them, get them right (each one's answer is 0) and not need a time that grows with
-the square of their length.
+the square of their length. That's so with -g and warnings too, for as long as it's npkcee's own work.
 
     long.py [how many [seconds each]]
 """
@@ -43,6 +43,7 @@ def programs(n):
     out["varargs"] = '#define E(...) __VA_ARGS__\nint a[]={E('+',\n'.join(str(i) for i in range(n))+')}; int main(void){return a[3]-3;}'
     out["records"] = '\n'.join(f'struct s{i}{{int a; struct s{i} *n;}};' for i in range(n))+'struct s5 x; int main(void){return x.a;}'
     out["calls"] = 'int g(int x){return x;} int main(void){int s=0;'+'\n'.join(f's+=g({i%3});' for i in range(n))+f'return s-{sum(i%3 for i in range(n))};}}'
+    out["params"] = 'int f('+',\n'.join(f'int p{i}' for i in range(n))+'){return p5;} int main(void){return f(0'+''.join(f',{i%5}' for i in range(1,n))+');}'
     out["lines"] = 'int main(void){int x=0;\n'+''.join(f'#line {i%90+1} "m{i%9}.y"\nx++;\n' for i in range(n))+f'return x-{n};}}'
     return out
 
@@ -59,6 +60,10 @@ def main():
             begin = time.time()
             r = subprocess.run([f"{ROOT}/build/npkcee", "-w", path, "-o", f"{room}/{name}"], capture_output=True, text=True)
             took = time.time() - begin
+            if r.returncode == 0:
+                begin = time.time()
+                r = subprocess.run([f"{ROOT}/build/npkcee", "-g", "-Wall", "-Wextra", "-S", "-emit-llvm", path, "-o", f"{room}/{name}.ll"], capture_output=True, text=True)
+                took = max(took, time.time() - begin)
             if r.returncode != 0:
                 said = r.stderr[:300]
             else:

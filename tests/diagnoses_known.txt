@@ -192,14 +192,10 @@ pr86928
 pr88568
 simd-7
 simd-8
-sso-11
-sso-12
-sso-13
-sso-14
-sso-15
-sso-16
 vla-21
-# npkcee's own answer is another one
+# npkcee's own answer is another one: it puts a pointer in a struct with the other storage order before the program starts, and says what C23 brought as an error
+sso-1
+fltconst-pedantic-dfp
 c90-digraph-1
 vla-24
 # Clang refuses these too
@@ -209,7 +205,6 @@ Wbuiltin-declaration-mismatch-3
 Woverlength-strings-pedantic-c89-asm
 Woverlength-strings-pedantic-c90-asm
 Woverlength-strings-pedantic-c99-asm
-Wstringop-overflow-22
 anon-struct-12
 asm-2
 asm-3
@@ -218,7 +213,6 @@ asm-pr24146
 associative-math-1
 associative-math-2
 atomic-generic
-atomic-store-6
 attr-alloc_size-12
 attr-copy-6
 attr-copy-8
@@ -231,7 +225,6 @@ builtin-apply4
 builtin-dynamic-object-size-5
 builtin-return-1
 builtin-unreachable-1
-builtins-32
 builtins-60
 c2x-nullptr-5
 c2x-qual-7
@@ -348,7 +341,6 @@ pr80170
 pr81588
 pr82765
 pr87600-1
-pr88071
 pr88676
 pr89313
 pr89410-2
@@ -394,9 +386,6 @@ builtin-tgmath-3
 float128x-align
 float128x-typeof
 pr105250
-pr107262
-pr114907
-pr98099
 # a fault that throws, for -fnon-call-exceptions: Clang's program fails as well
 cleanup-10
 cleanup-11
@@ -446,10 +435,6 @@ split-1
 split-2
 split-3
 split-5
-sso-17
-sso-6
-sso-7
-sso-8
 strict-flex-array-2
 strict-flex-array-3
 utf8-1

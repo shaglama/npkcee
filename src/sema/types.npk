@@ -190,13 +190,13 @@ pub func:array_of = QT(Session->:s, QT:elem, int64:len) never fails { pass raw m
 // Without qualifiers. An array's are on what it holds, at any depth.
 pub func:bare = QT(Session->:s, QT:t) never fails decreases t.t.i {
     TypeDesc:d = raw desc(s, t);
-    if (d.kind != TKind.Array) { pass raw unqual(t); }
+    if (d.kind != TKind.Array) { pass QT{ t: t.t, q: t.q & Q_SWAPPED }; }
     pass raw make_array(s, raw bare(s, d.elem), d.len, d.vla);
 };
 
 pub func:bare_but_atomic = QT(Session->:s, QT:t) never fails decreases t.t.i {
     TypeDesc:d = raw desc(s, t);
-    if (d.kind != TKind.Array) { pass QT{ t: t.t, q: t.q & Q_ATOMIC }; }
+    if (d.kind != TKind.Array) { pass QT{ t: t.t, q: t.q & (Q_ATOMIC | Q_SWAPPED) }; }
     pass raw make_array(s, raw bare_but_atomic(s, d.elem), d.len, d.vla);
 };
 
@@ -248,7 +248,7 @@ pub func:new_record = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_en
     d.depth = 0i64;
     drop list_push(@s.types, d);
     drop list_push(@s.records, Record{
-        tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false, squeezed: false,
+        tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false, squeezed: false, swapped: false,
         flexible: false, transparent: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, attrs: 0i64, attrs_too: 0i64, varies: false, modified: false, size_in: NO_DECL });
     pass RecordId{ i: r };
 };
@@ -383,7 +383,7 @@ pub func:same_records = bool(Session->:s, RecordId:a, RecordId:b) never fails {
     if (a.i == b.i) { pass true; }
     Record:x = s.records[a.i];
     Record:y = s.records[b.i];
-    if (x.tag.i != y.tag.i || x.is_union != y.is_union || x.is_enum != y.is_enum) { pass false; }
+    if (x.tag.i != y.tag.i || x.is_union != y.is_union || x.is_enum != y.is_enum || x.swapped != y.swapped) { pass false; }
     if (!x.complete || !y.complete || x.count != y.count) { pass false; }
     if (x.is_enum) {
         if (!(raw same(s.types[x.ty.i].elem, s.types[y.ty.i].elem))) { pass false; }
@@ -421,7 +421,7 @@ pub func:same_records = bool(Session->:s, RecordId:a, RecordId:b) never fails {
 };
 
 pub func:compatible = bool(Session->:s, QT:a, QT:b) never fails {
-    if ((a.q & ~Q_ALIGN) != (b.q & ~Q_ALIGN)) { pass false; }
+    if ((a.q & ~(Q_ALIGN | Q_SWAPPED)) != (b.q & ~(Q_ALIGN | Q_SWAPPED))) { pass false; }
     if (a.t.i == b.t.i) { pass true; }
     TypeDesc:x = s.types[a.t.i];
     TypeDesc:y = s.types[b.t.i];

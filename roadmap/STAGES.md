@@ -34,7 +34,6 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | Warnings | those of `-Wall`, `-Wextra` and many more are there. Pointers are followed from one statement to the next, and numbers aren't, so GCC finds some that depend on those. Not yet: `-Wstrict-aliasing`, `-Wtrigraphs`, `-Wc++-compat`, `-Wtraditional`. A name that npkcee doesn't know adds none (*quiet*) |
 | OpenMP | there, up to 5.0 and much of 5.1 and 5.2. Not yet: `tile` and `interchange`, `interop` and `dispatch`, and `begin declare variant` |
 | What's refused with a message: `-fopenacc`, `-m32`, `-fsplit-stack` | not begun |
-| The attribute `scalar_storage_order` | not there |
 | GCC's `__builtin_apply`, `__builtin_apply_args` and `__builtin_return` | not there |
 | The tests in `tests/*_known.txt` | each has its reason beside it |
 

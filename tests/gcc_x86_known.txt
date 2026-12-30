@@ -199,7 +199,7 @@ readeflags-1.c
 sse2-mmx-pmulhuw.c
 ssp-default.c
 
-# one by one: a struct of variable size from `...`, scalar_storage_order, a condition in 16 bytes, an array of more than 2^56 bytes, how attributes are asked for, and names that the test makes of others
+# one by one: a struct of variable size from `...`, a condition in 16 bytes, an array of more than 2^56 bytes, how attributes are asked for, and names that the test makes of others
 attr-aligned.c
 avx-2.c
 builtin-has-attribute.c
@@ -208,7 +208,6 @@ interrupt-4.c
 interrupt-5.c
 invsize-3.c
 memcpy-strategy-4.c
-movbe-3.c
 pr43528.c
 pr98086.c
 pr99744-4.c

@@ -27,6 +27,8 @@ pub struct:Symbol = {
     int64:attribute;    // its place in the table of attributes, from 1 on, or 0
     int64:foretold;     // what a #pragma says of it before it's declared: a place in the session's list, or 0
     int64:later;        // where a function of npkcee's own headers is that nobody has used yet: a place in the session's list, or 0
+    int64:label;        // the last label with this name: a place in the session's list, or 0
+    int64:member;       // which record had a member with this name last: the session's `members_here` at that time
 };
 
 pub struct:SourceFile = {

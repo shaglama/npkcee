@@ -26,6 +26,12 @@ limits-structnest
 pr83547
 pr48767
 
+# a struct of variable size, passed to a function that nobody declared
+20030224-1
+
+# a mode for the pointers of s390x
+20111209-1
+
 # instructions of another processor
 920521-1
 920520-1
@@ -42,7 +48,6 @@ pr88347
 # a constant that only GCC's optimizer would know
 pr38789
 
-# __builtin_apply, __builtin_memcmp_eq, __builtin_clear_padding and scalar_storage_order
+# __builtin_apply, __builtin_memcmp_eq, and __builtin_clear_padding
 930623-1
-bitfield-endian-1
 pr108892

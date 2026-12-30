@@ -29,6 +29,7 @@ use "./decimals.npk".*;
 use "./halves.npk".*;
 use "./libgcc.npk".*;
 use "./nested.npk".*;
+use "./orders.npk".*;
 use "./statements.npk".*;
 use "./vectors.npk".*;
 
@@ -254,7 +255,7 @@ pub func:fit_bits = int64(Session->:s, int64:v, QT:ty) never fails {
 };
 
 // `width` ones from the bit `bit` on, in a number of `n` bits. LLVM works it out where that's more than a constant here can have.
-func:ones_m = int64(Session->:s, int64:n, int64:width, int64:bit) never fails {
+pub func:ones_m = int64(Session->:s, int64:n, int64:width, int64:bit) never fails {
     if (n > 0i64 && n <= 128i64) { pass raw const_m(s, n, (is (width >= 128i64) : ~0u128 : (1u128 << (width =>! uint128)) - 1u128) << (bit =>! uint128)); }
     int64:v = raw const_m(s, n, ~0u128);
     if (width < raw bits_m(n)) { v = raw op2(s, IOp.LShr, n, v, raw number_m(s, n, (raw bits_m(n)) - width)); }
@@ -262,6 +263,7 @@ func:ones_m = int64(Session->:s, int64:n, int64:width, int64:bit) never fails {
 };
 
 pub func:read_place = int64(Session->:s, Place:p) never fails {
+    if (raw has_q(p.ty, Q_SWAPPED)) { pass raw read_turned(s, p); }
     int64:m = raw machine(s, p.ty);
     bool:is_volatile = raw has_q(p.ty, Q_VOLATILE);
     if (m == M_NONE) {
@@ -346,7 +348,16 @@ pub func:write_place = int64(Session->:s, Place:p, int64:v) never fails {
     pass r;
 };
 
+// What a bit-field has of the value `v` that it was given.
+pub func:left_of = int64(Session->:s, int64:v, Place:p) never fails {
+    int64:m = raw type_m(s, v);
+    if (p.width >= raw bits_m(m) || raw number_kind(s, p.ty) == TKind.Bool) { pass v; }
+    int64:by = raw number_m(s, m, (raw bits_m(m)) - p.width);
+    pass raw op2(s, is (raw is_unsigned(s, p.ty)) : IOp.LShr : IOp.AShr, m, raw op2(s, IOp.Shl, m, v, by), by);
+};
+
 func:write_there = int64(Session->:s, Place:p, int64:v) never fails {
+    if (raw has_q(p.ty, Q_SWAPPED)) { pass raw write_turned(s, p, v); }
     int64:m = raw machine(s, p.ty);
     bool:is_volatile = raw has_q(p.ty, Q_VOLATILE);
     if (m == M_NONE) {
@@ -379,9 +390,7 @@ func:write_there = int64(Session->:s, Place:p, int64:v) never fails {
             bits = raw op2(s, IOp.Or, n, rest, bits);
         }
         drop store_m(s, p.at, bits, 1i64, is_volatile);
-        if (p.width >= raw bits_m(m) || raw number_kind(s, p.ty) == TKind.Bool) { pass v; }
-        int64:by = raw number_m(s, m, (raw bits_m(m)) - p.width);
-        pass raw op2(s, is (raw is_unsigned(s, p.ty)) : IOp.LShr : IOp.AShr, m, raw op2(s, IOp.Shl, m, v, by), by);
+        pass raw left_of(s, v, p);
     }
     if (m == M_F80 && raw has_q(p.ty, Q_ATOMIC)) { drop atomic_store(s, p.at, raw to_whole(s, v), Order.SeqCst); pass v; }
     if ((m < 0i64 || raw lanes_m(m) > 0i64) && raw has_q(p.ty, Q_ATOMIC)) {
@@ -871,6 +880,7 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
             drop note_strays(s, x.a);
             s.cir.touch = 1i64;
             Place:p = raw place_of(s, x.a);
+            s.cir.doing = x.loc;
             pass raw write_place(s, p, v);
         },
         (EOp.AssignOp) { pass raw updated(s, x, false); },
@@ -919,10 +929,16 @@ pub func:fill_place = NIL(Session->:s, Place:p, int64:first) never fails {
         Expr:e = s.exprs[it.e.i];
         if (raw is_void(s, it.ty)) { discard(raw value(s, it.e)); continue; }
         Place:to = Place{
-            at: 0i64, ty: QT{ t: it.ty.t, q: is (watched || raw has_q(it.ty, Q_VOLATILE)) : Q_VOLATILE : 0i64 }, align: raw lowest_bit(p.align | it.offset | 1073741824i64), width: it.width, bit: it.bit };
+            at: 0i64, ty: QT{ t: it.ty.t, q: (is (watched || raw has_q(it.ty, Q_VOLATILE)) : Q_VOLATILE : 0i64) | it.ty.q & Q_SWAPPED }, align: raw lowest_bit(p.align | it.offset | 1073741824i64), width: it.width, bit: it.bit };
         if (e.op == EOp.Str) {
             int64:n = s.strs[e.n].len;
             if (raw is_complete(s, it.ty) && raw size_of(s, it.ty) < n) { n = raw size_of(s, it.ty); }
+            if (raw is_array(s, it.ty) && raw has_q(raw elem_of(s, it.ty), Q_SWAPPED)) {
+                to.at = raw offset_m(s, p.at, it.offset);
+                to.ty.q = to.ty.q | Q_SWAPPED;
+                drop write_text(s, to, e.n, n);
+                continue;
+            }
             int64:from = (raw place_of(s, it.e)).at;
             drop copy_bytes(s, raw offset_m(s, p.at, it.offset), from, n, 1i64, watched);
             continue;

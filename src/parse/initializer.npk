@@ -45,6 +45,8 @@ struct:Fill = {
     bool:jumped;            // there was a designator, so a value can take another's place
     bool:covered;           // and the last one did
     bool:does_more;         // of one that's more than a value, such as a call
+    int64:low;              // all of the items are from this bit
+    int64:high;             // to this one
 };
 
 #[derive(Copy)]
@@ -129,7 +131,7 @@ func:part_of_string = NIL(Session->:s, Fill->:f, Item:whole, int64:from, int64:s
 // Takes out what was put in the bits from `from` to `stop`. A value that does something
 // is still worked out.
 func:clear_bits = NIL(Session->:s, Fill->:f, int64:from, int64:stop) never fails {
-    if (!f.jumped) { pass NIL; }
+    if (!f.jumped || stop <= f.low || from >= f.high) { pass NIL; }              // most lists go up or down
     int64:count = f.items.count;
     for (int64:i in 0i64...count) {
         Item:it = f.items[i];
@@ -209,6 +211,8 @@ func:put_item = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
     if (s.exprs[e.i].op == EOp.Str && len == 0i64) { len = raw size_of(s, raw type_of(s, e)); }
     if (at.width > 0i64) { len = (at.bit + at.width + 7i64) / 8i64; }
     if (at.offset + len > f.extent) { f.extent = at.offset + len; }
+    if (f.items.count == 0i64 || at.offset * 8i64 < f.low) { f.low = at.offset * 8i64; }
+    if (f.items.count == 0i64 || (at.offset + len) * 8i64 > f.high) { f.high = (at.offset + len) * 8i64; }
     drop list_push(@f.items, Item{ offset: at.offset, ty: at.ty, bit: at.bit, width: at.width, e: e, next: 0i64 });
     pass NIL;
 };
@@ -578,7 +582,7 @@ func:keep_items = int64(Session->:s, Fill->:f) never fails {
 // What comes after the `=`, for a variable of type `ty`, whose length it can settle. The
 // answer is the first of its items, or 0 when there are none.
 pub func:initializer = int64(Session->:s, QT->:ty) {
-    Fill:f = Fill{ items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), extent: 0i64, shared: raw list_init::<ExprId>(1i64), jumped: false, covered: false, does_more: false, whole: <-ty, told: false };
+    Fill:f = Fill{ items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), extent: 0i64, shared: raw list_init::<ExprId>(1i64), jumped: false, covered: false, does_more: false, low: 0i64, high: 0i64, whole: <-ty, told: false };
     Spot:whole = Spot{ ty: <-ty, offset: 0i64, bit: 0i64, width: 0i64 };
     TypeDesc:d = raw desc(s, whole.ty);
     int64:count = 0i64;

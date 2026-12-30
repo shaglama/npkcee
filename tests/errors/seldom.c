@@ -32,8 +32,6 @@ int uses(int n, ...)
     return SECOND;
 }
 static __attribute__((weak)) int mine;      //~ error TYP-178
-struct __attribute__((scalar_storage_order("big-endian"))) other_way { int a; };         //~ error TYP-052
-struct __attribute__((scalar_storage_order("little-endian"))) same_way { int a; };
 __attribute__((interrupt)) void nothing_on(void *frame) { }
 struct no_type { a; };                      //~ error SYN-015
 int in_brackets((void));                    //~ error SYN-015

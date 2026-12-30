@@ -168,7 +168,15 @@ pub func:known_at = Known(Session->:s, ExprId:e, QT:ty, bool:given) never fails 
         if (r.offset != f.add || r.size != size || r.base == Base.Label) { pass NOT_KNOWN; }
         pass Known{ fine: false, v: 0u128, address: Fixed{ fine: true, base: r.base, n: r.n, add: r.add, minus: r.minus }, wide: NO_EXPR };
     }
+    bool:turned = raw has_q(x.ty, Q_SWAPPED);
     if (raw bits_of(s, ty) > 128i64) {
+        if (turned) {
+            // The same bytes the other way round.
+            int64:at = s.bytes.count;
+            for (int64:i in 0i64...size) { uint8:c = (raw read_bytes(s, in_it.at, in_it.len, f.add + size - 1i64 - i, 1i64)) =>! uint8; drop list_push(@s.bytes, c); }
+            int64:width = is (is_bits) : s.members[x.n].width : raw bits_of(s, ty);
+            pass Known{ fine: false, v: 0u128, address: NOT_FIXED, wide: raw wide_there(s, at, size, 0i64, is (is_bits) : size * 8i64 - s.members[x.n].bit - width : 0i64, width, ty, x.loc) };
+        }
         int64:bit = is (is_bits) : s.members[x.n].bit : 0i64;
         pass Known{ fine: false, v: 0u128, address: NOT_FIXED, wide: raw wide_there(s, in_it.at, in_it.len, f.add, bit, is (is_bits) : s.members[x.n].width : raw bits_of(s, ty), ty, x.loc) };
     }
@@ -176,12 +184,19 @@ pub func:known_at = Known(Session->:s, ExprId:e, QT:ty, bool:given) never fails 
         Member:m = s.members[x.n];
         uint128:v = 0u128;
         for (int64:i in 0i64...m.width) {
-            uint128:byte = raw read_bytes(s, in_it.at, in_it.len, f.add + (m.bit + i) / 8i64, 1i64);
-            v = v | (((byte >> (((m.bit + i) % 8i64) =>! uint128)) & 1u128) << (i =>! uint128));
+            int64:k = is (turned) : (m.bit + m.width - 1i64 - i) ^ 7i64 : m.bit + i;
+            uint128:byte = raw read_bytes(s, in_it.at, in_it.len, f.add + k / 8i64, 1i64);
+            v = v | (((byte >> ((k % 8i64) =>! uint128)) & 1u128) << (i =>! uint128));
         }
         pass Known{ fine: true, v: raw extended(v, m.width, raw is_unsigned(s, ty)), address: NOT_FIXED, wide: NO_EXPR };
     }
-    pass Known{ fine: true, v: raw read_bytes(s, in_it.at, in_it.len, f.add, size), address: NOT_FIXED, wide: NO_EXPR };
+    uint128:v = raw read_bytes(s, in_it.at, in_it.len, f.add, size);
+    if (turned) {
+        uint128:was = v;
+        v = 0u128;
+        for (int64:i in 0i64...size) { v = (v << 8u128) | (was & 255u128); was = was >> 8u128; }
+    }
+    pass Known{ fine: true, v: v, address: NOT_FIXED, wide: NO_EXPR };
 };
 
 // --- once more ---------------------------------------------------------------------------------------------------------------
