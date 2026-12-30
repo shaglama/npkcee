@@ -17,6 +17,7 @@ use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
+use "../lower/asm.npk".register_called;
 use "../lower/copies.npk".*;
 use "../lower/functions.npk".*;
 use "./attributes.npk".*;
@@ -334,8 +335,8 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
             Loc:loc = s.tok.loc;
             if (ready.i == 0i64) { drop advance(s); }
             if (raw is_variable(s, v.ty) && !(raw at(s, Tok.LBrace) && (raw peek(s)).kind == Tok.RBrace)) {
-                drop err(s, loc, TYP + 147i64, "an array whose length isn't constant can't have values from the start");
-                v.ty = raw array_of(s, raw elem_of(s, v.ty), UNKNOWN_LEN);       // as many as there are
+                drop err(s, loc, TYP + 147i64, `&{is (raw is_array(s, v.ty)) : "an array whose length" : "a struct whose size"} isn't constant can't have values from the start`);
+                v.ty = is (raw is_array(s, v.ty)) : raw array_of(s, raw elem_of(s, v.ty), UNKNOWN_LEN) : raw plain(T_BAD);       // as many as there are
             }
             QT:ty = v.ty;
             st.item = relay values(s, @ty, ready);
@@ -355,10 +356,45 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     pass NIL;
 };
 
+// `auto int f(int);` in a function, where one called `f` is written further on.
+func:announce_inner = NIL(Session->:s, Decl:v) never fails {
+    if (raw is_asked(s, v.loc, " pedantic ")) { drop warn_as(s, v.loc, " pedantic ", SYN + 60i64, "only GNU C has functions inside others, and a declaration of one with \"auto\""); }
+    discard(raw declare_inner(s, v));
+    pass NIL;
+};
+
+// GNU's function inside this one. All that's known of this one has to wait, and the tree goes on in the same lists. The inner one is made as soon
+// as its body ends, with none of this one's steps there yet: see lower/nested.npk.
+func:inner_function = NIL(Session->:s, Spec->:p, Decl:v, DOp:op, int64:decls) {
+    if (raw is_asked(s, v.loc, " pedantic ")) { drop warn_as(s, v.loc, " pedantic ", SYN + 61i64, "only GNU C has functions inside others"); }
+    if (p.storage != Storage.None && p.storage != Storage.Auto || p.tls) { drop err(s, v.loc, SYN + 60i64, "that's no way to declare a function inside another: nobody else can know it"); }
+    DeclId:fun = s.fun;
+    int64:first_param = s.first_param; int64:param_count = s.param_count; int64:cpu = s.cpu_here;
+    int64:switches = s.switches; int64:loops = s.loops; int64:breaks = s.breaks; int64:rounds_from = s.rounds_from; int64:tags = s.tags_here;
+    int64:reach = s.reach; int64:switch_reach = s.switch_reach; int64:aside = s.aside; int64:nest = s.nest; int64:named = s.named.count;
+    bool:somewhere = s.rounds_somewhere; bool:no_fusing = s.no_fusing_here; bool:passes_on = s.passes_on; bool:in_list = s.in_list; bool:tail = s.tail_wanted;
+    int64:packs = s.packs;
+    ExprId:head_value = s.head_value;
+    s.switches = 0i64; s.loops = 0i64; s.breaks = 0i64; s.rounds_from = s.rounds_open.count; s.tags_here = 0i64; s.reach = 0i64; s.switch_reach = 0i64; s.aside = 0i64;
+    Result<NIL>:r = function_body(s, p, v, op, decls);
+    s.fun = fun;
+    s.fun_count += 1i64;                // the inner one's slots are nobody's now
+    s.first_param = first_param; s.param_count = param_count; s.cpu_here = cpu;
+    s.switches = switches; s.loops = loops; s.breaks = breaks; s.rounds_from = rounds_from; s.tags_here = tags;
+    s.reach = reach; s.switch_reach = switch_reach; s.aside = aside; s.nest = nest;
+    drop list_truncate(@s.named, named);
+    s.rounds_somewhere = somewhere; s.no_fusing_here = no_fusing; s.passes_on = passes_on; s.in_list = in_list; s.tail_wanted = tail;
+    s.packs = packs;
+    s.head_value = head_value;
+    if (r.is_error) { fail Syntax; }
+    pass NIL;
+};
+
 // `head` is 1 in the head of a `for`, and 2 in that of an `if` or a switch, where the value of what's declared can be the condition.
 pub func:local_declaration = NIL(Session->:s, Chain->:c, int64:head, Spec:before) {
     if (raw at(s, Tok.KwStaticAssert)) { pass relay static_assertion(s); }
     int64:sizes = s.sizes.count;
+    int64:decls = s.decls.count;
     Spec:p = relay specifiers_after(s, before, true);
     drop link_sizes(s, c, sizes);
     if (p.at.falls && raw at(s, Tok.Semi)) {
@@ -381,10 +417,15 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c, int64:head, Spec:before
         if (raw is_modified(s, v.ty)) { drop open_reach(s, s.scope, false); }
         if (v.kind == DKind.Typedef) { drop declare_typedef(s, v); }
         else if (v.kind == DKind.Func) {
+            if (head == 0i64 && alone && d.op_count > 0i64 && s.dops[d.first_op].kind == DOpKind.Function) {
+                DOp:op = s.dops[d.first_op];
+                if (raw at(s, Tok.LBrace) || op.names_only && raw starts_declaration(s, s.tok)) { pass relay inner_function(s, @p, v, op, decls); }
+            }
+            if (p.storage == Storage.Auto) { drop announce_inner(s, v); alone = false; if (raw accept(s, Tok.Comma)) { continue; } break; }
             if (head == 1i64 && raw is_asked(s, v.loc, " pedantic ")) { drop warn_as(s, v.loc, " pedantic ", SYN + 56i64, "a loop has variables of its own, but no functions"); }
             if (raw is_asked(s, v.loc, " nested-externs ")) { drop warn_as(s, v.loc, " nested-externs ", TYP + 279i64, `"&{raw name_of(s, v.name)}" isn't this function's, and is declared in here`); }
             discard(raw declare_function(s, @p, v));
-            if (raw at(s, Tok.LBrace)) { relay wrong(s, 61i64, "a function can't be written inside another"); }
+            if (raw at(s, Tok.LBrace)) { relay wrong(s, 61i64, "a function can't be written here"); }
         }
         else { relay local_variable(s, @p, v, @a, c, ready); }
         drop link_sizes(s, c, sizes);
@@ -404,6 +445,34 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c, int64:head, Spec:before
 
 // --- out of one ------------------------------------------------------------------------------------------------
 
+// GNU's variable that's in a register for as long as the program runs: `register unsigned long sp asm("rsp");`. LLVM can't keep any other register of
+// x86-64 for that.
+func:register_variable = NIL(Session->:s, Decl:given, bool:has_value) {
+    Decl:v = given;
+    string:name = raw name_of(s, v.link_name);
+    string:which = raw register_called(s, v.link_name);
+    if (v.link_name.i == 0i64) { drop err(s, v.loc, SYN + 62i64, `"register" is for a function's variables. Here it has to say which one: register long v asm("rsp")`); }
+    else if (!(raw which.eq("rsp")) && !(raw which.eq("esp")) && !(raw which.eq("sp"))) {
+        drop err(s, v.loc, TYP + 351i64, `npkcee can't keep the register "&{name}" for a variable: that can only be done for "rsp"`);
+    }
+    else if (!(raw is_scalar(s, v.ty)) || raw is_float(s, v.ty) || raw size_of(s, v.ty) > 8i64) { drop err(s, v.loc, TYP + 351i64, `a "&{raw type_text(s, v.ty)}" can't be in this register`); }
+    if (raw is_asked(s, v.loc, " pedantic ")) { drop warn_as(s, v.loc, " pedantic ", SYN + 62i64, "only GNU C has variables in registers outside of a function"); }
+    v.in_rsp = true;
+    v.is_register = true;
+    v.link_name = NO_SYM;
+    v.linkage = Linkage.Internal;
+    v.defined = true;
+    v.seen = true;
+    if (raw is_modified(s, v.ty)) { v.ty = raw plain(T_BAD); }
+    DeclId:was = raw here_already(s, v.name);
+    if (was.i != 0i64 && s.decls[was.i].in_rsp && raw same(s.decls[was.i].ty, v.ty)) { pass NIL; }
+    discard(raw declare_here(s, v));
+    if (!has_value) { pass NIL; }
+    if (name.len > 0i64) { drop err(s, v.loc, TYP + 351i64, "a variable in a register can't have a value from the start: nothing runs before the program that could put it there"); }
+    if (raw accept(s, Tok.Eq)) { QT:ty = v.ty; discard(relay values(s, @ty, NO_EXPR)); }
+    pass NIL;
+};
+
 func:file_variable = NIL(Session->:s, Spec->:p, Decl:given, ExprId:ready) {
     Decl:v = given;
     bool:has_value = ready.i != 0i64 || raw at(s, Tok.Eq);
@@ -418,7 +487,8 @@ func:file_variable = NIL(Session->:s, Spec->:p, Decl:given, ExprId:ready) {
     else if (p.storage == Storage.Static || p.is_constexpr) { v.linkage = Linkage.Internal; }
     else if (p.storage != Storage.Extern) { v.linkage = Linkage.External; }
     if (p.is_constexpr && !has_value) { drop err(s, v.loc, CEV + 4i64, "a constexpr has to have a value that's known now"); }
-    if (p.storage == Storage.Auto && !p.infer || p.storage == Storage.Register) { drop err(s, v.loc, SYN + 62i64, "only a function has variables like this"); }
+    if (p.storage == Storage.Register) { pass relay register_variable(s, v, has_value); }
+    if (p.storage == Storage.Auto && !p.infer) { drop err(s, v.loc, SYN + 62i64, "only a function has variables like this"); }
     v.tentative = defines && !has_value;
     if (has_value && p.storage == Storage.Extern) {
         drop warn(s, v.loc, TYP + 197i64, `"&{raw name_of(s, v.name)}" has a value here, so it isn't only declared: "extern" says nothing`);
@@ -494,15 +564,27 @@ func:old_ones = NIL(Session->:s, DOp:op) {
 func:check_labels = NIL(Session->:s) never fails {
     for (int64:i in 0i64...s.jumps.count) {
         Jump:j = s.jumps[i];
-        if (s.labels[j.label.i].placed) { drop check_jump(s, j.reach, s.labels[j.label.i].reach, j.loc); }
+        if (s.labels[j.label.i].placed && s.labels[j.label.i].fun == s.fun.i && j.fun == s.fun.i) { drop check_jump(s, j.reach, s.labels[j.label.i].reach, j.loc); }
     }
     for (int64:i in 1i64...s.labels.count) {
         Label:l = s.labels[i];
-        if (l.placed || l.name.i == 0i64) { continue; }
-        bool:wanted = l.own == 0i64 || l.taken;            // one that __label__ only names is nobody's loss
+        if (l.placed || l.name.i == 0i64 || l.fun != s.fun.i) { continue; }
+        bool:wanted = l.own == 0i64 || l.taken || l.far;            // one that __label__ only names is nobody's loss
         for (int64:k in 0i64...s.jumps.count) { if (s.jumps[k].label.i == i) { wanted = true; break; } }
         if (wanted) { drop err(s, l.loc, SYN + 64i64, `there's no label "&{raw name_of(s, l.name)}" in this function`); }
     }
+    pass NIL;
+};
+
+// The functions inside `f`, among the declarations from `from` on: each has to have a body. And what's made of its tree again and again can have none.
+func:check_inner = NIL(Session->:s, DeclId:f, int64:from) never fails {
+    for (int64:i in from...s.decls.count) {
+        Decl:d = s.decls[i];
+        if (d.kind != DKind.Func || d.home != f.i) { continue; }
+        if (!d.defined) { drop err(s, d.loc, TYP + 346i64, `"&{raw name_of(s, d.name)}" is declared as a function inside this one, and there's none`); }
+        if (s.passes_on) { drop err(s, d.loc, TYP + 347i64, "a function that passes on its \"...\" can have no other inside it"); break; }
+    }
+    if (s.decls[f.i].home != 0i64 && s.passes_on) { drop err(s, s.decls[f.i].loc, TYP + 347i64, "a function inside another can't pass on its \"...\""); s.passes_on = false; }
     pass NIL;
 };
 
@@ -537,14 +619,16 @@ func:check_interrupt = NIL(Session->:s, DeclId:f) never fails {
     pass NIL;
 };
 
-func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
+// `decls` is how many declarations there were before the function's own.
+func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls) {
     Decl:v = given;
     if (v.alias.i != 0i64 || v.weakref) { drop stand_alone(s, @v, "which has a body"); }
     int64:sizes = s.sizes.count;
     if (op.names_only) { relay old_parameters(s, op); }
     // GNU's `extern inline` gives way to one that's written out later for everybody.
-    DeclId:was = s.syms[v.name.i].shared;
-    bool:gives_way = was.i != 0i64 && s.decls[was.i].by_gnu && s.decls[was.i].copy_only && !(p.is_inline && p.storage == Storage.Extern);
+    bool:inside = s.fun.i != 0i64;
+    DeclId:was = is (inside) : raw inner_here(s, v.name) : s.syms[v.name.i].shared;
+    bool:gives_way = !inside && was.i != 0i64 && s.decls[was.i].by_gnu && s.decls[was.i].copy_only && !(p.is_inline && p.storage == Storage.Extern);
     if (op.names_only && was.i != 0i64) {
         TypeDesc:said_so = raw desc(s, s.decls[was.i].ty);
         if (said_so.kind == TKind.Function && said_so.proto == Proto.Fixed && said_so.count != op.count) {
@@ -559,10 +643,9 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
     // An old way of writing it that agrees with a prototype is as good as that prototype.
     bool:open = op.names_only && !(was.i != 0i64 && raw as_promised(s, s.decls[was.i].ty, v.ty, op));
     if (op.names_only && !open) { v.ty = s.decls[was.i].ty; }
-    drop doubt_unknown(s, p, v, was);
-    drop doubt_main(s, p, v, op);
+    if (!inside) { drop doubt_unknown(s, p, v, was); drop doubt_main(s, p, v, op); }
     if (op.names_only && op.count > 0i64 && raw is_asked(s, v.loc, " old-style-definition ")) { drop warn_as(s, v.loc, " old-style-definition ", TYP + 278i64, `the parameters of "&{raw name_of(s, v.name)}" are written the old way, so nothing is checked where it's called`); }
-    DeclId:f = raw declare_function(s, p, v);
+    DeclId:f = is (inside) : raw declare_inner(s, v) : raw declare_function(s, p, v);
     if (gives_way) { s.decls[f.i].is_extern = false; s.decls[f.i].gnu_inline = false; s.decls[f.i].only_inline = false; s.decls[f.i].is_inline = false; }
     if (s.decls[f.i].defined && !gives_way) {
         drop err(s, v.loc, TYP + 150i64, `"&{raw name_of(s, v.name)}" has a body already`);
@@ -590,6 +673,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
         DeclId:d = s.pdecls[op.first + i];
         Decl:x = s.decls[d.i];
         s.decls[d.i].depth = s.scope;
+        s.decls[d.i].home = f.i;
         if (!(raw is_complete(s, x.ty)) && !(raw is_bad(x.ty))) {
             drop err(s, x.loc, TYP + 142i64, `"&{raw name_of(s, x.name)}" is a "&{raw type_text(s, x.ty)}", whose size isn't known`);
             s.decls[d.i].ty = raw plain(T_BAD);
@@ -602,7 +686,11 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
     drop list_clear(@s.kept);
     Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
     drop link_sizes(s, @c, sizes);
-    for (int64:i in 0i64...op.size_count) { drop link(s, @c, s.param_sizes[op.sizes + i]); }
+    for (int64:i in 0i64...op.size_count) {
+        StmtId:st = s.param_sizes[op.sizes + i];
+        s.decls[s.stmts[st.i].n].home = f.i;           // it was made before there was this function
+        drop link(s, @c, st);
+    }
     if ((s.decls[f.i].hints & HINT_INTERRUPT) != 0i64) { drop check_interrupt(s, f); }
     int64:errors = s.errors;
     int64:nest = s.nest;
@@ -623,6 +711,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
         drop link(s, @c, r ?! Syntax);
         drop check_labels(s);
         if (s.packs > 0i64 && s.errors == errors) { drop misplaced_pack(s, s.pack_loc); }
+        drop check_inner(s, f, decls);
         if ((raw is_sound(s)) && s.passes_on) { drop keep_tree(s, f, c.first); }
         else if (raw is_sound(s)) { drop lower_function(s, f, c.first); drop lower_copies(s); }
     }
@@ -640,6 +729,7 @@ func:external_declaration = NIL(Session->:s) {
         drop advance(s);
         pass relay file_assembly(s);
     }
+    int64:decls = s.decls.count;
     Spec:p = relay specifiers(s, true);
     if (!p.infer && raw accept(s, Tok.Semi)) { pass raw nameless(s, @p); }
     bool:first = true;
@@ -655,7 +745,7 @@ func:external_declaration = NIL(Session->:s) {
         else if (v.kind == DKind.Func) {
             bool:written_out = d.op_count > 0i64 && s.dops[d.first_op].kind == DOpKind.Function;
             if (first && written_out && (raw at(s, Tok.LBrace) || s.dops[d.first_op].names_only && raw starts_declaration(s, s.tok))) {
-                pass relay function_body(s, @p, v, s.dops[d.first_op]);
+                pass relay function_body(s, @p, v, s.dops[d.first_op], decls);
             }
             DeclId:was = s.syms[v.name.i].shared;
             Decl:o = s.decls[was.i];

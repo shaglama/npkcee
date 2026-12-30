@@ -382,6 +382,7 @@ func:primary = ExprId(Session->:s) {
                 drop err(s, t.loc, TYP + 106i64, `no argument can be a "&{raw type_text(s, ty)}"`);
                 pass raw bad_expr(s, t.loc);
             }
+            if (raw is_variable(s, ty)) { drop err(s, t.loc, TYP + 349i64, "npkcee only passes a struct whose size isn't constant to a parameter that has its type"); pass raw bad_expr(s, t.loc); }
             pass raw with_sizes(s, sizes, raw add_expr(s, raw node(EOp.VaArg, raw unqual(ty), list, NO_EXPR, t.loc)), t.loc);
         },
         (Tok.KwBuiltinConvertVector) {
@@ -510,6 +511,7 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
             if (raw kind_of(s, raw type_of(s, a)) == TKind.Float && raw is_asked(s, s.exprs[a.i].loc, " double-promotion ")) { drop warn_as(s, s.exprs[a.i].loc, " double-promotion ", TYP + 314i64, `this "float" becomes a "double", as all do that are passed where nothing says what they should be`); }
             a = raw argument_promoted(s, a);
             if (raw is_void(s, raw type_of(s, a))) { drop err(s, s.exprs[a.i].loc, TYP + 109i64, "this argument has no value"); }
+            if (raw is_variable(s, raw type_of(s, a))) { drop err(s, s.exprs[a.i].loc, TYP + 349i64, "npkcee only passes a struct whose size isn't constant to a parameter that has its type"); }
         }
         if (raw is_bad_expr(s, a)) { pass raw bad_expr(s, loc); }
         (<-args)[i] = a;
@@ -721,7 +723,7 @@ pub func:unary = ExprId(Session->:s) {
             SymId:name = relay expect_name(s, "a label");
             if (s.fun.i == 0i64) { relay wrong(s, 33i64, "a label belongs to a function"); }
             Expr:e = raw node(EOp.LabelAddr, raw pointer_to(s, raw plain(T_VOID)), NO_EXPR, NO_EXPR, t.loc);
-            LabelId:l = raw label_called(s, name, t.loc);
+            LabelId:l = raw label_ahead(s, name, t.loc);
             s.labels[l.i].taken = true;
             e.n = l.i;
             pass raw add_expr(s, e);

@@ -292,7 +292,7 @@ __attribute__((patchable_function_entry(0))) int none(int x) { return x; }
 
 # Which functions a file says something of, and if what they take grows. How much it is, is each compiler's own affair.
 def stacks(cc, options, folder):
-    out = f"stacks.{'n' if cc == NPKCEE else 'g'}"
+    out = f"stacks.{'n' if cc == NPKCEE else 'g'}{abs(hash(tuple(options)))}"           # several of these run at once
     r = run(cc, [*options, "-fstack-usage", "-c", "stacks.c", "-o", out + ".o"], folder)
     if r.returncode: return r.stderr
     with open(f"{folder}/{out}.su") as f:

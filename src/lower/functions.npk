@@ -20,6 +20,7 @@ use "../source/intern.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
 use "./followed.npk".*;
+use "./nested.npk".*;
 use "./overflows.npk".*;
 use "./statements.npk".*;
 use "./values.npk".*;
@@ -55,6 +56,7 @@ func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fai
     int64:slot = raw slot_for(s, d.i);
     int64:align = s.cir.slots[slot].align;
     int64:at = raw slot_address(s, slot);
+    if (raw is_variable(s, ty)) { drop store_m(s, at, raw new_param(s, M_PTR), 8i64, false); pass NIL; }          // the caller has made a copy
     pick (h.way) {
         (Way.Nothing) { },
         (Way.Plain) {
@@ -86,7 +88,7 @@ func:receive_rooms = NIL(Session->:s, int64:f) never fails {
     s.decls[f].rooms = 0i64;
     s.decls[f].counted = 0i64;
     Decl:d = s.decls[f];
-    if (d.copy_of == 0i64 && (!d.inline_always || d.linkage != Linkage.Internal && !(raw only_here_too(s, d))) || (raw desc(s, d.ty)).proto != Proto.Fixed) { pass NIL; }
+    if (d.home != 0i64 || d.copy_of == 0i64 && (!d.inline_always || d.linkage != Linkage.Internal && !(raw only_here_too(s, d))) || (raw desc(s, d.ty)).proto != Proto.Fixed) { pass NIL; }
     for (int64:i in 0i64...s.param_count) {
         int64:p = s.pdecls[s.first_param + i].i;
         if (i >= 62i64 || !s.decls[p].measured || !(raw stays(s, p))) { continue; }
@@ -127,6 +129,14 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
             drop store_m(s, raw slot_address(s, s.cir.back), p, 8i64, false);
         }
     }
+    s.cir.chain = 0i64;
+    s.cir.top = 0i64;
+    if (s.decls[f.i].home != 0i64) {
+        int64:p = raw new_param(s, M_PTR);
+        s.cir.params[s.cir.params.count - 1i64].chain = true;
+        s.cir.chain = p;
+    }
+    drop begin_frame(s);
     s.cir.ret = is (back.way == Way.Memory || back.way == Way.Nothing) : M_NONE : back.t1;
     s.cir.ret2 = is (back.way == Way.Pieces) : back.t2 : M_NONE;
     s.cir.ret_ext = back.ext;
@@ -167,6 +177,14 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         drop go_to(s, fill);
         drop start_block(s, first);
     }
+    int64:framed = 0i64;
+    int64:goes_on = 0i64;
+    if (s.cir.frame != 0i64) {
+        framed = raw new_block(s);
+        goes_on = raw new_block(s);
+        drop go_to(s, framed);
+        drop start_block(s, goes_on);
+    }
     drop statements(s, body);
     // Off the end: main returns 0, and for others there's no telling, so it's 0 too.
     s.cir.here = s.tok.loc;                 // the last }
@@ -183,13 +201,18 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         for (int64:i in 0i64...s.cir.passed.count) { drop fill_variable(s, s.cir.passed[i]); }
         drop go_to(s, first);
     }
+    if (framed != 0i64) {
+        drop start_block(s, framed);
+        drop fill_frame(s);
+        drop go_to(s, goes_on);
+    }
     // A label whose address is taken can be in a part that's never lowered: `1 ? 1 : ({ a: 1; })`.
     for (int64:i in 1i64...s.labels.count) {
-        if (!s.labels[i].taken) { continue; }
+        if (!s.labels[i].taken && !s.labels[i].far || !(raw is_home(s, s.labels[i].fun))) { continue; }
         int64:b = raw block_of(s, i);
         if (s.cir.blocks[b].placed) { continue; }
         drop start_block(s, b);
-        s.cir.blocks[b].taken = true;
+        s.cir.blocks[b].taken = s.labels[i].taken;
         drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64));
     }
     drop find_reached(s);

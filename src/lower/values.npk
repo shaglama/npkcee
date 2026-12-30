@@ -25,6 +25,7 @@ use "./calls.npk".*;
 use "./built_in.npk".*;
 use "./checks.npk".*;
 use "./halves.npk".*;
+use "./nested.npk".*;
 use "./statements.npk".*;
 use "./vectors.npk".*;
 
@@ -68,14 +69,34 @@ pub func:slot_for = int64(Session->:s, int64:d) never fails {
     pass s.decls[d].slot;
 };
 
+// A variable that is the stack pointer has a slot that stands for it. It's read into that each time, and write_place puts it back.
+func:top_of_stack = int64(Session->:s) never fails {
+    if (s.cir.top == 0i64) { int64:slot = raw new_slot(s, 8i64, 8i64, M_I64, 0i64); s.cir.top = slot; }
+    int64:at = raw slot_address(s, s.cir.top);
+    Ins:i = raw step(IOp.Intrinsic, M_I64, 0i64, 0i64);
+    i.which = Intrin.ReadTop;
+    drop store_m(s, at, raw add(s, i), 8i64, false);
+    pass at;
+};
+
+func:put_back_top = NIL(Session->:s, int64:at) never fails {
+    if (s.cir.top == 0i64 || s.cir.ins[at].op != IOp.SlotAddr || s.cir.ins[at].n != s.cir.top) { pass NIL; }
+    Ins:i = raw step(IOp.Intrinsic, M_NONE, raw load_m(s, M_I64, at, 8i64, false), 0i64);
+    i.which = Intrin.WriteTop;
+    discard(raw add(s, i));
+    pass NIL;
+};
+
 func:variable_place = Place(Session->:s, int64:n, QT:ty) never fails {
     Decl:d = s.decls[n];
     int64:align = raw align_of(s, ty);
     if (d.align > align) { align = d.align; }
     int64:at = 0i64;
-    if (d.lasting || d.kind == DKind.Func) { at = raw global_address(s, n); }
+    if (d.kind == DKind.Func) { at = raw function_address(s, n); }
+    else if (d.in_rsp) { at = raw top_of_stack(s); }
+    else if (d.lasting) { at = raw global_address(s, n); }
     else {
-        at = raw slot_address(s, raw slot_for(s, n));
+        at = raw variable_slot(s, n);
         if (raw is_variable(s, d.ty)) { at = raw load_m(s, M_PTR, at, 8i64, false); }
     }
     pass Place{ at: at, ty: ty, align: align, width: 0i64, bit: 0i64 };
@@ -272,11 +293,37 @@ pub func:read_place = int64(Session->:s, Place:p) never fails {
     pass raw fit_bits(s, v, p.ty);                 // other compilers leave anything in what a _BitInt doesn't use
 };
 
+// All of a struct whose size varies: see parse/varying.npk.
+pub func:copy_varying = NIL(Session->:s, int64:to, int64:from, QT:ty, bool:is_volatile) never fails {
+    if (to == from) { pass NIL; }
+    Ins:i = raw step(IOp.LibMove, M_NONE, to, from);
+    i.c = raw value(s, raw size_expr(s, ty, s.cir.here));
+    i.is_volatile = is_volatile;
+    discard(raw add(s, i));
+    pass NIL;
+};
+
+// Room for one on the stack.
+pub func:space_for = int64(Session->:s, QT:ty) never fails {
+    Ins:a = raw step(IOp.Alloca, M_PTR, raw value(s, raw size_expr(s, ty, s.cir.here)), 0i64);
+    a.n = is (raw align_of(s, ty) > 16i64) : raw align_of(s, ty) : 16i64;
+    int64:at = raw add(s, a);
+    drop note_top(s);
+    pass at;
+};
+
 // Puts `v` there. The answer is what's there then, which for a bit-field can be less.
 pub func:write_place = int64(Session->:s, Place:p, int64:v) never fails {
+    int64:r = raw write_there(s, p, v);
+    drop put_back_top(s, p.at);
+    pass r;
+};
+
+func:write_there = int64(Session->:s, Place:p, int64:v) never fails {
     int64:m = raw machine(s, p.ty);
     bool:is_volatile = raw has_q(p.ty, Q_VOLATILE);
     if (m == M_NONE) {
+        if (raw is_variable(s, p.ty)) { drop copy_varying(s, p.at, v, p.ty, is_volatile); pass p.at; }
         int64:size = raw size_of(s, p.ty);
         if (raw has_q(p.ty, Q_ATOMIC) && !(raw is_lock_size(size))) {
             if (size > 0i64) { discard(raw big_atomic(s, Intrin.BigStore, size, p.at, v, 0i64, Order.SeqCst, Order.SeqCst)); }
@@ -797,12 +844,7 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
         },
         (EOp.BuiltinCall) { pass raw built_in(s, x); },
         (EOp.VaArg) { pass raw next_argument(s, x); },
-        (EOp.LabelAddr) {
-            Ins:i = raw step(IOp.LabelAddr, M_PTR, 0i64, 0i64);
-            i.n = raw block_of(s, x.n);
-            s.cir.blocks[i.n].taken = true;
-            pass raw add(s, i);
-        }
+        (EOp.LabelAddr) { pass raw label_address(s, x.n); }
     }
     pass 0i64;
 };

@@ -138,7 +138,7 @@ func:has_room = bool(uint8:c, uint128:v) never fails {
 struct:Wanted = { string:text; bool:memory; bool:both; bool:tied; };
 
 // A register's name, without the % that it can have.
-func:register_called = string(Session->:s, SymId:n) never fails {
+pub func:register_called = string(Session->:s, SymId:n) never fails {
     int64:at = s.syms[n.i].at;
     int64:len = s.syms[n.i].len;
     if (len > 1i64 && s.text[at] == 37u8) { pass raw text_of(s, at + 1i64, len - 1i64); }
@@ -238,6 +238,7 @@ func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:
     // `register long x __asm__("r10")`
     Expr:e = s.exprs[o.e.i];
     if (e.op == EOp.Load) { e = s.exprs[e.a.i]; }
+    if (reg && e.op == EOp.Var && s.decls[e.n].in_rsp) { w.text = `&{"{"}rsp&{"}"}`; }
     if (reg && e.op == EOp.Var && !s.decls[e.n].lasting && s.decls[e.n].link_name.i != 0i64) { w.text = `&{"{"}&{raw register_called(s, s.decls[e.n].link_name)}&{"}"}`; }
     if (early) { w.text = "&" + w.text; }
     pass w;
@@ -271,7 +272,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
         list = list + "=" + w.text;
         if (w.memory || m == M_NONE) {
             Pass:a = raw pass_of(p.at, M_PTR);
-            a.byval = raw size_of(s, p.ty);                     // what's there: asm has no other use for this
+            a.byval = is (raw is_variable(s, p.ty)) : 1i64 : raw size_of(s, p.ty);                     // what's there: asm has no other use for this
             drop list_push(@args, a);
             // With a `+` it's read there as well.
             if (w.both) { late_list = late_list + ",*m"; drop list_push(@late, a); }
@@ -304,7 +305,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
                     drop store_m(s, a.val, v, 1i64, false);
                 }
             }
-            a.byval = raw size_of(s, ty);
+            a.byval = is (raw is_variable(s, ty)) : 1i64 : raw size_of(s, ty);
             drop list_push(@args, a);
             continue;
         }

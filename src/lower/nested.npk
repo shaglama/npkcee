@@ -1,0 +1,218 @@
+// GNU's functions that are written inside others, and use the variables of those.
+//
+// Such a function is made before the one that it's in, since its body ends first. It can be called while several of the outer function are
+// running, so it has to be told which one's variables it's about: that comes in a register of its own, r10, as with GCC, as the address of the
+// outer function's frame. That's a table of addresses:
+//
+//     0   the frame of the function around the outer one, if that's inside another too
+//     1.. the variables that somebody inside asks for, in the order in which they're asked for, and besides them
+//         a few instructions for each inner function whose address is taken, and what a jump to one of the labels needs
+//
+// A pointer to a function has no room for the frame. So the address of an inner function that needs one is that of a few instructions on the
+// stack, which put it in r10 and go to the function: LLVM's trampoline. The stack has to be one that instructions can be on, then.
+
+mod:nested;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/session.npk".*;
+use "../driver/sanitizers.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+use "../sema/types.npk".*;
+use "./build.npk".*;
+use "./statements.npk".*;
+use "./values.npk".*;
+
+// Is the function that's being made the one with the number `home`, or a copy of it?
+pub func:is_home = bool(Session->:s, int64:home) never fails { pass home == 0i64 || home == s.fun.i || home == s.decls[s.fun.i].copy_of; };
+
+// One more place in the frame of the function `home`.
+func:new_place = int64(Session->:s, int64:home, Link:what) never fails {
+    int64:n = is (s.decls[home].frame == 0i64) : 1i64 : s.decls[home].frame;
+    s.decls[home].frame = n + 1i64;
+    drop list_push(@s.links, what);
+    pass n;
+};
+
+// The function `f` has to be told of the frame of the one it's in, so that one needs a frame.
+func:needs_chain = NIL(Session->:s, int64:f) never fails {
+    int64:home = s.decls[f].home;
+    s.decls[f].chained = 1i64;
+    if (s.decls[home].frame == 0i64) { s.decls[home].frame = 1i64; }
+    pass NIL;
+};
+
+// Where the frame of `home` is, which is around this function, or is this one.
+pub func:frame_of = int64(Session->:s, int64:home) never fails {
+    if (raw is_home(s, home)) { pass raw slot_address(s, s.cir.frame); }
+    int64:f = s.fun.i;
+    int64:at = s.cir.chain;
+    drop needs_chain(s, f);
+    while (s.decls[f].home != home) unbounded {             // each is in one more
+        f = s.decls[f].home;
+        drop needs_chain(s, f);
+        at = raw load_m(s, M_PTR, at, 8i64, false);
+    }
+    pass at;
+};
+
+func:from_frame = int64(Session->:s, int64:home, int64:n) never fails {
+    pass raw load_m(s, M_PTR, raw offset_m(s, raw frame_of(s, home), n * 8i64), 8i64, false);
+};
+
+// The slot of the variable `d`, wherever that is.
+pub func:variable_slot = int64(Session->:s, int64:d) never fails {
+    int64:home = s.decls[d].home;
+    if (raw is_home(s, home)) { pass raw slot_address(s, raw slot_for(s, d)); }
+    if (s.decls[d].framed == 0i64) { int64:n = raw new_place(s, home, Link{ home: home, kind: LinkKind.Variable, n: d }); s.decls[d].framed = n; }
+    pass raw from_frame(s, home, s.decls[d].framed);
+};
+
+// The address of a function, for whoever may have it.
+pub func:function_address = int64(Session->:s, int64:f) never fails {
+    int64:home = s.decls[f].home;
+    if (home == 0i64 || s.decls[f].chained == 2i64) { pass raw global_address(s, f); }
+    s.decls[f].chained = 1i64;
+    if (s.decls[f].framed == 0i64) { int64:n = raw new_place(s, home, Link{ home: home, kind: LinkKind.Function, n: f }); s.decls[f].framed = n; }
+    pass raw from_frame(s, home, s.decls[f].framed);
+};
+
+pub func:label_address = int64(Session->:s, int64:label) never fails {
+    int64:home = s.labels[label].fun;
+    if (raw is_home(s, home)) {
+        Ins:i = raw step(IOp.LabelAddr, M_PTR, 0i64, 0i64);
+        i.n = raw block_of(s, label);
+        s.cir.blocks[i.n].taken = true;
+        pass raw add(s, i);
+    }
+    if (s.labels[label].told == 0i64) { int64:n = raw new_place(s, home, Link{ home: home, kind: LinkKind.Address, n: label }); s.labels[label].told = n; }
+    pass raw from_frame(s, home, s.labels[label].told);
+};
+
+// What a call of `f` has to pass on besides its arguments, or 0. It calls itself with what it has, whether it needs that or not.
+pub func:chain_for = int64(Session->:s, int64:f) never fails {
+    int64:home = s.decls[f].home;
+    if (s.decls[f].kind != DKind.Func || home == 0i64 || s.decls[f].chained == 2i64) { pass 0i64; }
+    if (f == s.fun.i) { pass s.cir.chain; }
+    s.decls[f].chained = 1i64;
+    pass raw frame_of(s, home);
+};
+
+// A `goto` to a label that `__label__` declares in a function around this one, which so ends, and with it all those between the two. As with
+// GCC, nothing is cleaned up in those.
+pub func:jump_out = NIL(Session->:s, int64:label) never fails {
+    int64:home = s.labels[label].fun;
+    if (s.labels[label].framed == 0i64) { int64:n = raw new_place(s, home, Link{ home: home, kind: LinkKind.Label, n: label }); s.labels[label].framed = n; }
+    Ins:go = raw step(IOp.Intrinsic, M_NONE, raw from_frame(s, home, s.labels[label].framed), 0i64);
+    go.which = Intrin.Longjmp;
+    discard(raw add(s, go));
+    pass raw end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64));
+};
+
+// --- the function around them ------------------------------------------------------------------------------------
+
+// Before anything else of this function is made.
+pub func:begin_frame = NIL(Session->:s) never fails {
+    s.cir.frame = 0i64;
+    s.cir.lands = false;
+    s.cir.heap_ways = 0i64;
+    if (s.decls[s.fun.i].frame == 0i64) { pass NIL; }
+    int64:slot = raw new_slot(s, 8i64, 8i64, 0i64, 0i64);
+    s.cir.frame = slot;
+    for (int64:i in 0i64...s.links.count) {
+        Link:l = s.links[i];
+        if (l.home != s.fun.i || l.kind != LinkKind.Label) { continue; }
+        int64:words = raw new_slot(s, 40i64, 16i64, 0i64, 0i64);
+        s.labels[l.n].words = words;
+        s.cir.lands = true;
+    }
+    pass NIL;
+};
+
+// The stack is as large as it is now for whoever jumps to one of the labels: a variable-length array has come, or gone.
+pub func:note_top = NIL(Session->:s) never fails {
+    if (!s.cir.lands || s.cir.now == 0i64) { pass NIL; }
+    int64:top = raw op2(s, IOp.StackSave, M_PTR, 0i64, 0i64);
+    for (int64:i in 0i64...s.links.count) {
+        Link:l = s.links[i];
+        if (l.home == s.fun.i && l.kind == LinkKind.Label) { drop store_m(s, raw offset_m(s, raw slot_address(s, s.labels[l.n].words), 16i64), top, 8i64, false); }
+    }
+    pass NIL;
+};
+
+fixed string:TRAMPOLINES = " trampolines ";
+
+// Puts at `to` an address by which anyone can call the function `f`, which needs this function's frame.
+func:make_way = NIL(Session->:s, int64:f, int64:frame, int64:to) never fails {
+    if (raw is_asked(s, s.decls[f].loc, TRAMPOLINES)) { drop warn_as(s, s.decls[f].loc, TRAMPOLINES, TYP + 348i64, `the address of "&{raw name_of(s, s.decls[f].name)}" is that of instructions that are made when the program runs`); }
+    Ins:make = raw step(IOp.Intrinsic, M_NONE, 0i64, raw global_address(s, f));
+    make.which = Intrin.MakeWay;
+    make.c = frame;
+    if (s.opt.heap_ways) {
+        make.a = to;
+        make.n = 1i64;
+        discard(raw add(s, make));
+        s.cir.heap_ways += 1i64;
+        s.uses_heap = true;
+        pass NIL;
+    }
+    int64:room = 0i64;
+    if ((s.opt.sanitize & SAN_ADDRESS) != 0i64) {
+        // What AddressSanitizer watches isn't on the stack at all. But it leaves what's taken from the stack later where it is, and so does LLVM
+        // when it can't see how much that is.
+        int64:size = raw scratch(s, M_I64);
+        drop store_m(s, size, raw number_m(s, M_I64, 32i64), 8i64, true);
+        Ins:some = raw step(IOp.Alloca, M_PTR, raw load_m(s, M_I64, size, 8i64, true), 0i64);
+        some.n = 16i64;
+        room = raw add(s, some);
+    }
+    else { room = raw slot_address(s, raw new_slot(s, 32i64, 16i64, 0i64, 0i64)); }
+    make.a = room;
+    discard(raw add(s, make));
+    Ins:way = raw step(IOp.Intrinsic, M_PTR, room, 0i64);
+    way.which = Intrin.Way;
+    drop store_m(s, to, raw add(s, way), 8i64, false);
+    s.runs_stack = true;
+    pass NIL;
+};
+
+// Fills the frame in, once it's known what everybody asks for. It's done before the function's own body starts.
+pub func:fill_frame = NIL(Session->:s) never fails {
+    int64:f = s.fun.i;
+    s.cir.slots[s.cir.frame].size = s.decls[f].frame * 8i64;
+    int64:frame = raw slot_address(s, s.cir.frame);
+    if (s.decls[f].chained == 1i64) { drop store_m(s, frame, s.cir.chain, 8i64, false); }
+    for (int64:i in 0i64...s.links.count) {
+        Link:l = s.links[i];
+        if (l.home != f) { continue; }
+        pick (l.kind) {
+            (LinkKind.Variable) { drop store_m(s, raw offset_m(s, frame, s.decls[l.n].framed * 8i64), raw slot_address(s, raw slot_for(s, l.n)), 8i64, false); },
+            (LinkKind.Function) { drop make_way(s, l.n, frame, raw offset_m(s, frame, s.decls[l.n].framed * 8i64)); },
+            (LinkKind.Address) { drop store_m(s, raw offset_m(s, frame, s.labels[l.n].told * 8i64), raw label_address(s, l.n), 8i64, false); },
+            (LinkKind.Label) { }
+        }
+    }
+    drop note_top(s);
+    for (int64:i in 0i64...s.links.count) {
+        Link:l = s.links[i];
+        if (l.home != f || l.kind != LinkKind.Label) { continue; }
+        int64:words = raw slot_address(s, s.labels[l.n].words);
+        drop store_m(s, raw offset_m(s, frame, s.labels[l.n].framed * 8i64), words, 8i64, false);
+        Ins:here = raw step(IOp.Intrinsic, M_PTR, raw number_m(s, M_I32, 0i64), 0i64);
+        here.which = Intrin.FrameAddress;
+        drop store_m(s, words, raw add(s, here), 8i64, false);
+        // It comes back from this a second time when somebody jumps.
+        Ins:set = raw step(IOp.Intrinsic, M_I32, words, 0i64);
+        set.which = Intrin.Setjmp;
+        int64:again = raw compare_m(s, Test.Ne, raw add(s, set), raw number_m(s, M_I32, 0i64));
+        int64:next = raw new_block(s);
+        drop go_if(s, again, raw block_of(s, l.n), next);
+        drop start_block(s, next);
+    }
+    pass NIL;
+};

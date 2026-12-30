@@ -28,6 +28,6 @@ twice:                          //~ error SYN-053
     case 3:;                    //~ error SYN-*
     asm("" : "=r"(3));          //~ error SYN-051
     asm goto("" : : : : twice);
-    int g(void) { return 1; }   //~ error SYN-*
+    int g(void) { return 1; }
     return n;
 }

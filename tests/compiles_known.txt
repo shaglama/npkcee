@@ -13,44 +13,7 @@ mipscop-1
 mipscop-2
 mipscop-3
 mipscop-4
-20010903-2
-20011023-1
-nested-3
-pr99324
 20001116-1
-
-# functions written inside others, which Clang doesn't have either
-20010226-1
-20020309-1
-20021204-1
-20030418-1
-20030716-1
-20031011-1
-20040310-1
-20040317-3
-20040323-1
-20050119-1
-20050122-2
-920415-1
-930506-2
-951116-1
-nested-2
-pr21728
-pr27889
-pr35006
-
-# members whose length isn't constant, which Clang doesn't have either
-20010605-1
-20020210-1
-20030224-1
-20050801-2
-920428-4
-920501-16
-nested-1
-pr39394
-pr42956
-pr77754-6
-pr82564
 
 # deeper, or larger, than npkcee goes
 limits-pointer
@@ -70,8 +33,6 @@ pr48767
 # Windows' own attributes
 dll
 
-# SSSE3 and later
-
 # an attribute that stands before a parameter's type, right after a "("
 20010313-1
 
@@ -81,9 +42,7 @@ pr88347
 # a constant that only GCC's optimizer would know
 pr38789
 
-
 # __builtin_apply, __builtin_memcmp_eq, __builtin_clear_padding and scalar_storage_order
 930623-1
 bitfield-endian-1
 pr108892
-pr98087

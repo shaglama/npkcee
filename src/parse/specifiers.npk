@@ -24,6 +24,7 @@ use "./declarator.npk".*;
 use "./expression.npk".*;
 use "./scope.npk".*;
 use "./tokens.npk".*;
+use "./varying.npk".*;
 
 #[derive(Copy)]
 pub enum:Storage = { None; Typedef; Extern; Static; Auto; Register; };
@@ -83,8 +84,7 @@ func:check_member = NIL(Session->:s, Field->:f, bool:is_last) never fails {
         f.m.ty = raw plain(T_BAD);
     }
     else if (raw is_modified(s, ty)) {
-        drop err(s, f.loc, TYP + 61i64, "a member's type can't have a length that isn't constant");
-        f.m.ty = raw plain(T_BAD);
+        if (raw is_asked(s, f.loc, " pedantic ")) { drop warn_as(s, f.loc, " pedantic ", TYP + 61i64, "only GNU C lets a member's type have a length that isn't constant"); }
     }
     else if (!(raw is_complete(s, ty)) && !(raw is_bad(ty)) && !(raw is_array(s, ty) && raw is_complete(s, raw elem_of(s, ty)))) {
         drop err(s, f.loc, TYP + 62i64, `a member can't be a "&{raw type_text(s, ty)}", whose size isn't known`);
@@ -151,7 +151,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         // A struct or union with no name: its members are this one's.
         if (raw is_record(s, p.ty) && (p.unnamed || s.opt.ms)) {
             Field:f = Field{
-                m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC },
+                m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL },
                 asked: p.at.d.align, packed: p.at.packed, loc: p.loc };
             drop check_member(s, @f, false);
             if (raw is_record(s, f.m.ty) && raw clashes(s, fields, f.m.ty)) { drop err(s, p.loc, TYP + 66i64, "one of these members has a name that's here already"); }
@@ -168,7 +168,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         Declared:d = Declared{ name: NO_SYM, ty: p.ty, loc: loc, first_op: 0i64, op_count: 0i64, written: p.written };
         if (!(raw at(s, Tok.Colon))) { d = relay declarator(s, p.ty, p.written, true, @a); drop no_words(s, d.first_op, d.op_count); drop list_truncate(@s.dops, d.first_op); }
         Field:f = Field{
-            m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC },
+            m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL },
             asked: 0i64, packed: false, loc: d.loc };
         if (raw accept(s, Tok.Colon)) { relay bit_width(s, @f, p.at.d.says_signed); }
         relay attributes(s, @a);
@@ -218,7 +218,9 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
             fields[i].m.ty = raw plain(T_BAD);
         }
     }
-    drop lay_out(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack);
+    if (raw some_vary(s, @fields)) { drop lay_out_varying(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack, s.records[r.i].loc); }
+    else { drop lay_out(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack); }
+    for (int64:i in 0i64...fields.count) { if (raw is_modified(s, fields[i].m.ty)) { s.records[r.i].modified = true; } }
     s.records[r.i].transparent = a.transparent;
     drop check_counts(s, r);
     s.records[r.i].shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
@@ -270,7 +272,7 @@ func:record_specifier = QT(Session->:s, Attrs->:_~outer) {
         if (again && s.opt.std >= 23i64) {
             // In the same block they have to be just the same.
             s.one_type = true;
-            bool:alike = raw same_records(s, was, r);
+            bool:alike = !s.records[was.i].modified && !s.records[r.i].modified && raw same_records(s, was, r);
             s.one_type = false;
             if (alike) { r = was; }
             else {
