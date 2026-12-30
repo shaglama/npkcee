@@ -84,7 +84,7 @@ pub enum:Prefix = { None; Utf8; Utf16; Utf32; Wide; };
 
 pub func:prefix_of = Prefix(Session->:s, Token:t) never fails {
     pick (s.text[t.at]) {
-        (76u8) { pass Prefix.Wide; },
+        (76u8) { pass is (s.opt.short_wchar) : Prefix.Utf16 : Prefix.Wide; },
         (85u8) { pass Prefix.Utf32; },
         (117u8) { pass is (s.text[t.at + 1i64] == 56u8) : Prefix.Utf8 : Prefix.Utf16; },
         (*) { pass Prefix.None; }           // a quote

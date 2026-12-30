@@ -172,7 +172,7 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop known(s, "cold"); drop known(s, "hot"); drop known(s, "nothrow"); drop known(s, "leaf"); drop known(s, "pure");
     drop known(s, "malloc"); drop known(s, "format"); drop known(s, "format_arg"); drop known(s, "nonnull");
     drop known(s, "warn_unused_result"); drop known(s, "sentinel"); drop word_both(s, "alloc_size", Word.AllocSize); drop known(s, "alloc_align");
-    drop known(s, "assume_aligned"); drop known(s, "returns_nonnull"); drop known(s, "no_instrument_function");
+    drop known(s, "assume_aligned"); drop known(s, "returns_nonnull"); drop word_both(s, "no_instrument_function", Word.Unwatched); drop word_both(s, "stack_protect", Word.Guarded);
     drop known(s, "no_sanitize"); drop known(s, "no_sanitize_address"); drop word_both(s, "unavailable", Word.Unavailable); drop known(s, "flatten");
     drop known(s, "bounded"); drop known(s, "nonstring"); drop word(s, "__error__", Word.Err); drop word(s, "__warning__", Word.Warn);
     drop word_both(s, "no_stack_protector", Word.Unprotected); drop word_both(s, "uninitialized", Word.LeftAlone); drop word_both(s, "zero_call_used_regs", Word.Clears); drop known(s, "sysv_abi"); drop known(s, "gcc_struct"); drop word_both(s, "ifunc", Word.Ifunc);
@@ -200,7 +200,7 @@ pub func:fill_keywords = NIL(Session->:s) never fails {
     drop key(s, "_Imaginary", Tok.KwImaginary); drop key(s, "_Noreturn", Tok.KwNoreturn);
     drop key(s, "_Static_assert", Tok.KwStaticAssert); drop key(s, "_Thread_local", Tok.KwThreadLocal); drop key(s, "_BitInt", Tok.KwBitInt);
     // In C89 these are names that a program can have for itself, but GNU's has `inline` already.
-    bool:more = s.opt.gnu;
+    bool:more = is (s.opt.asm_words == 0i64) : s.opt.gnu : s.opt.asm_words == 1i64;
     if (!s.opt.c89) { drop key(s, "restrict", Tok.KwRestrict); }
     if (!s.opt.c89 || more) { drop key(s, "inline", Tok.KwInline); }
     // GNU's, which are there in every mode
@@ -219,8 +219,8 @@ pub func:fill_keywords = NIL(Session->:s) never fails {
     drop key(s, "__builtin_convertvector", Tok.KwBuiltinConvertVector); drop key(s, "__real__", Tok.KwReal); drop key(s, "__real", Tok.KwReal); drop key(s, "__imag__", Tok.KwImag); drop key(s, "__imag", Tok.KwImag); drop key(s, "__builtin_va_arg", Tok.KwBuiltinVaArg);
     drop key(s, "__builtin_offsetof", Tok.KwBuiltinOffsetof); drop key(s, "__builtin_types_compatible_p", Tok.KwBuiltinTypesCompatible);
     drop key(s, "__builtin_choose_expr", Tok.KwBuiltinChooseExpr);
-    if (s.opt.gnu || s.opt.std >= 23i64) { drop key(s, "typeof", Tok.KwTypeof); }
-    if (s.opt.gnu) { drop key(s, "asm", Tok.KwAsm); }
+    if (more || s.opt.std >= 23i64) { drop key(s, "typeof", Tok.KwTypeof); }
+    if (more) { drop key(s, "asm", Tok.KwAsm); }
     if (s.opt.std >= 23i64) {
         drop key(s, "typeof_unqual", Tok.KwTypeofUnqual); drop key(s, "alignas", Tok.KwAlignas); drop key(s, "alignof", Tok.KwAlignof);
         drop key(s, "bool", Tok.KwBool); drop key(s, "constexpr", Tok.KwConstexpr); drop key(s, "false", Tok.KwFalse);

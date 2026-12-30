@@ -89,6 +89,7 @@ func:number = ExprId(Session->:s, Token:t) never fails {
     else if (left == 1i64 && c == 100u8) { left = 0i64; }              // GNU's 1.0d, which says what it is anyway
     else if (left != 0i64) { r.fine = false; }
     if (!r.fine) { drop err(s, t.loc, LEX + 40i64, `"&{raw spelling(s, t)}" isn't a number that C knows`); }
+    if (ty.i == T_DOUBLE.i && s.opt.single) { ty = T_FLOAT; }
     pass raw float_expr(s, r.value, raw plain(ty), t.loc);
 };
 

@@ -76,11 +76,12 @@ func:unpack = NIL(Session->:s, SymId:name, Loc:loc) never fails {
 func:pack = NIL(Session->:s) never fails {
     Token:t = raw lex(s);
     if (t.kind != Tok.LParen) { pass raw warn(s, t.loc, PP + 31i64, "#pragma pack needs a ( after it, and is ignored"); }
+    if (s.opt.packs) { pass raw warn(s, t.loc, PP + 31i64, "-fpack-struct packs everything, so #pragma pack is ignored"); }
     t = raw lex(s);
     Loc:loc = t.loc;
     Word:how = Word.Plain;
     SymId:name = NO_SYM;
-    int64:value = is (t.kind == Tok.RParen) : 0i64 : -1i64;
+    int64:value = is (t.kind == Tok.RParen) : s.opt.pack : -1i64;
     Token:number = t;
     bool:fine = true;
     if (t.kind == Tok.Ident) {

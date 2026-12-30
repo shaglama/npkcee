@@ -354,3 +354,25 @@ The documents in [research/](../research) are the plan as it was written, and st
     - `tests/errors/not_to_be_called.c` and `not_to_be_called_slow.c` are new.
 126. **`-MF`, `-MT`, `-MQ` and `-MP` without a rule to make** are an error, as with GCC. *Quiet until now:* where a makefile had `-MF x.d` and no `-MMD`, no rule was made, and nothing said so.
     - `-Wp,-MD,FILE` can have `-MF`, `-MT`, `-MQ` and `-MP` after it. What `-Wp,` says of them comes after the rest, wherever it stands, as with GCC.
+127. **Which processor a program is for.** *Quiet until now:* `-march=x86-64-v2`, `-march=native`, `-msse4.2` and their like were taken and did nothing. A program looked for `__SSE4_2__`, didn't find it and took its slow way, and LLVM didn't use these instructions either.
+    - **`-march=`** knows the 80 names that GCC 15 has for x86-64, and `native`, which is what `/proc/cpuinfo` says. `-msse3` to `-msse4.2`, `-mpopcnt`, `-mlzcnt`, `-mabm`, `-maes`, `-mpclmul`, `-mbmi`, `-mbmi2`, `-mcrc32`, `-mmovbe`, `-mcx16`, `-msahf`, `-mrdrnd`, `-mrdseed` and `-madx` are about one thing each, and `-mno-` takes it away. All of them define the macros that they do with GCC.
+    - **AVX isn't there yet**, and a program isn't told that it is. With `-mavx2` or `-march=haswell` it gets what else there is, up to SSE4.2.
+    - As with GCC, of `-maes` and `-mno-aes` the last one counts, as if the other weren't there, and it's the same whether `-march=` comes before or after them.
+    - *Quiet until now:* a name that's no processor's was taken. Now it's an error after `-march=` and `-mtune=`, and so is one of a 32-bit processor. Otherwise `-mtune=` changes nothing.
+128. **The macros that are there without an `#include`** are GCC's, but for those that say which compiler it is, and what npkcee doesn't have.
+    - *Quiet until now:* **`<stdc-predef.h>`** is read before the file, as with GCC. With glibc it defines `__STDC_IEC_559__` and `__STDC_ISO_10646__`, by which a program knows how its numbers and its wide characters are. So a list of `-M` has it too.
+    - *Quiet until now:* `__PIC__` and `__PIE__` were 2 for `-fpic` and `-fpie`, where they are 1.
+    - `-undef` leaves only those that C itself speaks of. npkcee didn't know it.
+    - `__has_embed` works in every standard, as with GCC. `__CHAR8_TYPE__` is only there in C23.
+    - New are `__GCC_IEC_559`, `__GCC_HAVE_DWARF2_CFI_ASM`, `__GCC_DESTRUCTIVE_SIZE`, `__ROUNDING_MATH__`, `__code_model_small__` and a few more.
+129. **Options about sizes, code and profiles.** npkcee refused these, or didn't know them. Now they do what they do with GCC:
+    - `-fshort-enums`, `-fshort-wchar`, `-fpack-struct`, `-fpack-struct=N` and `-fsingle-precision-constant`.
+    - **`-mcmodel=medium`**, `large` and `kernel`, with `-mlarge-data-threshold=`: a program can have more than 2 GB of variables.
+    - **`-pg`**, with `-mfentry` and the attribute `no_instrument_function`: the program writes `gmon.out`, and gprof counts the calls that it does with GCC.
+    - `-H`, which lists the headers that are read, and `-mstackrealign`. `-mrtd` and `-mregparm=` are about 32-bit programs, and get a warning.
+    - *Quiet until now:* **`-fno-omit-frame-pointer`** did nothing with optimization, so `perf` and others that go from one function to its caller by the frame pointer lost their way. `-fomit-frame-pointer` did nothing without it. `-momit-leaf-frame-pointer` counts too.
+    - *Quiet until now:* **`-fno-asynchronous-unwind-tables`** left in the tables that say how to get out of a function. `-funwind-tables` and `-fexceptions` ask for them again.
+    - *Quiet until now:* `-fstack-protector-explicit` did nothing. It protects the functions that have the attribute `stack_protect`. If one has `no_stack_protector` too, the first of them counts, and there's a warning.
+    - *Quiet until now:* `-fhosted` and `-fno-freestanding` didn't take `-ffreestanding` back, and `-fno-hosted` wasn't the same.
+    - What's still *quiet*: with `-fexceptions` a function's cleanups should also be run when an exception of C++ or the end of a cancelled thread passes through it, and they aren't. So `__EXCEPTIONS` isn't defined, and the C library does without that.
+    - `tests/options.py` is new: every processor, random mixes of these options, and what they change, beside GCC. Of 991 mixes 693 come out wrong with the npkcee before. With 123 to 129, six more of GCC's own tests (`gcc.dg`) go as they should.

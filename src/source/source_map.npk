@@ -88,7 +88,7 @@ pub func:add_file = FileId(Session->:s, SymId:name, SymId:path, string:content, 
     SymId:folder = raw intern_at(s, path_at, cut);
     drop list_push(@s.files, SourceFile{
         name: name, path: path, folder: folder, root: root, at: at, len: len, first_line: first_line,
-        line_count: s.lines.count - first_line, guard: NO_SYM, once: false, system: system, notes: raw list_init::<LineNote>(1i64), included_at: from });
+        line_count: s.lines.count - first_line, guard: NO_SYM, once: false, times: 0i64, system: system, notes: raw list_init::<LineNote>(1i64), included_at: from });
     pass FileId{ i: id };
 };
 

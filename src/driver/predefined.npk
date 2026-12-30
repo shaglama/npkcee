@@ -4,6 +4,7 @@
 mod:predefined;
 
 use "../contracts/session.npk".*;
+use "./processor.npk".*;
 
 func:def = string(string:name, string:value) never fails { pass `#define &{name} &{value}` + "\n"; };
 
@@ -43,14 +44,16 @@ func:ones = string(string:names) never fails {
 };
 
 pub func:predefined = string(Session->:s) never fails {
-    string:t = raw ones("__STDC__ __STDC_UTF_16__ __STDC_UTF_32__ __NPKCEE__ _LP64 __LP64__ __x86_64__ __x86_64 __amd64__ __amd64 __k8 __k8__ __linux__ __linux __gnu_linux__ __unix__ __unix __ELF__ __SSE__ __SSE2__ __SSE_MATH__ __SSE2_MATH__ __NO_MATH_INLINES __GCC_ASM_FLAG_OUTPUTS__");
-    // GNU's modes have names that a program could want for itself.
-    if (s.opt.gnu) { t = t + raw ones("linux unix"); }
-    else { t = t + raw ones("__STRICT_ANSI__"); }
-    if (s.opt.std >= 23i64) { t = t + raw def("__STDC_EMBED_NOT_FOUND__", "0") + raw def("__STDC_EMBED_FOUND__", "1") + raw def("__STDC_EMBED_EMPTY__", "2"); }
+    string:t = raw ones(is (!s.opt.c89 && (s.opt.gnu || s.opt.std >= 11i64)) : "__STDC__ __STDC_UTF_16__ __STDC_UTF_32__" : "__STDC__");
+    t = t + raw def("__STDC_EMBED_NOT_FOUND__", "0") + raw def("__STDC_EMBED_FOUND__", "1") + raw def("__STDC_EMBED_EMPTY__", "2");
     t = t + raw def("__STDC_HOSTED__", is (s.opt.freestanding) : "0" : "1");
     if (s.opt.c94) { t = t + raw def("__STDC_VERSION__", "199409L"); }
     if (!s.opt.c89) { t = t + raw def("__STDC_VERSION__", is (s.opt.std >= 23i64) : "202311L" : (is (s.opt.std >= 17i64) : "201710L" : (is (s.opt.std >= 11i64) : "201112L" : "199901L"))); }
+    if (s.opt.nameless) { pass t; }
+    t = t + raw ones("__NPKCEE__ _LP64 __LP64__ __x86_64__ __x86_64 __amd64__ __amd64 __k8 __k8__ __linux__ __linux __gnu_linux__ __unix__ __unix __ELF__ __SSE__ __SSE2__ __SSE_MATH__ __SSE2_MATH__ __NO_MATH_INLINES __GCC_ASM_FLAG_OUTPUTS__");
+    // GNU's modes have names that a program could want for itself.
+    if (s.opt.gnu) { t = t + raw ones("linux unix"); }
+    else { t = t + raw ones("__STRICT_ANSI__"); }
     t = t + raw def("__GNUC__", "4") + raw def("__GNUC_MINOR__", "2") + raw def("__GNUC_PATCHLEVEL__", "1");
     t = t + raw ones(is (s.opt.gnu_inline) : "__GNUC_GNU_INLINE__" : "__GNUC_STDC_INLINE__");
     t = t + raw def("__VERSION__", `"4.2.1 Compatible npkcee"`) + raw def("__USER_LABEL_PREFIX__", "") + raw def("__REGISTER_PREFIX__", "") + raw def("__PRAGMA_REDEFINE_EXTNAME", "1");
@@ -66,17 +69,18 @@ pub func:predefined = string(Session->:s) never fails {
     // sizes
     t = t + raw def("__SIZEOF_SHORT__", "2") + raw def("__SIZEOF_INT__", "4") + raw def("__SIZEOF_LONG__", "8") + raw def("__SIZEOF_LONG_LONG__", "8") + raw def("__SIZEOF_INT128__", "16");
     t = t + raw def("__SIZEOF_FLOAT__", "4") + raw def("__SIZEOF_DOUBLE__", "8") + raw def("__SIZEOF_LONG_DOUBLE__", "16") + raw def("__SIZEOF_POINTER__", "8");
-    t = t + raw def("__SIZEOF_SIZE_T__", "8") + raw def("__SIZEOF_PTRDIFF_T__", "8") + raw def("__SIZEOF_WCHAR_T__", "4") + raw def("__SIZEOF_WINT_T__", "4");
+    t = t + raw def("__SIZEOF_SIZE_T__", "8") + raw def("__SIZEOF_PTRDIFF_T__", "8") + raw def("__SIZEOF_WCHAR_T__", is (s.opt.short_wchar) : "2" : "4") + raw def("__SIZEOF_WINT_T__", "4");
     t = t + raw def("__SCHAR_MAX__", "127") + raw def("__SHRT_MAX__", "32767") + raw def("__INT_MAX__", "2147483647") + raw def("__LONG_MAX__", "9223372036854775807L") + raw def("__LONG_LONG_MAX__", "9223372036854775807LL");
     t = t + raw def("__SCHAR_WIDTH__", "8") + raw def("__SHRT_WIDTH__", "16") + raw def("__INT_WIDTH__", "32") + raw def("__LONG_WIDTH__", "64") + raw def("__LLONG_WIDTH__", "64") + raw def("__LONG_LONG_WIDTH__", "64") + raw def("__BOOL_WIDTH__", "8");
     // types
     string:big = "9223372036854775807L";
     string:huge = "18446744073709551615UL";
-    t = t + raw integer("SIZE", "long unsigned int", huge, "64") + raw integer("PTRDIFF", "long int", big, "64") + raw integer("WCHAR", "int", "2147483647", "32") + raw integer("WINT", "unsigned int", "4294967295U", "32");
+    t = t + raw integer("SIZE", "long unsigned int", huge, "64") + raw integer("PTRDIFF", "long int", big, "64") + (is (s.opt.short_wchar) : raw integer("WCHAR", "short unsigned int", "0xffff", "16") : raw integer("WCHAR", "int", "2147483647", "32")) + raw integer("WINT", "unsigned int", "4294967295U", "32");
     t = t + raw integer("INTMAX", "long int", big, "64") + raw integer("UINTMAX", "long unsigned int", huge, "64") + raw integer("INTPTR", "long int", big, "64") + raw integer("UINTPTR", "long unsigned int", huge, "64");
-    t = t + raw def("__INTMAX_C(c)", "c##L") + raw def("__UINTMAX_C(c)", "c##UL") + raw def("__WCHAR_MIN__", "(-__WCHAR_MAX__ - 1)") + raw def("__WINT_MIN__", "0U");
+    t = t + raw def("__INTMAX_C(c)", "c##L") + raw def("__UINTMAX_C(c)", "c##UL") + raw def("__WCHAR_MIN__", is (s.opt.short_wchar) : "0" : "(-__WCHAR_MAX__ - 1)") + raw def("__WINT_MIN__", "0U");
     t = t + raw integer("SIG_ATOMIC", "int", "2147483647", "32") + raw def("__SIG_ATOMIC_MIN__", "(-__SIG_ATOMIC_MAX__ - 1)");
-    t = t + raw def("__CHAR16_TYPE__", "short unsigned int") + raw def("__CHAR32_TYPE__", "unsigned int") + raw def("__CHAR8_TYPE__", "unsigned char");
+    t = t + raw def("__CHAR16_TYPE__", "short unsigned int") + raw def("__CHAR32_TYPE__", "unsigned int");
+    if (s.opt.std >= 23i64) { t = t + raw def("__CHAR8_TYPE__", "unsigned char") + raw def("__GCC_ATOMIC_CHAR8_T_LOCK_FREE", "2"); }
     t = t + raw sized("8", "signed char", "unsigned char", "127", "255", "", "") + raw sized("16", "short", "unsigned short", "32767", "65535", "", "");
     t = t + raw sized("32", "int", "unsigned int", "2147483647", "4294967295U", "", "U") + raw sized("64", "long int", "long unsigned int", big, huge, "L", "UL");
     t = t + raw integer("INT_FAST8", "signed char", "127", "8") + raw integer("UINT_FAST8", "unsigned char", "255", "");
@@ -85,13 +89,28 @@ pub func:predefined = string(Session->:s) never fails {
     if (s.opt.plain_unsigned) { t = t + raw ones("__CHAR_UNSIGNED__"); }
     // floating point
     t = t + raw floating("FLT", "F", "6", "24", "(-125)", "(-37)", "128", "38", "3.40282347e+38", "1.17549435e-38", "1.19209290e-7", "1.40129846e-45") + raw def("__FLT_DECIMAL_DIG__", "9");
-    t = t + raw floating("DBL", "", "15", "53", "(-1021)", "(-307)", "1024", "308", "1.7976931348623157e+308", "2.2250738585072014e-308", "2.2204460492503131e-16", "4.9406564584124654e-324") + raw def("__DBL_DECIMAL_DIG__", "17");
+    // A constant can be a float whatever it says, so as with GCC these come from one that says `L`.
+    string:plain = is (s.opt.single) : "L)" : "";
+    string:from = is (s.opt.single) : "((double)" : "";
+    t = t + raw floating("DBL", plain, "15", "53", "(-1021)", "(-307)", "1024", "308", from + "1.7976931348623157e+308", from + "2.2250738585072014e-308", from + "2.2204460492503131e-16", from + "4.9406564584124654e-324") + raw def("__DBL_DECIMAL_DIG__", "17");
     t = t + raw floating("LDBL", "L", "18", "64", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176502e+4932", "3.36210314311209350626e-4932", "1.08420217248550443401e-19", "3.64519953188247460253e-4951") + raw def("__LDBL_DECIMAL_DIG__", "21");
-    if (s.opt.pic) { t = t + raw def("__pic__", "2") + raw def("__PIC__", "2") + (is (s.opt.pie) : raw def("__pie__", "2") + raw def("__PIE__", "2") : ""); }
+    if (s.opt.pic) {
+        string:how = is (s.opt.small_pic) : "1" : "2";
+        t = t + raw def("__pic__", how) + raw def("__PIC__", how) + (is (s.opt.pie) : raw def("__pie__", how) + raw def("__PIE__", how) : "");
+    }
     if (s.opt.small > 0i64) { t = t + raw ones("__OPTIMIZE_SIZE__"); }
+    if (s.opt.rounding) { t = t + raw ones("__ROUNDING_MATH__"); }
+    t = t + raw def("__GCC_IEC_559", is (s.opt.single) : "0" : "2") + raw def("__GCC_IEC_559_COMPLEX", is (s.opt.single) : "0" : "2") + raw ones("__FLT_IS_IEC_60559__ __DBL_IS_IEC_60559__ __LDBL_IS_IEC_60559__");
+    t = t + raw def("__GNUC_EXECUTION_CHARSET_NAME", `"UTF-8"`) + raw def("__GNUC_WIDE_EXECUTION_CHARSET_NAME", is (s.opt.short_wchar) : `"UTF-16LE"` : `"UTF-32LE"`) + raw def("__GCC_DESTRUCTIVE_SIZE", "64") + raw def("__GCC_CONSTRUCTIVE_SIZE", "64");
+    t = t + raw def("__FINITE_MATH_ONLY__", "0") + raw cpu_macros(s.opt.cpu);
+    // Where it's there, an `asm` that moves the stack has to say so.
+    if (!s.opt.no_cfi && (!s.opt.no_tables || s.opt.debug)) { t = t + raw ones("__GCC_HAVE_DWARF2_CFI_ASM"); }
     // Assembly goes by these too: with <cet.h> it has a landing place for each jump, and says that it does.
     int64:cet = (is (s.opt.guards_jumps) : 1i64 : 0i64) + (is (s.opt.guards_returns) : 2i64 : 0i64);
     if (cet > 0i64) { t = t + raw def("__CET__", `&{cet}`); }
+    string[4]:models = [ "small", "medium", "large", "kernel" ];
+    t = t + raw ones(`__code_model_&{models[s.opt.code_model]}__`);
+    if (s.opt.protects_asked && s.opt.protector.len == 0i64) { t = t + raw def("__SSP_EXPLICIT__", "4"); }
     if (raw s.opt.protector.eq(" ssp")) { t = t + raw def("__SSP__", "1"); }
     if (raw s.opt.protector.eq(" sspreq")) { t = t + raw def("__SSP_ALL__", "2"); }
     if (raw s.opt.protector.eq(" sspstrong")) { t = t + raw def("__SSP_STRONG__", "3"); }

@@ -560,7 +560,9 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (!d.naked && d.is_inline && !d.inline_always && !d.inline_never) { drop put(s, " inlinehint"); }
     if (d.noreturn) { drop put(s, " noreturn"); }
     drop put(s, raw room_words(s, d));
-    if (!d.unprotected && !d.naked) { drop put(s, s.opt.protector); }
+    bool:always = d.guarded && (s.opt.protects_asked || s.opt.protector.len > 0i64);
+    if (!d.unprotected && !d.naked) { drop put(s, is (always) : " sspreq" : s.opt.protector + ""); }
+    if (!d.unwatched && !d.naked) { drop put(s, s.opt.counts); }
     string:clears = is (d.naked) : "skip" : (is (d.clears.i != 0i64) : raw name_of(s, d.clears) + "" : s.opt.clears + "");
     s.cir.clears = raw clears.eq("all") && (s.cir.ret == M_F80 || s.cir.ret2 == M_F80);
     if (s.cir.clears) { clears = "all-gpr"; }

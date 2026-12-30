@@ -104,7 +104,7 @@ func:has_name = Num(Session->:s, Reading->:r, Word:which) {
             (Word.Noreturn) { v = 202202i64; standard = true; },
             (Word.Packed, Word.Aligned, Word.Unused, Word.Used, Word.Section, Word.Alias, Word.Visibility, Word.Constructor, Word.Destructor,
              Word.ReturnsTwice, Word.Weak, Word.AlwaysInline, Word.NoInline, Word.GnuInline, Word.Common, Word.NoCommon,
-             Word.KnownAttribute, Word.Unavailable, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias, Word.Weakref, Word.Ifunc, Word.Naked, Word.Symver, Word.Err, Word.Warn, Word.Unprotected, Word.LeftAlone, Word.Clears, Word.AllocSize, Word.VectorSize, Word.Const, Word.TlsModel) { v = 1i64; },
+             Word.KnownAttribute, Word.Unavailable, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias, Word.Weakref, Word.Ifunc, Word.Naked, Word.Symver, Word.Err, Word.Warn, Word.Unprotected, Word.Guarded, Word.Unwatched, Word.LeftAlone, Word.Clears, Word.AllocSize, Word.VectorSize, Word.Const, Word.TlsModel) { v = 1i64; },
             (*) { }                 // nothing else is an attribute that means something to npkcee
         }
         if (which == Word.HasAttribute) { v = is (v > 0i64) : 1i64 : 0i64; }
@@ -127,7 +127,7 @@ func:name = Num(Session->:s, Reading->:r) {
         (Word.Defined) { pass relay defined(s, r); },
         (Word.HasInclude) { pass relay has_header(s, r, false, false); },
         (Word.HasIncludeNext) { pass relay has_header(s, r, true, false); },
-        (Word.HasEmbed) { if (s.opt.std >= 23i64) { pass relay has_header(s, r, false, true); } },
+        (Word.HasEmbed) { pass relay has_header(s, r, false, true); },
         (Word.HasCAttribute, Word.HasAttribute, Word.HasBuiltin) { pass relay has_name(s, r, w); },
         (*) { }                     // any other name is a 0
     }

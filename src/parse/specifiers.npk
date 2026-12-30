@@ -199,7 +199,7 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
             fields[i].m.ty = raw plain(T_BAD);
         }
     }
-    drop lay_out(s, r, @fields, a.packed, a.d.align, pack);
+    drop lay_out(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack);
     s.records[r.i].transparent = a.transparent;
     pass NIL;
 };
@@ -341,10 +341,11 @@ func:enum_specifier = QT(Session->:s) {
     s.records[r.i].count = s.decls.count - s.records[r.i].first;
     relay attributes(s, @a);
     if (stated.t.i == 0i64) {
+        bool:small = a.packed || s.opt.short_enums;
         QT:ty = raw plain(is (negative_one) : T_INT : T_UINT);
-        if (a.packed) { ty = raw plain(is (negative_one) : T_SCHAR : T_UCHAR); }
+        if (small) { ty = raw plain(is (negative_one) : T_SCHAR : T_UCHAR); }
         if (raw fitted(s, largest, ty) != largest || raw fitted(s, lowest, ty) != lowest && negative_one) {
-            if (a.packed) {
+            if (small) {
                 ty = raw plain(is (negative_one) : T_SHORT : T_USHORT);
                 if (raw fitted(s, largest, ty) != largest || raw fitted(s, lowest, ty) != lowest && negative_one) { ty = raw plain(is (negative_one) : T_INT : T_UINT); }
             }

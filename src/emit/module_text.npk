@@ -15,6 +15,7 @@ use "../contracts/cir.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../driver/processor.npk".*;
 use "../sema/linker_names.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
@@ -471,12 +472,13 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         relay nio_put(out, "declare void @__atomic_exchange(i64, ptr, ptr, ptr, i32)\ndeclare zeroext i1 @__atomic_compare_exchange(i64, ptr, ptr, ptr, i32, i32)\n");
     }
     string:asks = (is (s.opt.null_is_place) : " null_pointer_is_valid" : "") + (is (s.opt.small == 2i64) : " minsize optsize" : (is (s.opt.small == 1i64) : " optsize" : ""));
+    if (s.opt.realigns) { asks = asks + ` "stackrealign"`; }
     asks = asks + (is (s.opt.no_builtin) : ` "no-builtins"` : s.opt.not_built_in + "") + (is (s.opt.probes) : ` "probe-stack"="inline-asm"` : "");
-    asks = `"target-cpu"="x86-64"&{is (s.opt.optimize) : "" : ` "frame-pointer"="all"`}&{asks} }` + "\n";
-    string:same = `= { nounwind uwtable&{is (s.opt.no_red_zone) : " noredzone" : ""} `;
+    asks = `"target-cpu"="x86-64"&{raw cpu_words(s.opt.cpu)}&{is (raw s.opt.frames.eq("none")) : "" : ` "frame-pointer"="&{s.opt.frames}"`}&{asks} }` + "\n";
+    string:same = `= { nounwind&{is (s.opt.no_tables) : "" : " uwtable"}&{is (s.opt.no_red_zone) : " noredzone" : ""} `;
     relay nio_put(out, "\n" + `attributes #0 &{same}"no-trapping-math"="true" &{asks}` + `attributes #1 &{same}&{asks}`);
-    string:flags = `!0 = !{i32 1, !"wchar_size", i32 4}` + "\n" + `!1 = !{i32 7, !"uwtable", i32 2}` + "\n";
-    string:list = "!0, !1";
+    string:flags = `!0 = !{i32 1, !"wchar_size", i32 &{is (s.opt.short_wchar) : 2i64 : 4i64}}` + "\n" + `!1 = !{i32 7, !"uwtable", i32 2}` + "\n";
+    string:list = is (s.opt.no_tables) : "!0" : "!0, !1";
     if (s.opt.pic) { flags = flags + `!2 = !{i32 8, !"PIC Level", i32 2}` + "\n"; list = list + ", !2"; }
     if (s.opt.pie) { flags = flags + `!3 = !{i32 7, !"PIE Level", i32 2}` + "\n"; list = list + ", !3"; }
     if (s.opt.guards_jumps) { flags = flags + `!7 = !{i32 8, !"cf-protection-branch", i32 1}` + "\n"; list = list + ", !7"; }

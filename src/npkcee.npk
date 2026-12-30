@@ -116,6 +116,9 @@ struct:Work = {
     string:dwo;                     // -gsplit-dwarf: where most of what's for a debugger goes, of the file that's compiled now, or ""
     string:folder;                  // -fdebug-compilation-dir
     bool:hushed;                    // -w itself. `quiet` is also what keeps away npkcee's own warnings, and nobody else's
+    bool:counted;                   // -pg
+    string:code_model;              // what -mcmodel= says, and -mlarge-data-threshold=
+    string:large;
     string:question;                // -dumpmachine, -print-file-name=... and the like
     List<string>:core;              // options for npkcee_core
     List<string>:for_core;          // -Wp and -Xpreprocessor, which come after those
@@ -508,7 +511,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             w.musl = raw stops(t, "-musl");
             if (!(raw starts(t, "x86_64-")) || !(raw stops(t, "-linux-gnu") || raw stops(t, "-linux-musl"))) { drop say(`npkcee: it's only for x86_64-linux-gnu and x86_64-linux-musl, and not "&{t}"`); fail Failed; }
         }
-        else if (raw a.eq("-nostdinc")) { w.no_headers = true; }
+        else if (raw a.eq("-nostdinc")) { w.no_headers = true; drop list_push(@w.core, move(a)); }
         else if (raw a.eq("--sysroot")) { w.sysroot = relay next_word(argv, @i, a); }
         else if (raw starts(a, "--sysroot=")) { w.sysroot = raw part(a, 10i64, a.len); }
         else if (raw starts(a, "-isysroot")) { w.header_root = is (a.len == 9i64) : relay next_word(argv, @i, a) : raw part(a, 9i64, a.len); }
@@ -583,6 +586,9 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else {
             if (raw starts(a, "-fno-pi") || raw starts(a, "-fno-PI")) { w.pic = false; w.pie = false; }
             if (raw a.eq("-w")) { w.quiet = true; w.hushed = true; }
+            if (raw a.eq("-pg") || raw a.eq("-p")) { w.counted = true; }
+            if (raw starts(a, "-mcmodel=")) { w.code_model = raw part(a, 9i64, a.len); }
+            if (raw starts(a, "-mlarge-data-threshold=")) { w.large = raw part(a, 23i64, a.len); }
             if (raw a.eq("-fhardened") || raw a.eq("-fno-hardened")) { w.hardened = raw a.eq("-fhardened"); }
             if (raw starts(a, "-I")) { drop list_push(@w.folders, raw part(a, 2i64, a.len)); }
             if (raw starts(a, "-g") && raw read_debug(@w.debug, a) == DebugWord.Gone) { drop say(`npkcee: warning: "&{a}" has no effect, since nobody makes that kind of debug information any more`); }
@@ -987,6 +993,7 @@ func:translate = NIL(Work->:w, string:from, bool:careful, bool:text, bool:apart,
     // GNU's assembler only reads the folder apart from the name from version 5 on.
     if (text && w.debug.version < 5i64) { drop list_push(@words, "--dwarf-directory=false"); }
     if (w.debug.strict) { drop list_push(@words, "--strict-dwarf"); }
+    if (w.code_model.len > 0i64) { drop list_push(@words, "-code-model=" + w.code_model); drop list_push(@words, "--large-data-threshold=" + w.large); }
     if (w.dwo.len > 0i64) {
         drop list_push(@words, "--split-dwarf-file=" + w.dwo);
         if (!text) { drop list_push(@words, "--split-dwarf-output=" + w.dwo); }
@@ -1232,7 +1239,8 @@ func:link = NIL(Work->:w, List<string>->:made) {
     drop list_push(@words, "-o");
     drop list_push(@words, is (w.output.len > 0i64) : w.output + "" : "a.out");
     if (!w.no_start) {
-        if (!w.shared) { drop list_push(@words, raw start_file(w, lib, is (w.pie && w.is_static) : "rcrt1.o" : (is (w.pie) : "Scrt1.o" : "crt1.o"))); }
+        string:first = is (w.pie && w.is_static) : (is (w.counted) : "grcrt1.o" : "rcrt1.o") : (is (w.counted) : "gcrt1.o" : (is (w.pie) : "Scrt1.o" : "crt1.o"));
+        if (!w.shared) { drop list_push(@words, raw start_file(w, lib, first)); }
         drop list_push(@words, raw start_file(w, lib, "crti.o"));
         drop list_push(@words, raw start_file(w, gcc + "/", is (w.is_static && !w.pie) : "crtbeginT.o" : (is (w.pie || w.shared) : "crtbeginS.o" : "crtbegin.o")));
     }
@@ -1507,7 +1515,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", counted: false, code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

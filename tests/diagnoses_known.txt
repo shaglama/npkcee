@@ -21,8 +21,6 @@ pr87811-2
 pragma-message
 qual-return-3
 redecl-18
-utf-dflt
-utf-dflt2
 # only a mistake when -pedantic-errors or -Werror asks for it, which npkcee mostly doesn't look at, or a wrong attribute
 pr61861
 20031223-1
@@ -101,7 +99,6 @@ c90-init-1
 c90-longlong-1
 c90-mixdecl-1
 c90-noreturn-1
-c90-restrict-1
 c90-return-1
 c90-static-1
 c90-static-assert-1
@@ -388,7 +385,6 @@ c2x-qual-7
 c2x-stdatomic-1
 c2x-typeof-1
 c2x-utf8char-2
-c99-predef-1
 cleanup-7
 const-float80
 const-float80-ped
@@ -458,7 +454,6 @@ gimplefe-9
 globalalias
 gnu11-align-1
 gnu11-typeof-1
-iec-559-macros-1
 iec-559-macros-2
 iec-559-macros-3
 iec-559-macros-4
@@ -466,7 +461,6 @@ iec-559-macros-5
 iec-559-macros-6
 iec-559-macros-7
 iec-559-macros-8
-iec-559-macros-9
 inline-11
 inline-28
 inline-29

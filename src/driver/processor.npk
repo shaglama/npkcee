@@ -1,0 +1,176 @@
+// Which instructions a program can have beyond those of every x86-64, by what -march= says and -msse4.2 and its like.
+//
+// npkcee's headers have functions for the ones below, and __SSE4_2__ and the other macros tell a program that it can use them. LLVM may
+// use them too, wherever it likes. AVX and what came after it aren't among them: a program isn't told that they're there, and does without.
+
+mod:processor;
+
+pub struct:Cpu = {
+    string:model;               // after -march=, or nothing
+    string:tuned;               // after -mtune=, or nothing. It says what code should be fast on, and changes nothing here.
+    string:asked;               // what the other options say, such as "+sse4.2 -aes "
+};
+
+pub func:any_cpu = Cpu() never fails { pass Cpu{ model: "", tuned: "", asked: "" }; };
+
+// What GCC calls each of them after -m, and LLVM too. abm only stands for others, and so does avx here.
+fixed string[19]:CALLED = [ "sse3", "ssse3", "sse4.1", "sse4.2", "avx", "popcnt", "crc32", "lzcnt", "abm", "aes", "pclmul", "bmi", "bmi2", "cx16", "sahf", "movbe", "rdrnd", "rdseed", "adx" ];
+fixed string[19]:MACROS = [ "__SSE3__", "__SSSE3__", "__SSE4_1__", "__SSE4_2__", "", "__POPCNT__", "__CRC32__", "__LZCNT__", "__ABM__", "__AES__", "__PCLMUL__", "__BMI__", "__BMI2__",
+    "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16", "__LAHF_SAHF__", "__MOVBE__", "__RDRND__", "__RDSEED__", "__ADX__" ];
+fixed int64:STAIRS = 5i64;              // the first five each have those before them
+fixed int64:SSE42  = 8i64;
+fixed int64:POPCNT = 32i64;
+fixed int64:CRC32  = 64i64;
+fixed int64:LZCNT  = 128i64;
+fixed int64:ABM    = 256i64;
+
+// These have AVX, whatever else they have, and so do those that start with avx512 or avx10.
+fixed string:WITH_AVX = " avx2 fma f16c fma4 xop vaes vpclmulqdq avxvnni avxifma avxvnniint8 avxvnniint16 avxneconvert sha512 sm3 sm4 ";
+
+// GCC's names for processors, and then what each of them has.
+fixed string[50]:MODELS = [
+    " x86-64 k8 opteron athlon64 athlon-fx ", "", " k8-sse3 opteron-sse3 athlon64-sse3 ", "sse3", " nocona ", "sse3 cx16", " core2 ", "ssse3 cx16 sahf", " bonnell atom ", "ssse3 cx16 sahf movbe",
+    " x86-64-v2 nehalem corei7 ", "sse4.2 popcnt cx16 sahf", " westmere sandybridge corei7-avx ", "sse4.2 popcnt pclmul cx16 sahf", " ivybridge core-avx-i ", "sse4.2 popcnt pclmul cx16 sahf rdrnd",
+    " x86-64-v3 x86-64-v4 ", "sse4.2 popcnt lzcnt bmi bmi2 cx16 sahf movbe", " haswell core-avx2 ", "sse4.2 popcnt pclmul lzcnt bmi bmi2 cx16 sahf movbe rdrnd",
+    " broadwell ", "sse4.2 popcnt pclmul lzcnt bmi bmi2 cx16 sahf movbe rdrnd rdseed adx",
+    " skylake skylake-avx512 cannonlake icelake-client icelake-server rocketlake cascadelake tigerlake cooperlake sapphirerapids emeraldrapids alderlake raptorlake meteorlake graniterapids graniterapids-d arrowlake arrowlake-s lunarlake pantherlake diamondrapids gracemont sierraforest grandridge clearwaterforest ",
+    "sse4.2 popcnt aes pclmul lzcnt bmi bmi2 cx16 sahf movbe rdrnd rdseed adx",
+    " silvermont slm ", "sse4.2 popcnt pclmul cx16 sahf movbe rdrnd", " goldmont goldmont-plus tremont ", "sse4.2 popcnt aes pclmul cx16 sahf movbe rdrnd rdseed",
+    " amdfam10 barcelona ", "sse3 abm cx16 sahf", " btver1 ", "ssse3 abm cx16 sahf", " btver2 ", "sse4.2 aes pclmul abm bmi cx16 sahf movbe",
+    " bdver1 ", "sse4.2 aes pclmul abm cx16 sahf", " bdver2 bdver3 ", "sse4.2 aes pclmul abm bmi cx16 sahf", " bdver4 ", "sse4.2 aes pclmul abm bmi bmi2 cx16 sahf movbe rdrnd",
+    " znver1 znver2 znver3 znver4 znver5 yongfeng shijidadao ", "sse4.2 popcnt lzcnt aes pclmul abm bmi bmi2 cx16 sahf movbe rdrnd rdseed adx",
+    " lujiazui ", "sse4.2 popcnt aes pclmul abm bmi bmi2 cx16 sahf movbe rdrnd rdseed adx",
+    " eden-x2 ", "sse3 sahf", " nano nano-1000 nano-2000 ", "ssse3 sahf", " nano-3000 nano-x2 eden-x4 nano-x4 ", "sse4.1 sahf" ];
+
+// What Linux calls them in /proc/cpuinfo, where that's something else.
+fixed string:AS_LINUX = " pni=sse3 sse4_1=sse4.1 sse4_2=sse4.2 pclmulqdq=pclmul bmi1=bmi lahf_lm=sahf rdrand=rdrnd ";
+
+func:starts = bool(string:t, string:with_what) never fails {
+    if (t.len < with_what.len) { pass false; }
+    pass raw with_what.eq(string_slice(t, 0i64, with_what.len) ?| "");
+};
+
+func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
+
+// Where `word` is in `t`, or -1.
+func:find = int64(string:t, string:word) never fails {
+    for (int64:i in 0i64..t.len - word.len) { if (raw word.eq(string_slice(t, i, i + word.len) ?| "")) { pass i; } }
+    pass -1i64;
+};
+
+// The bit for `name` with those that it needs, or 0.
+func:with_needed = int64(string:name) never fails {
+    for (int64:i in 0i64...19i64) { if (raw name.eq(CALLED[i])) { pass is (i < STAIRS) : (2i64 << i) - 1i64 : 1i64 << i; } }
+    pass 0i64;
+};
+
+// The bit for `name` with those that need it, or 0.
+func:with_needing = int64(string:name) never fails {
+    for (int64:i in 0i64...19i64) { if (raw name.eq(CALLED[i])) { pass is (i < STAIRS) : (1i64 << STAIRS) - (1i64 << i) : 1i64 << i; } }
+    pass 0i64;
+};
+
+// All that the words of `t` name.
+func:all_in = int64(string:t) never fails {
+    int64:r = 0i64;
+    int64:from = 0i64;
+    for (int64:i in 0i64..t.len) {
+        if (i < t.len && t.ptr[i] != 32u8) { continue; }
+        string:word = " " + raw part(t, from, i) + "=";
+        int64:at = raw find(AS_LINUX, word);
+        if (at >= 0i64) {
+            int64:stop = at + word.len;
+            while (AS_LINUX.ptr[stop] != 32u8) decreases AS_LINUX.len - stop { stop += 1i64; }
+            r = r | raw with_needed(raw part(AS_LINUX, at + word.len, stop));
+        }
+        else { r = r | raw with_needed(raw part(t, from, i)); }
+        from = i + 1i64;
+    }
+    pass r;
+};
+
+// What this machine's processor has: -march=native.
+func:of_this_one = int64() never fails {
+    Result<cstring>:c = to_cstring("/proc/cpuinfo");
+    if (c.is_error) { pass 0i64; }
+    string:t = read_file(c.value) ?| "";
+    int64:at = raw find(t, "\nflags");
+    if (at < 0i64) { pass 0i64; }
+    int64:stop = at + 1i64;
+    while (stop < t.len && t.ptr[stop] != 10u8) decreases t.len - stop { stop += 1i64; }
+    pass raw all_in(raw part(t, at + 1i64, stop));
+};
+
+// What the processor `model` has, or -1 if it's none for x86-64 that GCC knows.
+pub func:of_model = int64(string:model) never fails {
+    if (model.len == 0i64) { pass 0i64; }
+    if (raw model.eq("native")) { pass raw of_this_one(); }
+    for (int64:i in 0i64...25i64) { if ((raw find(MODELS[2i64 * i], " " + model + " ")) >= 0i64) { pass raw all_in(MODELS[2i64 * i + 1i64]); } }
+    pass -1i64;
+};
+
+// Can `name` stand after -mtune=? The names there are the same, but that some are for a kind of processor and others for a set of instructions.
+pub func:can_tune_for = bool(string:name) never fails {
+    if (raw name.eq("generic") || raw name.eq("intel")) { pass true; }
+    pass !(raw starts(name, "x86-64-v")) && (raw of_model(name)) >= 0i64;
+};
+
+// Does the option `a`, which starts with -m, say anything of them?
+pub func:ask_cpu = bool(Cpu->:c, string:a) never fails {
+    if (raw starts(a, "-march=")) { c.model = raw part(a, 7i64, a.len); pass true; }
+    if (raw starts(a, "-mtune=")) { c.tuned = raw part(a, 7i64, a.len); pass true; }
+    if (raw starts(a, "-mcpu=")) { c.tuned = raw part(a, 6i64, a.len); pass true; }
+    bool:off = raw starts(a, "-mno-");
+    string:name = raw part(a, is (off) : 5i64 : 2i64, a.len);
+    bool:known = (raw with_needed(name)) != 0i64 || raw name.eq("sse4") || raw name.eq("sse4a") || raw starts(name, "avx512") || raw starts(name, "avx10") || (raw find(WITH_AVX, " " + name + " ")) >= 0i64;
+    if (known) { c.asked = c.asked + (is (off) : "-" : "+") + name + " "; }
+    pass known;
+};
+
+// All that the options come to. As with GCC it doesn't matter whether -march= comes first or last, and of -mavx and -mno-avx only the
+// last one counts, as if the other weren't there: nothing comes of the SSE that AVX needs.
+pub func:cpu_has = int64(Cpu->:c) never fails {
+    int64:wanted = 0i64;
+    int64:said = 0i64;
+    int64:from = 0i64;
+    for (int64:i in 0i64...c.asked.len) {
+        if (c.asked.ptr[i] != 32u8) { continue; }
+        bool:off = c.asked.ptr[from] == 45u8;
+        string:name = raw part(c.asked, from + 1i64, i);
+        string:rest = raw part(c.asked, i, c.asked.len);
+        from = i + 1i64;
+        bool:apart = raw name.eq("sse4");               // -msse4 is -msse4.2, and -mno-sse4 is -mno-sse4.1
+        if (!apart && ((raw find(rest, " +" + name + " ")) >= 0i64 || (raw find(rest, " -" + name + " ")) >= 0i64)) { continue; }
+        int64:bits = 0i64;
+        if (off) { bits = raw with_needing(is (apart) : "sse4.1" : name + ""); }
+        else if (apart) { bits = raw with_needed("sse4.2"); }
+        else if (raw name.eq("sse4a")) { bits = raw with_needed("sse3"); }
+        else if (raw name.eq("abm")) { bits = ABM | POPCNT; }
+        else {
+            bits = raw with_needed(name);
+            if (bits == 0i64) { bits = raw with_needed("avx"); }
+        }
+        wanted = is (off) : wanted & ~bits : wanted | bits;
+        said = said | bits;
+    }
+    int64:base = raw of_model(c.model);
+    int64:all = (is (base < 0i64) : 0i64 : base) & ~said | wanted;
+    int64:more = (is ((all & SSE42) != 0i64) : POPCNT | CRC32 : 0i64) | (is ((all & ABM) != 0i64) : POPCNT | LZCNT : 0i64);
+    pass all | more & ~said;
+};
+
+pub func:cpu_macros = string(int64:has) never fails {
+    string:t = "";
+    for (int64:i in 0i64...19i64) { if ((has >> i & 1i64) != 0i64 && MACROS[i].len > 0i64) { t = t + `#define &{MACROS[i]} 1` + "\n"; } }
+    pass t;
+};
+
+// The same for LLVM, as an attribute of a function.
+pub func:cpu_words = string(int64:has) never fails {
+    string:t = "";
+    for (int64:i in 0i64...19i64) {
+        int64:bit = 1i64 << i;
+        if ((has & bit) != 0i64 && bit != ABM && MACROS[i].len > 0i64) { t = t + (is (t.len > 0i64) : "," : "") + "+" + CALLED[i]; }
+    }
+    pass is (t.len > 0i64) : ` "target-features"="&{t}"` : "";
+};

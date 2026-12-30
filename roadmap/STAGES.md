@@ -34,6 +34,8 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | AVX and later | not begun. MMX, SSE to SSE4.2, AES, BMI are there |
 | `-pedantic-errors` | *quiet*: most extensions are taken without a word |
 | Warnings | few of them. Nothing is said of a format that doesn't go with its arguments (`-Wformat`), or of an index past the end of an array. `-W` options and `#pragma GCC diagnostic` say what becomes of those, and `-Wall` or a name that npkcee doesn't know adds none (*quiet*). Nothing comes of `__attribute__((unavailable))` on a type or a member: with functions and variables it's an error to use them |
+| Cleanups when an exception of C++ or the end of a cancelled thread passes through a function, which is for `-fexceptions` | *quiet*: they aren't run. `__EXCEPTIONS` isn't defined |
+| What's refused with a message: `-fsanitize=`, `--coverage` and `-fprofile-generate`, `-fopenmp`, `-m32`, `-C`, `-funsigned-bitfields`, `-mno-sse` | not begun |
 | `-finstrument-functions`, `scalar_storage_order` and `ms_struct`, `__builtin_clear_padding`, and small ones that few programs use: `__builtin_addc`, `clzg`, `ctzg`, `stdc_rotate_left`, `iseqsig`, `remquo` | not there |
 | The tests in `tests/*_known.txt` | each has its reason beside it |
 

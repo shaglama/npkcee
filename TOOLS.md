@@ -120,6 +120,7 @@ IN.s is one file in AT&T's syntax, without macros of C's. What's left of a `.S` 
 - with `-g`: `.loc`, `.uleb128`, `.file` with a number, and the sections `.debug_abbrev`, `_info`, `_str`, `_str_offsets`, `_addr`, `_line`, `_loclists` and `_rnglists`, all of DWARF 5. With `-gdwarf-4` or an older one there's no `.file 0`, and `_loc` and `_ranges` take the place of the last two
 - `@PLT`, `@GOTPCREL`, `@TPOFF`, `@TLSLD` and `@DTPOFF` after names
 - sections with `"a"`, `"aw"`, `"awT"`, and `"aM"` and `"aMS"` with a size, and of the types `@progbits`, `@nobits`, `@init_array` and `@fini_array`
+- with `-mcmodel=medium` or `large`: `@GOT` and `@GOTOFF`, and an `l` in the letters of sections for what's large, such as `"awl"`. With `-g` and no tables otherwise, `.cfi_sections .debug_frame`
 
 And whatever the program itself has in its `asm`. Larger programs can have more, such as `@TLSGD` for a thread's variables in a library.
 
@@ -144,6 +145,8 @@ KIND, with the files that a program starts and ends with (from the C library's f
 | `-static-pie` | `-static -pie --no-dynamic-linker -z text` | `rcrt1.o crti.o crtbeginS.o` | `crtendS.o crtn.o` |
 | `-shared` | `-shared` | `crti.o crtbeginS.o` | `crtendS.o crtn.o` |
 
+With `-pg` a program starts with the C library's `gcrt1.o` in place of `Scrt1.o` or `crt1.o`, and with `grcrt1.o` in place of `rcrt1.o`. They write `gmon.out` at its end.
+
 `-z relro -z now` are for `-fhardened`: what the linker fills in at the start of a program can't be written to afterwards. `--compress-debug-sections=` is for `-gz`, and has `zlib`, `zstd` or `none` after it.
 
 With `--sysroot=DIR` the C library's folder is the first of these in DIR that has a `crti.o`, and each one that's there has a `-L`: `usr/lib/x86_64-linux-gnu`, `lib/x86_64-linux-gnu`, `usr/lib64`, `lib64`, `usr/lib` and `lib`. For musl the first two end in `x86_64-linux-musl`. GCC's folder is DIR's `usr/lib/gcc/x86_64-linux-gnu/N` if that's there, and otherwise this machine's. The linker gets `--sysroot=DIR` as well: the paths in DIR's `libc.so` are in DIR, and so is a `-L=/…`. `-L$SYSROOT/…` means the same, and LLVM's linker gets it with a `=`.
@@ -154,7 +157,9 @@ WHAT WAS GIVEN is in the order it was given in: object files, `.a`, `.so` and li
 
 LIBRARIES is `-lgcc --as-needed -lgcc_s --no-as-needed -lc -lgcc`, and for a static program, for musl and with `-static-libgcc` it's `--start-group -lgcc -lgcc_eh -lc --end-group`. `-nostdlib`, `-nodefaultlibs` and `-nostartfiles` leave out what they say. The C library's `libc.so` is itself a script, with `OUTPUT_FORMAT`, `GROUP` and `AS_NEEDED` in it.
 
-The object files that npkcee makes of the same programs have these relocations: `R_X86_64_64`, `_32`, `_PC32`, `_PLT32`, `_GOTPCREL`, `_REX_GOTPCRELX`, `_TPOFF32`, `_TLSLD`, `_DTPOFF32` and `_DTPOFF64`. The C library's own files have more.
+The object files that npkcee makes of the same programs have these relocations: `R_X86_64_64`, `_32`, `_PC32`, `_PLT32`, `_GOTPCREL`, `_REX_GOTPCRELX`, `_TPOFF32`, `_TLSLD`, `_DTPOFF32` and `_DTPOFF64`. With `-fno-pie` there's `_32S` as well, and with `-mcmodel=medium` or `large` `_PC64`, `_GOT64`, `_GOTOFF64`, `_GOTPC32` and `_GOTPC64`. The C library's own files have more.
+
+With those two, sections that have the flag `l` (`SHF_X86_64_LARGE`), such as `.lbss`, are for what can be further away than 2 GB. They have to come before or after all the others, so that these stay near each other.
 
 ## What each of them is expected to do
 
