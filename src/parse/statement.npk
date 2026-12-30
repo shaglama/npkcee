@@ -27,6 +27,8 @@ use "./attributes.npk".*;
 use "./declaration.npk".*;
 use "./builtins.npk".*;
 use "./expression.npk".*;
+use "./omp_words.npk".*;
+use "./openmp.npk".*;
 use "./scope.npk".*;
 use "./shapes.npk".*;
 use "./strings.npk".*;
@@ -371,6 +373,8 @@ func:check_tail = bool(Session->:s, ExprId:e, ExprId:returned, Loc:loc) never fa
 
 func:return_statement = StmtId(Session->:s, Loc:loc) {
     if (s.decls[s.fun.i].deferred) { drop err(s, loc, SYN + 109i64, "what's deferred can't return: the function is on its way out already"); }
+    int64:reach = s.reach;
+    while (reach != 0i64) decreases reach { if (s.reaches[reach].by_omp) { drop err(s, loc, SYN + 115i64, "this returns from the middle of what a directive of OpenMP is about"); break; } reach = s.reaches[reach].outer; }
     Stmt:st = raw new_stmt(SOp.Return, loc);
     QT:ret = raw elem_of(s, s.decls[s.fun.i].ty);
     bool:tail = s.tail_wanted;
@@ -581,6 +585,7 @@ pub func:block = StmtId(Session->:s) {
     relay deeper(s);
     Stmt:st = raw new_stmt(SOp.Block, s.tok.loc);
     bool:rounds = s.rounds;             // what's said in the block about FENV_ACCESS ends with it
+    bool:tens = s.tens;
     relay expect(s, Tok.LBrace, `"{"`);
     int64:mark = raw open_scope(s);
     int64:labels = s.labels.count;
@@ -594,7 +599,7 @@ pub func:block = StmtId(Session->:s) {
     st.s1 = r ?! Syntax;
     // Labels declared here with __label__ are nobody else's.
     if (own) { for (int64:i in labels...s.labels.count) { if (s.labels[i].own != 0i64) { s.labels[i].gone = true; } } }
-    s.rounds = rounds;
+    s.rounds = rounds; s.tens = tens;
     drop advance(s);
     s.nest -= 1i64;
     pass raw add_stmt(s, st);
@@ -693,9 +698,74 @@ func:is_worth = bool(Session->:s) never fails {
     pass raw at(s, Tok.Semi) && s.reach != 0i64 && s.reaches[s.reach].in_expression && s.reaches[s.reach].scope == s.scope && (raw peek(s)).kind == Tok.RBrace;
 };
 
+// The program's own statement, in the middle of what npkcee has made of a directive before it: see openmp.npk.
+func:own_statement = StmtId(Session->:s, int64:id) {
+    OmpBody:b = s.omp_bodies[id];
+    int64:first = s.omp_rest.count;
+    // What has been read before stays, and what comes after it waits.
+    List<Token>:own = raw list_init::<Token>(4i64);
+    for (int64:i in 0i64...b.own) { drop list_push(@own, raw list_pop(@s.ahead)); }
+    for (int64:i in 0i64...b.count) { drop list_push(@s.omp_rest, raw list_pop(@s.ahead)); }
+    int64:k = b.own;
+    while (k > 0i64) decreases k { k -= 1i64; drop list_push(@s.ahead, own[k]); }
+    drop list_push(@s.omp_open, OmpOpen{ body: id, fun: s.fun.i });
+    int64:open = s.omp_open.count;
+    drop advance(s);
+    int64:loops = s.omp_loops;
+    s.omp_loops = is (b.is_loop) : s.breaks : -1i64;
+    int64:mark = raw open_scope(s);
+    drop open_reach(s, s.scope, false);
+    s.reaches[s.reach].by_omp = true;
+    StmtId:st = relay statement(s);
+    drop close_scope(s, mark);
+    s.omp_loops = loops;
+    drop list_truncate(@s.omp_open, open - 1i64);
+    for (int64:i in 0i64...b.braces) { while (raw accept(s, Tok.Semi)) unbounded { } relay expect(s, Tok.RBrace, `"}" after the inner one of these loops`); }
+    drop list_push(@s.ahead, s.tok);
+    int64:i = b.count;
+    while (i > 0i64) decreases i { i -= 1i64; drop list_push(@s.ahead, s.omp_rest[first + i]); }
+    drop list_truncate(@s.omp_rest, first);
+    drop advance(s);
+    pass st;
+};
+
 func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
     Loc:loc = t.loc;
     pick (t.kind) {
+        (Tok.Omp) {
+            drop advance(s);
+            if (raw is_declaring(s, t)) { relay declaring_directive(s, t); if (!in_list) { pass relay statement(s); } pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); }
+            Loc:next = s.tok.loc;
+            Result<NIL>:r = follow_directive(s, t);
+            if (r.is_error) {
+                // The statement after it is read as if it had none, unless some of that is gone.
+                drop list_clear(@s.omp_out);
+                if (raw is_atomic(s, t)) { pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); }                // that has been taken whole
+                if (s.tok.loc.v != next.v || raw at(s, Tok.Eof)) { fail Syntax; }
+                if (raw at(s, Tok.RBrace)) { pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); }
+                pass relay statement(s);
+            }
+            drop read_made(s);
+            pass relay statement(s);
+        },
+        (Tok.OmpBody) { pass relay own_statement(s, t.at); },
+        (Tok.OmpPlaced) {
+            drop advance(s);
+            ExprId:p = relay expression(s);
+            Decl:v = BLANK_DECL;
+            v.kind = DKind.Var;
+            v.name = t.sym;
+            v.ty = raw unqual(s.decls[s.syms[t.sym.i].decl.i].ty);
+            v.loc = loc;
+            v.defined = true;
+            v.unused = true;
+            v.placed_by = s.exprs[s.exprs[p.i].a.i].n;
+            if (s.exprs[p.i].op == EOp.Var) { v.placed_by = s.exprs[p.i].n; }
+            discard(raw declare_here(s, v));
+            relay expect(s, Tok.Semi, `";"`);
+            pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc));
+        },
+        (Tok.OmpRegion) { relay region_function(s, t.at); pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); },
         (Tok.LBrace) { pass relay block(s); },
         (Tok.Semi) { drop advance(s); pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); },
         (Tok.KwIf) { pass relay if_statement(s); },
@@ -755,7 +825,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
                 if (s.labels[to.i].fun != s.fun.i && s.decls[s.fun.i].deferred) { drop err(s, at_name, SYN + 109i64, "what's deferred can't jump out of it"); }
                 if (s.labels[to.i].fun != s.fun.i) { s.labels[to.i].far = true; s.decls[s.fun.i].inline_never = !s.decls[s.fun.i].inline_always; }
                 st.label = to;
-                drop list_push(@s.jumps, Jump{ label: st.label, reach: s.reach, loc: loc, fun: s.fun.i });
+                if ((t.flags & FROM_OMP) == 0i64) { drop list_push(@s.jumps, Jump{ label: st.label, reach: s.reach, loc: loc, fun: s.fun.i }); }
             }
             relay expect(s, Tok.Semi, `";"`);
             pass raw add_stmt(s, st);
@@ -765,6 +835,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
             if ((is (leaves) : s.breaks : s.loops) == 0i64 && (raw peek(s)).kind != Tok.Ident) {
                 drop err(s, loc, SYN + 52i64, is (leaves) : `there's no loop or switch here for "break" to leave` : `there's no loop here for "continue" to go on with`);
             }
+            if (leaves && s.breaks == s.omp_loops) { drop err(s, loc, SYN + 115i64, "a loop that a directive of OpenMP is about can't be left before its end"); }
             drop advance(s);
             Stmt:st = raw new_stmt(is (leaves) : SOp.Break : SOp.Continue, loc);
             if (raw at(s, Tok.Ident)) {

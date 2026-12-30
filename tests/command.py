@@ -1149,7 +1149,7 @@ with concurrent.futures.ThreadPoolExecutor(8) as pool:
     for options, mine, theirs in zip(WRONG + RIGHT, *(pool.map(lambda o, c=c: made_by(c, o), WRONG + RIGHT) for c in (NPKCEE, "gcc"))):
         check(options, mine[:2] == theirs[:2] == ((False, []) if options in WRONG else (True, mine[1])) and mine[3].count("error:") == (options in WRONG), f"\n  npkcee  {mine}\n  GCC     {theirs}")
     # What npkcee knows and can't do is refused too. When only a program was put together it was passed over.
-    for options, (fine, new, out, err) in zip(LACKS := ["-fopenmp main.o -o x", "-m32 -c a.s", "-mx32 -c a.s"], pool.map(lambda o: made_by(NPKCEE, o), LACKS)):
+    for options, (fine, new, out, err) in zip(LACKS := ["-fopenacc main.o -o x", "-m32 -c a.s", "-mx32 -c a.s"], pool.map(lambda o: made_by(NPKCEE, o), LACKS)):
         check(options, not fine and not new and f'"{options.split()[0]}" asks for' in err, err)
     # Clang's. To GCC it's -d with some letters after it.
     check("-dynamic", all(made_by(NPKCEE, f"-dynamic {name} -o x")[:2] == (True, ["x"]) for name in ("main.c", "main.o")))

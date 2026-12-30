@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Whole numbers of any width, _BitInt(2) to _BitInt(4096): does npkcee's code get the same results as GCC's?
+"""Whole numbers of any width, _BitInt(2) to _BitInt(65535): does npkcee's code get the same results as GCC's?
 
     tests/wide.py [PROGRAMS] [SEED]
 
@@ -11,7 +11,9 @@ import os, random, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.set_int_max_str_digits(0)
 WIDTHS = [2, 3, 7, 8, 9, 16, 24, 31, 32, 33, 47, 63, 64, 65, 66, 96, 127, 128, 129, 130, 160, 191, 192, 193, 255, 256, 257, 320, 511, 512, 575, 700, 1024, 1025]
+LONG = [4096, 4097, 5000, 8191, 10001, 16384, 20000]           # in every fourth program, since LLVM and GCC take their time over them
 START = """#include <stdio.h>
 #include <string.h>
 static void show(const char *what, const void *p, int bits)
@@ -68,7 +70,7 @@ class Values:
 def expression(g, fixed):
     """(text, bits, uns)"""
     r = g.r
-    bits, uns = r.choice(WIDTHS), r.random() < 0.5
+    bits, uns = r.choice(g.widths), r.random() < 0.5
     k = r.random()
     T = name(bits, uns)
     if k < 0.45:
@@ -94,7 +96,7 @@ def expression(g, fixed):
         return "%s %s %s" % (g.operand(bits, uns, fixed)[0], op, by), bits, uns
     if k < 0.86:
         # from one width to another
-        b2, u2 = r.choice(WIDTHS), r.random() < 0.5
+        b2, u2 = r.choice(g.widths), r.random() < 0.5
         return "(%s)%s" % (name(b2, u2), g.operand(bits, uns, fixed)[0]), b2, u2
     if k < 0.93:
         a, b = g.operand(bits, uns, fixed)[0], g.operand(bits, uns, fixed)[0]
@@ -106,6 +108,7 @@ def expression(g, fixed):
 def program(seed):
     r = random.Random(seed)
     g = Values(r)
+    g.widths = WIDTHS + (LONG if seed % 4 == 0 else [])
     body = []
     for i in range(60):
         k = r.random()
@@ -115,11 +118,11 @@ def program(seed):
             body.append('SHOW("%d", %s, %d, %s);' % (i, T, bits, t))
         elif k < 0.80:
             # to a floating number, whose last bit is a matter of how it's rounded
-            bits, uns = r.choice(WIDTHS), r.random() < 0.5
+            bits, uns = r.choice(g.widths), r.random() < 0.5
             f = r.choice(["double", "long double"] + (["float"] if bits <= 128 else []))
             body.append('printf("%d %%La\\n", (long double)(%s)%s);' % (i, f, g.operand(bits, uns, r.random() < 0.4)[0]))
         elif k < 0.86:
-            bits, uns = r.choice([b for b in WIDTHS if b > 8]), r.random() < 0.5
+            bits, uns = r.choice([b for b in g.widths if b > 8]), r.random() < 0.5
             top = min(bits - 1, 120)
             v = r.choice(["0.75", "%d.5" % r.getrandbits(min(top, 40)), "0x1.8p%d" % r.randint(0, top - 1)])
             g.n += 1
@@ -148,7 +151,7 @@ def program(seed):
     return START + "\n".join(lines) + "\nint main(void)\n{\n    " + "\n    ".join(body) + "\n    return 0;\n}\n"
 
 
-def run(a, t=100):
+def run(a, t=300):
     r = subprocess.run(a, capture_output=True, text=True, timeout=t)
     return r.returncode, r.stdout + r.stderr
 

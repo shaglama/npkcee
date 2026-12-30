@@ -24,6 +24,7 @@ use "./attributes.npk".*;
 use "./declarator.npk".*;
 use "./expression.npk".*;
 use "./numbered.npk".*;
+use "./openmp.npk".*;
 use "./scope.npk".*;
 use "./tokens.npk".*;
 use "./varying.npk".*;
@@ -249,6 +250,7 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
         if (raw at(s, Tok.Eof)) { relay wrong(s, 1i64, `there should be "}" before the end of the file`); }
         int64:aside = s.aside;
         int64:lenient = s.lenient;
+        if (raw at(s, Tok.Omp)) { Token:t = s.tok; drop advance(s); if (raw is_declaring(s, t)) { relay declaring_directive(s, t); } else { drop err(s, t.loc, SYN + 110i64, "this directive belongs in a function"); } continue; }
         Result<NIL>:line = member_line(s, @fields);
         s.lenient = lenient;
         if (line.is_error) { s.aside = aside; drop skip_statement(s); }
@@ -508,6 +510,7 @@ func:complete_enum = NIL(Session->:s, int64:t, QT:as_type) never fails {
 // The type with the size that a mode asks for, of the same sort.
 pub func:of_mode = QT(Session->:s, QT:ty, int64:bytes) never fails {
     if (raw is_complex(s, ty)) { pass raw complex_of(s, raw of_mode(s, raw elem_of(s, ty), bytes)); }
+    if (bytes > 100i64) { pass raw plain(is (bytes == 104i64) : T_DEC32 : (is (bytes == 108i64) : T_DEC64 : T_DEC128)); }
     if (raw is_float(s, ty)) { pass raw plain(is (bytes == 4i64) : T_FLOAT : (is (bytes == 8i64) : T_DOUBLE : (is (bytes == 2i64) : T_HALF : (is (bytes == 17i64) : T_QUAD : T_LDOUBLE)))); }
     if (!(raw is_integer(s, ty))) { pass ty; }
     bool:uns = raw is_unsigned(s, ty);
@@ -566,6 +569,7 @@ func:from_words = QT(Session->:s, Words->:w, Loc:loc) never fails {
         if (w.longs == 1i64) { t = T_LDOUBLE; }
     }
     else { fine = !u && !w.signed_one && !sized; }          // void, float, _Bool
+    if (w.cplx && raw is_decimal(s, raw plain(t))) { drop err(s, loc, SYN + 11i64, "there are no complex numbers that are decimal"); pass raw plain(T_BAD); }
     if (w.cplx) {
         if (b.i == 0i64 && !u && !w.signed_one && !sized) { t = T_DOUBLE; drop tell_extension(s, loc, SYN + 103i64, "only GNU C takes _Complex alone for `_Complex double`"); }
         else if (raw is_integer(s, raw plain(t))) { drop tell_extension(s, loc, SYN + 103i64, "only GNU C has complex numbers whose parts are whole"); }
@@ -685,8 +689,8 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 relay expect(s, Tok.LParen, `"("`);
                 Loc:loc = s.tok.loc;
                 w.bits = relay constant_value(s, "a _BitInt's width");
-                if (w.bits < 1i64 || w.bits > 4096i64) {
-                    drop err(s, loc, SYN + 12i64, "npkcee's _BitInt has from 1 to 4096 bits");
+                if (w.bits < 1i64 || w.bits > 65535i64) {
+                    drop err(s, loc, SYN + 12i64, "a _BitInt has from 1 to 65535 bits");
                     w.bits = 32i64;
                 }
                 relay expect(s, Tok.RParen, `")"`);
@@ -711,7 +715,9 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 Decl:d = s.decls[s.syms[t.sym.i].decl.i];
                 // _Float32 and its like are words as `float` is one: there's a `_Complex _Float32`.
                 bool:is_word = d.kind == DKind.Typedef && d.implied && w.base.i == 0i64;
-                if (worded && !(is_word && w.cplx) || p.ty.t.i != 0i64 || p.infer || !(raw is_type_name(s, t))) { break words; }
+                // `unsigned _Decimal32`: only a typedef could give another type that name.
+                bool:wrong = is_word && raw is_decimal(s, d.ty) && (w.signed_one || w.unsigned_one || w.short_one || w.longs > 0i64) && p.storage != Storage.Typedef;
+                if (worded && !(is_word && w.cplx) && !wrong || p.ty.t.i != 0i64 || p.infer || !(raw is_type_name(s, t))) { break words; }
                 if (is_word) {
                     if (!(raw starts_low(s, t))) { drop tell_newer(s, 23i64, t.loc, SYN + 102i64, `"&{raw spelling(s, t)}"`); }
                     w.base = d.ty.t; worded = true; drop advance(s);

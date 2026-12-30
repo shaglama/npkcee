@@ -185,9 +185,11 @@ func:mode_size = NIL(Session->:s, Attrs->:a, SymId:name) never fails {
     if (raw sym_reads(s, name, "HF") || raw sym_reads(s, name, "__HF__") || raw sym_reads(s, name, "HC") || raw sym_reads(s, name, "__HC__")) { a.mode = 2i64; }
     // Of the two with 16 bytes this is the one that has more digits.
     if (raw sym_reads(s, name, "TF") || raw sym_reads(s, name, "__TF__") || raw sym_reads(s, name, "TC") || raw sym_reads(s, name, "__TC__")) { a.mode = 17i64; }
+    string[6]:decimal = [ "SD", "__SD__", "DD", "__DD__", "TD", "__TD__" ];
+    for (int64:i in 0i64...6i64) { if (raw t.eq(decimal[i])) { a.mode = is (i < 2i64) : 104i64 : (is (i < 4i64) : 108i64 : 116i64); } }              // 100 more, for one that's decimal
     // SF, __DC__
     int64:last = is (t.len > 4i64) : t.len - 3i64 : t.len - 1i64;
-    a.mode_floats = last > 0i64 && (t.ptr[last] == 70u8 || t.ptr[last] == 67u8);
+    a.mode_floats = a.mode > 100i64 || last > 0i64 && (t.ptr[last] == 70u8 || t.ptr[last] == 67u8);
     if (a.mode == 0i64) { drop err(s, s.tok.loc, TYP + 51i64, `npkcee doesn't know the mode "&{t}"`); }
     pass NIL;
 };

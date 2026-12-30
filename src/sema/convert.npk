@@ -15,6 +15,7 @@ use "./called.npk".*;
 use "./changes.npk".*;
 use "./doubts.npk".*;
 use "./settled.npk".*;
+use "./decimal.npk".*;
 use "./softfloat.npk".*;
 use "./packed.npk".*;
 use "./types.npk".*;
@@ -155,13 +156,26 @@ pub func:float_kind = FKind(Session->:s, QT:ty) never fails {
     }
 };
 
+// The same for one that's decimal.
+pub func:dec_expr = ExprId(Session->:s, Dec:d, QT:ty, Loc:loc) never fails {
+    Expr:e = raw node(EOp.Flt, ty, NO_EXPR, NO_EXPR, loc);
+    e.v = raw dec_pack(d, raw kind_of(s, ty));
+    pass raw add_expr(s, e);
+};
+
+pub func:dec_in = Dec(Session->:s, ExprId:e) never fails { pass raw dec_unpack(s.exprs[e.i].v, raw kind_of(s, s.exprs[e.i].ty)); };
+
 pub func:float_expr = ExprId(Session->:s, Real:r, QT:ty, Loc:loc) never fails {
+    if (raw is_decimal(s, ty)) { pass raw dec_expr(s, raw dec_from_real(r, raw kind_of(s, ty)), ty, loc); }
     Expr:e = raw node(EOp.Flt, ty, NO_EXPR, NO_EXPR, loc);
     e.v = raw pack(r, raw float_kind(s, ty));
     pass raw add_expr(s, e);
 };
 
-pub func:real_of = Real(Session->:s, ExprId:e) never fails { pass raw unpack(s.exprs[e.i].v, raw float_kind(s, s.exprs[e.i].ty)); };
+pub func:real_of = Real(Session->:s, ExprId:e) never fails {
+    if (raw is_decimal(s, s.exprs[e.i].ty)) { pass raw dec_to_real(raw dec_in(s, e)); }
+    pass raw unpack(s.exprs[e.i].v, raw float_kind(s, s.exprs[e.i].ty));
+};
 
 // Is it a constant that's not zero, or one that is?
 #[derive(Copy)]
@@ -220,12 +234,14 @@ func:cast_constant = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
     if (x.op == EOp.Int) {
         if (!to_float) { pass raw loosened(s, raw int_expr(s, x.v, ty, x.loc), x.loose || !(raw is_integer(s, x.ty))); }
         bool:neg = !(raw is_unsigned(s, x.ty)) && (x.v =>! int128) < 0i128;
+        if (raw is_decimal(s, ty)) { pass raw loosened(s, raw dec_expr(s, raw dec_from_integer(is (neg) : 0u128 -% x.v : x.v, neg, raw kind_of(s, ty)), ty, x.loc), true); }
         pass raw loosened(s, raw float_expr(s, raw from_integer(is (neg) : 0u128 -% x.v : x.v, neg), ty, x.loc), true);
     }
+    if (raw is_decimal(s, ty) && raw is_decimal(s, x.ty)) { pass raw loosened(s, raw dec_expr(s, raw dec_rounded(raw dec_in(s, e), raw kind_of(s, ty)), ty, x.loc), true); }
     Real:r = raw real_of(s, e);
     if (to_float) { pass raw loosened(s, raw float_expr(s, raw quieted(r), ty, x.loc), true); }
     if (raw number_kind(s, ty) == TKind.Bool) { pass raw loosened(s, raw int_expr(s, is (r.class == Class.Zero) : 0u128 : 1u128, ty, x.loc), x.loose); }
-    Whole:w = raw to_integer(r);
+    Whole:w = is (raw is_decimal(s, x.ty)) : raw dec_to_integer(raw dec_in(s, e)) : raw to_integer(r);
     bool:uns = raw is_unsigned(s, ty);
     if (w.fits && raw fitted(s, w.value, ty) == w.value && !(uns && r.neg && w.value != 0u128)) { pass raw loosened(s, raw int_expr(s, w.value, ty, x.loc), x.loose); }
     // C leaves open what one that doesn't fit gives. It's the nearest that does, as GCC has it, and 0 for a NaN.
@@ -443,10 +459,16 @@ func:wins = bool(Session->:s, QT:p, QT:q) never fails {
     pass x > y || x == y && q.t.i != T_LDOUBLE.i;
 };
 
+func:is_binary = bool(Session->:s, QT:ty) never fails { pass raw is_complex(s, ty) || raw is_float(s, ty) && !(raw is_decimal(s, ty)); };
+
 // The type that two numbers are brought to: C17 6.3.1.8.
 pub func:common_type = QT(Session->:s, ExprId:a, ExprId:b) never fails {
     TKind:x = raw kind_of(s, s.exprs[a.i].ty);
     TKind:y = raw kind_of(s, s.exprs[b.i].ty);
+    // C23 6.3.1.8: a decimal number and a binary one have no type that both can be.
+    if (raw is_decimal_kind(x) && raw is_binary(s, s.exprs[b.i].ty) || raw is_decimal_kind(y) && raw is_binary(s, s.exprs[a.i].ty)) {
+        drop err(s, s.exprs[b.i].loc, TYP + 395i64, `"&{raw type_text(s, s.exprs[a.i].ty)}" and "&{raw type_text(s, s.exprs[b.i].ty)}" don't go together: one is decimal and the other isn't`);
+    }
     if (raw float_rank(x) > 0i64 || raw float_rank(y) > 0i64) { pass raw unqual(is (raw wins(s, s.exprs[a.i].ty, s.exprs[b.i].ty)) : s.exprs[a.i].ty : s.exprs[b.i].ty); }
     pass raw joined_type(s, raw promoted_type(s, a), raw promoted_type(s, b));
 };

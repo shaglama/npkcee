@@ -22,6 +22,7 @@ use "./build.npk".*;
 use "./calls.npk".*;
 use "./followed.npk".*;
 use "./nested.npk".*;
+use "./regions.npk".*;
 use "./overflows.npk".*;
 use "./statements.npk".*;
 use "./values.npk".*;
@@ -144,8 +145,8 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     s.cir.top = 0i64;
     if (s.decls[f.i].home != 0i64) {
         int64:p = raw new_param(s, M_PTR);
-        s.cir.params[s.cir.params.count - 1i64].chain = true;
         s.cir.chain = p;
+        if (s.decls[f.i].region != 0i64) { drop begin_region(s, p); } else { s.cir.params[s.cir.params.count - 1i64].chain = true; }
     }
     drop begin_frame(s);
     s.cir.ret = is (back.way == Way.Memory || back.way == Way.Nothing) : M_NONE : back.t1;
@@ -190,7 +191,7 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     }
     int64:framed = 0i64;
     int64:goes_on = 0i64;
-    if (s.cir.frame != 0i64) {
+    if (s.cir.frame != 0i64 || s.decls[f.i].region != 0i64) {
         framed = raw new_block(s);
         goes_on = raw new_block(s);
         drop go_to(s, framed);
@@ -202,6 +203,7 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     int64:off = s.cir.now;
     // As with GCC, the last line of main isn't one that's run, for --coverage.
     if (s.opt.gcov.len > 0i64 && raw sym_reads(s, s.decls[f.i].name, "main")) { s.cir.here = NO_LOC; }
+    if (s.cir.now != 0i64 && s.decls[f.i].region != 0i64) { drop end_region(s); }
     if (s.cir.now != 0i64) {
         if (s.decls[f.i].naked) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); } else { drop return_value(s, NO_EXPR); }
     }
@@ -214,7 +216,8 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     }
     if (framed != 0i64) {
         drop start_block(s, framed);
-        drop fill_frame(s);
+        if (s.decls[f.i].region != 0i64) { drop fill_copies(s); }
+        if (s.cir.frame != 0i64) { drop fill_frame(s); }
         drop go_to(s, goes_on);
     }
     // A label whose address is taken can be in a part that's never lowered: `1 ? 1 : ({ a: 1; })`.

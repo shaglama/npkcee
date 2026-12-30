@@ -30,6 +30,7 @@ use "./expression.npk".*;
 use "./file_asm.npk".*;
 use "./initializer.npk".*;
 use "./numbered.npk".*;
+use "./openmp.npk".*;
 use "./scope.npk".*;
 use "./specifiers.npk".*;
 use "./statement.npk".*;
@@ -571,6 +572,43 @@ pub func:defer_statement = StmtId(Session->:s, bool:in_list) {
     pass raw add_stmt(s, block);
 };
 
+// What a region of OpenMP has to do: a function inside this one, whose body is between the braces that come next. See openmp.npk.
+pub func:region_function = NIL(Session->:s, int64:region) {
+    Loc:loc = s.tok.loc;
+    drop advance(s);
+    int64:decls = s.decls.count;
+    DOp:op = DOp{
+        kind: DOpKind.Function, q: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: s.pdecls.count, count: 0i64, names_only: false, at_least: false, starred: false,
+        sizes: 0i64, size_count: 0i64, kept: 0i64, kept_count: 0i64, loc: loc };
+    int64:of = s.fun.i;
+    while (s.decls[of].region != 0i64) unbounded { of = s.decls[of].home; }         // each is in one more
+    Decl:v = BLANK_DECL;
+    v.kind = DKind.Func;
+    v.name = raw unique_name(s, s.decls[of].name, "._omp_fn.");
+    v.ty = raw function_of(s, raw plain(T_VOID), Proto.Fixed, 0i64);
+    v.loc = loc;
+    v.region = region;
+    v.unused = true;
+    for (int64:i in 0i64...s.region_names.count) {
+        if (s.region_names[i].region == region) { int64:d = s.syms[s.region_names[i].decl].decl.i; s.region_names[i].decl = d; }
+    }
+    s.regions[region].first_decl = decls;
+    if (s.regions[region].event != 0i64) { int64:d = s.syms[s.regions[region].event].decl.i; s.regions[region].event = d; }
+    Spec:p = raw no_spec(loc);
+    p.ty = raw plain(T_VOID);
+    int64:lenient = s.lenient;
+    int64:loops = s.omp_loops;
+    s.lenient += 1i64;                              // it's no function that somebody wrote here
+    Result<NIL>:r = inner_function(s, @p, v, op, decls);
+    s.lenient = lenient;
+    s.omp_loops = loops;
+    if (r.is_error) { fail Syntax; }
+    DeclId:f = raw inner_here(s, v.name);
+    s.decls[f.i].seen = true;
+    s.regions[region].fun = f.i;
+    pass NIL;
+};
+
 // `head` is 1 in the head of a `for`, and 2 in that of an `if` or a switch, where the value of what's declared can be the condition.
 pub func:local_declaration = NIL(Session->:s, Chain->:c, int64:head, Spec:before) {
     if (raw at(s, Tok.KwStaticAssert)) { pass relay static_assertion(s); }
@@ -759,7 +797,8 @@ func:check_labels = NIL(Session->:s) never fails {
         if (l.placed || l.name.i == 0i64 || l.fun != s.fun.i) { continue; }
         bool:wanted = l.own == 0i64 || l.taken || l.far;            // one that __label__ only names is nobody's loss
         for (int64:k in 0i64...s.jumps.count) { if (s.jumps[k].label.i == i) { wanted = true; break; } }
-        if (wanted) { drop err(s, l.loc, SYN + 64i64, `there's no label "&{raw name_of(s, l.name)}" in this function`); }
+        if (wanted && s.decls[s.fun.i].region != 0i64) { drop err(s, l.loc, SYN + 115i64, `there's no label "&{raw name_of(s, l.name)}" in what this directive of OpenMP is about, and there's no jumping out of that`); }
+        else if (wanted) { drop err(s, l.loc, SYN + 64i64, `there's no label "&{raw name_of(s, l.name)}" in this function`); }
     }
     pass NIL;
 };
@@ -888,6 +927,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     int64:errors = s.errors;
     int64:nest = s.nest;
     bool:rounds = s.rounds;
+    bool:tens = s.tens;
     s.rounds_somewhere = rounds;
     bool:no_fusing = s.no_fusing;
     s.no_fusing_here = no_fusing;
@@ -898,6 +938,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     if (!bare) { drop advance(s); }
     Result<StmtId>:r = is (bare) : statement(s) : block_items(s);
     s.rounds = rounds;
+    s.tens = tens;
     s.no_fusing = no_fusing;
     drop close_scope(s, mark);
     if (!r.is_error) { drop tell_unused_parameters(s); drop tell_unused_labels(s); drop tell_never_null(s); }
@@ -917,6 +958,17 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
 };
 
 func:external_declaration = NIL(Session->:s) {
+    if (raw at(s, Tok.Omp)) {
+        Token:t = s.tok;
+        drop advance(s);
+        if (!(raw is_declaring(s, t))) {
+            if (raw is_known(s, t)) { pass raw err(s, t.loc, SYN + 110i64, "this directive belongs in a function"); }
+            pass raw warn_as(s, t.loc, " unknown-pragmas all ", SYN + 117i64, `OpenMP has no directive "&{raw spelling(s, s.omp_tokens[t.at])}", and nothing is done with it`);
+        }
+        Result<NIL>:r = declaring_directive(s, t);          // a mistake in it is told, and what comes after the line is another thing
+        if (r.is_error) { }
+        pass NIL;
+    }
     if (raw at(s, Tok.Semi)) { drop tell_extension(s, s.tok.loc, SYN + 103i64, "this `;` belongs to no declaration"); drop advance(s); pass NIL; }
     if (raw at(s, Tok.KwStaticAssert)) { pass relay static_assertion(s); }
     if (raw at(s, Tok.KwAsm)) {

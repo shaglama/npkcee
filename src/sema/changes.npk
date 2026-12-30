@@ -179,6 +179,7 @@ pub func:doubt_change = NIL(Session->:s, ExprId:e, QT:to, Loc:loc) never fails {
         if (p != TKind.Enum && raw is_asked(s, loc, CHANGES)) { drop warn_as(s, loc, CHANGES, TYP + 311i64, `this goes &{raw both(s, from, to)}, where not all of it fits`); }
         pass NIL;
     }
+    if (raw is_decimal_kind(p) || raw is_decimal_kind(q)) { pass NIL; }
     if (raw is_float_kind(p) && raw is_integer(s, to)) {
         if (!(raw is_asked(s, loc, FRACTION))) { pass NIL; }
         if (x.op == EOp.Flt) {

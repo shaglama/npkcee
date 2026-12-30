@@ -51,6 +51,10 @@ pub enum:Tok = {
     Comment;            // only with -E -C
     Blob;               // the bytes of an #embed: `at` is its place in the session's `blobs`
     PragmaLine;         // for -E: a #pragma that's passed on
+    Omp;                // a #pragma omp: `len` tokens of the session's `omp_tokens`, from `at` on
+    OmpBody;            // in what npkcee makes of one: the program's own statement comes here. `at` is a place in `omp_bodies`
+    OmpPlaced;          // and there: from here on `sym` is a variable that's where the pointer after this says
+    OmpRegion;          // and there: what follows is the body of the function for the region `at`
     // punctuators
     LParen; RParen; LBracket; RBracket; LBrace; RBrace;
     Dot; Arrow; Inc; Dec; Amp; Star; Plus; Minus; Tilde; Bang;
@@ -78,6 +82,7 @@ pub fixed int64:NO_EXPAND  = 4i64;      // a macro's name that will never be exp
 pub fixed int64:PASTE_LEFT = 8i64;      // in a macro's body: `##` follows
 pub fixed int64:STRINGIFY  = 16i64;     // in a macro's body: `#` came before
 pub fixed int64:SPACING    = 3i64;      // the first two
+pub fixed int64:FROM_OMP   = 64i64;     // npkcee made it, for a #pragma omp
 pub fixed int64:OWN_WS     = 32i64;     // white space before it where it was written, and not before what a macro made it stand for
 
 #[derive(Copy)]

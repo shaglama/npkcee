@@ -30,6 +30,7 @@ pub enum:TKind = {
     BitInt;
     Float; Double; LDouble;
     Half; Quad;         // _Float16 and __float128
+    Dec32; Dec64; Dec128;               // _Decimal32 and its like: sema/decimal.npk
     Nullptr;
     Pointer;            // to `elem`
     Array;              // `len` of `elem`, or UNKNOWN_LEN or VLA_LEN
@@ -92,6 +93,9 @@ pub fixed TypeId:T_LDOUBLE = TypeId{ i: 18i64 };
 pub fixed TypeId:T_NULLPTR = TypeId{ i: 19i64 };
 pub fixed TypeId:T_HALF    = TypeId{ i: 20i64 };
 pub fixed TypeId:T_QUAD    = TypeId{ i: 21i64 };
+pub fixed TypeId:T_DEC32   = TypeId{ i: 24i64 };
+pub fixed TypeId:T_DEC64   = TypeId{ i: 25i64 };
+pub fixed TypeId:T_DEC128  = TypeId{ i: 26i64 };
 pub fixed TypeId:T_BAD     = TypeId{ i: 22i64 };
 pub fixed TypeId:T_X87     = TypeId{ i: 23i64 };           // __float80 where that isn't `long double`
 
@@ -143,18 +147,20 @@ pub func:is_integer_kind = bool(TKind:k) pure never fails {
     pick (k) {
         (TKind.Bool, TKind.Char, TKind.SChar, TKind.UChar, TKind.Short, TKind.UShort, TKind.Int, TKind.UInt,
          TKind.Long, TKind.ULong, TKind.LLong, TKind.ULLong, TKind.Int128, TKind.UInt128, TKind.BitInt, TKind.Enum) { pass true; },
-        (TKind.None, TKind.Void, TKind.Float, TKind.Double, TKind.LDouble, TKind.Half, TKind.Quad, TKind.Nullptr, TKind.Pointer,
+        (TKind.None, TKind.Void, TKind.Float, TKind.Double, TKind.LDouble, TKind.Half, TKind.Quad, TKind.Dec32, TKind.Dec64, TKind.Dec128, TKind.Nullptr, TKind.Pointer,
          TKind.Array, TKind.Function, TKind.Complex, TKind.Vector, TKind.Record, TKind.Bad) { pass false; }
     }
 };
 
 pub func:is_float_kind = bool(TKind:k) pure never fails {
-    pass k == TKind.Float || k == TKind.Double || k == TKind.LDouble || k == TKind.Half || k == TKind.Quad;
+    pass k == TKind.Float || k == TKind.Double || k == TKind.LDouble || k == TKind.Half || k == TKind.Quad || raw is_decimal_kind(k);
 };
+
+pub func:is_decimal_kind = bool(TKind:k) pure never fails { pass k == TKind.Dec32 || k == TKind.Dec64 || k == TKind.Dec128; };
 
 // Which of two floating types wins: the one that has all that the other has. 0 for other types.
 pub func:float_rank = int64(TKind:k) pure never fails {
-    pick (k) { (TKind.Half) { pass 1i64; }, (TKind.Float) { pass 2i64; }, (TKind.Double) { pass 3i64; }, (TKind.LDouble) { pass 4i64; }, (TKind.Quad) { pass 5i64; }, (*) { pass 0i64; } }
+    pick (k) { (TKind.Half) { pass 1i64; }, (TKind.Float) { pass 2i64; }, (TKind.Double) { pass 3i64; }, (TKind.LDouble) { pass 4i64; }, (TKind.Quad) { pass 5i64; }, (TKind.Dec32) { pass 6i64; }, (TKind.Dec64) { pass 7i64; }, (TKind.Dec128) { pass 8i64; }, (*) { pass 0i64; } }
 };
 
 // C17 6.3.1.1: which integer type wins. An enum's is that of the type it's stored as.
@@ -167,7 +173,7 @@ pub func:kind_rank = int64(TKind:k) pure never fails {
         (TKind.Long, TKind.ULong) { pass 50i64; },
         (TKind.LLong, TKind.ULLong) { pass 60i64; },
         (TKind.Int128, TKind.UInt128) { pass 70i64; },
-        (TKind.BitInt, TKind.Enum, TKind.None, TKind.Void, TKind.Float, TKind.Double, TKind.LDouble, TKind.Half, TKind.Quad, TKind.Nullptr,
+        (TKind.BitInt, TKind.Enum, TKind.None, TKind.Void, TKind.Float, TKind.Double, TKind.LDouble, TKind.Half, TKind.Quad, TKind.Dec32, TKind.Dec64, TKind.Dec128, TKind.Nullptr,
          TKind.Pointer, TKind.Array, TKind.Function, TKind.Complex, TKind.Vector, TKind.Record, TKind.Bad) { pass 0i64; }
     }
 };

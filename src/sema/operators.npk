@@ -18,6 +18,7 @@ use "./changes.npk".*;
 use "./convert.npk".*;
 use "./doubts.npk".*;
 use "./settled.npk".*;
+use "./decimal.npk".*;
 use "./softfloat.npk".*;
 use "./slips.npk".*;
 use "./types.npk".*;
@@ -91,7 +92,21 @@ func:fold_integers = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:
     pass raw int_expr(s, r, ty, loc);
 };
 
+func:fold_decimals = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
+    Dec:x = raw dec_in(s, a);
+    Dec:y = raw dec_in(s, b);
+    TKind:k = raw kind_of(s, s.exprs[a.i].ty);
+    pick (op) {
+        (EOp.Add) { pass raw dec_expr(s, raw dec_add(x, y, k), ty, loc); },
+        (EOp.Sub) { pass raw dec_expr(s, raw dec_add(x, is (y.class == Class.Nan) : y : raw dec_negated(y), k), ty, loc); },
+        (EOp.Mul) { pass raw dec_expr(s, raw dec_mul(x, y, k), ty, loc); },
+        (EOp.Div) { pass raw dec_expr(s, raw dec_div(x, y, k), ty, loc); },
+        (*) { pass raw fold_compared(s, op, raw dec_compare(x, y), loc); }
+    }
+};
+
 func:fold_floats = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
+    if (raw is_decimal(s, s.exprs[a.i].ty)) { pass raw fold_decimals(s, op, a, b, ty, loc); }
     Real:x = raw real_of(s, a);
     Real:y = raw real_of(s, b);
     pick (op) {
@@ -101,7 +116,10 @@ func:fold_floats = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:lo
         (EOp.Div) { pass raw float_expr(s, raw real_div(x, y), ty, loc); },
         (*) { }
     }
-    Compared:c = raw real_compare(x, y);
+    pass raw fold_compared(s, op, raw real_compare(x, y), loc);
+};
+
+func:fold_compared = ExprId(Session->:s, EOp:op, Compared:c, Loc:loc) never fails {
     pick (op) {
         (EOp.Eq) { pass raw yes_no(s, c == Compared.Same, loc); },
         (EOp.Ne) { pass raw yes_no(s, c != Compared.Same, loc); },
@@ -192,6 +210,7 @@ func:moved = ExprId(Session->:s, ExprId:p, ExprId:by, bool:back, Loc:loc) never 
 pub func:negative = ExprId(Session->:s, ExprId:a, Loc:loc) never fails {
     QT:ty = raw type_of(s, a);
     if (raw is_int(s, a) || raw is_big(s, a)) { pass raw made(s, EOp.Sub, raw int_expr(s, 0u128, ty, loc), a, ty, loc); }
+    if (s.exprs[a.i].op == EOp.Flt && raw is_decimal(s, ty)) { pass raw dec_expr(s, raw dec_negated(raw dec_in(s, a)), ty, loc); }
     if (s.exprs[a.i].op == EOp.Flt) { pass raw float_expr(s, raw negated(raw real_of(s, a)), ty, loc); }
     pass raw add_expr(s, raw node(EOp.Neg, ty, a, NO_EXPR, loc));
 };

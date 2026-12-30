@@ -517,7 +517,7 @@ pub func:pp_next = Token(Session->:s) never fails {
             // In an argument it waits until the macro has been put together: `#x` can still want its text.
             if (s.syms[t.sym.i].word != Word.PragmaOp || s.in_directive || s.depth > 0i64) { pass t; }
             Token:line = raw pragma_operator(s, t);
-            if (line.kind == Tok.PragmaLine) { pass line; }
+            if (line.kind == Tok.PragmaLine || line.kind == Tok.Omp) { pass line; }
             begins = (t.flags & AT_BOL) != 0i64;
             continue;
         }

@@ -1,0 +1,405 @@
+// OpenMP's atomic. See openmp.npk.
+
+mod:omp_atomic;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./expression.npk".*;
+use "./omp_words.npk".*;
+use "./omp_loops.npk".*;
+use "./openmp.npk".*;
+use "./tokens.npk".*;
+
+// --- atomic -------------------------------------------------------------------------------------------------------------------------------
+
+// How tightly an operator binds, or 0 for what's none with two sides.
+pub func:strength = int64(Tok:k) never fails {
+    pick (k) {
+        (Tok.Star, Tok.Slash, Tok.Percent) { pass 10i64; },
+        (Tok.Plus, Tok.Minus) { pass 9i64; },
+        (Tok.Shl, Tok.Shr) { pass 8i64; },
+        (Tok.Lt, Tok.Gt, Tok.Le, Tok.Ge) { pass 7i64; },
+        (Tok.EqEq, Tok.NotEq) { pass 6i64; },
+        (Tok.Amp) { pass 5i64; },
+        (Tok.Caret) { pass 4i64; },
+        (Tok.Pipe) { pass 3i64; },
+        (Tok.AndAnd, Tok.OrOr, Tok.Question, Tok.Colon) { pass 1i64; },
+        (*) { pass 0i64; }
+    }
+};
+
+pub func:ends_operand = bool(Tok:k) never fails { pass k == Tok.Ident || k == Tok.Number || k == Tok.Char || k == Tok.Str || k == Tok.RParen || k == Tok.RBracket || k == Tok.Inc || k == Tok.Dec; };
+
+// The weakest operator with two sides between these tokens, outside of brackets, or 11 if there's none.
+pub func:weakest = int64(Session->:s, int64:first, int64:stop) never fails {
+    int64:least = 11i64;
+    int64:i = first;
+    while (i < stop) unbounded {                                // it goes on
+        Tok:k = s.omp_tokens[i].kind;
+        if (raw opens(k)) { i = raw past_brackets(s, i, stop); continue; }
+        int64:n = raw strength(k);
+        if (n > 0i64 && i > first && raw ends_operand(s.omp_tokens[i - 1i64].kind) && n < least) { least = n; }
+        i += 1i64;
+    }
+    pass least;
+};
+
+pub func:same_tokens = bool(Session->:s, int64:a, int64:b, int64:count) never fails {
+    for (int64:i in 0i64...count) {
+        Token:x = s.omp_tokens[a + i];
+        Token:y = s.omp_tokens[b + i];
+        if (x.kind != y.kind || x.sym.i != y.sym.i || x.kind == Tok.Number && !(raw (raw spelling(s, x)).eq(raw spelling(s, y)))) { pass false; }
+    }
+    pass true;
+};
+
+// `x += e`, `x = x + e`, `x = e - x`, `x++` or `x = e`.
+#[derive(Copy)]
+pub struct:Altered = { bool:fine; int64:x; int64:x_count; Tok:op; int64:e; int64:e_count; bool:behind; bool:after; int64:again; };        // `behind`: x is on the right. `after`: its value is what x was. The op is Eq for `x = e`
+
+pub func:not_atomic = NIL(Session->:s) {
+    drop err(s, s.omp_loc, SYN + 112i64, "this isn't one of the statements that OpenMP can do in one step, such as `x += e;`");
+    fail Syntax;
+};
+
+pub func:op_of = Tok(Tok:k) never fails {
+    pick (k) {
+        (Tok.PlusEq) { pass Tok.Plus; }, (Tok.MinusEq) { pass Tok.Minus; }, (Tok.StarEq) { pass Tok.Star; }, (Tok.SlashEq) { pass Tok.Slash; }, (Tok.PercentEq) { pass Tok.Percent; },
+        (Tok.ShlEq) { pass Tok.Shl; }, (Tok.ShrEq) { pass Tok.Shr; }, (Tok.AmpEq) { pass Tok.Amp; }, (Tok.CaretEq) { pass Tok.Caret; }, (Tok.PipeEq) { pass Tok.Pipe; },
+        (*) { pass Tok.Eof; }
+    }
+};
+
+pub func:op_text = string(Tok:k) never fails {
+    pick (k) {
+        (Tok.Plus) { pass "+"; }, (Tok.Minus) { pass "-"; }, (Tok.Star) { pass "*"; }, (Tok.Slash) { pass "/"; }, (Tok.Percent) { pass "%"; }, (Tok.Shl) { pass "<<"; }, (Tok.Shr) { pass ">>"; },
+        (Tok.Amp) { pass "&"; }, (Tok.Caret) { pass "^"; }, (Tok.Pipe) { pass "|"; }, (*) { pass ""; }
+    }
+};
+
+// Without the brackets around all of it.
+pub func:stripped = Altered(Session->:s, Altered:c) never fails {
+    Altered:a = c;
+    while (raw is_kind(s, a.x, a.x + a.x_count, Tok.LParen) && raw past_brackets(s, a.x, a.x + a.x_count) == a.x + a.x_count) unbounded { a.x += 1i64; a.x_count -= 2i64; }                // they end
+    if (a.op == Tok.Eq) { while (raw is_kind(s, a.e, a.e + a.e_count, Tok.LParen) && raw past_brackets(s, a.e, a.e + a.e_count) == a.e + a.e_count) unbounded { a.e += 1i64; a.e_count -= 2i64; } }
+    pass a;
+};
+
+pub func:read_change = Altered(Session->:s, int64:from, int64:to) {
+    int64:first = from;
+    int64:stop = to;
+    while (raw is_kind(s, first, stop, Tok.LParen) && raw past_brackets(s, first, stop) == stop) unbounded { first += 1i64; stop -= 1i64; }           // they end
+    Altered:c = Altered{ fine: true, x: first, x_count: 0i64, op: Tok.Eof, e: 0i64, e_count: 0i64, behind: false, after: false, again: 0i64 };
+    if (stop <= first) { relay not_atomic(s); }
+    Tok:head = s.omp_tokens[first].kind;
+    Tok:last = s.omp_tokens[stop - 1i64].kind;
+    if (head == Tok.Inc || head == Tok.Dec) { c.x = first + 1i64; c.x_count = stop - first - 1i64; c.op = is (head == Tok.Inc) : Tok.Plus : Tok.Minus; pass c; }
+    if (last == Tok.Inc || last == Tok.Dec) { c.x_count = stop - first - 1i64; c.op = is (last == Tok.Inc) : Tok.Plus : Tok.Minus; c.after = true; pass c; }
+    int64:i = first;
+    while (i < stop && s.omp_tokens[i].kind != Tok.Eq && raw op_of(s.omp_tokens[i].kind) == Tok.Eof) unbounded { i = is (raw opens(s.omp_tokens[i].kind)) : raw past_brackets(s, i, stop) : i + 1i64; }          // it goes on
+    if (i >= stop - 1i64 || i == first) { relay not_atomic(s); }
+    c.x_count = i - first;
+    c.e = i + 1i64;
+    c.e_count = stop - i - 1i64;
+    if (s.omp_tokens[i].kind != Tok.Eq) { c.op = raw op_of(s.omp_tokens[i].kind); pass c; }
+    c.op = Tok.Eq;
+    int64:n = c.x_count;
+    if (c.e_count < n + 2i64) { pass c; }
+    if (raw same_tokens(s, first, c.e, n)) {
+        Tok:op = s.omp_tokens[c.e + n].kind;
+        int64:rest = raw weakest(s, c.e + n + 1i64, stop);
+        bool:goes = op == Tok.Plus || op == Tok.Star || op == Tok.Amp || op == Tok.Caret || op == Tok.Pipe;
+        if ((raw op_text(op)).len > 0i64 && (rest > raw strength(op) || goes && op != Tok.Plus && op != Tok.Star && rest == raw strength(op))) { c.op = op; c.again = c.e; c.e += n + 1i64; c.e_count -= n + 1i64; pass c; }
+    }
+    if (raw same_tokens(s, first, stop - n, n)) {
+        Tok:op = s.omp_tokens[stop - n - 1i64].kind;
+        if ((raw op_text(op)).len > 0i64 && raw weakest(s, c.e, stop - n - 1i64) >= raw strength(op) && raw ends_operand(s.omp_tokens[stop - n - 2i64].kind)) { c.op = op; c.again = stop - n; c.e_count -= n + 1i64; c.behind = true; pass c; }
+    }
+    pass c;
+};
+
+pub fixed string:LOCK = "extern void GOMP_atomic_start(void); extern void GOMP_atomic_end(void);";
+
+// A value that `c` gives: what x was, or what it is after that. Up to 8 bytes the processor does it, and for the rest there's one lock, as with GCC.
+pub func:put_change = NIL(Session->:s, Altered:c, bool:before) never fails {
+    string:n = `&{raw fresh(s)}`;
+    drop put(s, "({ __typeof_unqual__");
+    drop put_range(s, c.x, c.x_count);
+    drop put(s, ` *__omp_p_&{n} = (void *) &`);
+    drop put_range(s, c.x, c.x_count);
+    drop put(s, `, __omp_o_&{n}, __omp_x_&{n}; __auto_type __omp_e_&{n} = `);
+    if (c.e_count > 0i64) { drop put_range(s, c.e, c.e_count); } else { drop put(s, "1"); }
+    string:e = `__omp_e_&{n}`;
+    string:o = `__omp_o_&{n}`;
+    string:new = is (c.op == Tok.Eq) : e + "" : (is (c.behind) : e + " " + raw op_text(c.op) + " " + o : o + " " + raw op_text(c.op) + " " + e);
+    drop put(s, `; __builtin_choose_expr(sizeof *__omp_p_&{n} <= 8, ({ __atomic_load(__omp_p_&{n}, &__omp_o_&{n}, 0); do __omp_x_&{n} = &{new}; while (!__atomic_compare_exchange(__omp_p_&{n}, &__omp_o_&{n}, &__omp_x_&{n}, 0, 5, 5)); 0; }), `);
+    drop put(s, "({ " + LOCK + ` GOMP_atomic_start(); __omp_o_&{n} = *__omp_p_&{n}; __omp_x_&{n} = &{new}; *__omp_p_&{n} = __omp_x_&{n}; GOMP_atomic_end(); 0; })); `);
+    pass raw put(s, is (before) : o + "; })" : `__omp_x_&{n}; })`);
+};
+
+pub func:put_atomic_x = NIL(Session->:s, Altered:c) never fails {
+    drop put(s, "(*(_Atomic __typeof_unqual__");
+    drop put_range(s, c.x, c.x_count);
+    drop put(s, "*) &");
+    drop put_range(s, c.x, c.x_count);
+    pass raw put(s, ")");
+};
+
+// `a[f()] = a[f()] + 1` calls it twice.
+pub func:put_again = NIL(Session->:s, int64:first, int64:count) never fails {
+    if (first == 0i64) { pass NIL; }
+    for (int64:i in first...first + count) { if (s.omp_tokens[i].kind == Tok.LParen) { drop put(s, "(void) &"); drop put_range(s, first, count); pass raw put(s, ";"); } }
+    pass NIL;
+};
+
+pub func:put_atomic_update = NIL(Session->:s, Altered:c) never fails {
+    drop put_again(s, c.again, c.x_count);
+    if (c.behind && (c.op == Tok.Minus || c.op == Tok.Slash || c.op == Tok.Percent || c.op == Tok.Shl || c.op == Tok.Shr)) {
+        drop put(s, "(void) ");
+        drop put_change(s, c, false);
+        pass raw put(s, ";");
+    }
+    drop put(s, "(void) __builtin_choose_expr(sizeof");
+    drop put_range(s, c.x, c.x_count);
+    drop put(s, "<= 8, ");
+    drop put_atomic_x(s, c);
+    drop put(s, is (c.op == Tok.Eq) : "= " : raw op_text(c.op) + "= ");
+    if (c.e_count > 0i64) { drop put_range(s, c.e, c.e_count); } else { drop put(s, "1"); }
+    drop put(s, ", ");
+    drop put_change(s, c, false);
+    pass raw put(s, ");");
+};
+
+// `v = x;` with nobody writing to x at that time.
+pub func:put_atomic_read = NIL(Session->:s, Altered:c) never fails {
+    Altered:of = c;
+    of.x = c.e;
+    of.x_count = c.e_count;
+    string:n = `&{raw fresh(s)}`;
+    drop put_own(s, c.x, c.x_count);
+    drop put(s, " = __builtin_choose_expr(sizeof");
+    drop put_range(s, of.x, of.x_count);
+    drop put(s, "<= 8, ");
+    drop put_atomic_x(s, of);
+    drop put(s, ", ({ " + LOCK + " GOMP_atomic_start(); __typeof_unqual__");
+    drop put_range(s, of.x, of.x_count);
+    drop put(s, ` __omp_o_&{n} = `);
+    drop put_range(s, of.x, of.x_count);
+    pass raw put(s, `; GOMP_atomic_end(); __omp_o_&{n}; }));`);
+};
+
+// The statement after the directive, without its `;`. Where it begins in `omp_tokens`.
+pub func:take_statement = int64(Session->:s) {
+    List<Token>:all = raw list_init::<Token>(16i64);
+    while (!(raw at(s, Tok.Semi))) unbounded {                  // the file ends
+        if (raw at(s, Tok.Eof) || raw at(s, Tok.RBrace) || raw at(s, Tok.Omp)) { relay not_atomic(s); }
+        if (raw opens(s.tok.kind)) { relay collect(s, @all); continue; }
+        drop list_push(@all, s.tok);
+        drop advance(s);
+    }
+    drop advance(s);
+    pass raw keep_tokens(s, @all);
+};
+
+// A part of a word has no address, so there's the lock for all of it.
+pub func:is_bits = bool(Session->:s, int64:first, int64:count) {
+    int64:lenient = s.aside;
+    s.aside += 1i64;
+    drop read_tokens(s, first, count);
+    ExprId:e = relay expression(s);
+    s.aside = lenient;
+    if (!(raw at(s, Tok.RParen))) { relay not_atomic(s); }
+    drop advance(s);
+    pass raw is_bit_field(s, e);
+};
+
+// `if (x < e) { x = e; }`, `x = x == e ? d : x;`, and with `capture` also what puts x or the comparison somewhere. It's all done with a copy of x, and that takes the place of x
+// if nobody has changed x since. Otherwise it's done again.
+pub func:put_compare = NIL(Session->:s) {
+    List<Token>:all = raw list_init::<Token>(32i64);
+    bool:block = raw at(s, Tok.LBrace);
+    bool:goes = true;
+    while (goes) unbounded {                                    // the statement ends
+        bool:asks = raw at(s, Tok.KwIf);
+        if (raw at(s, Tok.Eof) || raw at(s, Tok.Omp)) { relay not_atomic(s); }
+        if (block) { relay collect(s, @all); goes = false; continue; }
+        if (asks) {
+            drop list_push(@all, s.tok);
+            drop advance(s);
+            if (!(raw at(s, Tok.LParen))) { relay not_atomic(s); }
+            relay collect(s, @all);
+        }
+        if (raw at(s, Tok.LBrace)) { relay collect(s, @all); }
+        else {
+            while (!(raw at(s, Tok.Semi))) unbounded {
+                if (raw at(s, Tok.Eof) || raw at(s, Tok.RBrace)) { relay not_atomic(s); }
+                if (raw opens(s.tok.kind)) { relay collect(s, @all); continue; }
+                drop list_push(@all, s.tok);
+                drop advance(s);
+            }
+            drop list_push(@all, s.tok);
+            drop advance(s);
+        }
+        goes = raw at(s, Tok.KwElse);
+        if (goes) { drop list_push(@all, s.tok); drop advance(s); }
+    }
+    int64:first = raw keep_tokens(s, @all);
+    int64:stop = first + all.count;
+    // Which variable it's about: the left side of what's compared, or of `x = x < e ? e : x`.
+    int64:x = -1i64;
+    int64:n = 0i64;
+    int64:same_from = -1i64;                                    // `x == e`, and the other side of it
+    int64:same_to = 0i64;
+    int64:other = 0i64;
+    int64:other_count = 0i64;
+    for (int64:i in first...stop) {
+        Tok:k = s.omp_tokens[i].kind;
+        if (k != Tok.EqEq && k != Tok.Lt && k != Tok.Gt || x >= 0i64) { continue; }
+        int64:from = i;
+        int64:open = 0i64;
+        while (from > first) unbounded {                        // back to where the expression begins
+            Tok:b = s.omp_tokens[from - 1i64].kind;
+            if (raw closes(b)) { open += 1i64; }
+            else if (raw opens(b)) { if (open == 0i64) { break; } open -= 1i64; }
+            else if (open == 0i64 && (b == Tok.Eq || b == Tok.Semi || b == Tok.Question || b == Tok.KwReturn)) { break; }
+            from -= 1i64;
+        }
+        x = from;
+        n = i - from;
+        // `e < x` is the same the other way round. x is what's assigned to somewhere.
+        int64:to = i + 1i64;
+        while (to < stop && s.omp_tokens[to].kind != Tok.Question && s.omp_tokens[to].kind != Tok.RParen && s.omp_tokens[to].kind != Tok.Semi) unbounded { to = is (raw opens(s.omp_tokens[to].kind)) : raw past_brackets(s, to, stop) : to + 1i64; }
+        if (k == Tok.EqEq) { same_from = from; same_to = to; other = i + 1i64; other_count = to - i - 1i64; }
+        bool:assigned = false;
+        for (int64:j in first..stop - n - 1i64) { if (raw same_tokens(s, x, j, n) && s.omp_tokens[j + n].kind == Tok.Eq) { assigned = true; } }
+        if (!assigned) {
+            other = from;
+            other_count = n;
+            x = i + 1i64;
+            n = to - i - 1i64;
+        }
+    }
+    if (x < 0i64 || n <= 0i64) { relay not_atomic(s); }
+    if (relay is_bits(s, x, n)) {
+        drop put(s, "{" + LOCK + "GOMP_atomic_start(); ");
+        drop put_own(s, first, all.count);
+        pass raw put(s, "GOMP_atomic_end(); }");
+    }
+    string:k = `&{raw fresh(s)}`;
+    drop put(s, "{ __typeof_unqual__");
+    drop put_range(s, x, n);
+    drop put(s, ` *__omp_p_&{k} = (void *) &`);
+    drop put_range(s, x, n);
+    drop put(s, `, __omp_o_&{k}, __omp_x_&{k}; if (sizeof *__omp_p_&{k} > 8) { ` + LOCK + `GOMP_atomic_start(); } else __builtin_memcpy(&__omp_o_&{k}, __omp_p_&{k}, 0); do { if (sizeof *__omp_p_&{k} > 8) __omp_x_&{k} = *__omp_p_&{k}; else { __builtin_choose_expr(sizeof *__omp_p_&{k} <= 8, ({ __atomic_load(__omp_p_&{k}, &__omp_o_&{k}, 5); 0; }), 0); __omp_x_&{k} = __omp_o_&{k}; }`);
+    int64:i = first;
+    while (i < stop) unbounded {                                // each turn goes on
+        if (i == same_from) {
+            // Two floating numbers are the same here if all of their bits are.
+            drop put(s, `__builtin_choose_expr(__builtin_classify_type(__omp_x_&{k}) == 8, ({ __typeof__(__omp_x_&{k}) __omp_l = __omp_x_&{k}, __omp_r = `);
+            drop put_range(s, other, other_count);
+            drop put(s, `; __builtin_clear_padding(&__omp_l); __builtin_clear_padding(&__omp_r); __builtin_memcmp(&__omp_l, &__omp_r, sizeof __omp_l) == 0; }), __omp_x_&{k} == `);
+            drop put_range(s, other, other_count);
+            drop put(s, ")");
+            i = same_to;
+        }
+        else if (i + n <= stop && raw same_tokens(s, x, i, n)) { drop put(s, `__omp_x_&{k}`); i += n; }
+        else { drop put_token(s, s.omp_tokens[i]); i += 1i64; }
+    }
+    pass raw put(s, `if (sizeof *__omp_p_&{k} > 8) { ` + LOCK + `*__omp_p_&{k} = __omp_x_&{k}; GOMP_atomic_end(); break; } } while (!__builtin_choose_expr(sizeof *__omp_p_&{k} <= 8, __atomic_compare_exchange(__omp_p_&{k}, &__omp_o_&{k}, &__omp_x_&{k}, 0, 5, 5), 1)); }`);
+};
+
+pub func:put_atomic = NIL(Session->:s, int64:first, int64:stop) {
+    bool:capture = false;
+    bool:compare = false;
+    int64:how = 0i64;                                           // 1 for read, 2 for write
+    int64:i = first;
+    while (i < stop) unbounded {                                // each turn reads a word
+        string:word = raw spelling(s, s.omp_tokens[i]);
+        Loc:loc = s.omp_tokens[i].loc;
+        i += 1i64;
+        if (raw word.eq(",")) { continue; }
+        if (raw word.eq("read")) { how = 1i64; }
+        else if (raw word.eq("write")) { how = 2i64; }
+        else if (raw word.eq("capture")) { capture = true; }
+        else if (raw word.eq("hint") && raw is_kind(s, i, stop, Tok.LParen)) { i = raw past_brackets(s, i, stop); }
+        else if (raw word.eq("compare")) { compare = true; }
+        else if (raw word.eq("weak")) { }                       // one that doesn't fail without a reason is one of those
+        else if (raw word.eq("fail") && raw is_kind(s, i, stop, Tok.LParen)) { i = raw past_brackets(s, i, stop); }
+        else if (!(raw word.eq("update")) && !(raw word.eq("seq_cst")) && !(raw word.eq("acq_rel")) && !(raw word.eq("acquire")) && !(raw word.eq("release")) && !(raw word.eq("relaxed"))) {
+            drop err(s, loc, SYN + 111i64, `OpenMP has no clause "&{word}" for this directive`);
+            fail Syntax;
+        }
+    }
+    if (compare) { pass relay put_compare(s); }
+    if (capture && raw at(s, Tok.LBrace)) {
+        // Two statements: one that takes the value, and one that changes it.
+        drop advance(s);
+        int64:one = relay take_statement(s);
+        int64:one_stop = s.omp_tokens.count;
+        int64:two = relay take_statement(s);
+        int64:two_stop = s.omp_tokens.count;
+        relay expect(s, Tok.RBrace, `"}"`);
+        Altered:a = raw stripped(s, relay read_change(s, one, one_stop));
+        Altered:b = raw stripped(s, relay read_change(s, two, two_stop));
+        bool:before = a.op == Tok.Eq && a.e_count == b.x_count && raw same_tokens(s, a.e, b.x, b.x_count);
+        if (!before && !(b.op == Tok.Eq && b.e_count == a.x_count && raw same_tokens(s, b.e, a.x, a.x_count))) { relay not_atomic(s); }
+        Altered:taken = is (before) : a : b;
+        drop put(s, "{");
+        if (relay is_bits(s, taken.e, taken.e_count)) {
+            drop put(s, LOCK + "GOMP_atomic_start(); ");
+            drop put_own(s, one, one_stop - one);
+            drop put(s, ";");
+            drop put_own(s, two, two_stop - two);
+            pass raw put(s, "; GOMP_atomic_end(); }");
+        }
+        drop put_again(s, taken.e, taken.e_count);
+        drop put_again(s, a.again, a.x_count);
+        drop put_again(s, b.again, b.x_count);
+        drop put_own(s, taken.x, taken.x_count);
+        drop put(s, " = ");
+        drop put_change(s, is (before) : b : a, before);
+        pass raw put(s, "; }");
+    }
+    int64:from = relay take_statement(s);
+    int64:past = s.omp_tokens.count;
+    Altered:seen = relay read_change(s, from, past);
+    if (capture || how == 1i64) {
+        int64:eq = raw next_of(s, from, past, Tok.Eq);
+        if (eq >= past || eq == from) { relay not_atomic(s); }
+        if (how == 1i64) { seen.x = eq + 1i64; seen.x_count = past - eq - 1i64; } else { seen = relay read_change(s, eq + 1i64, past); }
+    }
+    drop put(s, "{");
+    if (relay is_bits(s, seen.x, seen.x_count)) {
+        drop put(s, LOCK + "GOMP_atomic_start(); ");
+        drop put_own(s, from, past - from);
+        pass raw put(s, "; GOMP_atomic_end(); }");
+    }
+    if (capture) {
+        int64:eq = raw next_of(s, from, past, Tok.Eq);
+        if (eq >= past || eq == from) { relay not_atomic(s); }
+        Altered:c = relay read_change(s, eq + 1i64, past);
+        if (c.op == Tok.Eq) { relay not_atomic(s); }
+        drop put_again(s, c.again, c.x_count);
+        drop put_own(s, from, eq - from);
+        drop put(s, " = ");
+        drop put_change(s, c, c.after);
+        pass raw put(s, "; }");
+    }
+    Altered:c = relay read_change(s, from, past);
+    if (how == 1i64) { if (c.op != Tok.Eq) { relay not_atomic(s); } drop put_atomic_read(s, c); }
+    else {
+        if ((c.op == Tok.Eq) != (how == 2i64)) {
+            // With `write`, `x = x + 1` only says what's to be put there.
+            if (how != 2i64 || s.omp_tokens[from + c.x_count].kind != Tok.Eq) { relay not_atomic(s); }
+            int64:n = c.x_count;
+            c.op = Tok.Eq; c.behind = false; c.e = from + n + 1i64; c.e_count = past - c.e;
+        }
+        drop put_atomic_update(s, c);
+    }
+    pass raw put(s, "}");
+};

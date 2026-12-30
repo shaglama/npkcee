@@ -2,7 +2,7 @@
 
 ## About Nitpick
 
-npkcee is a test of the language it's written in: 14,000 lines, 51 files, and programs of a quarter of a million lines to read. The compiler is the pinned one in [WORKSPACE.md](WORKSPACE.md).
+npkcee is a test of the language it's written in: 40,000 lines in 126 files, and programs of a quarter of a million lines to read. The compiler is the pinned one in [WORKSPACE.md](WORKSPACE.md).
 
 **No wrong code has turned up.** Every wrong answer so far was npkcee's own mistake. When npkcee did go wrong inside, Nitpick's checks stopped it: 55,000 damaged C files ended in a message or a program, except for four, where the stack or the memory ran out, and there Nitpick's `failsafe` gave the exit code that says so.
 
@@ -10,7 +10,7 @@ npkcee is a test of the language it's written in: 14,000 lines, 51 files, and pr
 2. **A template takes `\n` as it stands.** In `` `…\n` `` the backslash and the n are two characters, and in `"…\n"` they're one. Nothing is said about it. npkcee writes `` `…` + "\n" ``. Every new writer of Nitpick is likely to meet this once, so a note from the compiler would save them the search.
 3. **`is (c) : a : b` can't stand after an operator, or in a `for`'s range, without brackets.** nitsm83 found the same (its finding 2).
 4. **A bare `break` in a `pick` arm is refused**, and the message says to name the loop. That's the opposite of C, where it would leave the switch without a word. It cost nothing, and saved at least one mistake.
-5. **`raw f()` for functions that never fail.** Nearly all of npkcee's are `never fails`, so nearly every call has a `raw`, a `drop` or a `discard` in front: about 5,400 of them. It's clear and it's checked, but it's the largest part of the noise in the code.
+5. **`raw f()` for functions that never fail.** Nearly all of npkcee's are `never fails`, so nearly every call has a `raw`, a `drop` or a `discard` in front: about 18,000 of them. It's clear and it's checked, but it's the largest part of the noise in the code.
 6. **`nio_create` makes files that only their owner can write to**, whatever the umask: it asks for 0644, where C's `fopen` asks for 0666. So the group couldn't write to what npkcee made, even with a umask of 002. `nio_writer`, which would take a file that's opened in another way, isn't `pub`. npkcee takes the writer for standard output and gives it a file of its own (`src/driver/writing.npk`).
 7. **An error of the system's can't be asked for its number.** Five of them have a name in the language, and "No space left on device" isn't one, so a program can only say that something can't be written, and not why. npkcee reads the number from the four bytes that such an `Error` is, through a `wild` pointer (`number_of` in `src/driver/writing.npk`). A cast, or a function in the library that gives the number or the words, would spare a program that.
 8. **A writer whose last write failed keeps its memory**, and `nio` has nothing to let go of it. When the program then ends, the check for lost memory turns its exit code into 3. npkcee frees the buffer itself (`give_up`, in the same file).

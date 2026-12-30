@@ -73,6 +73,6 @@
 #define ULONG_WIDTH 64
 #define LLONG_WIDTH 64
 #define ULLONG_WIDTH 64
-#define BITINT_MAXWIDTH 4096
+#define BITINT_MAXWIDTH 65535
 #endif
 #endif

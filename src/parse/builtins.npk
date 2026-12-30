@@ -11,6 +11,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/complex_ops.npk".*;
 use "../sema/convert.npk".*;
+use "../sema/decimal.npk".*;
 use "../sema/counted.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/room.npk".*;
@@ -129,9 +130,9 @@ func:sized_library = NIL(Session->:s) never fails {
 
 // The type that the end of such a name says.
 func:type_at_end = TypeId(Session->:s, string:name) never fails {
-    string[7]:ends = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q" ];
-    TypeId[7]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_QUAD ];
-    for (int64:i in 0i64...7i64) {
+    string[11]:ends = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q", "d32", "d64", "d128", "d64x" ];
+    TypeId[11]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_QUAD, T_DEC32, T_DEC64, T_DEC128, T_DEC128 ];
+    for (int64:i in 0i64...11i64) {
         if (name.len > ends[i].len && raw (string_slice(name, name.len - ends[i].len, name.len) ?| "").eq(ends[i])) { pass raw as_told(s, types[i], i == 5i64); }
     }
     pass T_DOUBLE;
@@ -140,6 +141,12 @@ func:type_at_end = TypeId(Session->:s, string:name) never fails {
 func:first_letter = string(string:t) never fails { pass (string_slice(t, 0i64, 1i64) ?| "") + ""; };
 
 pub func:fill_builtins = NIL(Session->:s) never fails {
+    string[4]:decimal = [ "d32", "d64", "d128", "d64x" ];
+    for (int64:i in 0i64...4i64) {
+        string:e = decimal[i] + "";
+        drop name_it(s, "inf" + e, Builtin.InfOf); drop name_it(s, "nan" + e, Builtin.NanOf); drop name_it(s, "nans" + e, Builtin.NansOf); drop name_it(s, "fabs" + e, Builtin.FabsOf);
+        drop name_it(s, "signbit" + e, Builtin.Signbit); drop name_it(s, "isnan" + e, Builtin.IsNan); drop name_it(s, "isinf" + e, Builtin.IsInf); drop name_it(s, "finite" + e, Builtin.IsFinite);
+    }
     drop name_it(s, "va_start", Builtin.VaStart); drop name_it(s, "c23_va_start", Builtin.VaStart); drop name_it(s, "va_end", Builtin.VaEnd); drop name_it(s, "va_copy", Builtin.VaCopy);
     drop name_it(s, "tgmath", Builtin.Tgmath);
     drop name_it(s, "ms_va_start", Builtin.MsVaStart); drop name_it(s, "ms_va_end", Builtin.MsVaEnd); drop name_it(s, "ms_va_copy", Builtin.MsVaCopy);
@@ -195,6 +202,7 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "setjmp", Builtin.Setjmp); drop name_it(s, "longjmp", Builtin.Longjmp);
     drop name_it(s, "alloca", Builtin.Alloca); drop name_it(s, "alloca_with_align", Builtin.AllocaAligned); drop name_it(s, "frame_address", Builtin.FrameAddress); drop name_it(s, "return_address", Builtin.ReturnAddress);
     drop name_it(s, "object_size", Builtin.ObjectSize); drop name_it(s, "dynamic_object_size", Builtin.DynamicObjectSize);
+    drop name_it(s, "omp_code", Builtin.OmpCode); drop name_it(s, "omp_data", Builtin.OmpData); drop name_it(s, "omp_size", Builtin.OmpSize); drop name_it(s, "omp_align", Builtin.OmpAlign); drop name_it(s, "omp_part", Builtin.OmpPart);
     drop name_it(s, "stack_save", Builtin.StackSave); drop name_it(s, "stack_restore", Builtin.StackRestore);
     drop name_it(s, "extract_return_addr", Builtin.ReturnPlace); drop name_it(s, "frob_return_addr", Builtin.ReturnPlace);
     drop name_it(s, "prefetch", Builtin.Prefetch); drop name_it(s, "classify_type", Builtin.ClassifyType); drop name_it(s, "assume_aligned", Builtin.AssumeAligned);
@@ -426,7 +434,7 @@ pub func:library_named = DeclId(Session->:s, SymId:name, Loc:loc) never fails {
     pass NO_DECL;
 };
 
-func:library_function = DeclId(Session->:s, SymId:builtin, Loc:loc) never fails {
+pub func:library_function = DeclId(Session->:s, SymId:builtin, Loc:loc) never fails {
     for (int64:i in 0i64...s.library.count) {
         if (s.library[i].builtin.i != builtin.i) { continue; }
         string:kinds = s.library[i].kinds + "";
@@ -575,6 +583,7 @@ func:swap_bytes = ExprId(Session->:s, List<ExprId>->:args, TypeId:of, Loc:loc) {
 func:not_a_number = ExprId(Session->:s, List<ExprId>->:args, TypeId:ty, bool:quiet, Loc:loc) {
     relay count_args(s, args, 1i64, 1i64, loc);
     Expr:a = s.exprs[(<-args)[0i64].i];
+    if (raw is_decimal(s, raw plain(ty))) { pass raw dec_expr(s, raw dec_nan(!quiet), raw plain(ty), loc); }
     Real:r = raw real_nan();
     if (a.op == EOp.AddrOf && s.exprs[a.a.i].op == EOp.Str) {
         // Its digits are the low bits.
@@ -627,6 +636,26 @@ func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:co
     for (int64:i in first...count) { drop converted(s, args, i, ty); }
     // Of a constant the answer is one too: some of these are in static data.
     ExprId:a = (<-args)[first];
+    if (raw is_decimal(s, ty)) {
+        if (s.exprs[a.i].op == EOp.Flt && count == 1i64) {
+            Dec:d = raw dec_in(s, a);
+            bool:finite = d.class == Class.Zero || d.class == Class.Finite;
+            bool:small = d.class == Class.Finite && raw dec_compare(is (d.neg) : raw dec_negated(d) : d, raw dec_smallest(raw kind_of(s, ty))) == Compared.Less;
+            pick (b) {
+                (Builtin.IsNan) { pass raw int_of(s, is (d.class == Class.Nan) : 1i64 : 0i64, T_INT, loc); },
+                (Builtin.Signbit) { pass raw int_of(s, is (d.neg) : 1i64 : 0i64, T_INT, loc); },
+                (Builtin.IsInf) { pass raw int_of(s, is (d.class == Class.Infinite) : 1i64 : 0i64, T_INT, loc); },
+                (Builtin.IsFinite) { pass raw int_of(s, is (finite) : 1i64 : 0i64, T_INT, loc); },
+                (Builtin.IsZero) { pass raw int_of(s, is (d.class == Class.Zero) : 1i64 : 0i64, T_INT, loc); },
+                (Builtin.IsNormal) { pass raw int_of(s, is (d.class == Class.Finite && !small) : 1i64 : 0i64, T_INT, loc); },
+                (Builtin.IsSubnormal) { pass raw int_of(s, is (small) : 1i64 : 0i64, T_INT, loc); },
+                (Builtin.IsSignaling) { pass raw int_of(s, is (d.class == Class.Nan && d.signals) : 1i64 : 0i64, T_INT, loc); },
+                (Builtin.IsInfSign) { pass raw int_of(s, is (d.class != Class.Infinite) : 0i64 : (is (d.neg) : -1i64 : 1i64), T_INT, loc); },
+                (*) { }
+            }
+        }
+        pass raw call_builtin(s, b, args, raw plain(T_INT), ty.t, loc);
+    }
     if (s.exprs[a.i].op == EOp.Flt && count == 1i64) {
         Real:r = raw real_of(s, a);
         int64:v = -1i64;
@@ -953,7 +982,12 @@ func:by_type = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
         goes_by = i;
         QT:ty = raw unqual(raw type_of(s, (<-args)[functions + i]));
         if (raw is_complex(s, ty)) { cplx = true; ty = raw elem_of(s, ty); }
-        int64:one = is (raw is_float(s, ty)) : raw float_rank(raw kind_of(s, ty)) : raw float_rank(TKind.Double);
+        // A whole number is as good as a double, or as a _Decimal64 where all of them are decimal, or one of the arguments is.
+        bool:others = false;
+        bool:decimal = true;
+        for (int64:k in 0i64...n) { if (raw is_decimal(s, raw type_of(s, (<-args)[functions + k]))) { others = true; } }
+        for (int64:k in 0i64...functions) { if (!(raw is_decimal(s, raw parameter_of(s, (<-args)[k], i)))) { decimal = false; } }
+        int64:one = is (raw is_float(s, ty)) : raw float_rank(raw kind_of(s, ty)) : raw float_rank(is (decimal || others) : TKind.Dec64 : TKind.Double);
         if (one > rank) { rank = one; }
     }
     // The one with the least that has all of it. Where there's only one for complex numbers, or only for real ones, that has to do.
@@ -1196,6 +1230,23 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             }
             pass raw call_builtin(s, b, args, p, T_VOID, loc);
         },
+        (Builtin.OmpPart) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            int64:part = raw small_value(s, (<-args)[0i64]);
+            if (part < 0i64 || part > 1i64 || !s.regions[s.decls[s.fun.i].region].has_numbers) { drop err(s, loc, CEV + 1i64, "only a task of a loop has parts"); fail BadArguments; }
+            pass raw call_builtin(s, b, args, raw plain(T_LONG), T_VOID, loc);
+        },
+        (Builtin.OmpCode, Builtin.OmpData, Builtin.OmpSize, Builtin.OmpAlign) {
+            // What npkcee makes of a #pragma omp has these: the number is a region's.
+            relay count_args(s, args, 1i64, 1i64, loc);
+            int64:region = raw small_value(s, (<-args)[0i64]);
+            if (region < 1i64 || region >= s.regions.count) { drop err(s, loc, CEV + 1i64, "this is about a region of OpenMP, and there's none with that number"); fail BadArguments; }
+            if (b == Builtin.OmpCode) {
+                QT:way = raw function_of(s, raw plain(T_VOID), Proto.Open, 0i64);
+                pass raw call_builtin(s, b, args, raw pointer_to(s, way), T_VOID, loc);
+            }
+            pass raw call_builtin(s, b, args, is (b == Builtin.OmpData) : p : raw plain(T_LONG), T_VOID, loc);
+        },
         (Builtin.FrameAddress, Builtin.ReturnAddress) {
             relay count_args(s, args, 1i64, 1i64, loc);
             if (!(raw is_int(s, (<-args)[0i64]))) { drop err(s, loc, CEV + 1i64, "how far up has to be an integer that's known now"); fail BadArguments; }
@@ -1342,7 +1393,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         (Builtin.Complex) {
             relay count_args(s, args, 2i64, 2i64, loc);
             QT:part = raw joined_type(s, raw type_of(s, (<-args)[0i64]), raw type_of(s, (<-args)[1i64]));
-            if (!(raw is_float(s, raw type_of(s, (<-args)[0i64]))) || !(raw is_float(s, raw type_of(s, (<-args)[1i64])))) {
+            if (!(raw is_float(s, raw type_of(s, (<-args)[0i64]))) || !(raw is_float(s, raw type_of(s, (<-args)[1i64]))) || raw is_decimal(s, part)) {
                 drop err(s, loc, TYP + 167i64, "this takes two floating-point numbers");
                 pass raw bad_expr(s, loc);
             }
