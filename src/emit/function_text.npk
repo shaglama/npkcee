@@ -14,6 +14,7 @@ use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../driver/machine.npk".*;
 use "../driver/sanitizers.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
@@ -187,7 +188,7 @@ func:put_arguments = NIL(Session->:s, Ins:x) never fails {
 // What can be long is written as it comes, and a string is made of the rest.
 func:call_text = string(Session->:s, Ins:x) never fails {
     string:ret = raw ext_name(x.sig.ext) + raw pair_name(x.ty, x.ty2);
-    string:t = is (x.op == IOp.Invoke) : "invoke " + ret + " " : "call " + ret + " ";
+    string:t = is (x.op == IOp.Invoke) : "invoke " + ret + " " : (is (x.sig.tail) : "musttail call " : "call ") + ret + " ";
     if (x.sig.variadic) {
         t = t + "(";
         for (int64:i in 0i64...x.sig.fixed_count) { t = t + raw machine_name(s.cir.args[x.n + i].ty) + ", "; }
@@ -491,7 +492,8 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
             t = raw asm_text(s, x);
         },
         (IOp.Ret) {
-            if (s.cir.clears) { drop put_code(s, raw clearing()); }
+            if (x.n == 1i64 && x.ty2 != M_NONE) { pass raw put_code(s, `  ret &{raw pair_name(x.ty, x.ty2)} &{raw operand(s, x.a)}` + "\n"); }           // what a call gave, as it came
+            if (s.cir.clears && x.n == 0i64) { drop put_code(s, raw clearing()); }
             if (x.ty2 != M_NONE) {
                 string:both = raw pair_name(x.ty, x.ty2);
                 drop put_code(s, `  %r&{n}.0 = insertvalue &{both} poison, &{raw typed(s, x.a)}, 0` + "\n");
@@ -544,6 +546,15 @@ pub func:room_words = string(Session->:s, Decl:d) never fails {
     pass is (d.room_times != 0i64) : ` allocsize(&{by}, &{times})` : ` allocsize(&{by})`;
 };
 
+// The attributes that all functions for one processor have. The command's has the first two groups: the second one is for a file that rounds in more than one way.
+pub func:group_of = string(Session->:s, Decl:d, bool:rounds) never fails {
+    int64:more = is (rounds) : 1i64 : 0i64;
+    if (d.cpu == 0i64 || d.cpu - 1i64 == s.base_cpu) { pass `#&{more}`; }
+    for (int64:i in 0i64...s.cpu_groups.count) { if (s.cpu_groups[i] == d.cpu - 1i64) { pass `#&{10i64 + 2i64 * i + more}`; } }
+    drop list_push(@s.cpu_groups, d.cpu - 1i64);
+    pass `#&{8i64 + 2i64 * s.cpu_groups.count + more}`;
+};
+
 // Which of LLVM's checks are for this function: see src/driver/sanitizers.npk.
 func:checked_words = string(Session->:s, Decl:d) never fails {
     int64:asked = s.opt.sanitize & ~d.unchecked;
@@ -581,6 +592,11 @@ func:mark_lines = NIL(Session->:s, int64:from, string:words) never fails {
     pass NIL;
 };
 
+func:grows = bool(Session->:s) never fails {
+    for (int64:i in 0i64...s.cir.ins.count) { if (s.cir.ins[i].op == IOp.Alloca) { pass true; } }
+    pass false;
+};
+
 pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (raw is_beside(s, f.i)) { s.decls[f.i].beside = 1i64; }
     else if (s.decls[f.i].beside != 0i64) { s.decls[f.i].beside = 2i64; }
@@ -604,13 +620,14 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (!d.unprotected && !d.naked) { drop put_code(s, is (always) : " sspreq" : s.opt.protector + ""); }
     if (!d.unwatched && !d.naked) { drop put_code(s, s.opt.counts); }
     if (!d.naked) { drop put_code(s, raw checked_words(s, d)); }
+    drop put_code(s, is (d.padded != 0i64) : raw padding_words(d.padded - 1i64, d.padded_before) : raw padding_words(s.opt.padded, s.opt.padded_before));
     if (s.opt.watched.len > 0i64 && !d.unwatched && !d.naked && !(raw is_left_out(s, d))) { drop put_code(s, s.opt.watched); }
     string:clears = is (d.naked) : "skip" : (is (d.clears.i != 0i64) : raw name_of(s, d.clears) + "" : s.opt.clears + "");
     s.cir.clears = raw clears.eq("all") && (s.cir.ret == M_F80 || s.cir.ret2 == M_F80);
     if (s.cir.clears) { clears = "all-gpr"; }
     if (clears.len > 0i64 && !(raw clears.eq("skip"))) { drop put_code(s, ` "zero-call-used-regs"="&{clears}"`); }
     if (s.cir.flight != 0i64) { s.unwinds = true; }
-    drop put_code(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp #1" : " #0") + raw place_words(s, d) + (is (s.cir.flight != 0i64) : " personality ptr @__gcc_personality_v0" : "") + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
+    drop put_code(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp" : "") + " " + raw group_of(s, d, s.rounds_somewhere) + raw place_words(s, d) + (is (s.cir.flight != 0i64) : " personality ptr @__gcc_personality_v0" : "") + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
     for (int64:k in 0i64...s.cir.order.count) {
         int64:b = s.cir.order[k];
         if (!s.cir.blocks[b].reached) { continue; }
@@ -653,7 +670,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
         }
         r -= 1i64;
     }
-    drop list_push(@s.bodies, Body{ at: at, len: s.code.count - at, notes: notes, notes_len: s.dbg.own.count - notes, first: first, count: s.refs.count - first, decl: f.i, covered: covered });
+    drop list_push(@s.bodies, Body{ at: at, len: s.code.count - at, notes: notes, notes_len: s.dbg.own.count - notes, first: first, count: s.refs.count - first, decl: f.i, covered: covered, grows: raw grows(s) });
     s.decls[f.i].body = s.bodies.count - 1i64;
     pass NIL;
 };

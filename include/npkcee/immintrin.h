@@ -1,10 +1,13 @@
-// The processor's own instructions, as far as npkcee has them: MMX, SSE to SSE4.2, AES, and those for one
-// number at a time. AVX and what came after it aren't here.
+// The processor's own instructions, as far as npkcee has them: MMX, SSE to SSE4.2, AES, AVX, AVX2, FMA, F16C, and those for one
+// number at a time. AVX-512 and what came after it aren't here.
 #ifndef __NPKCEE_IMMINTRIN_H
 #define __NPKCEE_IMMINTRIN_H
 
 #include <smmintrin.h>
 #include <wmmintrin.h>
+#include <avx2intrin.h>
+#include <fmaintrin.h>
+#include <f16cintrin.h>
 
 __NPKCEE_SSE unsigned long long __rdtsc(void) { unsigned __a, __d; __asm__ __volatile__("rdtsc" : "=a"(__a), "=d"(__d)); return (unsigned long long)__d << 32 | __a; }
 __NPKCEE_SSE unsigned long long _rdtsc(void) { return __rdtsc(); }

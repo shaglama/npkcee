@@ -16,4 +16,8 @@ __NPKCEE_SSE __m128d _mm_movedup_pd(__m128d __a) { return (__m128d)__builtin_shu
 __NPKCEE_SSE __m128d _mm_loaddup_pd(const double *__p) { return _mm_load1_pd(__p); }
 __NPKCEE_SSE __m128i _mm_lddqu_si128(const __m128i *__p) { return _mm_loadu_si128(__p); }
 
+// Only a kernel may wait like this.
+__NPKCEE_SSE void _mm_monitor(const void *__p, unsigned __more, unsigned __hints) { __asm__ __volatile__("monitor" : : "a"(__p), "c"(__more), "d"(__hints)); }
+__NPKCEE_SSE void _mm_mwait(unsigned __more, unsigned __hints) { __asm__ __volatile__("mwait" : : "a"(__hints), "c"(__more)); }
+
 #endif

@@ -1,0 +1,129 @@
+// Options about the code for one kind of machine or program that ordinary ones do without: kernels, and what runs where there's no floating point.
+// They come to words for LLVM.
+
+mod:machine;
+
+pub struct:Machine = {
+    bool:no_mmx;
+    bool:no_sse2;
+    bool:no_sse;                // no register for floating point is touched, and nothing can be passed in one
+    bool:no_x87;                // nor the older ones: -msoft-float and -mgeneral-regs-only
+    string:features;            // what LLVM calls the rest, with commas after each
+    string:words;               // more for each function
+    List<string>:flags;         // and for the whole file: a number for how two files go together, a space, the name, another space and the value
+    int64:padded;               // -fpatchable-function-entry=N,M: how many bytes of nothing each function begins with
+    int64:padded_before;        // and how many of those come before its address
+    string:precision;           // -mpc32, -mpc64 or -mpc80, for a file that programs are linked with
+    bool:flushes;               // -mdaz-ftz: and another one
+    bool:traps;                 // -funreachable-traps
+    string:wrong;
+};
+
+pub func:any_machine = Machine() never fails {
+    pass Machine{ no_mmx: false, no_sse2: false, no_sse: false, no_x87: false, features: "", words: "", flags: raw list_init::<string>(2i64), padded: 0i64, padded_before: 0i64, precision: "", flushes: false, traps: false, wrong: "" };
+};
+
+func:starts = bool(string:t, string:with_what) never fails { pass t.len >= with_what.len && raw with_what.eq(string_slice(t, 0i64, with_what.len) ?| ""); };
+func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
+
+// Which number `t` is, or -1.
+func:number = int64(string:t) never fails {
+    if (t.len == 0i64 || t.len > 9i64) { pass -1i64; }
+    int64:v = 0i64;
+    for (int64:i in 0i64...t.len) { if (t.ptr[i] < 48u8 || t.ptr[i] > 57u8) { pass -1i64; } v = v * 10i64 + (t.ptr[i] => int64) - 48i64; }
+    pass v;
+};
+
+// The last one counts.
+func:set_flag = NIL(Machine->:m, string:how, string:name, string:value) never fails {
+    string:start = how + " " + name + " ";
+    for (int64:i in 0i64...m.flags.count) { if (raw starts(m.flags[i], start)) { m.flags[i] = start + value; pass NIL; } }
+    pass raw list_push(@m.flags, start + value);
+};
+
+func:one_of = bool(string:t, string:all) never fails {
+    string:word = " " + t + " ";
+    for (int64:i in 0i64..all.len - word.len) { if (raw word.eq(string_slice(all, i, i + word.len) ?| "")) { pass true; } }
+    pass false;
+};
+
+// Is `a` one of these? Then what it says is in `m`.
+pub func:read_machine = bool(Machine->:m, string:a) never fails {
+    int64:cut = 0i64;
+    while (cut < a.len && a.ptr[cut] != 61u8) decreases a.len - cut { cut += 1i64; }
+    string:name = raw part(a, 0i64, cut);
+    string:value = is (cut < a.len) : raw part(a, cut + 1i64, a.len) : "";
+    if (raw a.eq("-mno-mmx") || raw a.eq("-mmmx")) { m.no_mmx = raw a.eq("-mno-mmx"); }
+    else if (raw a.eq("-mno-sse2")) { m.no_sse2 = true; }
+    else if (raw a.eq("-mno-sse")) { m.no_sse = true; m.no_sse2 = true; }
+    else if (raw a.eq("-msse")) { m.no_sse = false; }
+    else if (raw a.eq("-msse2")) { m.no_sse = false; m.no_sse2 = false; }
+    else if (raw a.eq("-mno-80387") || raw a.eq("-msoft-float")) { m.no_x87 = true; }
+    else if (raw a.eq("-m80387") || raw a.eq("-mhard-float")) { m.no_x87 = false; }
+    else if (raw a.eq("-mgeneral-regs-only")) { m.no_mmx = true; m.no_sse = true; m.no_sse2 = true; m.no_x87 = true; }
+    else if (raw a.eq("-funreachable-traps") || raw a.eq("-fno-unreachable-traps")) { m.traps = raw a.eq("-funreachable-traps"); }
+    else if (raw a.eq("-mpc32") || raw a.eq("-mpc64") || raw a.eq("-mpc80")) { m.precision = raw part(a, 4i64, 6i64); }
+    else if (raw a.eq("-mdaz-ftz") || raw a.eq("-mno-daz-ftz")) { m.flushes = raw a.eq("-mdaz-ftz"); }
+    else if (raw name.eq("-mindirect-branch")) {
+        if (!(raw one_of(value, " keep thunk thunk-inline thunk-extern "))) { m.wrong = `after -mindirect-branch= there can be keep, thunk, thunk-inline or thunk-extern, and not "&{value}"`; pass true; }
+        if (raw value.eq("keep")) { pass true; }
+        m.features = m.features + "+retpoline-indirect-calls,+retpoline-indirect-branches," + (is (raw value.eq("thunk-extern")) : "+retpoline-external-thunk," : "");
+    }
+    else if (raw name.eq("-mfunction-return")) {
+        if (raw value.eq("keep")) { pass true; }
+        if (!(raw value.eq("thunk-extern"))) { m.wrong = `after -mfunction-return= npkcee only has keep and thunk-extern, and not "&{value}"`; pass true; }
+        m.words = m.words + " fn_ret_thunk_extern";
+        drop set_flag(m, "4", "function_return_thunk_extern", "i32 1");
+    }
+    else if (raw a.eq("-mindirect-branch-cs-prefix")) { drop set_flag(m, "4", "indirect_branch_cs_prefix", "i32 1"); }
+    else if (raw name.eq("-mharden-sls")) {
+        if (!(raw one_of(value, " none all return indirect-jmp "))) { m.wrong = `after -mharden-sls= there can be none, all, return or indirect-jmp, and not "&{value}"`; pass true; }
+        if (raw value.eq("all") || raw value.eq("return")) { m.features = m.features + "+harden-sls-ret,"; }
+        if (raw value.eq("all") || raw value.eq("indirect-jmp")) { m.features = m.features + "+harden-sls-ijmp,"; }
+    }
+    else if (raw name.eq("-mpreferred-stack-boundary")) {
+        int64:n = raw number(value);
+        if (n < 3i64 || n > 12i64) { m.wrong = `after -mpreferred-stack-boundary= there can be 3 to 12, and not "&{value}"`; pass true; }
+        drop set_flag(m, "1", "override-stack-alignment", `i32 &{1i64 << n}`);
+    }
+    else if (raw name.eq("-mstack-protector-guard")) {
+        if (!(raw one_of(value, " tls global "))) { m.wrong = `after -mstack-protector-guard= there can be tls or global, and not "&{value}"`; pass true; }
+        drop set_flag(m, "1", "stack-protector-guard", `!"&{value}"`);
+    }
+    else if (raw name.eq("-mstack-protector-guard-reg")) {
+        if (!(raw one_of(value, " fs gs "))) { m.wrong = `after -mstack-protector-guard-reg= there can be fs or gs, and not "&{value}"`; pass true; }
+        drop set_flag(m, "1", "stack-protector-guard-reg", `!"&{value}"`);
+    }
+    else if (raw name.eq("-mstack-protector-guard-symbol")) { drop set_flag(m, "1", "stack-protector-guard-symbol", `!"&{value}"`); }
+    else if (raw name.eq("-mstack-protector-guard-offset")) {
+        bool:hex = raw starts(value, "0x");
+        int64:n = is (hex) : 0i64 : raw number(value);
+        for (int64:i in 2i64...(is (hex && value.len < 10i64) : value.len : 2i64)) {
+            uint8:c = value.ptr[i];
+            int64:d = is (c >= 48u8 && c <= 57u8) : (c => int64) - 48i64 : (is (c >= 97u8 && c <= 102u8) : (c => int64) - 87i64 : -1i64);
+            n = is (d < 0i64 || n < 0i64) : -1i64 : n * 16i64 + d;
+        }
+        if (n < 0i64) { m.wrong = `"&{a}" needs a number after the =`; pass true; }
+        drop set_flag(m, "1", "stack-protector-guard-offset", `i32 &{n}`);
+    }
+    else if (raw name.eq("-fpatchable-function-entry")) {
+        int64:comma = 0i64;
+        while (comma < value.len && value.ptr[comma] != 44u8) decreases value.len - comma { comma += 1i64; }
+        m.padded = raw number(raw part(value, 0i64, comma));
+        m.padded_before = is (comma < value.len) : raw number(raw part(value, comma + 1i64, value.len)) : 0i64;
+        if (m.padded < 0i64 || m.padded > 65535i64 || m.padded_before < 0i64 || m.padded_before > m.padded) { m.wrong = `"&{a}" needs a number up to 65535 after the =, and maybe a comma and one that's no larger`; }
+    }
+    else { pass false; }
+    pass true;
+};
+
+// The bytes of nothing that a function begins with, `before` of them before its address, as attributes of LLVM's.
+pub func:padding_words = string(int64:all, int64:before) never fails {
+    if (all <= 0i64) { pass ""; }
+    pass ` "patchable-function-entry"="&{all - before}"` + (is (before > 0i64) : ` "patchable-function-prefix"="&{before}"` : "");
+};
+
+// What isn't there, and what's more, as LLVM has it in a function's `target-features`.
+pub func:machine_features = string(Machine->:m) never fails {
+    pass m.features + (is (m.no_mmx) : "-mmx," : "") + (is (m.no_sse2) : "-sse2," : "") + (is (m.no_sse) : "-sse," : "") + (is (m.no_x87) : "-x87," : "");
+};

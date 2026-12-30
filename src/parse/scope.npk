@@ -170,6 +170,7 @@ pub func:keep_words = NIL(Decl->:to, Decl:from) never fails {
     if (from.format_arg != 0i64) { to.format_arg = from.format_arg; }
     to.nonnull = to.nonnull | from.nonnull;
     to.no_string = to.no_string || from.no_string;
+    to.says_signed = to.says_signed || from.says_signed;
     if (from.sentinel != 0i64) { to.sentinel = from.sentinel; }
     pass NIL;
 };
@@ -225,6 +226,8 @@ func:keep = NIL(Session->:s, Decl->:to, Decl:from) never fails {
     to.unchecked = to.unchecked | from.unchecked;
     to.gives_place = to.gives_place || from.gives_place;
     to.uncounted = to.uncounted || from.uncounted;
+    if (from.cpu != 0i64) { to.cpu = from.cpu; }
+    if (from.padded != 0i64) { to.padded = from.padded; to.padded_before = from.padded_before; }
     if (from.clears.i != 0i64) { to.clears = from.clears; }
     if (from.room_by != 0i64) { to.room_by = from.room_by; to.room_times = from.room_times; }
     pass NIL;

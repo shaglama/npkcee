@@ -1,0 +1,18 @@
+plain \n " '
+a )" b	joined
+
+two
+lines and a \
+splice
+R"(what
+"goes" \here)"
+in a "macro" \n
+X
+16 3 4 28
+wide
+3 50089
+16
+15
+
+#endif
+

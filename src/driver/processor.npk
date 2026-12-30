@@ -1,9 +1,11 @@
 // Which instructions a program can have beyond those of every x86-64, by what -march= says and -msse4.2 and its like.
 //
-// npkcee's headers have functions for the ones below, and __SSE4_2__ and the other macros tell a program that it can use them. LLVM may
-// use them too, wherever it likes. AVX and what came after it aren't among them: a program isn't told that they're there, and does without.
+// npkcee's headers have functions for the ones below, and __AVX2__ and the other macros tell a program that it can use them. LLVM may
+// use them too, wherever it likes. AVX-512 and what came after it aren't among them: a program isn't told that they're there, and does without.
 
 mod:processor;
+
+use "./taken.npk".*;
 
 pub struct:Cpu = {
     string:model;               // after -march=, or nothing
@@ -13,32 +15,35 @@ pub struct:Cpu = {
 
 pub func:any_cpu = Cpu() never fails { pass Cpu{ model: "", tuned: "", asked: "" }; };
 
-// What GCC calls each of them after -m, and LLVM too. abm only stands for others, and so does avx here.
-fixed string[19]:CALLED = [ "sse3", "ssse3", "sse4.1", "sse4.2", "avx", "popcnt", "crc32", "lzcnt", "abm", "aes", "pclmul", "bmi", "bmi2", "cx16", "sahf", "movbe", "rdrnd", "rdseed", "adx" ];
-fixed string[19]:MACROS = [ "__SSE3__", "__SSSE3__", "__SSE4_1__", "__SSE4_2__", "", "__POPCNT__", "__CRC32__", "__LZCNT__", "__ABM__", "__AES__", "__PCLMUL__", "__BMI__", "__BMI2__",
-    "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16", "__LAHF_SAHF__", "__MOVBE__", "__RDRND__", "__RDSEED__", "__ADX__" ];
+// What GCC calls each of them after -m, and LLVM too. abm only stands for others.
+fixed string[22]:CALLED = [ "sse3", "ssse3", "sse4.1", "sse4.2", "avx", "popcnt", "crc32", "lzcnt", "abm", "aes", "pclmul", "bmi", "bmi2", "cx16", "sahf", "movbe", "rdrnd", "rdseed", "adx", "avx2", "fma", "f16c" ];
+fixed string[22]:MACROS = [ "__SSE3__", "__SSSE3__", "__SSE4_1__", "__SSE4_2__", "__AVX__", "__POPCNT__", "__CRC32__", "__LZCNT__", "__ABM__", "__AES__", "__PCLMUL__", "__BMI__", "__BMI2__",
+    "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16", "__LAHF_SAHF__", "__MOVBE__", "__RDRND__", "__RDSEED__", "__ADX__", "__AVX2__", "__FMA__", "__F16C__" ];
 fixed int64:STAIRS = 5i64;              // the first five each have those before them
 fixed int64:SSE42  = 8i64;
 fixed int64:POPCNT = 32i64;
 fixed int64:CRC32  = 64i64;
 fixed int64:LZCNT  = 128i64;
 fixed int64:ABM    = 256i64;
+pub fixed int64:CPU_AVX = 16i64;
+fixed int64:AVX_ON = 3670016i64;          // the last three each need AVX
 
-// These have AVX, whatever else they have, and so do those that start with avx512 or avx10.
-fixed string:WITH_AVX = " avx2 fma f16c fma4 xop vaes vpclmulqdq avxvnni avxifma avxvnniint8 avxvnniint16 avxneconvert sha512 sm3 sm4 ";
+// These have AVX, whatever else they have, and the second ones AVX2 as well. So do those that start with avx512 or avx10.
+fixed string:WITH_AVX = " fma4 xop vaes vpclmulqdq sha512 sm3 sm4 ";
+fixed string:WITH_AVX2 = " avxvnni avxifma avxvnniint8 avxvnniint16 avxneconvert ";
 
 // GCC's names for processors, and then what each of them has.
-fixed string[50]:MODELS = [
+fixed string[52]:MODELS = [
     " x86-64 k8 opteron athlon64 athlon-fx ", "", " k8-sse3 opteron-sse3 athlon64-sse3 ", "sse3", " nocona ", "sse3 cx16", " core2 ", "ssse3 cx16 sahf", " bonnell atom ", "ssse3 cx16 sahf movbe",
-    " x86-64-v2 nehalem corei7 ", "sse4.2 popcnt cx16 sahf", " westmere sandybridge corei7-avx ", "sse4.2 popcnt pclmul cx16 sahf", " ivybridge core-avx-i ", "sse4.2 popcnt pclmul cx16 sahf rdrnd",
-    " x86-64-v3 x86-64-v4 ", "sse4.2 popcnt lzcnt bmi bmi2 cx16 sahf movbe", " haswell core-avx2 ", "sse4.2 popcnt pclmul lzcnt bmi bmi2 cx16 sahf movbe rdrnd",
-    " broadwell ", "sse4.2 popcnt pclmul lzcnt bmi bmi2 cx16 sahf movbe rdrnd rdseed adx",
+    " x86-64-v2 nehalem corei7 ", "sse4.2 popcnt cx16 sahf", " westmere ", "sse4.2 popcnt pclmul cx16 sahf", " sandybridge corei7-avx ", "avx popcnt pclmul cx16 sahf", " ivybridge core-avx-i ", "avx f16c popcnt pclmul cx16 sahf rdrnd",
+    " x86-64-v3 x86-64-v4 ", "avx2 fma f16c popcnt lzcnt bmi bmi2 cx16 sahf movbe", " haswell core-avx2 ", "avx2 fma f16c popcnt pclmul lzcnt bmi bmi2 cx16 sahf movbe rdrnd",
+    " broadwell ", "avx2 fma f16c popcnt pclmul lzcnt bmi bmi2 cx16 sahf movbe rdrnd rdseed adx",
     " skylake skylake-avx512 cannonlake icelake-client icelake-server rocketlake cascadelake tigerlake cooperlake sapphirerapids emeraldrapids alderlake raptorlake meteorlake graniterapids graniterapids-d arrowlake arrowlake-s lunarlake pantherlake diamondrapids gracemont sierraforest grandridge clearwaterforest ",
-    "sse4.2 popcnt aes pclmul lzcnt bmi bmi2 cx16 sahf movbe rdrnd rdseed adx",
+    "avx2 fma f16c popcnt aes pclmul lzcnt bmi bmi2 cx16 sahf movbe rdrnd rdseed adx",
     " silvermont slm ", "sse4.2 popcnt pclmul cx16 sahf movbe rdrnd", " goldmont goldmont-plus tremont ", "sse4.2 popcnt aes pclmul cx16 sahf movbe rdrnd rdseed",
-    " amdfam10 barcelona ", "sse3 abm cx16 sahf", " btver1 ", "ssse3 abm cx16 sahf", " btver2 ", "sse4.2 aes pclmul abm bmi cx16 sahf movbe",
-    " bdver1 ", "sse4.2 aes pclmul abm cx16 sahf", " bdver2 bdver3 ", "sse4.2 aes pclmul abm bmi cx16 sahf", " bdver4 ", "sse4.2 aes pclmul abm bmi bmi2 cx16 sahf movbe rdrnd",
-    " znver1 znver2 znver3 znver4 znver5 yongfeng shijidadao ", "sse4.2 popcnt lzcnt aes pclmul abm bmi bmi2 cx16 sahf movbe rdrnd rdseed adx",
+    " amdfam10 barcelona ", "sse3 abm cx16 sahf", " btver1 ", "ssse3 abm cx16 sahf", " btver2 ", "avx f16c aes pclmul abm bmi cx16 sahf movbe",
+    " bdver1 ", "avx aes pclmul abm cx16 sahf", " bdver2 bdver3 ", "avx fma f16c aes pclmul abm bmi cx16 sahf", " bdver4 ", "avx2 fma f16c aes pclmul abm bmi bmi2 cx16 sahf movbe rdrnd",
+    " znver1 znver2 znver3 znver4 znver5 yongfeng shijidadao ", "avx2 fma f16c popcnt lzcnt aes pclmul abm bmi bmi2 cx16 sahf movbe rdrnd rdseed adx",
     " lujiazui ", "sse4.2 popcnt aes pclmul abm bmi bmi2 cx16 sahf movbe rdrnd rdseed adx",
     " eden-x2 ", "sse3 sahf", " nano nano-1000 nano-2000 ", "ssse3 sahf", " nano-3000 nano-x2 eden-x4 nano-x4 ", "sse4.1 sahf" ];
 
@@ -60,13 +65,13 @@ func:find = int64(string:t, string:word) never fails {
 
 // The bit for `name` with those that it needs, or 0.
 func:with_needed = int64(string:name) never fails {
-    for (int64:i in 0i64...19i64) { if (raw name.eq(CALLED[i])) { pass is (i < STAIRS) : (2i64 << i) - 1i64 : 1i64 << i; } }
+    for (int64:i in 0i64...22i64) { if (raw name.eq(CALLED[i])) { pass is (i < STAIRS) : (2i64 << i) - 1i64 : 1i64 << i | (is ((1i64 << i & AVX_ON) != 0i64) : (1i64 << STAIRS) - 1i64 : 0i64); } }
     pass 0i64;
 };
 
 // The bit for `name` with those that need it, or 0.
 func:with_needing = int64(string:name) never fails {
-    for (int64:i in 0i64...19i64) { if (raw name.eq(CALLED[i])) { pass is (i < STAIRS) : (1i64 << STAIRS) - (1i64 << i) : 1i64 << i; } }
+    for (int64:i in 0i64...22i64) { if (raw name.eq(CALLED[i])) { pass is (i < STAIRS) : (1i64 << STAIRS) - (1i64 << i) | AVX_ON : 1i64 << i; } }
     pass 0i64;
 };
 
@@ -105,7 +110,7 @@ func:of_this_one = int64() never fails {
 pub func:of_model = int64(string:model) never fails {
     if (model.len == 0i64) { pass 0i64; }
     if (raw model.eq("native")) { pass raw of_this_one(); }
-    for (int64:i in 0i64...25i64) { if ((raw find(MODELS[2i64 * i], " " + model + " ")) >= 0i64) { pass raw all_in(MODELS[2i64 * i + 1i64]); } }
+    for (int64:i in 0i64...26i64) { if ((raw find(MODELS[2i64 * i], " " + model + " ")) >= 0i64) { pass raw all_in(MODELS[2i64 * i + 1i64]); } }
     pass -1i64;
 };
 
@@ -122,14 +127,16 @@ pub func:ask_cpu = bool(Cpu->:c, string:a) never fails {
     if (raw starts(a, "-mcpu=")) { c.tuned = raw part(a, 6i64, a.len); pass true; }
     bool:off = raw starts(a, "-mno-");
     string:name = raw part(a, is (off) : 5i64 : 2i64, a.len);
-    bool:known = (raw with_needed(name)) != 0i64 || raw name.eq("sse4") || raw name.eq("sse4a") || raw starts(name, "avx512") || raw starts(name, "avx10") || (raw find(WITH_AVX, " " + name + " ")) >= 0i64;
+    bool:known = (raw with_needed(name)) != 0i64 || raw name.eq("sse4") || raw name.eq("sse4a") || raw starts(name, "avx512") || raw starts(name, "avx10") || (raw find(WITH_AVX + WITH_AVX2, " " + name + " ")) >= 0i64;
     if (known) { c.asked = c.asked + (is (off) : "-" : "+") + name + " "; }
     pass known;
 };
 
 // All that the options come to. As with GCC it doesn't matter whether -march= comes first or last, and of -mavx and -mno-avx only the
 // last one counts, as if the other weren't there: nothing comes of the SSE that AVX needs.
-pub func:cpu_has = int64(Cpu->:c) never fails {
+pub func:cpu_has = int64(Cpu->:c) never fails { pass raw cpu_with(raw of_model(c.model), c); };
+
+func:cpu_with = int64(int64:base, Cpu->:c) never fails {
     int64:wanted = 0i64;
     int64:said = 0i64;
     int64:from = 0i64;
@@ -148,29 +155,57 @@ pub func:cpu_has = int64(Cpu->:c) never fails {
         else if (raw name.eq("abm")) { bits = ABM | POPCNT; }
         else {
             bits = raw with_needed(name);
-            if (bits == 0i64) { bits = raw with_needed("avx"); }
+            if (bits == 0i64) { bits = raw with_needed(is ((raw find(WITH_AVX, " " + name + " ")) >= 0i64) : "avx" : "avx2"); }
         }
         wanted = is (off) : wanted & ~bits : wanted | bits;
         said = said | bits;
     }
-    int64:base = raw of_model(c.model);
     int64:all = (is (base < 0i64) : 0i64 : base) & ~said | wanted;
     int64:more = (is ((all & SSE42) != 0i64) : POPCNT | CRC32 : 0i64) | (is ((all & ABM) != 0i64) : POPCNT | LZCNT : 0i64);
     pass all | more & ~said;
 };
 
+// What target("avx2,no-fma,arch=haswell") makes of `base`, for the attribute and the #pragma. The first name that isn't known is in `unknown` then.
+pub func:cpu_after = int64(int64:base, string:t, string->:unknown) never fails {
+    Cpu:c = raw any_cpu();
+    int64:now = base;
+    int64:from = 0i64;
+    for (int64:i in 0i64..t.len) {
+        if (i < t.len && t.ptr[i] != 44u8) { continue; }
+        int64:stop = i;
+        while (from < stop && t.ptr[from] == 32u8) decreases stop - from { from += 1i64; }
+        while (stop > from && t.ptr[stop - 1i64] == 32u8) decreases stop - from { stop -= 1i64; }
+        string:name = raw part(t, from, stop);
+        from = i + 1i64;
+        if (name.len == 0i64 || raw name.eq("default") || raw starts(name, "tune=") || raw starts(name, "fpmath=")) { continue; }
+        if (raw starts(name, "arch=")) {
+            int64:of = raw of_model(raw part(name, 5i64, name.len));
+            if (of < 0i64 && unknown.len == 0i64) { <-unknown = name + ""; }
+            if (of >= 0i64) { now = of; }
+            continue;
+        }
+        string:option = is (raw starts(name, "no-")) : "-mno-" + raw part(name, 3i64, name.len) : "-m" + name;
+        if (!(raw ask_cpu(@c, option)) && !(raw is_harmless(option)) && !(raw name.eq("sse")) && !(raw name.eq("sse2")) && !(raw name.eq("mmx")) && unknown.len == 0i64) { <-unknown = name + ""; }
+    }
+    pass raw cpu_with(now, @c);
+};
+
+// The macros, by their numbers here.
+pub func:cpu_macro = string(int64:i) never fails { pass is (i < 22i64) : MACROS[i] + "" : ""; };
+
 pub func:cpu_macros = string(int64:has) never fails {
     string:t = "";
-    for (int64:i in 0i64...19i64) { if ((has >> i & 1i64) != 0i64 && MACROS[i].len > 0i64) { t = t + `#define &{MACROS[i]} 1` + "\n"; } }
+    for (int64:i in 0i64...22i64) { if ((has >> i & 1i64) != 0i64 && MACROS[i].len > 0i64) { t = t + `#define &{MACROS[i]} 1` + "\n"; } }
     pass t;
 };
 
 // The same for LLVM, as an attribute of a function.
-pub func:cpu_words = string(int64:has) never fails {
+pub func:cpu_words = string(int64:has, string:more) never fails {
     string:t = "";
-    for (int64:i in 0i64...19i64) {
+    for (int64:i in 0i64...22i64) {
         int64:bit = 1i64 << i;
         if ((has & bit) != 0i64 && bit != ABM && MACROS[i].len > 0i64) { t = t + (is (t.len > 0i64) : "," : "") + "+" + CALLED[i]; }
     }
+    if (more.len > 0i64) { t = t + (is (t.len > 0i64) : "," : "") + (string_slice(more, 0i64, more.len - 1i64) ?| ""); }
     pass is (t.len > 0i64) : ` "target-features"="&{t}"` : "";
 };

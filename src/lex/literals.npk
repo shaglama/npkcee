@@ -5,6 +5,7 @@ mod:literals;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/session.npk".*;
+use "../source/charsets.npk".*;
 use "../source/diag.npk".*;
 
 pub struct:IntText = {
@@ -91,6 +92,13 @@ pub func:prefix_of = Prefix(Session->:s, Token:t) never fails {
     }
 };
 
+// GNU's raw strings, R"(...)", also with one of the other prefixes before the R.
+pub func:is_raw_string = bool(Session->:s, Token:t) never fails {
+    int64:p = t.at;
+    while (p < t.at + 3i64 && s.text[p] != 34u8 && s.text[p] != 39u8) decreases t.at + 3i64 - p { p += 1i64; }
+    pass t.kind == Tok.Str && p > t.at && s.text[p - 1i64] == 82u8;
+};
+
 pub func:prefix_length = int64(Prefix:p) pure never fails {
     pick (p) {
         (Prefix.None) { pass 0i64; },
@@ -115,7 +123,7 @@ pub struct:Unit = {
 };
 
 // The UTF-8 character at `p`. A byte that isn't one stands for itself.
-func:utf8_at = Unit(Session->:s, int64:p) never fails {
+pub func:utf8_at = Unit(Session->:s, int64:p) never fails {
     int64:c = s.text[p] => int64;
     int64:n = 0i64;
     int64:v = c;
@@ -202,7 +210,9 @@ pub func:read_char = CharText(Session->:s, Token:t) never fails {
         Unit:u = raw unit_at(s, p, width, t.loc);
         if (prefix == Prefix.None && u.code_point && u.value > 127i64) {
             // Its bytes, one by one.
-            for (int64:i in p...u.next) { v = ((v << 8i64) | (s.text[i] => int64)) & 4294967295i64; n += 1i64; }
+            Encoded:e = raw encoded(s.opt.strings_in, u.value);
+            if (e.count == 0i64) { drop err(s, t.loc, LEX + 32i64, "this character isn't there in the character set that -fexec-charset= names"); }
+            for (int64:i in 0i64...e.count) { v = ((v << 8i64) | ((e.bytes >> (8i64 * i)) & 255i64)) & 4294967295i64; n += 1i64; }
         }
         else if (prefix == Prefix.None) { v = ((v << 8i64) | (u.value & 255i64)) & 4294967295i64; n += 1i64; }
         else { v = u.value; n += 1i64; }

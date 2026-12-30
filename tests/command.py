@@ -1149,7 +1149,7 @@ with concurrent.futures.ThreadPoolExecutor(8) as pool:
     for options, mine, theirs in zip(WRONG + RIGHT, *(pool.map(lambda o, c=c: made_by(c, o), WRONG + RIGHT) for c in (NPKCEE, "gcc"))):
         check(options, mine[:2] == theirs[:2] == ((False, []) if options in WRONG else (True, mine[1])) and mine[3].count("error:") == (options in WRONG), f"\n  npkcee  {mine}\n  GCC     {theirs}")
     # What npkcee knows and can't do is refused too. When only a program was put together it was passed over.
-    for options, (fine, new, out, err) in zip(LACKS := ["-fopenmp main.o -o x", "-msoft-float main.o -o x", "-m32 -c a.s", "-mno-sse -c a.s"], pool.map(lambda o: made_by(NPKCEE, o), LACKS)):
+    for options, (fine, new, out, err) in zip(LACKS := ["-fopenmp main.o -o x", "-m32 -c a.s", "-mlong-double-128 -c a.s"], pool.map(lambda o: made_by(NPKCEE, o), LACKS)):
         check(options, not fine and not new and f'"{options.split()[0]}" asks for' in err, err)
     # Clang's. To GCC it's -d with some letters after it.
     check("-dynamic", all(made_by(NPKCEE, f"-dynamic {name} -o x")[:2] == (True, ["x"]) for name in ("main.c", "main.o")))
@@ -1621,10 +1621,10 @@ for more in [], ["-fvisibility=hidden"], ["-fvisibility=default"]:
         told.append(sorted((r[7], r[5]) for r in rows if len(r) == 8 and r[4] == "GLOBAL"))
     check("who sees what " + " ".join(more), len(told[0]) >= 11 and told[0] == told[1], str(told))
 # What npkcee can't do is refused, and not left out without a word.
-for option in ("-m32", "-fexec-charset=latin1", "-mno-sse", "-fsanitize=hwaddress", "-fsanitize-trap=nothing", "-fsanitize-coverage=some", "-fprofile-instr-generate", "-mlong-double-64", "-ftrivial-auto-var-init=one", "-fzero-call-used-regs=some", "-march=pentium", "-mtune=foo", "-mcmodel=tiny", "-fpack-struct=3"):
+for option in ("-m32", "-fexec-charset=EBCDIC", "-fsplit-stack", "-fsanitize=hwaddress", "-fsanitize-trap=nothing", "-fsanitize-coverage=some", "-fprofile-instr-generate", "-mlong-double-64", "-ftrivial-auto-var-init=one", "-fzero-call-used-regs=some", "-march=pentium", "-mtune=foo", "-mcmodel=tiny", "-fpack-struct=3"):
     code, _, err = typed("int x;\n", NPKCEE, option, "-x", "c", "-c", "-", "-o", "no.o")
     check(option + " is refused", code != 0 and option in err and not os.path.exists(folder + "/no.o"), err)
-for option in ("-fexec-charset=UTF-8", "-mcmodel=small", "-mcmodel=large", "-march=native", "-mtune=znver4", "-fstack-protector-strong", "-ffunction-sections", "-O9", "-fshort-enums", "-fpack-struct=4", "-pg", "-fsanitize=undefined", "-fsanitize=address,undefined", "-fno-sanitize=all", "-fsanitize-recover=all", "-finstrument-functions", "-fprofile-update=atomic"):
+for option in ("-fexec-charset=UTF-8", "-fexec-charset=latin1", "-mno-sse", "-fno-rtti", "-mcmodel=small", "-mcmodel=large", "-march=native", "-mtune=znver4", "-fstack-protector-strong", "-ffunction-sections", "-O9", "-fshort-enums", "-fpack-struct=4", "-pg", "-fsanitize=undefined", "-fsanitize=address,undefined", "-fno-sanitize=all", "-fsanitize-recover=all", "-finstrument-functions", "-fprofile-update=atomic"):
     check(option + " is taken", typed("int x;\n", NPKCEE, option, "-x", "c", "-c", "-", "-o", "yes.o")[0] == 0)
 TOP = "int f(int x) { volatile int a[4]; a[x] = 1; return a[0]; }\n"
 check("-mno-red-zone", ["sub" in typed(TOP, NPKCEE, "-O2", *o, "-x", "c", "-S", "-", "-o", "-")[1] for o in ([], ["-mno-red-zone"])] == [False, True])

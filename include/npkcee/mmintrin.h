@@ -114,6 +114,15 @@ __NPKCEE_SSE __m128 _mm_cvtpi16_ps(__m64 __a) { __v4hi __s = (__v4hi)__a; return
 __NPKCEE_SSE __m128 _mm_cvtpu16_ps(__m64 __a) { __v4hu __s = (__v4hu)__a; return (__m128)(__v4sf){ __s[0], __s[1], __s[2], __s[3] }; }
 __NPKCEE_SSE __m64 _mm_cvtps_pi32(__m128 __a) { return __npkcee_out(_mm_cvtps_epi32(__a)); }
 __NPKCEE_SSE __m64 _mm_cvttps_pi32(__m128 __a) { return __npkcee_out(_mm_cvttps_epi32(__a)); }
+#define _mm_cvt_pi2ps _mm_cvtpi32_ps
+#define _mm_cvt_ps2pi _mm_cvtps_pi32
+#define _mm_cvtt_ps2pi _mm_cvttps_pi32
+__NPKCEE_SSE __m128 _mm_cvtpi8_ps(__m64 __a) { __v8qs __s = (__v8qs)__a; return (__m128)(__v4sf){ __s[0], __s[1], __s[2], __s[3] }; }
+__NPKCEE_SSE __m128 _mm_cvtpu8_ps(__m64 __a) { __v8qu __s = (__v8qu)__a; return (__m128)(__v4sf){ __s[0], __s[1], __s[2], __s[3] }; }
+__NPKCEE_SSE __m64 _mm_cvtps_pi8(__m128 __a) { __m128i __w = _mm_cvtps_epi32(__a), __z = _mm_setzero_si128(); return __npkcee_out(_mm_packs_epi16(_mm_packs_epi32(__w, __z), __z)); }
+// Only the bytes whose mask has its highest bit are written.
+__NPKCEE_SSE void _mm_maskmove_si64(__m64 __a, __m64 __m, char *__p) { __v8qs __s = (__v8qs)__a, __w = (__v8qs)__m; for (int __i = 0; __i < 8; __i++) if (__w[__i] < 0) __p[__i] = __s[__i]; }
+#define _m_maskmovq _mm_maskmove_si64
 __NPKCEE_SSE __m64 _mm_cvtps_pi16(__m128 __a) { __m128i __w = _mm_cvtps_epi32(__a); return __npkcee_out(_mm_packs_epi32(__w, __w)); }
 __NPKCEE_SSE __m128d _mm_cvtpi32_pd(__m64 __a) { return _mm_cvtepi32_pd(__npkcee_in(__a)); }
 __NPKCEE_SSE __m64 _mm_cvtpd_pi32(__m128d __a) { return __npkcee_out(_mm_cvtpd_epi32(__a)); }

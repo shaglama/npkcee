@@ -93,7 +93,7 @@ func:check_member = NIL(Session->:s, Field->:f, bool:is_last) never fails {
     pass NIL;
 };
 
-func:bit_width = NIL(Session->:s, Field->:f) {
+func:bit_width = NIL(Session->:s, Field->:f, bool:says_signed) {
     Loc:loc = s.tok.loc;
     int64:width = raw small_value(s, relay constant_like(s, "a bit-field's width", true));
     f.m.is_bits = true;
@@ -104,6 +104,12 @@ func:bit_width = NIL(Session->:s, Field->:f) {
         f.m.ty = raw plain(T_INT);
         f.m.width = 1i64;
         pass NIL;
+    }
+    if (s.opt.bits_unsigned && !says_signed) {
+        QT:own = raw unqual(f.m.ty);
+        TypeId[5]:plain_ones = [ T_CHAR, T_SHORT, T_INT, T_LONG, T_LLONG ];
+        TypeId[5]:others = [ T_UCHAR, T_USHORT, T_UINT, T_ULONG, T_ULLONG ];
+        for (int64:i in 0i64...5i64) { if (own.t.i == plain_ones[i].i) { f.m.ty = QT{ t: others[i], q: f.m.ty.q }; } }
     }
     int64:most = raw bits_of(s, f.m.ty);
     if (width < 0i64 || width > most) {
@@ -164,7 +170,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         Field:f = Field{
             m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC },
             asked: 0i64, packed: false, loc: d.loc };
-        if (raw accept(s, Tok.Colon)) { relay bit_width(s, @f); }
+        if (raw accept(s, Tok.Colon)) { relay bit_width(s, @f, p.at.d.says_signed); }
         relay attributes(s, @a);
         int64:lanes = a.vector;
         drop merge_attrs(s, @a, @p.at, d.loc);
@@ -524,7 +530,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 q = q | Q_ATOMIC;
                 continue;
             },
-            (Tok.KwSigned) { w.signed_one = true; worded = true; },
+            (Tok.KwSigned) { p.at.d.says_signed = true; w.signed_one = true; worded = true; },
             (Tok.KwUnsigned) { w.unsigned_one = true; worded = true; },
             (Tok.KwShort) { w.short_one = true; worded = true; },
             (Tok.KwLong) { w.longs += 1i64; worded = true; },
@@ -570,6 +576,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 // What a function's type says of its parameters goes with the typedef.
                 if (d.format != 0i64) { p.at.d.format = d.format; }
                 p.at.d.nonnull = p.at.d.nonnull | d.nonnull;
+                p.at.d.says_signed = d.says_signed;
                 p.ty = d.ty;
                 p.written = raw written_name(s, s.syms[t.sym.i].decl);
             },

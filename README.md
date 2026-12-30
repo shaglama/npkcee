@@ -50,7 +50,7 @@ Another linker or assembler can take the place of LLVM's: `--ld-path=`, `-fuse-l
 | Vectors | 40,000 random statements give what Clang's do, and vectors go in and out of 8,000 random functions as Clang's and GCC's do |
 | Numbers | [every operator between every two of 23 types](tests/number_pairs.py), 116,000 uses in constants and at run time, and [84 kinds of bit-field, each used in 37 ways](tests/bitfields.py), give the types and values that Clang's do |
 | The tests of other C compilers | none of LLVM's 172 larger programs gives a wrong result, and those of Clang, TinyCC, lacc, cproc, 8cc, cake and slimcc (some 10,000 files) show no wrong result any more. What's refused is under "What it doesn't do" |
-| MMX, SSE to SSE4.2, AES | [each of the 536 functions](tests/sse.py) gives what Clang's gives |
+| MMX, SSE to SSE4.2, AES, AVX, AVX2, FMA, F16C | [each of the 555 functions](tests/sse.py) up to AES and of the [410 others](tests/avx.py) gives what Clang's gives |
 | Ways out of a block | break, continue, goto and return in 1,200 random functions with cleanups and arrays of variable length do what Clang's and GCC's do, in the same order. With `-fexceptions` so do 300 that are left from within a call, as by an exception of C++ or a cancelled thread |
 | Structs, unions, arrays and pointers | 700 random programs about them do what Clang's and GCC's do, at `-O0` and `-O2` |
 | Values for designators | 550 random programs give the same bytes as Clang's or GCC's |
@@ -69,7 +69,7 @@ Another linker or assembler can take the place of LLVM's: `--ld-path=`, `-fuse-l
 | `-fsanitize=` | In [119 cases](tests/checks.py), each compiled in two to four ways, the checks for addresses, threads, leaks, memory without a value and C's own rules say what Clang's or GCC's say, in the same words and on the same line. In 1,627 of GCC's torture tests they complain where GCC's and Clang's do, but for 2 |
 | `--coverage` | gcov gives [the same numbers](tests/coverage.py) as for GCC's programs, line for line, and lcov and gcovr read it as well |
 | Options that make a program safer | [80,000 random sums](tests/safer.py) with `-ftrapv` end the program when the result doesn't fit, and only then. In 344,000 looks at variables in random functions, with jumps past their declarations, `-ftrivial-auto-var-init` had given them the right bytes. After a call, the registers that `-fzero-call-used-regs` is asked to clear hold nothing but the result, with each of its 13 kinds |
-| Processors, macros, sizes and profiles | In [6,000 random mixes](tests/options.py) of `-march=`, `-msse4.2` and their like, npkcee refuses the same names as GCC and tells a program of the same instructions, but for AVX. Other options change the same macros, sizes, stack frames and tables, programs with 6 GB of arrays run, and gprof counts the same calls |
+| Processors, macros, sizes and profiles | In [6,000 random mixes](tests/options.py) of `-march=`, `-msse4.2` and their like, npkcee refuses the same names as GCC and tells a program of the same instructions, up to AVX2. Other options change the same macros, sizes, stack frames and tables, programs with 6 GB of arrays run, and gprof counts the same calls |
 | Programs of one line | [611 of them](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for five that are marked with the reason |
 | Being stopped | INT, TERM and HUP at any moment, to npkcee alone or to all that it runs: [no folder, no program and no half of a file](tests/stopping.py) is left |
 | Broken C | 860 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
@@ -78,8 +78,8 @@ Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed
 
 ## What it doesn't do
 
-- AVX, functions inside functions, decimal floating point.
-- What `-m32`, `-fopenmp` and `-mno-sse` ask for. An option that would change what a program does is refused, and not left out without a word.
+- AVX-512, functions inside functions, decimal floating point.
+- What `-m32` and `-fopenmp` ask for. An option that would change what a program does is refused, and not left out without a word.
 - Most of what `-pedantic-errors` asks for: extensions are taken without a word.
 - `_BitInt` with more than 64 bits.
 - Anything but x86-64 Linux.
