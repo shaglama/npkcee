@@ -145,6 +145,8 @@ pub func:float_kind = FKind(Session->:s, QT:ty) never fails {
     pick (raw kind_of(s, ty)) {
         (TKind.Float) { pass FKind.Single; },
         (TKind.LDouble) { pass FKind.Extended; },
+        (TKind.Half) { pass FKind.Half; },
+        (TKind.Quad) { pass FKind.Quad; },
         (*) { pass FKind.Double; }
     }
 };
@@ -427,9 +429,7 @@ pub func:unsigned_of = TypeId(TKind:k) pure never fails {
 pub func:common_type = QT(Session->:s, ExprId:a, ExprId:b) never fails {
     TKind:x = raw kind_of(s, s.exprs[a.i].ty);
     TKind:y = raw kind_of(s, s.exprs[b.i].ty);
-    if (x == TKind.LDouble || y == TKind.LDouble) { pass raw plain(T_LDOUBLE); }
-    if (x == TKind.Double || y == TKind.Double) { pass raw plain(T_DOUBLE); }
-    if (x == TKind.Float || y == TKind.Float) { pass raw plain(T_FLOAT); }
+    if (raw float_rank(x) > 0i64 || raw float_rank(y) > 0i64) { pass raw unqual(is (raw float_rank(x) >= raw float_rank(y)) : s.exprs[a.i].ty : s.exprs[b.i].ty); }
     pass raw joined_type(s, raw promoted_type(s, a), raw promoted_type(s, b));
 };
 
@@ -439,7 +439,7 @@ pub func:joined_type = QT(Session->:s, QT:p, QT:q) never fails {
     if (raw is_float(s, p) || raw is_float(s, q)) {
         if (!(raw is_float(s, q))) { pass raw unqual(p); }
         if (!(raw is_float(s, p))) { pass raw unqual(q); }
-        pass raw unqual(is (raw size_of(s, p) > raw size_of(s, q)) : p : q);
+        pass raw unqual(is (raw float_rank(raw kind_of(s, p)) > raw float_rank(raw kind_of(s, q))) : p : q);
     }
     TypeDesc:d = raw desc(s, p);
     TypeDesc:e = raw desc(s, q);

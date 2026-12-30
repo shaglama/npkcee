@@ -66,6 +66,18 @@ func:int_literal = ExprId(Session->:s, Token:t) never fails {
     pass raw int_expr(s, v, raw plain(T_ULLONG), t.loc);
 };
 
+// GNU's suffixes for floating numbers: that of _Float32 and its like, and q and w. No type if it's none of these.
+func:float_named = TypeId(Session->:s, int64:at, int64:len) never fails {
+    string[9]:names = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q", "w", "f80" ];
+    TypeId[9]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_QUAD, T_LDOUBLE, T_LDOUBLE ];
+    for (int64:i in 0i64...9i64) {
+        bool:same = len == names[i].len;
+        for (int64:k in 0i64...len) { if (same && (s.text[at + k] | 32u8) != names[i].ptr[k]) { same = false; } }
+        if (same) { pass types[i]; }
+    }
+    pass NO_TYPE;
+};
+
 func:number = ExprId(Session->:s, Token:t) never fails {
     for (int64:i in 1i64...t.len) {
         uint8:c = s.text[t.at + i] | 32u8;
@@ -91,8 +103,10 @@ func:number = ExprId(Session->:s, Token:t) never fails {
     TypeId:ty = T_DOUBLE;
     int64:left = t.len - r.used;
     uint8:c = is (left > 0i64) : s.text[t.at + r.used] | 32u8 : 0u8;
+    TypeId:named = raw float_named(s, t.at + r.used, left);
     if (left == 1i64 && c == 102u8) { ty = T_FLOAT; }
     else if (left == 1i64 && c == 108u8) { ty = T_LDOUBLE; }
+    else if (named.i != 0i64) { ty = named; left = 0i64; }
     else if (left == 1i64 && c == 100u8) { left = 0i64; }              // GNU's 1.0d, which says what it is anyway
     else if (left != 0i64) { r.fine = false; }
     if (!r.fine) { drop err(s, t.loc, LEX + 40i64, `"&{raw spelling(s, t)}" isn't a number that C knows`); }

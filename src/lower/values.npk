@@ -352,7 +352,8 @@ func:rounded_wide = int64(Session->:s, int64:v, bool:uns, int64:to) never fails 
     int64:above = raw intrinsic(s, Intrin.Ctlz, m, size, 0i64, 0i64);
     s.cir.ins[above].n = 1i64;                              // it can be 0
     // For a long double all 64 count, and what comes after them decides: twice as many are looked at.
-    int64:most = is (to == M_F80) : 128i64 : 64i64;
+    int64:most = is (to == M_F80 || to == M_F128) : 128i64 : 64i64;
+    int64:work = is (to == M_F128) : M_F128 : M_F80;
     int64:used = raw op2(s, IOp.Sub, m, raw number_m(s, m, bits), above);
     s.cir.ins[used].wraps = true;
     int64:few = raw compare_m(s, Test.Ule, used, raw number_m(s, m, most));
@@ -364,14 +365,16 @@ func:rounded_wide = int64(Session->:s, int64:v, bool:uns, int64:to) never fails 
     s.cir.ins[again].wraps = true;
     int64:lost = raw resized(s, raw compare_m(s, Test.Ne, again, size), m, true);
     int64:head = raw resized(s, raw op2(s, IOp.Or, m, top, lost), most, true);
-    int64:n = raw op2(s, IOp.UToF, M_F80, head, 0i64);
+    int64:n = raw op2(s, IOp.UToF, work, head, 0i64);
     // 2 to the power of `by`, by its bits: there's room for 16,383.
     int64:slot = raw slot_address(s, raw new_slot(s, 16i64, 16i64, 0i64, 0i64));
     drop store_m(s, slot, raw const_m(s, M_I64, 1u128 << 63u128), 16i64, false);
     drop store_m(s, raw offset_m(s, slot, 8i64), raw op2(s, IOp.Add, M_I16, raw resized(s, by, M_I16, true), raw number_m(s, M_I16, 16383i64)), 8i64, false);
-    int64:r = raw op2(s, IOp.FMul, M_F80, n, raw load_m(s, M_F80, slot, 16i64, false));
-    r = raw select_m(s, below, raw op2(s, IOp.FNeg, M_F80, r, 0i64), r);
-    pass is (to == M_F80) : r : raw op2(s, IOp.FTrunc, to, r, 0i64);
+    int64:scale = raw load_m(s, M_F80, slot, 16i64, false);
+    if (work != M_F80) { scale = raw op2(s, IOp.FExt, work, scale, 0i64); }
+    int64:r = raw op2(s, IOp.FMul, work, n, scale);
+    r = raw select_m(s, below, raw op2(s, IOp.FNeg, work, r, 0i64), r);
+    pass is (to == work) : r : raw op2(s, IOp.FTrunc, to, r, 0i64);
 };
 
 pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {

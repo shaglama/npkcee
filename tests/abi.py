@@ -30,6 +30,10 @@ WEIGHTS = [6, 2, 4, 4, 4, 12, 4, 8, 4, 2, 10, 12, 4, 2, 4, 2, 2, 2, 4, 4, 2, 2, 
 WIDTHS = {"bits7": 7, "bits65": 65, "ubits100": 100, "bits128": 128, "bits200": 200, "ubits512": 512}
 SCALARS += list(WIDTHS)
 WEIGHTS += [1] * len(WIDTHS)
+# And the smallest and the largest floating type.
+OTHERS = {"half": "_Float16", "quad": "__float128", "chalf": "_Complex _Float16", "cquad": "_Complex _Float128"}
+SCALARS += list(OTHERS)
+WEIGHTS += [3, 4, 2, 2]
 WHOLE = {"signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16, "int": 32, "unsigned": 32, "long": 64, "unsigned long": 64, "long long": 64}
 
 
@@ -50,7 +54,8 @@ class Maker:
     def scalar(self):
         t = self.r.choices(SCALARS, WEIGHTS)[0]
         # And GCC 13 loses half of the bytes of a union with a vector of one __int128.
-        return "float" if t == "v1sf" and not self.gcc else "v2di" if t == "v1ti" and self.gcc else t
+        # And GCC 15 loses the second eight bytes of a struct with four _Complex _Float16.
+        return "quad" if t == "chalf" and self.gcc else "float" if t == "v1sf" and not self.gcc else "v2di" if t == "v1ti" and self.gcc else t
 
     def type(self, record_chance):
         if self.records and self.r.random() < record_chance:
@@ -79,7 +84,10 @@ class Maker:
         elif t.startswith("_Complex"):
             for part in ("__real__", "__imag__"):
                 self.fill(t[9:], "%s %s" % (part, path), out, depth)
-        elif t in ("float", "double", "long double"):
+        elif t in ("chalf", "cquad"):
+            for part in ("__real__", "__imag__"):
+                self.fill(t[1:], "%s %s" % (part, path), out, depth)
+        elif t in ("float", "double", "long double", "half", "quad"):
             out.append("%s = (%s)((int)(NEXT %% 20001) - 10000) / 8;" % (path, t))
         elif t == "void *":
             out.append("%s = (void *)NEXT;" % path)
@@ -114,7 +122,10 @@ class Maker:
         elif t.startswith("_Complex"):
             for part in ("__real__", "__imag__"):
                 self.show(t[9:], "%s %s" % (part, path), out, depth)
-        elif t in ("float", "double"):
+        elif t in ("chalf", "cquad"):
+            for part in ("__real__", "__imag__"):
+                self.show(t[1:], "%s %s" % (part, path), out, depth)
+        elif t in ("float", "double", "half", "quad"):
             out.append('printf(" %%.4f", (double)%s);' % path)
         elif t == "long double":
             out.append('printf(" %%.4Lf", %s);' % path)
@@ -219,6 +230,9 @@ class Maker:
             self.lines.append("typedef %s %s __attribute__((vector_size(%d)));" % (t, v, SIZES[t] * n))
         for t, bits in WIDTHS.items():
             self.lines.append("typedef %s_BitInt(%d) %s;" % ("unsigned " if t[0] == "u" else "", bits, t))
+        self.lines.append("#ifdef __clang__\n#define _Float128 __float128\n#endif")
+        for t, text in OTHERS.items():
+            self.lines.append("typedef %s %s;" % (text, t))
         for k in range(3):
             members, text = [], []
             for i, t in enumerate(TELLING[(self.seed * 3 + k) % len(TELLING)]):

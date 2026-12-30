@@ -63,6 +63,7 @@ pub func:machine_name = string(int64:m) never fails {
     if (m == M_PTR) { pass "ptr"; }
     if (m == M_NONE) { pass "void"; }
     if (m == M_F32) { pass "float"; }
+    if (m == M_F16) { pass "half"; }
     if (m == M_F64) { pass "double"; }
     if (m == M_F80) { pass "x86_fp80"; }
     if (m == M_F128) { pass "fp128"; }
@@ -134,6 +135,7 @@ pub func:constant_text = string(int64:m, uint128:v) never fails {
     if (m > M_LANE) { pass is (v == 0u128) : "zeroinitializer" : `splat (&{raw machine_name(raw elem_m(m))} &{raw constant_text(raw elem_m(m), v)})`; }
     if (m == M_F32) { pass "0x" + raw hex(raw pack(raw unpack(v, FKind.Single), FKind.Double), 16i64); }
     if (m == M_F64) { pass "0x" + raw hex(v, 16i64); }
+    if (m == M_F16) { pass "0xH" + raw hex(v, 4i64); }
     if (m == M_F80) { pass "0xK" + raw hex(v & ((1u128 << 80u128) - 1u128), 20i64); }
     if (m == M_F128) { pass "0xL" + raw hex(raw low_half(v), 16i64) + raw hex(v >> 64u128, 16i64); }
     if (m == M_PTR) { pass "null"; }

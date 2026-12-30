@@ -61,15 +61,24 @@ func:helped = Parts(Session->:s, int64:helper, Parts:a, Parts:b, QT:ty) never fa
     int64:m = raw machine(s, part);
     int64:none = raw const_m(s, m, 0u128);
     How:back = raw how(s, ty, true);
-    Ins:c = raw step(IOp.Call, back.t1, raw global_address(s, helper), 0i64);
+    // One whose parts have 16 bytes each comes back in memory.
+    bool:there = back.way == Way.Memory;
+    int64:room = is (there) : raw slot_address(s, raw new_slot(s, back.size, 16i64, 0i64, 0i64)) : 0i64;
+    Ins:c = raw step(IOp.Call, is (there) : M_NONE : back.t1, raw global_address(s, helper), 0i64);
     int64[4]:given = [ a.re, is (a.im != 0i64) : a.im : none, b.re, is (b.im != 0i64) : b.im : none ];
     c.n = s.cir.args.count;
-    c.count = 4i64;
-    c.sig.fixed_count = 4i64;
-    c.ty2 = back.t2;
+    c.count = is (there) : 5i64 : 4i64;
+    c.sig.fixed_count = c.count;
+    c.ty2 = is (there) : M_NONE : back.t2;
+    if (there) {
+        Pass:p = raw pass_of(room, M_PTR);
+        p.sret = back.size;
+        p.align = 16i64;
+        drop list_push(@s.cir.args, p);
+    }
     for (int64:i in 0i64...4i64) { drop list_push(@s.cir.args, raw pass_of(given[i], m)); }
     int64:r = raw add(s, c);
-    pass raw read_parts(s, raw kept_pieces(s, r, back), ty);
+    pass raw read_parts(s, is (there) : room : raw kept_pieces(s, r, back), ty);
 };
 
 // `a` op `b`, whose parts are all of the type `part`. The result is of `ty`, a complex type.

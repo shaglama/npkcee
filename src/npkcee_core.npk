@@ -20,6 +20,7 @@ use "./driver/writing.npk".*;
 use "./emit/module_text.npk".*;
 use "./lower/overflows.npk".*;
 use "./parse/hints.npk".*;
+use "./parse/scope.npk".*;
 use "./parse/attributes.npk".*;
 use "./parse/builtins.npk".*;
 use "./parse/declaration.npk".*;
@@ -570,6 +571,7 @@ func:start = NIL(Session->:s, Job->:job) never fails {
     drop fill_types(s);
     drop fill_words(s);
     drop fill_builtins(s);
+    drop declare_floats(s);
     drop name_fillers(s);
     drop define_special(s, "__LINE__", Special.Line);
     drop define_special(s, "__FILE__", Special.File);

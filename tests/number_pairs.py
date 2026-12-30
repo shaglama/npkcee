@@ -22,9 +22,9 @@ TYPES = [("_Bool", [0, 1], True), ("char", SIGNED, True), ("signed char", SIGNED
          ("unsigned long", SMALL + [2**64 - 1, 2**63], True), ("long long", SIGNED, True), ("unsigned long long", SMALL + [2**64 - 1], True),
          ("__int128", SIGNED, True), ("unsigned __int128", SMALL, True), ("_BitInt(5)", [0, 1, 3, 7, 15, -1, -2, -16], True),
          ("unsigned _BitInt(9)", [0, 1, 3, 7, 511, 256], True), ("_BitInt(40)", SIGNED, True), ("unsigned _BitInt(64)", SMALL + [2**64 - 1], True),
-         ("float", FLOATS, False), ("double", FLOATS, False), ("long double", FLOATS, False)]
+         ("float", FLOATS, False), ("double", FLOATS, False), ("long double", FLOATS, False), ("_Float16", FLOATS, False), ("__float128", FLOATS, False)]
 KINDS = ["_Bool", "char", "signed char", "unsigned char", "short", "unsigned short", "int", "unsigned", "long", "unsigned long", "long long",
-         "unsigned long long", "__int128", "unsigned __int128", "_BitInt(5)", "unsigned _BitInt(9)", "_BitInt(40)", "unsigned _BitInt(64)", "float", "double", "long double"]
+         "unsigned long long", "__int128", "unsigned __int128", "_BitInt(5)", "unsigned _BitInt(9)", "_BitInt(40)", "unsigned _BitInt(64)", "float", "double", "long double", "_Float16", "__float128"]
 BOTH = ["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!=", "&&", "||", ","]
 WHOLE = ["%", "&", "|", "^", "<<", ">>"]
 CHANGES = ["=", "+=", "-=", "*=", "/="]
@@ -57,7 +57,7 @@ def defined(op, a, b, x, y, whole):
     if ROUNDS and whole: return False
     if not whole:
         # Into an integer goes only what fits there; a negative one has no place in an unsigned one.
-        if op in CHANGES and x not in ("float", "double", "long double"):
+        if op in CHANGES and x not in ("float", "double", "long double", "_Float16", "__float128"):
             try: out = {"=": lambda: b, "+=": lambda: a + b, "-=": lambda: a - b, "*=": lambda: a * b, "/=": lambda: a / b}[op]()
             except ZeroDivisionError: return False
             return x == "_Bool" or (0 if not signed(x) else -8) <= out <= 7
@@ -89,14 +89,19 @@ def program(rng, x, howmany):
                 if op in ("-", "++", "--") and signed(xt) and abs(a) >= 15: continue
                 lines.append(f"    {{ {xt} a = {text(a, xt)}; SHOW({op}a); }}")
                 if op in ("++", "--"): lines.append(f"    {{ {xt} a = {text(a, xt)}; SHOW(a{op}); SHOW(a); }}")
+    # What a number is, in the widest type, or as it's written where the rounding is another each time.
+    shown = """static void show(int line, int kind, long double f, __int128 i) { printf("%d %d %La %llx%016llx\\n", line, kind, f, (unsigned long long)(i >> 64), (unsigned long long)i); }
+""" if ROUNDS else """static void show(int line, int kind, __float128 f, __int128 i) { __int128 b; memcpy(&b, &f, 16); printf("%d %d %llx%016llx %llx%016llx\\n", line, kind, (unsigned long long)(b >> 64), (unsigned long long)b, (unsigned long long)(i >> 64), (unsigned long long)i); }
+"""
     head = ("#include <fenv.h>\n#pragma STDC FENV_ACCESS ON\n" if ROUNDS else "") + """#include <stdio.h>
+#include <string.h>
 enum few { ONE, TWO, MANY = 200 }; enum below { LESS = -200, MORE = 200 };
 static volatile int c = 0;
-static void show(int line, int kind, long double f, __int128 i) { printf("%d %d %La %llx%016llx\\n", line, kind, f, (unsigned long long)(i >> 64), (unsigned long long)i); }
-#define KIND(e) _Generic((e), """ + ", ".join(f"{k}: {i}" for i, k in enumerate(KINDS)) + """)
+""" + shown + """#define KIND(e) _Generic((e), """ + ", ".join(f"{k}: {i}" for i, k in enumerate(KINDS)) + """)
 #define WHOLE(e) (KIND(e) < 18)
+#define LARGEST """ + ("long double" if ROUNDS else "__float128") + """
 #define SHOW(...) SHOWN((__VA_ARGS__))
-#define SHOWN(e) do { __auto_type v = e; show(__LINE__, KIND(e), WHOLE(e) ? 0 : (long double)v, WHOLE(e) ? (__int128)v : 0); } while (0)
+#define SHOWN(e) do { __auto_type v = e; show(__LINE__, KIND(e), WHOLE(e) ? 0 : (LARGEST)v, WHOLE(e) ? (__int128)v : 0); } while (0)
 """
     funcs, calls = [], []
     for i in range(0, len(lines), 400):

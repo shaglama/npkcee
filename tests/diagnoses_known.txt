@@ -611,7 +611,6 @@ float32x-align
 float32x-typeof
 float64-align
 float64-typeof
-float64x-align
 float64x-typeof
 floatn-arithconv
 pr104427

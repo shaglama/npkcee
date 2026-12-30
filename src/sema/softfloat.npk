@@ -7,7 +7,7 @@
 mod:softfloat;
 
 #[derive(Copy)]
-pub enum:FKind = { Single; Double; Extended; Quad; };
+pub enum:FKind = { Single; Double; Extended; Quad; Half; };
 
 #[derive(Copy)]
 pub enum:Class = { Zero; Finite; Infinite; Nan; };
@@ -25,19 +25,19 @@ func:top_bit = uint128() pure never fails { pass 1u128 << 127u128; };
 
 func:precision = int64(FKind:k) pure never fails {
     pick (k) {
-        (FKind.Single) { pass 24i64; }, (FKind.Double) { pass 53i64; }, (FKind.Extended) { pass 64i64; }, (FKind.Quad) { pass 113i64; }
+        (FKind.Single) { pass 24i64; }, (FKind.Double) { pass 53i64; }, (FKind.Extended) { pass 64i64; }, (FKind.Quad) { pass 113i64; }, (FKind.Half) { pass 11i64; }
     }
 };
 
 func:max_exp = int64(FKind:k) pure never fails {
     pick (k) {
-        (FKind.Single) { pass 127i64; }, (FKind.Double) { pass 1023i64; }, (FKind.Extended, FKind.Quad) { pass 16383i64; }
+        (FKind.Single) { pass 127i64; }, (FKind.Double) { pass 1023i64; }, (FKind.Extended, FKind.Quad) { pass 16383i64; }, (FKind.Half) { pass 15i64; }
     }
 };
 
 pub func:float_bytes = int64(FKind:k) pure never fails {
     pick (k) {
-        (FKind.Single) { pass 4i64; }, (FKind.Double) { pass 8i64; }, (FKind.Extended) { pass 10i64; }, (FKind.Quad) { pass 16i64; }
+        (FKind.Single) { pass 4i64; }, (FKind.Double) { pass 8i64; }, (FKind.Extended) { pass 10i64; }, (FKind.Quad) { pass 16i64; }, (FKind.Half) { pass 2i64; }
     }
 };
 

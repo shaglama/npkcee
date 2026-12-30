@@ -40,7 +40,7 @@ func:name_full = NIL(Session->:s, string:name, Builtin:b) never fails {
     pass NIL;
 };
 
-// v nothing, i int, l long, z size_t, u unsigned, U unsigned long, p void *, P const void *,
+// H _Float16, Q __float128, h _Float16 *, q __float128 *, W long long, v nothing, i int, l long, z size_t, u unsigned, U unsigned long, p void *, P const void *,
 // V va_list, s char *, S const char *, d double, f float, L long double, I int *, D double *, F float *, M long double *, C G X _Complex double, float and long double, `.` the rest
 func:library = NIL(Session->:s, string:name, string:kinds) never fails { pass raw library_as(s, name, name, kinds); };
 
@@ -52,8 +52,8 @@ func:library_as = NIL(Session->:s, string:name, string:there, string:kinds) neve
     bool:floats = false;
     bool:others = false;
     for (int64:i in 0i64...kinds.len) {
-        uint8:c = kinds.ptr[i];                 // d f L, and i l beside them
-        if (c == 100u8 || c == 102u8 || c == 76u8) { floats = true; } else if (c != 105u8 && c != 108u8) { others = true; }
+        uint8:c = kinds.ptr[i];                 // d f L H Q, and i l beside them
+        if (c == 100u8 || c == 102u8 || c == 76u8 || c == 72u8 || c == 81u8) { floats = true; } else if (c != 105u8 && c != 108u8 && c != 87u8) { others = true; }
     }
     // lgamma leaves a sign in `signgam`.
     bool:leaves = raw holds(there, "gamma") && !(raw holds(there, "tgamma"));
@@ -82,7 +82,7 @@ func:more_library = NIL(Session->:s) never fails {
     string[4]:two = [ "remainder", "nextafter", "fdim", "drem" ];
     for (int64:i in 0i64...4i64) { drop library(s, two[i] + "", "ddd"); drop library(s, two[i] + "f", "fff"); drop library(s, two[i] + "l", "LLL"); }
     string[4]:whole = [ "lrint", "lround", "llrint", "llround" ];
-    for (int64:i in 0i64...4i64) { drop library(s, whole[i] + "f", "lf"); drop library(s, whole[i] + "l", "lL"); }
+    for (int64:i in 0i64...4i64) { string:r = is (i > 1i64) : "W" + "" : "l" + ""; drop library(s, whole[i] + "f", r + "f"); drop library(s, whole[i] + "l", r + "L"); }
     drop library(s, "ilogb", "id"); drop library(s, "ilogbf", "if"); drop library(s, "ilogbl", "iL"); drop library(s, "fmal", "LLLL");
     drop library(s, "scalbn", "ddi"); drop library(s, "scalbnf", "ffi"); drop library(s, "scalbnl", "LLi");
     drop library(s, "scalbln", "ddl"); drop library(s, "scalblnf", "ffl"); drop library(s, "scalblnl", "LLl");
@@ -100,6 +100,39 @@ func:more_library = NIL(Session->:s) never fails {
     drop library(s, "__sprintf_chk", "isizS."); drop library(s, "__snprintf_chk", "iszizS."); drop library(s, "__vsprintf_chk", "isizSV"); drop library(s, "__vsnprintf_chk", "iszizSV");
     drop library(s, "__printf_chk", "iiS."); drop library(s, "__fprintf_chk", "ipiS."); drop library(s, "__vprintf_chk", "iiSV"); drop library(s, "__vfprintf_chk", "ipiSV");
     pass NIL;
+};
+
+// The names for _Float16 and its like, and what GCC has for __float128 under an older name.
+func:sized_library = NIL(Session->:s) never fails {
+    string[7]:ends = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q" ];
+    string[7]:letters = [ "H", "f", "d", "Q", "d", "L", "Q" ];
+    string[41]:one = [ "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "log2", "log10", "floor", "ceil", "trunc", "round", "rint", "nearbyint", "cbrt", "exp2",
+        "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp10", "expm1", "log1p", "logb", "erf", "erfc", "j0", "j1", "y0", "y1", "tgamma", "lgamma", "roundeven", "exp2m1", "sinpi", "cospi" ];
+    string[10]:two = [ "pow", "atan2", "fmod", "fmin", "fmax", "hypot", "remainder", "nextafter", "fdim", "fmaximum" ];
+    string[4]:whole = [ "lrint", "lround", "llrint", "llround" ];
+    for (int64:i in 0i64...7i64) {
+        string:e = ends[i] + "";
+        string:x = letters[i] + "";
+        drop name_it(s, "huge_val" + e, Builtin.InfOf); drop name_it(s, "inf" + e, Builtin.InfOf); drop name_it(s, "nan" + e, Builtin.NanOf); drop name_it(s, "nans" + e, Builtin.NansOf);
+        drop name_it(s, "fabs" + e, Builtin.FabsOf); drop name_it(s, "copysign" + e, Builtin.CopysignOf);
+        if (i == 6i64) { break; }
+        for (int64:k in 0i64...41i64) { drop library(s, one[k] + e, x + x); }
+        for (int64:k in 0i64...10i64) { drop library(s, two[k] + e, x + x + x); }
+        for (int64:k in 0i64...4i64) { drop library(s, whole[k] + e, (is (k > 1i64) : "W" + "" : "l" + "") + x); }
+        drop library(s, "ilogb" + e, "i" + x); drop library(s, "fma" + e, x + x + x + x); drop library(s, "ldexp" + e, x + x + "i"); drop library(s, "scalbn" + e, x + x + "i"); drop library(s, "scalbln" + e, x + x + "l");
+        drop library(s, "frexp" + e, x + x + "I"); drop library(s, "remquo" + e, x + x + x + "I"); drop library(s, "modf" + e, x + x + (is (i == 0i64) : "h" : (is (i == 1i64) : "F" : (is (i == 3i64) : "q" : (is (i == 5i64) : "M" : "D")))));
+    }
+    pass NIL;
+};
+
+// The type that the end of such a name says.
+func:type_at_end = TypeId(string:name) never fails {
+    string[7]:ends = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q" ];
+    TypeId[7]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_QUAD ];
+    for (int64:i in 0i64...7i64) {
+        if (name.len > ends[i].len && raw (string_slice(name, name.len - ends[i].len, name.len) ?| "").eq(ends[i])) { pass types[i]; }
+    }
+    pass T_DOUBLE;
 };
 
 func:first_letter = string(string:t) never fails { pass (string_slice(t, 0i64, 1i64) ?| "") + ""; };
@@ -216,7 +249,7 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop library(s, "stpcpy", "ssS"); drop library(s, "malloc", "pz"); drop library(s, "calloc", "pzz"); drop library(s, "realloc", "ppz");
     drop library(s, "free", "vp"); drop library(s, "abort", "v"); drop library(s, "exit", "vi"); drop library(s, "_exit", "vi");
     drop library(s, "printf", "iS."); drop library(s, "sprintf", "isS."); drop library(s, "snprintf", "iszS."); drop library(s, "puts", "iS");
-    drop library(s, "putchar", "ii"); drop library(s, "abs", "ii"); drop library(s, "labs", "ll"); drop library(s, "llabs", "ll");
+    drop library(s, "putchar", "ii"); drop library(s, "abs", "ii"); drop library(s, "labs", "ll"); drop library(s, "llabs", "WW");
     drop library(s, "isdigit", "ii"); drop library(s, "isalpha", "ii"); drop library(s, "isprint", "ii"); drop library(s, "toupper", "ii"); drop library(s, "tolower", "ii");
     string[19]:one = [ "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "log2", "log10", "floor", "ceil", "trunc", "round", "rint", "nearbyint", "cbrt", "exp2" ];
     for (int64:i in 0i64...19i64) {
@@ -232,7 +265,8 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     }
     drop library(s, "ldexp", "ddi"); drop library(s, "ldexpf", "ffi"); drop library(s, "ldexpl", "LLi");
     drop library(s, "frexp", "ddI"); drop library(s, "modf", "ddD"); drop library(s, "fma", "dddd"); drop library(s, "fmaf", "ffff");
-    drop library(s, "lrint", "ld"); drop library(s, "lround", "ld"); drop library(s, "llrint", "ld"); drop library(s, "llround", "ld");
+    drop library(s, "lrint", "ld"); drop library(s, "lround", "ld"); drop library(s, "llrint", "Wd"); drop library(s, "llround", "Wd");
+    drop sized_library(s);
     drop more_library(s);
     drop library(s, "remquo", "dddI"); drop library(s, "remquof", "fffI"); drop library(s, "remquol", "LLLI"); drop library(s, "imaxabs", "ll"); drop library(s, "_Exit", "vi");
     drop library_as(s, "iseqsig", "__iseqsig", "idd");
@@ -283,13 +317,14 @@ func:typedef = NIL(Session->:s, string:name, QT:ty) never fails {
 
 func:type_for = QT(Session->:s, uint8:c) never fails {
     pick (c) {
-        (118u8) { pass raw plain(T_VOID); }, (105u8) { pass raw plain(T_INT); }, (108u8) { pass raw plain(T_LONG); },
+        (118u8) { pass raw plain(T_VOID); }, (105u8) { pass raw plain(T_INT); }, (108u8) { pass raw plain(T_LONG); }, (87u8) { pass raw plain(T_LLONG); },
         (122u8, 85u8) { pass raw plain(T_ULONG); }, (117u8) { pass raw plain(T_UINT); }, (100u8) { pass raw plain(T_DOUBLE); },
-        (102u8) { pass raw plain(T_FLOAT); }, (76u8) { pass raw plain(T_LDOUBLE); },
+        (102u8) { pass raw plain(T_FLOAT); }, (72u8) { pass raw plain(T_HALF); }, (81u8) { pass raw plain(T_QUAD); }, (76u8) { pass raw plain(T_LDOUBLE); },
         (112u8) { pass raw pointer_to(s, raw plain(T_VOID)); }, (80u8) { pass raw pointer_to(s, QT{ t: T_VOID, q: Q_CONST }); },
         (86u8) { pass raw pointer_to(s, raw plain(s.va_tag)); },
         (67u8) { pass raw complex_of(s, raw plain(T_DOUBLE)); }, (71u8) { pass raw complex_of(s, raw plain(T_FLOAT)); }, (88u8) { pass raw complex_of(s, raw plain(T_LDOUBLE)); },
         (115u8) { pass raw pointer_to(s, raw plain(T_CHAR)); }, (83u8) { pass raw pointer_to(s, QT{ t: T_CHAR, q: Q_CONST }); },
+        (104u8) { pass raw pointer_to(s, raw plain(T_HALF)); }, (113u8) { pass raw pointer_to(s, raw plain(T_QUAD)); },
         (73u8) { pass raw pointer_to(s, raw plain(T_INT)); }, (68u8) { pass raw pointer_to(s, raw plain(T_DOUBLE)); }, (77u8) { pass raw pointer_to(s, raw plain(T_LDOUBLE)); },
         (*) { pass raw pointer_to(s, raw plain(T_FLOAT)); }
     }
@@ -465,7 +500,7 @@ func:not_a_number = ExprId(Session->:s, List<ExprId>->:args, TypeId:ty, bool:qui
             if (d < 0i64 || d >= 16i64) { break; }
             v = v *% base +% (d =>! uint128);
         }
-        int64:p = is (ty.i == T_FLOAT.i) : 24i64 : (is (ty.i == T_DOUBLE.i) : 53i64 : 64i64);
+        int64:p = is (ty.i == T_FLOAT.i) : 24i64 : (is (ty.i == T_DOUBLE.i) : 53i64 : (is (ty.i == T_HALF.i) : 11i64 : (is (ty.i == T_QUAD.i) : 113i64 : 64i64)));
         v = v & ((1u128 << ((p - 2i64) =>! uint128)) - 1u128);
         uint128:whole = 1u128 << 127u128;
         if (quiet) { whole = whole | (1u128 << 126u128); }
@@ -479,7 +514,7 @@ func:not_a_number = ExprId(Session->:s, List<ExprId>->:args, TypeId:ty, bool:qui
 // The exponent of the smallest normal number.
 func:least_exponent = int64(Session->:s, QT:ty) never fails {
     int64:size = raw size_of(s, ty);
-    pass is (size == 4i64) : -126i64 : (is (size == 8i64) : -1022i64 : -16382i64);
+    pass is (size == 4i64) : -126i64 : (is (size == 8i64) : -1022i64 : (is (size == 2i64) : -14i64 : -16382i64));
 };
 
 func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:count, Loc:loc) {
@@ -895,6 +930,10 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
         (Builtin.Ffsl, Builtin.Ffsll) { pass relay count_bits(s, Builtin.Ffs, args, T_ULONG, loc); },
         (Builtin.Parity) { pass relay count_bits(s, Builtin.Parity, args, T_UINT, loc); },
         (Builtin.Parityl, Builtin.Parityll) { pass relay count_bits(s, Builtin.Parity, args, T_ULONG, loc); },
+        (Builtin.InfOf) { pass raw infinite(s, raw type_at_end(raw name_of(s, name)), loc); },
+        (Builtin.NanOf, Builtin.NansOf) { pass relay not_a_number(s, args, raw type_at_end(raw name_of(s, name)), b == Builtin.NanOf, loc); },
+        (Builtin.FabsOf) { pass relay float_function(s, Builtin.Fabs, args, 1i64, raw type_at_end(raw name_of(s, name)), loc); },
+        (Builtin.CopysignOf) { pass relay float_function(s, Builtin.Copysign, args, 2i64, raw type_at_end(raw name_of(s, name)), loc); },
         (Builtin.HugeVal, Builtin.Inf) { pass raw infinite(s, T_DOUBLE, loc); },
         (Builtin.HugeValf, Builtin.Inff) { pass raw infinite(s, T_FLOAT, loc); },
         (Builtin.HugeVall, Builtin.Infl) { pass raw infinite(s, T_LDOUBLE, loc); },

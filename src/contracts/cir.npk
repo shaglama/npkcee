@@ -25,6 +25,7 @@ pub fixed int64:M_I16  = 16i64;
 pub fixed int64:M_I32  = 32i64;
 pub fixed int64:M_I64  = 64i64;
 pub fixed int64:M_I128 = 128i64;
+pub fixed int64:M_F16  = 1016i64;
 pub fixed int64:M_F32  = 1032i64;
 pub fixed int64:M_F64  = 1064i64;
 pub fixed int64:M_F80  = 1080i64;

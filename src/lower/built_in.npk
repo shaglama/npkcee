@@ -29,32 +29,37 @@ func:arg = int64(Session->:s, Expr:x, int64:i) never fails { pass raw value(s, s
 
 // --- floating point -----------------------------------------------------------------------------------
 
+func:kind_m = FKind(int64:m) never fails {
+    pick (m) { (M_F32) { pass FKind.Single; }, (M_F64) { pass FKind.Double; }, (M_F16) { pass FKind.Half; }, (M_F128) { pass FKind.Quad; }, (*) { pass FKind.Extended; } }
+};
+
 func:real_m = int64(Session->:s, Real:r, int64:m) never fails {
-    pass raw const_m(s, m, raw pack(r, is (m == M_F32) : FKind.Single : (is (m == M_F64) : FKind.Double : FKind.Extended)));
+    pass raw const_m(s, m, raw pack(r, raw kind_m(m)));
 };
 
 func:smallest_normal = Real(int64:m) never fails {
-    pass Real{ class: Class.Finite, neg: false, exp: is (m == M_F32) : -126i64 : (is (m == M_F64) : -1022i64 : -16382i64), sig: 1u128 << 127u128 };
+    pass Real{ class: Class.Finite, neg: false, exp: is (m == M_F32) : -126i64 : (is (m == M_F64) : -1022i64 : (is (m == M_F16) : -14i64 : -16382i64)), sig: 1u128 << 127u128 };
 };
 
 // A NaN whose highest bit after the leading one is 0. Its bits are looked at in memory, since using it as a number could make it quiet.
 func:is_signaling = int64(Session->:s, int64:a, int64:m) never fails {
     int64:slot = raw scratch(s, m);
     drop store_m(s, slot, a, raw m_bytes(m), false);
-    bool:long = m != M_F32 && m != M_F64;
-    int64:w = is (m == M_F32) : M_I32 : M_I64;
-    int64:v = raw load_m(s, w, slot, is (m == M_F32) : 4i64 : 8i64, false);
-    int64:parts = is (m == M_F32) : 23i64 : (is (long) : 63i64 : 52i64);
-    int64:below = raw op2(s, IOp.And, w, v, raw number_m(s, w, (1i64 << (parts - 1i64)) - 1i64));
-    int64:quiet = raw op2(s, IOp.And, w, v, raw number_m(s, w, 1i64 << (parts - 1i64)));
+    bool:long = m == M_F80;
+    int64:w = is (long) : M_I64 : raw m_bytes(m) * 8i64;
+    int64:v = raw load_m(s, w, slot, raw m_bytes(w), false);
+    int64:parts = is (m == M_F32) : 23i64 : (is (long) : 63i64 : (is (m == M_F16) : 10i64 : (is (m == M_F128) : 112i64 : 52i64)));
+    uint128:first = 1u128 << ((parts - 1i64) =>! uint128);
+    int64:below = raw op2(s, IOp.And, w, v, raw const_m(s, w, first - 1u128));
+    int64:quiet = raw op2(s, IOp.And, w, v, raw const_m(s, w, first));
     int64:top = 0i64;
     if (long) {
         top = raw op2(s, IOp.And, M_I16, raw load_m(s, M_I16, raw offset_m(s, slot, 8i64), 8i64, false), raw number_m(s, M_I16, 32767i64));
         top = raw compare_m(s, Test.Eq, top, raw number_m(s, M_I16, 32767i64));
     }
     else {
-        int64:full = is (m == M_F32) : 255i64 << 23i64 : 2047i64 << 52i64;
-        top = raw compare_m(s, Test.Eq, raw op2(s, IOp.And, w, v, raw number_m(s, w, full)), raw number_m(s, w, full));
+        uint128:full = is (m == M_F32) : 255u128 << 23u128 : (is (m == M_F16) : 31u128 << 10u128 : (is (m == M_F128) : 32767u128 << 112u128 : 2047u128 << 52u128));
+        top = raw compare_m(s, Test.Eq, raw op2(s, IOp.And, w, v, raw const_m(s, w, full)), raw const_m(s, w, full));
     }
     top = raw op2(s, IOp.And, M_I1, top, raw compare_m(s, Test.Eq, quiet, raw number_m(s, w, 0i64)));
     pass raw op2(s, IOp.And, M_I1, top, raw compare_m(s, Test.Ne, below, raw number_m(s, w, 0i64)));
@@ -103,7 +108,7 @@ func:float_question = int64(Session->:s, Expr:x) never fails {
             // -0.0 has one too, so its bits are what counts.
             int64:slot = raw scratch(s, m);
             drop store_m(s, slot, a, raw m_bytes(m), false);
-            int64:last = is (m == M_F32) : 3i64 : (is (m == M_F64) : 7i64 : 9i64);
+            int64:last = is (m == M_F80) : 9i64 : (raw m_bytes(m)) - 1i64;
             int64:b = raw load_m(s, M_I8, raw offset_m(s, slot, last), 1i64, false);
             bit = raw compare_m(s, Test.Slt, b, raw number_m(s, M_I8, 0i64));
         },
