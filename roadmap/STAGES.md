@@ -34,8 +34,9 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | AVX and later | not begun. MMX, SSE to SSE4.2, AES, BMI are there |
 | `-pedantic-errors` | *quiet*: most extensions are taken without a word |
 | Warnings | those of `-Wall`, `-Wextra` and many more are there. Pointers are followed from one statement to the next, and numbers aren't, so GCC finds some that depend on those. Not yet: `-Wformat-truncation`, `-Wdangling-pointer`, `-Wuse-after-free`, `-Wstrict-aliasing`, `-Wtrigraphs`. A name that npkcee doesn't know adds none (*quiet*) |
-| What's refused with a message: `-fsanitize=`, `--coverage` and `-fprofile-generate`, `-fopenmp`, `-m32`, `-C`, `-funsigned-bitfields`, `-mno-sse` | not begun |
-| `-finstrument-functions`, the attribute `musttail`, `scalar_storage_order` and `ms_struct`, `__builtin_clear_padding`, and small ones that few programs use: `__builtin_addc`, `clzg`, `ctzg`, `stdc_rotate_left`, `iseqsig`, `remquo` | not there |
+| What's refused with a message: `-fopenmp`, `-m32`, `-C`, `-funsigned-bitfields`, `-mno-sse` | not begun |
+| `-fsanitize=function` | *quiet*: it's taken and finds nothing |
+| The attribute `musttail`, `scalar_storage_order` and `ms_struct`, `__builtin_clear_padding`, and small ones that few programs use: `__builtin_addc`, `clzg`, `ctzg`, `stdc_rotate_left`, `iseqsig`, `remquo` | not there |
 | The tests in `tests/*_known.txt` | each has its reason beside it |
 
 After that: a game inspired by DOOM, once in Nitpick and once in C, with the C built by npkcee and by a standard compiler, and all of them compared.

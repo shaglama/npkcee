@@ -129,6 +129,9 @@ func:study_block = NIL(Session->:s, Study->:w, int64:b, int64->:next_read, int64
         Ins:x = s.cir.ins[i];
         pick (x.op) {
             (IOp.SlotAddr, IOp.Offset, IOp.Index, IOp.Const) { },
+            (IOp.Intrinsic) {
+                if (x.which != Intrin.LifeStart && x.which != Intrin.LifeEnd) { drop let_out(s, w, x.a); drop let_out(s, w, x.b); drop let_out(s, w, x.c); }
+            },
             (IOp.Load) {
                 while (<-next_read < s.cir.reads.count && s.cir.reads[<-next_read].at < i) unbounded { <-next_read = <-next_read + 1i64; }
                 if (<-next_read < s.cir.reads.count && s.cir.reads[<-next_read].at == i && s.cir.ins[x.a].op == IOp.SlotAddr) { drop put_event(w, What.Asked, s.cir.ins[x.a].n, s.cir.reads[<-next_read].loc); }

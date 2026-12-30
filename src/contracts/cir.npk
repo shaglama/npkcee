@@ -11,6 +11,8 @@
 mod:cir;
 
 use "./c_tokens.npk".*;
+use "./c_types.npk".*;
+use "./handles.npk".*;
 
 // --- machine types ----------------------------------------------------------------------------
 //
@@ -94,6 +96,8 @@ pub enum:IOp = {
     Rmw;                // `which` of `a` with `b`
     Cas;                // at `a`: `b` if it was, `c` then: a pair
     Fence;
+    Tell;               // a check of -fsanitize= has found something: `n` is a place in the session's `tells`, or -1 to end without a word,
+                        // `m` which check it is, `a` and `b` are what it's about, and `count` is 1 if the program doesn't go on
     Asm;                // `n` is a place in `cir.texts`, arguments from `m`
     // ends of blocks
     Br;                 // to the block `n`
@@ -122,7 +126,8 @@ pub enum:Intrin = {
     VaStart; VaEnd; VaCopy; Trap; Abort; DebugTrap; Pause; LoadFence; StoreFence; FullFence; TimeStamp;
     // Atomic work on `n` bytes that no instruction does at once: libatomic's.
     BigLoad; BigStore; BigExchange; BigSwap; Bswap; Ctpop; Ctlz; Cttz; Fabs; Copysign; Expect; ExpectSo; ReturnAddress; FrameAddress; Prefetch; IsConstant; ObjectSize; Setjmp; Longjmp;
-    SAddO; SSubO; SMulO;
+    LifeStart; LifeEnd;         // of the `n` bytes at `a`, which are a slot's
+    SAddO; SSubO; SMulO; UAddO; USubO; UMulO;
     // what a Rmw does
     Xchg; FetchAdd; FetchSub; FetchAnd; FetchOr; FetchXor; FetchNand;
 };
@@ -148,6 +153,22 @@ pub struct:Ins = {
     Sig:sig;            // of a call
     Loc:loc;
     int64:scope;
+};
+
+// What a check of -fsanitize=undefined finds, by the function of the library that says it (emit/tells_text.npk).
+#[derive(Copy)]
+pub enum:Check = { Add; Sub; Mul; Negate; Divide; Shift; Index; Access; Pointer; FloatCast; Value; Length; Argument; Answer; Builtin; Unreachable; };
+
+#[derive(Copy)]
+pub struct:Tell = {
+    Check:what;
+    Loc:loc;
+    Loc:other;          // of the function that asks for something
+    QT:t1;              // the types that it's about
+    QT:t2;
+    int64:n1;           // for Access, what power of 2 it's aligned to, for Argument, which one, and for Builtin, which one of those
+    int64:n2;           // for Access, whether it's read, written or something in it is looked for
+    bool:stops;         // the program doesn't go on
 };
 
 // What LLVM has to be told of the function that a call calls.
@@ -211,12 +232,18 @@ pub struct:Undo = {
     int64:rest;         // and the one that undoes this and what's around it then
 };
 
+// A goto: where it is and where it leads, as places in `undo` and `labels`.
+#[derive(Copy)] pub struct:Goto = { int64:from; int64:label; };
+
 // For lower/ways.npk: a step that reads a variable, one before which a variable comes into being without a value, an element that an array doesn't have,
 // and a block that goes on into the next case of a switch.
 #[derive(Copy)] pub struct:ReadStep = { int64:at; Loc:loc; };
 #[derive(Copy)] pub struct:Birth = { int64:before; int64:slot; };
 #[derive(Copy)] pub struct:Stray = { int64:block; Loc:loc; int64:index; int64:type; };
 #[derive(Copy)] pub struct:Fall = { int64:block; Loc:loc; Loc:next; };
+
+// For --coverage: a counter that's counted up right before or after a step, and the next one there, from 1 on, or 0 (emit/coverage.npk).
+#[derive(Copy)] pub struct:Bump = { bool:after; int64:counter; int64:next; };
 
 // The function that's being made.
 pub struct:Cir = {
@@ -235,6 +262,7 @@ pub struct:Cir = {
     List<int64>:leaves; // where `break` and `continue` go, innermost last: two blocks and a place in `undo`
     List<Undo>:undo;
     int64:undo_now;     // the innermost thing to undo here, or 0
+    List<Goto>:gotos;   // each goto that place_labels came by
     int64:flight;       // the slot for what a Landing keeps, or 0
     List<int64>:open;   // for -ftrivial-auto-var-init: the variables that are in scope here,
     int64:open_before;  // how many of them the innermost switch is in the scope of,
@@ -243,8 +271,15 @@ pub struct:Cir = {
     List<Birth>:births;
     List<Fall>:falls;
     List<Stray>:strays;
+    List<Bump>:bumps;
+    List<int64>:bump_of;        // of each step: its first place in `bumps`, from 1 on, or 0
     Loc:did;            // the last statement since the innermost switch's last case, or NO_LOC
     int64:held;         // the value of the `a` of an `a ?: c`
+    Loc:doing;          // for the checks of -fsanitize=: the operator that's worked out now,
+    QT:by;              // what type its second operand had,
+    bool:unseen;        // none for what's worked out now: the size of what isn't read, and the parts of complex numbers,
+    int64:touch;        // whether what a pointer points at is read (0), written (1) or something in it is looked for (3),
+    bool:reaches;       // and whether the element that a pointer is moved to has to be there
     bool:clears;        // each `ret` clears the registers of the x87 and of SSE
     Loc:here;           // what the steps are for now, and the scope that's in: for a debugger
     int64:scope;
@@ -256,6 +291,18 @@ pub struct:Cir = {
 #[derive(Copy)]
 pub struct:Ref = { bool:is_str; int64:n; };
 
+// A function whose ways are counted, for --coverage: its part of the notes, and how many counters it has.
+#[derive(Copy)]
+pub struct:Covered = {
+    int64:decl;
+    int64:at;           // in the session's `notes`
+    int64:len;
+    int64:counters;
+    int64:ident;        // three numbers of 32 bits by which gcov knows it: any that no other has,
+    int64:lines;        // one that changes with where it is,
+    int64:shape;        // and one that changes with its graph
+};
+
 // A function's text, waiting for something to need it.
 #[derive(Copy)]
 pub struct:Body = {
@@ -266,16 +313,17 @@ pub struct:Body = {
     int64:first;        // what it refers to: in `refs`
     int64:count;
     int64:decl;
+    int64:covered;      // its place in the session's `covered`, or 0
 };
 
-pub fixed Body:BLANK_BODY = Body{ at: 0i64, len: 0i64, notes: 0i64, notes_len: 0i64, first: 0i64, count: 0i64, decl: 0i64 };
+pub fixed Body:BLANK_BODY = Body{ at: 0i64, len: 0i64, notes: 0i64, notes_len: 0i64, first: 0i64, count: 0i64, decl: 0i64, covered: 0i64 };
 
 pub func:new_cir = Cir() never fails {
     pass Cir{
         ins: raw list_init::<Ins>(1024i64), blocks: raw list_init::<Block>(128i64), slots: raw list_init::<Slot>(64i64),
         args: raw list_init::<Pass>(64i64), params: raw list_init::<Pass>(16i64), arms: raw list_init::<Arm>(16i64),
         texts: raw list_init::<string>(4i64), order: raw list_init::<int64>(128i64), now: 0i64,
-        ret: 0i64, ret2: 0i64, ret_ext: 0i64, leaves: raw list_init::<int64>(16i64), undo: raw list_init::<Undo>(4i64), undo_now: 0i64, flight: 0i64,
-        open: raw list_init::<int64>(16i64), open_before: 0i64, passed: raw list_init::<int64>(4i64), reads: raw list_init::<ReadStep>(16i64), births: raw list_init::<Birth>(8i64), falls: raw list_init::<Fall>(4i64), strays: raw list_init::<Stray>(4i64), did: NO_LOC, held: 0i64, clears: false, here: NO_LOC, scope: 0i64, function: 0i64, back: 0i64
+        ret: 0i64, ret2: 0i64, ret_ext: 0i64, leaves: raw list_init::<int64>(16i64), undo: raw list_init::<Undo>(4i64), undo_now: 0i64, gotos: raw list_init::<Goto>(4i64), flight: 0i64,
+        open: raw list_init::<int64>(16i64), open_before: 0i64, passed: raw list_init::<int64>(4i64), reads: raw list_init::<ReadStep>(16i64), births: raw list_init::<Birth>(8i64), falls: raw list_init::<Fall>(4i64), strays: raw list_init::<Stray>(4i64), bumps: raw list_init::<Bump>(4i64), bump_of: raw list_init::<int64>(4i64), did: NO_LOC, held: 0i64, doing: NO_LOC, by: NO_QT, unseen: false, touch: 0i64, reaches: false, clears: false, here: NO_LOC, scope: 0i64, function: 0i64, back: 0i64
     };
 };

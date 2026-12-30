@@ -11,6 +11,7 @@ use "../contracts/cir.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../driver/sanitizers.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/room.npk".*;
 use "../sema/softfloat.npk".*;
@@ -18,6 +19,7 @@ use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
+use "./checks.npk".*;
 use "./values.npk".*;
 use "./vectors.npk".*;
 
@@ -123,6 +125,7 @@ func:bits_question = int64(Session->:s, Expr:x) never fails {
     int64:a = raw arg(s, x, 0i64);
     int64:m = raw type_m(s, a);
     int64:r = 0i64;
+    if ((x.bi == Builtin.Clz || x.bi == Builtin.Ctz) && raw lanes_m(m) == 0i64 && raw wants(s, SAN_BUILTIN)) { drop check_bits(s, a, is (x.bi == Builtin.Clz) : 1i64 : 0i64, x.loc); }
     pick (x.bi) {
         (Builtin.Clz) { r = raw intrinsic(s, Intrin.Ctlz, m, a, 0i64, 0i64); },
         (Builtin.Ctz) { r = raw intrinsic(s, Intrin.Cttz, m, a, 0i64, 0i64); },
@@ -462,7 +465,12 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
             int64:to = raw arg(s, x, 0i64);
             drop copy_bytes(s, to, raw arg(s, x, 1i64), 24i64, 8i64, false);
         },
-        (Builtin.Unreachable) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); },
+        (Builtin.Unreachable) { if (raw wants(s, SAN_UNREACHABLE)) { drop tell_unreachable(s, x.loc); } else { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); } },
+        (Builtin.SureLength) {
+            int64:n = raw arg(s, x, 0i64);
+            if (raw wants(s, SAN_LENGTH)) { drop check_length(s, n, raw type_of(s, s.elist[x.n]), x.loc); }
+            pass n;
+        },
         (Builtin.TimeStamp) { pass raw intrinsic(s, Intrin.TimeStamp, M_I64, 0i64, 0i64, 0i64); },
         (Builtin.DebugTrap) { discard(raw intrinsic(s, Intrin.DebugTrap, M_NONE, 0i64, 0i64, 0i64)); },
         (Builtin.Pause) { discard(raw intrinsic(s, Intrin.Pause, M_NONE, 0i64, 0i64, 0i64)); },
@@ -498,7 +506,10 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
         (Builtin.AddOverflow, Builtin.SubOverflow, Builtin.MulOverflow, Builtin.AddOverflows, Builtin.SubOverflows, Builtin.MulOverflows) { pass raw with_overflow(s, x); },
         (Builtin.ObjectSize, Builtin.DynamicObjectSize) {
             int64:which = raw small_value(s, s.elist[x.n + 1i64]);
-            Ins:i = raw step(IOp.Intrinsic, M_I64, raw arg(s, x, 0i64), 0i64);
+            s.cir.unseen = true;
+            int64:at = raw arg(s, x, 0i64);
+            s.cir.unseen = false;
+            Ins:i = raw step(IOp.Intrinsic, M_I64, at, 0i64);
             i.which = Intrin.ObjectSize;
             i.n = is (which == 2i64) : 1i64 : 0i64;
             i.m = is (x.bi == Builtin.DynamicObjectSize) : 1i64 : 0i64;

@@ -163,6 +163,20 @@ With those two, sections that have the flag `l` (`SHF_X86_64_LARGE`), such as `.
 
 With `-fexceptions`, a function that has something to clean up has `.cfi_personality` and `.cfi_lsda`, and a table in the section `.gcc_except_table` that's written with `.uleb128` and differences of labels. In code that can be anywhere, `DW.ref.__gcc_personality_v0` is a hidden, weak name in a group (`comdat`), and each file that needs it has one. `__gcc_personality_v0` and `_Unwind_Resume` are in `-lgcc_s`, or in `-lgcc_eh` for a static program.
 
+## Libraries for checks, counts and profiles
+
+What a program is linked with for these isn't npkcee's. Without the options none of it is needed.
+
+| Option | Library |
+|---|---|
+| `-fsanitize=address`, `thread`, `leak`, `undefined` | LLVM 20's `libclang_rt.asan`, `tsan`, `lsan` or `ubsan_standalone`, which Ubuntu has in `libclang-rt-20-dev`. Where that isn't there, GCC's `libasan`, `libtsan`, `liblsan` and `libubsan` |
+| `-fsanitize=memory`, `-fsanitize-minimal-runtime`, `-fsanitize-coverage=` | only LLVM's have what these need |
+| `-fsanitize-trap=` | none: the program ends with an instruction that doesn't exist |
+| `--coverage` | GCC's `libgcov`, of version 12 to 15 |
+| `-fprofile-generate` | LLVM's `libclang_rt.profile`. With `-fprofile-use` `llvm-profdata` puts together what the program wrote |
+
+`npkcee` looks for LLVM's in `$NPKCEE_LLVM/../lib/clang/20/lib`, `/usr/lib/llvm-20/lib/clang/20/lib`, `/usr/lib/clang/20/lib` and the same under `/usr/lib64` and `/usr/local/lib`. A program with checks says lines of the source only if there's an `llvm-symbolizer` or `addr2line` on `$PATH`, and it was compiled with `-g`.
+
 ## What each of them is expected to do
 
 - It gives 0 when all went well, and anything else when it didn't. Then npkcee goes no further, takes away what's been written after `-o`, and gives 1.

@@ -1,0 +1,344 @@
+// -fsanitize=undefined and its parts: before a step that C gives no meaning for some values, the program looks at them. If it's such a one it calls
+// a function of LLVM's or GCC's library, which says what's wrong and where, and then goes on or ends.
+//
+// What's told is in the session's `tells`, and the emitter writes it into the program (emit/tells_text.npk).
+
+mod:checks;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../driver/sanitizers.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/operators.npk".*;
+use "../sema/room.npk".*;
+use "../sema/types.npk".*;
+use "./build.npk".*;
+use "./calls.npk".*;
+use "./values.npk".*;
+
+// Is one of these checks for the function that's being made?
+pub func:wants = bool(Session->:s, int64:bits) never fails {
+    pass s.opt.sanitize != 0i64 && !s.cir.unseen && (s.opt.sanitize & ~s.decls[s.fun.i].unchecked & bits) != 0i64;
+};
+
+func:tell_of = Tell(Session->:s, Check:what, QT:t1, QT:t2) never fails {
+    pass Tell{ what: what, loc: s.cir.doing, other: NO_LOC, t1: t1, t2: t2, n1: 0i64, n2: 0i64, stops: false };
+};
+
+// A value as those functions take it: in 64 bits, or where it is if it has more.
+func:handle_of = int64(Session->:s, int64:v, bool:uns) never fails {
+    int64:m = raw type_m(s, v);
+    if (m == M_PTR) { pass raw op2(s, IOp.PToI, M_I64, v, 0i64); }
+    int64:size = raw m_bytes(m);
+    if (size > 8i64) {
+        int64:at = raw slot_address(s, raw new_slot(s, 16i64, 16i64, 0i64, 0i64));
+        drop store_m(s, at, v, 16i64, false);
+        pass raw op2(s, IOp.PToI, M_I64, at, 0i64);
+    }
+    int64:w = is (raw is_float_m(m)) : raw op2(s, IOp.Bits, size * 8i64, v, 0i64) : v;
+    pass raw resized(s, w, M_I64, uns);
+};
+
+// Where `wrong` holds, it's told, with up to three handles. `bits` are the checks that this is.
+func:tell_if = NIL(Session->:s, int64:wrong, int64:bits, Tell:what, int64:a, bool:a_uns, int64:b, bool:b_uns) never fails {
+    if (s.cir.now == 0i64) { pass NIL; }
+    int64:told = raw new_block(s);
+    int64:fine = raw new_block(s);
+    drop go_if(s, wrong, told, fine);
+    drop start_block(s, told);
+    drop tell(s, bits, what, a, a_uns, b, b_uns);
+    drop go_to(s, fine);
+    pass raw start_block(s, fine);
+};
+
+func:tell = NIL(Session->:s, int64:bits, Tell:what, int64:a, bool:a_uns, int64:b, bool:b_uns) never fails {
+    bool:quietly = (s.opt.traps & bits) != 0i64;
+    Tell:t = what;
+    t.stops = quietly || (s.opt.goes_on & bits) != bits || t.what == Check.Unreachable;
+    int64:x = is (a == 0i64 || quietly) : 0i64 : raw handle_of(s, a, a_uns);
+    int64:y = is (b == 0i64 || quietly) : 0i64 : raw handle_of(s, b, b_uns);
+    Ins:i = raw step(IOp.Tell, M_NONE, x, y);
+    i.n = is (quietly) : -1i64 : s.tells.count;
+    i.m = (t.what =>! int32) => int64;
+    if (!quietly) { drop list_push(@s.tells, t); }
+    i.count = is (t.stops) : 1i64 : 0i64;
+    discard(raw add(s, i));
+    if (t.stops) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); }
+    pass NIL;
+};
+
+func:either = int64(Session->:s, int64:a, int64:b) never fails { pass is (a == 0i64) : b : (is (b == 0i64) : a : raw op2(s, IOp.Or, M_I1, a, b)); };
+
+// --- arithmetic ------------------------------------------------------------------------------------------------
+
+// `a` + `b`, `a` - `b` or `a` * `b`, which can go beyond what the type holds.
+pub func:checked_sum = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never fails {
+    bool:uns = raw is_unsigned(s, ty);
+    int64:m = raw type_m(s, a);
+    Intrin[6]:which = [ Intrin.SAddO, Intrin.SSubO, Intrin.SMulO, Intrin.UAddO, Intrin.USubO, Intrin.UMulO ];
+    Check[3]:kinds = [ Check.Add, Check.Sub, Check.Mul ];
+    int64:k = is (op == EOp.Add) : 0i64 : (is (op == EOp.Sub) : 1i64 : 2i64);
+    Ins:x = raw step(IOp.Overflow, m, a, b);
+    x.which = which[k + (is (uns) : 3i64 : 0i64)];
+    x.ty2 = M_I1;
+    int64:pair = raw add(s, x);
+    int64:all = raw extract(s, pair, 0i64, m);
+    int64:wrong = raw extract(s, pair, 1i64, M_I1);
+    int64:r = raw fit_bits(s, all, ty);
+    if (r != all) { wrong = raw either(s, wrong, raw compare_m(s, Test.Ne, r, all)); }
+    drop tell_if(s, wrong, is (uns) : SAN_UNSIGNED : SAN_SIGNED, raw tell_of(s, kinds[k], ty, NO_QT), a, uns, b, uns);
+    pass r;
+};
+
+// The least number of a signed type.
+func:least_of = int64(Session->:s, QT:ty, int64:m) never fails {
+    pass raw const_m(s, m, ~0u128 << ((raw bits_of(s, ty) - 1i64) =>! uint128));
+};
+
+// -a, before it's worked out. The least number has none, and of those without a sign only 0 has.
+pub func:check_negated = NIL(Session->:s, int64:a, QT:ty) never fails {
+    int64:m = raw type_m(s, a);
+    if (raw is_unsigned(s, ty)) { pass raw tell_if(s, raw compare_m(s, Test.Ne, a, raw number_m(s, m, 0i64)), SAN_UNSIGNED, raw tell_of(s, Check.Negate, ty, NO_QT), a, true, 0i64, false); }
+    pass raw tell_if(s, raw compare_m(s, Test.Eq, a, raw least_of(s, ty, m)), SAN_SIGNED, raw tell_of(s, Check.Negate, ty, NO_QT), a, false, 0i64, false);
+};
+
+pub func:check_division = NIL(Session->:s, int64:a, int64:b, QT:ty) never fails {
+    int64:m = raw type_m(s, a);
+    if (raw is_float_m(m)) {
+        if (raw wants(s, SAN_FLOAT_ZERO)) { drop tell_if(s, raw compare_m(s, Test.Oeq, b, raw const_m(s, m, 0u128)), SAN_FLOAT_ZERO, raw tell_of(s, Check.Divide, ty, NO_QT), a, false, b, false); }
+        pass NIL;
+    }
+    bool:uns = raw is_unsigned(s, ty);
+    if (raw wants(s, SAN_DIV_ZERO)) { drop tell_if(s, raw compare_m(s, Test.Eq, b, raw number_m(s, m, 0i64)), SAN_DIV_ZERO, raw tell_of(s, Check.Divide, ty, NO_QT), a, uns, b, uns); }
+    if (!uns && raw wants(s, SAN_SIGNED)) {
+        int64:least = raw compare_m(s, Test.Eq, a, raw least_of(s, ty, m));
+        int64:back = raw compare_m(s, Test.Eq, b, raw number_m(s, m, -1i64));
+        drop tell_if(s, raw op2(s, IOp.And, M_I1, least, back), SAN_SIGNED, raw tell_of(s, Check.Divide, ty, NO_QT), a, false, b, false);
+    }
+    pass NIL;
+};
+
+// By how much a shift goes, which has to be less than there are bits. The answer is that amount, or some other one that's possible.
+pub func:checked_shift = int64(Session->:s, EOp:op, int64:a, int64:by, QT:ty) never fails {
+    int64:m = raw type_m(s, a);
+    int64:n = raw type_m(s, by);
+    int64:bits = raw bits_of(s, ty);
+    bool:uns = raw is_unsigned(s, ty);
+    bool:by_uns = raw is_unsigned(s, s.cir.by);
+    int64:most = raw number_m(s, n, bits - 1i64);
+    if (raw wants(s, SAN_SHIFT_BY)) { drop tell_if(s, raw compare_m(s, Test.Ugt, by, most), SAN_SHIFT_BY, raw tell_of(s, Check.Shift, ty, s.cir.by), a, uns, by, by_uns); }
+    if (op == EOp.Shl && !uns && !s.opt.wrapv && !s.opt.c89 && raw wants(s, SAN_SHIFT_BASE)) {
+        // What's shifted out, and into the sign, has to be 0.
+        int64:good = raw compare_m(s, Test.Ule, by, most);
+        int64:rest = raw resized(s, raw op2(s, IOp.And, n, raw op2(s, IOp.Sub, n, most, by), most), m, true);
+        int64:over = is (bits < m) : raw op2(s, IOp.And, m, a, raw const_m(s, m, (1u128 << (bits =>! uint128)) - 1u128)) : a;
+        int64:out = raw compare_m(s, Test.Ne, raw op2(s, IOp.LShr, m, over, rest), raw number_m(s, m, 0i64));
+        drop tell_if(s, raw op2(s, IOp.And, M_I1, good, out), SAN_SHIFT_BASE, raw tell_of(s, Check.Shift, ty, s.cir.by), a, uns, by, by_uns);
+    }
+    pass is ((bits & (bits - 1i64)) == 0i64) : raw op2(s, IOp.And, n, by, most) : by;
+};
+
+// A floating-point number that becomes a whole one: is it there in the other type, once what's after the point is gone?
+pub func:check_float_cast = NIL(Session->:s, int64:v, QT:from, QT:to) never fails {
+    int64:m = raw type_m(s, v);
+    int64:bits = raw bits_of(s, to);
+    bool:uns = raw is_unsigned(s, to);
+    int64:digits = is (m == M_F32) : 24i64 : (is (m == M_F64) : 53i64 : 64i64);
+    // From whole numbers that LLVM turns into the right constants. 2 to the power of `bits` is one more than the largest, and is there exactly.
+    int64:top = is (uns) : bits : bits - 1i64;
+    int64:half = raw op2(s, IOp.UToF, m, raw const_m(s, M_I128, 1u128 << ((top - 1i64) =>! uint128)), 0i64);
+    int64:high = raw op2(s, IOp.FAdd, m, half, half);
+    int64:below = 0i64;
+    if (uns) { below = raw compare_m(s, Test.Ogt, v, raw op2(s, IOp.SToF, m, raw number_m(s, M_I64, -1i64), 0i64)); }
+    else {
+        int64:low = raw op2(s, IOp.FNeg, m, high, 0i64);
+        // One less than the smallest is there too if there are enough digits, and -2147483648.5 is fine then.
+        if (digits >= bits) { below = raw compare_m(s, Test.Ogt, v, raw op2(s, IOp.FSub, m, low, raw op2(s, IOp.SToF, m, raw number_m(s, M_I64, 1i64), 0i64))); }
+        else { below = raw compare_m(s, Test.Oge, v, low); }
+    }
+    int64:good = raw op2(s, IOp.And, M_I1, below, raw compare_m(s, Test.Olt, v, high));
+    pass raw tell_if(s, raw op2(s, IOp.Xor, M_I1, good, raw number_m(s, M_I1, 1i64)), SAN_FLOAT_CAST, raw tell_of(s, Check.FloatCast, from, to), v, false, 0i64, false);
+};
+
+// --- memory --------------------------------------------------------------------------------------------------------
+
+// Is it an address in a variable, by what's written? Then it's no null pointer, and as aligned as the variable makes it.
+func:is_in_variable = bool(Session->:s, ExprId:e) never fails {
+    ExprId:p = e;
+    while (s.exprs[p.i].op == EOp.PtrAdd || s.exprs[p.i].op == EOp.Cast && raw is_pointer(s, raw type_of(s, s.exprs[p.i].a))) unbounded {          // the tree ends
+        if (s.exprs[p.i].op == EOp.Cast && s.exprs[p.i].count == 0i64) { pass false; }
+        p = s.exprs[p.i].a;
+    }
+    if (s.exprs[p.i].op != EOp.AddrOf) { pass false; }
+    p = s.exprs[p.i].a;
+    while (s.exprs[p.i].op == EOp.Member || s.exprs[p.i].op == EOp.Part) unbounded { p = s.exprs[p.i].a; }          // and so does this one
+    pass s.exprs[p.i].op == EOp.Var && !(raw is_variable(s, s.exprs[p.i].ty)) && !s.decls[s.exprs[p.i].n].weak || s.exprs[p.i].op == EOp.Compound || s.exprs[p.i].op == EOp.Str;
+};
+
+// The thing of the type `ty` at `at`, which the pointer `e` says, is read (0), written (1), or something in it is (3).
+pub func:check_access = NIL(Session->:s, ExprId:e, int64:at, QT:ty, int64:align, int64:how, Loc:loc) never fails {
+    if (raw has_q(ty, Q_VOLATILE) || raw is_function(s, ty) || !(raw is_complete(s, ty)) || raw is_variable(s, ty) || raw is_void(s, ty)) { pass NIL; }
+    bool:known = raw is_in_variable(s, e);
+    int64:bits = 0i64;
+    int64:wrong = 0i64;
+    if (!known && raw wants(s, SAN_NULL)) {
+        bits = SAN_NULL;
+        wrong = raw compare_m(s, Test.Eq, raw op2(s, IOp.PToI, M_I64, at, 0i64), raw number_m(s, M_I64, 0i64));
+    }
+    int64:size = raw size_of(s, ty);
+    if (s.opt.optimize && size > 0i64 && raw wants(s, SAN_SIZE)) {
+        bits = bits | SAN_SIZE;
+        Ins:i = raw step(IOp.Intrinsic, M_I64, at, 0i64);
+        i.which = Intrin.ObjectSize;
+        wrong = raw either(s, wrong, raw compare_m(s, Test.Ult, raw add(s, i), raw number_m(s, M_I64, size)));
+    }
+    if (!known && align > 1i64 && raw wants(s, SAN_ALIGNMENT)) {
+        bits = bits | SAN_ALIGNMENT;
+        int64:low = raw op2(s, IOp.And, M_I64, raw op2(s, IOp.PToI, M_I64, at, 0i64), raw number_m(s, M_I64, align - 1i64));
+        wrong = raw either(s, wrong, raw compare_m(s, Test.Ne, low, raw number_m(s, M_I64, 0i64)));
+    }
+    if (bits == 0i64) { pass NIL; }
+    s.cir.doing = loc;
+    Tell:t = raw tell_of(s, Check.Access, raw unqual(ty), NO_QT);
+    int64:power = 0i64;
+    while ((1i64 << power) < align && power < 40i64) decreases 40i64 - power { power += 1i64; }
+    t.n1 = power;
+    t.n2 = how;
+    pass raw tell_if(s, wrong, bits, t, at, true, 0i64, true);
+};
+
+// How long the array is that `e`, a pointer to its first element, comes from: a value of 64 bits, or 0 if that isn't known.
+func:length_at = int64(Session->:s, ExprId:e, QT->:whole) never fails {
+    Expr:q = s.exprs[e.i];
+    ExprId:v = NO_EXPR;
+    if (q.op == EOp.AddrOf && raw is_array(s, raw type_of(s, q.a))) { v = q.a; }
+    else if (q.op == EOp.Cast && q.count > 0i64 && raw is_pointer(s, raw type_of(s, q.a))) {
+        Expr:row = raw node(EOp.Deref, raw elem_of(s, raw type_of(s, q.a)), q.a, NO_EXPR, q.loc);
+        v = raw add_expr(s, row);
+        if (s.exprs[q.a.i].op == EOp.AddrOf) { v = s.exprs[q.a.i].a; }
+    }
+    if (v.i == 0i64 || !(raw is_array(s, raw type_of(s, v)))) { pass 0i64; }
+    QT:all = raw unqual(raw type_of(s, v));
+    // The first row of an array of arrays is where that is, and then one cast stands for both steps.
+    QT:one = raw unqual(raw elem_of(s, raw type_of(s, e)));
+    while (raw is_array(s, raw elem_of(s, all)) && (raw unqual(raw elem_of(s, all))).t.i != one.t.i) unbounded { all = raw unqual(raw elem_of(s, all)); }     // the type ends
+    bool:inner = all.t.i != (raw unqual(raw type_of(s, v))).t.i;
+    <-whole = all;
+    int64:len = (raw desc(s, <-whole)).len;
+    if (len == UNKNOWN_LEN) {
+        // A member with the attribute `counted_by`.
+        if (s.exprs[v.i].op != EOp.Member || s.members[s.exprs[v.i].n].counted.i == 0i64) { pass 0i64; }
+        ExprId:count = raw value_of(s, raw find_member(s, s.exprs[v.i].a, s.members[s.exprs[v.i].n].counted, s.cir.doing));
+        int64:n = raw converted_m(s, raw value(s, count), raw type_of(s, count), raw plain(T_LONG));
+        pass raw select_m(s, raw compare_m(s, Test.Slt, n, raw number_m(s, M_I64, 0i64)), raw number_m(s, M_I64, 0i64), n);
+    }
+    if (raw is_variable(s, <-whole)) {
+        int64:keeper = raw length_of_array(s, <-whole);
+        if (keeper == 0i64) { pass 0i64; }
+        pass raw load_m(s, M_I64, raw slot_address(s, raw slot_for(s, keeper)), 8i64, false);
+    }
+    if (len < 0i64) { pass 0i64; }
+    if (!inner && raw may_be_longer(s, <-whole, s.opt.strict_ends) && raw may_go_on(s, v)) { pass 0i64; }
+    pass raw number_m(s, M_I64, len);
+};
+
+// The variable with the length of an array whose length isn't constant, or 0.
+func:length_of_array = int64(Session->:s, QT:ty) never fails {
+    int64:keeper = (raw desc(s, ty)).vla.i;
+    pass is (keeper == 0i64) : 0i64 : s.decls[keeper].same;
+};
+
+// The step `x` goes `by` elements on from `p`. If `reached`, there has to be one there.
+pub func:check_moved = NIL(Session->:s, Expr:x, int64:p, int64:by, bool:reached) never fails {
+    s.cir.doing = x.loc;
+    if (raw wants(s, SAN_BOUNDS)) {
+        QT:whole = NO_QT;
+        int64:len = raw length_at(s, x.a, @whole);
+        if (len != 0i64) {
+            s.cir.doing = x.loc;
+            QT:index = raw plain(T_LONG);
+            if (s.exprs[x.b.i].op == EOp.Cast) { index = raw unqual(raw type_of(s, s.exprs[x.b.i].a)); if (s.exprs[s.exprs[x.b.i].a.i].op == EOp.Cast) { index = raw unqual(raw type_of(s, s.exprs[s.exprs[x.b.i].a.i].a)); } }
+            if (raw is_int(s, x.b)) { index = raw plain(T_INT); }
+            if (!(raw is_integer(s, index)) || raw kind_of(s, index) == TKind.BitInt || raw size_of(s, index) > 8i64) { index = raw plain(T_LONG); }
+            int64:wrong = raw compare_m(s, is (reached) : Test.Uge : Test.Ugt, by, len);
+            drop tell_if(s, wrong, SAN_BOUNDS, raw tell_of(s, Check.Index, whole, index), by, false, 0i64, false);
+            pass NIL;
+        }
+    }
+    if (!(raw wants(s, SAN_POINTER)) || raw is_int(s, x.b) && raw is_in_variable(s, x.a) || s.opt.wrapv) { pass NIL; }
+    drop check_way(s, p, by, x);
+    pass NIL;
+};
+
+// Does it stay in the address space, and isn't it from or to a null pointer?
+pub func:check_way = NIL(Session->:s, int64:p, int64:by, Expr:x) never fails {
+    int64:size = is (x.c.i != 0i64) : raw value(s, x.c) : raw number_m(s, M_I64, x.n);
+    Ins:o = raw step(IOp.Overflow, M_I64, by, size);
+    o.which = Intrin.SMulO;
+    o.ty2 = M_I1;
+    int64:pair = raw add(s, o);
+    int64:way = raw extract(s, pair, 0i64, M_I64);
+    int64:wrong = raw extract(s, pair, 1i64, M_I1);
+    int64:from = raw op2(s, IOp.PToI, M_I64, p, 0i64);
+    int64:to = raw op2(s, IOp.Add, M_I64, from, way);
+    s.cir.ins[to].wraps = true;
+    int64:zero = raw number_m(s, M_I64, 0i64);
+    int64:back = raw compare_m(s, Test.Slt, way, zero);
+    int64:round = raw select_m(s, back, raw compare_m(s, Test.Uge, to, from), raw compare_m(s, Test.Ult, to, from));
+    wrong = raw either(s, wrong, round);
+    int64:one_null = raw compare_m(s, Test.Ne, raw compare_m(s, Test.Eq, from, zero), raw compare_m(s, Test.Eq, to, zero));
+    wrong = raw either(s, wrong, one_null);
+    pass raw tell_if(s, wrong, SAN_POINTER, raw tell_of(s, Check.Pointer, NO_QT, NO_QT), p, true, to, true);
+};
+
+// What's read as a _Bool is 0 or 1.
+pub func:check_truth = NIL(Session->:s, int64:v, QT:ty) never fails {
+    pass raw tell_if(s, raw compare_m(s, Test.Ugt, v, raw number_m(s, raw type_m(s, v), 1i64)), SAN_BOOL, raw tell_of(s, Check.Value, raw unqual(ty), NO_QT), v, true, 0i64, true);
+};
+
+// The length of an array has to be above 0.
+pub func:check_length = NIL(Session->:s, int64:v, QT:ty, Loc:loc) never fails {
+    s.cir.doing = loc;
+    bool:uns = raw is_unsigned(s, ty);
+    int64:zero = raw number_m(s, raw type_m(s, v), 0i64);
+    pass raw tell_if(s, raw compare_m(s, is (uns) : Test.Eq : Test.Sle, v, zero), SAN_LENGTH, raw tell_of(s, Check.Length, raw unqual(ty), NO_QT), v, uns, 0i64, true);
+};
+
+// --- calls -----------------------------------------------------------------------------------------------------------
+
+func:is_null_m = int64(Session->:s, int64:p) never fails { pass raw compare_m(s, Test.Eq, raw op2(s, IOp.PToI, M_I64, p, 0i64), raw number_m(s, M_I64, 0i64)); };
+
+// The argument `i` of a call of `d`, which says that it's never null.
+pub func:check_argument = NIL(Session->:s, int64:d, int64:i, int64:v, Loc:loc) never fails {
+    s.cir.doing = loc;
+    Tell:t = raw tell_of(s, Check.Argument, NO_QT, NO_QT);
+    t.other = s.decls[d].loc;
+    t.n1 = i + 1i64;
+    pass raw tell_if(s, raw is_null_m(s, v), SAN_NONNULL_ARG, t, 0i64, true, 0i64, true);
+};
+
+// What a function with the attribute `returns_nonnull` gives back.
+pub func:check_answer = NIL(Session->:s, int64:v, Loc:loc) never fails {
+    s.cir.doing = loc;
+    Tell:t = raw tell_of(s, Check.Answer, NO_QT, NO_QT);
+    t.other = s.decls[s.fun.i].loc;
+    pass raw tell_if(s, raw is_null_m(s, v), SAN_NONNULL_RET, t, 0i64, true, 0i64, true);
+};
+
+// __builtin_ctz (0) or __builtin_clz (1) of 0.
+pub func:check_bits = NIL(Session->:s, int64:v, int64:which, Loc:loc) never fails {
+    s.cir.doing = loc;
+    Tell:t = raw tell_of(s, Check.Builtin, NO_QT, NO_QT);
+    t.n1 = which;
+    pass raw tell_if(s, raw compare_m(s, Test.Eq, v, raw number_m(s, raw type_m(s, v), 0i64)), SAN_BUILTIN, t, 0i64, true, 0i64, true);
+};
+
+// Nothing should come here.
+pub func:tell_unreachable = NIL(Session->:s, Loc:loc) never fails {
+    s.cir.doing = loc;
+    pass raw tell(s, SAN_UNREACHABLE, raw tell_of(s, Check.Unreachable, NO_QT, NO_QT), 0i64, true, 0i64, true);
+};

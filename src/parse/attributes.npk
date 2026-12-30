@@ -10,6 +10,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../contracts/words.npk".*;
+use "../driver/sanitizers.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/formats.npk".*;
 use "../sema/linker_names.npk".*;
@@ -111,6 +112,33 @@ func:expect_word = NIL(Session->:s) {
     pass NIL;
 };
 
+// no_sanitize("undefined", "address"), and GCC's older no_sanitize_address and its like. A name that npkcee doesn't know is for another compiler.
+func:without_checks = NIL(Session->:s, Attrs->:a, Token:name) {
+    string:called = raw name_of(s, name.sym) + "";
+    int64:from = is (called.ptr[0i64] == 95u8) : 2i64 : 0i64;
+    called = (string_slice(called, from, called.len - from) ?| "") + "";
+    if (raw called.eq("no_address_safety_analysis")) { a.d.unchecked = a.d.unchecked | SAN_ADDRESS; pass NIL; }
+    if (raw called.eq("disable_sanitizer_instrumentation")) { a.d.unchecked = SAN_COVERAGE | SAN_RUNTIMES | SAN_RULES; pass NIL; }
+    if (!(raw called.eq("no_sanitize"))) {
+        called = (string_slice(called, 12i64, called.len) ?| "") + "";
+        a.d.unchecked = a.d.unchecked | (is (raw called.eq("coverage")) : SAN_COVERAGE : raw sanitizer(called));
+        pass NIL;
+    }
+    relay expect(s, Tok.LParen, `"("`);
+    while (true) unbounded {
+        string:one = raw name_of(s, relay string_name(s)) + "";
+        int64:start = 0i64;
+        for (int64:i in 0i64..one.len) {                // GCC has them with commas in one string too
+            if (i < one.len && one.ptr[i] != 44u8) { continue; }
+            string:word = (string_slice(one, start, i) ?| "") + "";
+            a.d.unchecked = a.d.unchecked | (is (raw word.eq("coverage")) : SAN_COVERAGE : raw sanitizer(word));
+            start = i + 1i64;
+        }
+        if (!(raw accept(s, Tok.Comma))) { break; }
+    }
+    pass relay expect(s, Tok.RParen, `")"`);
+};
+
 // One attribute. The parser is after its name.
 func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymId:vendor) {
     Word:w = s.syms[name.sym.i].word;
@@ -143,6 +171,9 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
         (Word.Unwatched) { a.d.unwatched = true; },
         (Word.Nothrow) { a.d.nothrow = true; },
         (Word.LeftAlone) { a.d.left_alone = true; },
+        (Word.GivesPlace) { a.d.gives_place = true; },
+        (Word.Uncounted) { a.d.uncounted = true; },
+        (Word.NoSanitize) { pass relay without_checks(s, a, name); },
         (Word.Clears) {
             string:t = raw name_of(s, relay string_argument(s)) + "";
             string:which = raw cleared(t);
@@ -366,6 +397,9 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     to.d.unwatched = to.d.unwatched || from.d.unwatched;
     to.d.nothrow = to.d.nothrow || from.d.nothrow;
     to.d.left_alone = to.d.left_alone || from.d.left_alone;
+    to.d.unchecked = to.d.unchecked | from.d.unchecked;
+    to.d.gives_place = to.d.gives_place || from.d.gives_place;
+    to.d.uncounted = to.d.uncounted || from.d.uncounted;
     if (from.d.clears.i != 0i64) { to.d.clears = from.d.clears; }
     if (from.d.room_by != 0i64) { to.d.room_by = from.d.room_by; to.d.room_times = from.d.room_times; }
     to.weakref = to.weakref || from.weakref;

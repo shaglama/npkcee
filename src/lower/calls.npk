@@ -9,12 +9,14 @@ use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../driver/sanitizers.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/counted.npk".*;
 use "../sema/room.npk".*;
 use "../sema/types.npk".*;
 use "../source/intern.npk".*;
 use "./build.npk".*;
+use "./checks.npk".*;
 use "./copies.npk".*;
 use "./overflows.npk".*;
 use "./statements.npk".*;
@@ -85,7 +87,7 @@ func:is_fabs = bool(Session->:s, int64:f, Pass:a, int64:back) never fails {
 
 // With -ftrapv the size of a number is worked out here, since the library's function knows nothing of that: the lowest one has none that fits.
 func:is_abs = bool(Session->:s, int64:f, Pass:a, int64:back) never fails {
-    if (!s.opt.trapv || s.opt.no_builtin || s.cir.ins[f].op != IOp.Global || a.ty != back) { pass false; }
+    if (!s.opt.trapv && !(raw wants(s, SAN_SIGNED)) || s.opt.no_builtin || s.cir.ins[f].op != IOp.Global || a.ty != back) { pass false; }
     Decl:d = s.decls[s.cir.ins[f].n];
     if (d.linkage != Linkage.External || d.defined || d.link_name.i != 0i64 && d.link_name.i != d.name.i) { pass false; }
     pass back == M_I32 && raw sym_reads(s, d.name, "abs") || back == M_I64 && (raw sym_reads(s, d.name, "labs") || raw sym_reads(s, d.name, "llabs") || raw sym_reads(s, d.name, "imaxabs"));
@@ -156,6 +158,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         if (i == d.count) { c.sig.fixed_count = args.count; }
         int64:v = raw value(s, e);
         if (i == writes_to) { where_to = v; }
+        if (i < 62i64 && ((s.decls[n].nonnull >> i) & 1i64) == 1i64 && raw is_pointer(s, s.exprs[e.i].ty) && raw wants(s, SAN_NONNULL_ARG)) { drop check_argument(s, n, i, v, s.exprs[e.i].loc); }
         How:h = raw take(@left, raw how(s, s.exprs[e.i].ty, false));
         drop push_argument(s, @args, v, h);
     }
@@ -178,6 +181,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     }
     if (args.count == 1i64 && back.way == Way.Plain && raw is_fabs(s, f, args[0i64], back.t1)) { pass raw intrinsic(s, Intrin.Fabs, back.t1, args[0i64].val, 0i64, 0i64); }
     if (args.count == 1i64 && back.way == Way.Plain && raw is_abs(s, f, args[0i64], back.t1)) {
+        if (raw wants(s, SAN_SIGNED) && !s.opt.wrapv) { s.cir.doing = x.loc; drop check_negated(s, args[0i64].val, ret); }
         int64:zero = raw number_m(s, back.t1, 0i64);
         int64:below = raw compare_m(s, Test.Slt, args[0i64].val, zero);
         pass raw select_m(s, below, raw sure_to_fit(s, Intrin.SSubO, zero, args[0i64].val, ret), args[0i64].val);
@@ -201,7 +205,8 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     for (int64:i in 0i64...args.count) { drop list_push(@s.cir.args, args[i]); }
     int64:r = raw add_call(s, c);
     if (copy >= 0i64) { drop calls_copy(s, copy, x.loc); }
-    if (c.sig.noreturn) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); }
+    if (c.sig.noreturn && raw wants(s, SAN_UNREACHABLE)) { drop tell_unreachable(s, x.loc); }
+    else if (c.sig.noreturn) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); }
     pick (back.way) {
         (Way.Plain) { pass is (raw is_vector(s, ret)) : raw same_bits(s, r, raw machine(s, ret)) : r; },
         (Way.Memory) { pass is (raw is_vector(s, ret)) : raw load_m(s, raw machine(s, ret), room, back.align, false) : room; },
@@ -252,6 +257,7 @@ pub func:return_value = NIL(Session->:s, ExprId:e) never fails {
     Ins:r = raw step(IOp.Ret, h.t1, 0i64, 0i64);
     int64:v = is (e.i != 0i64) : raw value(s, e) : 0i64;
     bool:some = e.i != 0i64 && !(raw is_void(s, ret)) && !(raw is_void(s, s.exprs[e.i].ty));
+    if (some && s.decls[s.fun.i].gives_place && raw is_pointer(s, ret) && raw wants(s, SAN_NONNULL_RET)) { drop check_answer(s, v, s.exprs[e.i].loc); }
     pick (h.way) {
         (Way.Nothing) { r.ty = M_NONE; },
         (Way.Plain) { r.a = is (some) : (is (raw is_vector(s, ret)) : raw same_bits(s, v, h.t1) : v) : raw const_m(s, h.t1, 0u128); },

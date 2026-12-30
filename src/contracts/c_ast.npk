@@ -195,6 +195,7 @@ pub struct:Decl = {
     int64:depth;        // of the scope it's in: 0 is the file's
     Linkage:linkage;
     bool:lasting;       // its storage is there for as long as the program runs
+    int64:ends;         // 2 if LLVM hears where it begins and ends (lower/statements.npk), and 1 if it could but nobody needs its address
     bool:defined;
     bool:tentative;     // a file's variable with no initializer and no `extern`
     bool:tls;
@@ -251,6 +252,9 @@ pub struct:Decl = {
     bool:guarded;       // and it's for this one, whatever is in it: the attribute `stack_protect`
     bool:unwatched;     // the attribute `no_instrument_function`: -pg isn't for this one
     bool:nothrow;       // the attribute `nothrow`: a call of it comes back, or ends the program
+    bool:uncounted;     // the attribute `no_profile_instrument_function`
+    int64:unchecked;    // the attribute `no_sanitize`: the checks of -fsanitize= that aren't for this function, a bit for each
+    bool:gives_place;   // the attribute `returns_nonnull`
     bool:left_alone;    // the attribute `uninitialized`: nor is -ftrivial-auto-var-init
     SymId:clears;       // zero_call_used_regs("…") as LLVM calls it: which registers it clears before it goes back
     bool:weakref;       // another name for something that needn't be there
@@ -284,8 +288,8 @@ pub struct:Decl = {
 };
 
 pub fixed Decl:BLANK_DECL = Decl{
-    kind: DKind.None, name: NO_SYM, ty: NO_QT, loc: NO_LOC, depth: 0i64, linkage: Linkage.None, lasting: false, defined: false,
-    tentative: false, tls: false, param: false, is_register: false, is_inline: false, is_extern: false, only_inline: false, gnu_inline: false, unavailable: false, deprecated: false, advice: NO_SYM, must_use: false, format: 0i64, format_arg: 0i64, nonnull: 0i64, no_string: false, was_array: false, sentinel: 0i64, inline_alone: false, by_gnu: false, copy_only: false, scope: 0i64, written: 0i64, owner: 0i64, chosen: false, naked: false, symver: NO_SYM, not_called: NO_SYM, disliked: false, unprotected: false, guarded: false, unwatched: false, nothrow: false, left_alone: false, clears: NO_SYM, weakref: false, strongly: false, beside: 0i64, same: 0i64, implied: false, old_style: false,
+    kind: DKind.None, name: NO_SYM, ty: NO_QT, loc: NO_LOC, depth: 0i64, linkage: Linkage.None, lasting: false, ends: 0i64, defined: false,
+    tentative: false, tls: false, param: false, is_register: false, is_inline: false, is_extern: false, only_inline: false, gnu_inline: false, unavailable: false, deprecated: false, advice: NO_SYM, must_use: false, format: 0i64, format_arg: 0i64, nonnull: 0i64, no_string: false, was_array: false, sentinel: 0i64, inline_alone: false, by_gnu: false, copy_only: false, scope: 0i64, written: 0i64, owner: 0i64, chosen: false, naked: false, symver: NO_SYM, not_called: NO_SYM, disliked: false, unprotected: false, guarded: false, unwatched: false, nothrow: false, uncounted: false, unchecked: 0i64, gives_place: false, left_alone: false, clears: NO_SYM, weakref: false, strongly: false, beside: 0i64, same: 0i64, implied: false, old_style: false,
     noreturn: false, inline_always: false, inline_never: false, used: false, seen: false, read: false, unused: false, weak: false, returns_twice: false, nocommon: false, common: false, transparent: false,
     needed: false, known: false, given: false, is_constexpr: false, ctor: 0i64, dtor: 0i64, visibility: Visibility.Unsaid, align: 0i64, v: 0u128, link_name: NO_SYM, section: NO_SYM,
     alias: NO_SYM, cleanup: NO_DECL, slot: 0i64, slot_of: 0i64, room: 0i64, room_by: 0i64, room_times: 0i64, measured: false, counts: false, in_all: 0i64, rooms: 0i64, counted: 0i64, asked: false, tree: 0i64, copy_of: 0i64, init: 0i64, image: 0i64, body: 0i64
