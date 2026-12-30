@@ -75,6 +75,8 @@ step "rounding in four ways, against Clang" tests/number_pairs.py $(pick 2 20) 1
 step "the values of bit-fields, against Clang" tests/bitfields.py
 step "structs that are packed and aligned, against Clang and GCC" tests/layouts.py $(pick 400 10000)
 step "structs with Windows' bit-fields, against GCC" tests/layouts.py $(pick 400 10000) 1 ms
+step "structs whose size varies, against GCC" tests/varying.py $(pick 200 5000)
+step "structs whose highest bytes come first, against GCC" tests/storage.py $(pick 100 3000)
 step "MMX, SSE and AES, against Clang" tests/sse.py $(pick 4 30)
 step "AVX, AVX2, FMA and F16C, against Clang" tests/avx.py $(pick 4 30)
 step "AVX-512 and later, against Clang" tests/avx512.py $(pick 3 30)

@@ -69,10 +69,13 @@ pub func:lay_out_varying = NIL(Session->:s, RecordId:r, List<Field>->:fields, bo
         if (f.asked > a) { a = f.asked; }
         a = raw capped(a, pack);
         if (m.is_bits) {
-            if (at.base.i != 0i64 && at.known < own) { at = raw onward(s, at, own, f.loc); }
-            int64:box = raw size_of(s, m.ty) * 8i64;
             if (m.width == 0i64) { at = raw onward(s, at, own, f.loc); a = 1i64; }
-            else if (!packed && !f.packed && at.bits % (own * 8i64) + m.width > box) { at.bits = raw up_to(at.bits, own * 8i64); }
+            else {
+                if (f.asked > 0i64) { at = raw onward(s, at, raw capped(f.asked, pack), f.loc); }
+                // One that comes after what varies stands right behind what's before it, wherever its type's units end.
+                bool:tight = packed || f.packed || pack > 0i64 || at.base.i != 0i64;
+                if (!tight && at.bits % (own * 8i64) + m.width > raw size_of(s, m.ty) * 8i64) { at.bits = raw up_to(at.bits, own * 8i64); }
+            }
             m.offset = at.bits / 8i64;
             m.bit = at.bits % 8i64;
             if (m.name.i == 0i64) { a = 1i64; }

@@ -11,6 +11,7 @@ pub fixed int64:Q_RESTRICT = 4i64;
 pub fixed int64:Q_ATOMIC   = 8i64;
 pub fixed int64:Q_FS       = 16i64;         // GNU's __seg_fs and __seg_gs: it's as far from where that register says
 pub fixed int64:Q_GS       = 32i64;
+pub fixed int64:Q_SWAPPED  = 64i64;         // its bytes are in memory the other way round, which only a struct can say: see sema/orders.npk
 // A typedef can ask for an alignment that isn't its type's own. That goes with the type
 // wherever a qualifier does: here is one more than its power of two, or 0.
 pub fixed int64:Q_ALIGN    = 16128i64;
@@ -126,6 +127,7 @@ pub struct:Record = {
     bool:complete;
     bool:packed;
     bool:squeezed;      // by #pragma pack
+    bool:swapped;       // its numbers have their highest byte first
     bool:flexible;      // its last member is an array of no stated length
     bool:transparent;   // a transparent_union: passed as its first member is
     int64:first;        // in the session's `members`

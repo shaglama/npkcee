@@ -136,7 +136,7 @@ func:basic_words = string(Session->:s, TypeDesc:d, QT:t) never fails {
     }
     string:name = raw type_text(s, t);
     if (d.kind == TKind.Complex) { name = (string_slice(name, 9i64, name.len) ?| "") + ""; name = "complex " + name; }              // GCC's: "complex double"
-    pass `!DIBasicType(name: &{raw in_quotes(name)}, size: &{d.size * 8i64}, encoding: &{how})`;
+    pass `!DIBasicType(name: &{raw in_quotes(name)}, size: &{d.size * 8i64}, encoding: &{how}&{is (raw has_q(t, Q_SWAPPED)) : ", flags: DIFlagBigEndian" : ""})`;
 };
 
 func:member_node = int64(Session->:s, Member:m, int64:of, Loc:loc) never fails {
@@ -248,19 +248,31 @@ func:word_tag = string(int64:one) never fails {
     pass is (one == Q_VOLATILE) : "DW_TAG_volatile_type" : "DW_TAG_const_type";
 };
 
+// A number that has the other storage order. Its type is said without a typedef's name or an enum's, as neither has such a word.
+func:swapped_node = int64(Session->:s, QT:t) never fails {
+    QT:it = QT{ t: t.t, q: Q_SWAPPED };
+    for (int64:i in 0i64...s.dbg.quals.count) { if (raw same(s.dbg.quals[i].ty, it)) { pass s.dbg.quals[i].node; } }
+    int64:n = raw new_node(s);
+    drop shared(s, n, raw basic_words(s, raw desc(s, t), it));
+    drop list_push(@s.dbg.quals, TypeNode{ ty: it, node: n });
+    pass n;
+};
+
 func:type_node = int64(Session->:s, QT:t) never fails {
     if (raw is_void(s, t) && (t.q & (Q_CONST | Q_VOLATILE)) == 0i64) { pass 0i64; }
     // One that has a variable in it isn't kept for others when it's outside of the function.
     bool:alone = s.dbg.for_all && raw has_length(s, t);
     int64:q = t.q & (Q_CONST | Q_VOLATILE | Q_RESTRICT | Q_ATOMIC);
+    if (q == 0i64 && raw has_q(t, Q_SWAPPED)) { pass raw swapped_node(s, raw unqual(is (raw kind_of(s, t) == TKind.Enum) : raw elem_of(s, t) : t)); }
     if (q != 0i64) {
+        QT:all = QT{ t: t.t, q: q | t.q & Q_SWAPPED };
         // One word at a time, each found again when the same is asked for.
-        for (int64:i in 0i64...s.dbg.quals.count) { if (!alone && raw same(s.dbg.quals[i].ty, QT{ t: t.t, q: q })) { pass s.dbg.quals[i].node; } }
+        for (int64:i in 0i64...s.dbg.quals.count) { if (!alone && raw same(s.dbg.quals[i].ty, all)) { pass s.dbg.quals[i].node; } }
         int64:one = raw first_word(q);
-        int64:base = raw type_node(s, QT{ t: t.t, q: q & ~one });
+        int64:base = raw type_node(s, QT{ t: t.t, q: all.q & ~one });
         int64:n = raw new_node(s);
         drop for_type(s, t, n, `!DIDerivedType(tag: &{raw word_tag(one)}, baseType: &{raw node(base)})`);
-        if (!alone) { drop list_push(@s.dbg.quals, TypeNode{ ty: QT{ t: t.t, q: q }, node: n }); }
+        if (!alone) { drop list_push(@s.dbg.quals, TypeNode{ ty: all, node: n }); }
         pass n;
     }
     while (s.dbg.types.count <= t.t.i) unbounded { drop list_push(@s.dbg.types, 0i64); }
@@ -311,6 +323,7 @@ func:written_node = int64(Session->:s, int64:w, QT:t) never fails {
 };
 
 func:new_written_node = int64(Session->:s, int64:w, QT:t) never fails {
+    if (raw has_q(t, Q_SWAPPED)) { pass raw type_node(s, t); }
     Written:x = s.dbg.written[w];
     TypeDesc:d = raw desc(s, t);
     int64:q = t.q & (Q_CONST | Q_VOLATILE | Q_RESTRICT | Q_ATOMIC);

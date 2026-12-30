@@ -42,9 +42,6 @@ const char *text = TEXT(bad) "bad";         //~ error PP-039
 #pragma GCC visibility push(hidden) more    //~ warning PP-001
 #pragma GCC visibility pop more             //~ warning PP-001
 #pragma GCC visibility pull                 //~ warning PP-031
-#pragma scalar_storage_order big-endian     //~ error TYP-052
-#pragma scalar_storage_order little-endian
-#pragma scalar_storage_order default
 #pragma nobody knows this one
 #pragma 5
 #pragma pack 1                              //~ warning PP-031

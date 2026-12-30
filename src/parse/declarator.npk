@@ -18,6 +18,7 @@ use "../contracts/session.npk".*;
 use "../driver/sanitizers.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/orders.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
@@ -146,7 +147,7 @@ pub func:no_words = NIL(Session->:s, int64:from, int64:count) never fails {
 // What a parameter's type turns into: C17 6.7.6.3p7 and p8.
 pub func:adjusted = QT(Session->:s, QT:ty, int64:q) never fails {
     if (raw is_array(s, ty)) {
-        QT:p = raw pointer_to(s, raw elem_of(s, ty));
+        QT:p = raw pointer_to(s, raw without_order(s, raw elem_of(s, ty)));
         pass QT{ t: p.t, q: q };
     }
     if (raw is_function(s, ty)) { pass raw pointer_to(s, ty); }
@@ -532,6 +533,7 @@ pub func:type_with = QT(Session->:s, Spec->:with_it) {
     // `int __attribute__((aligned(16)))` is another type than `int`. With a `*` after it GCC says nothing of what that points at.
     int64:align = is (a.d.align > p.at.d.align) : a.d.align : p.at.d.align;
     if (d.op_count == 0i64 && align > 0i64 && p.stated == 0i64 && raw is_complete(s, d.ty)) { d.ty = raw aligned_as(s, d.ty, align); }
+    d.ty = raw with_order(s, d.ty, is (a.order != 0i64) : a.order : p.at.order, d.loc);
     d.ty = raw with_calls(s, d.ty, is (a.calls != 0i64) : a.calls : p.at.calls);
     if (d.name.i != 0i64) { drop err(s, d.loc, SYN + 22i64, "a type alone has no name in it"); }
     pass d.ty;

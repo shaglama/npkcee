@@ -393,15 +393,25 @@ func:pragma = NIL(Session->:s) never fails {
         (*) {
             if (t.kind != Tok.Ident) { pass NIL; }
             if (raw sym_reads(s, t.sym, "STDC")) { drop standard_pragma(s); }
-            // Without it the members of a struct would have other bytes than with GCC.
-            else if (raw sym_reads(s, t.sym, "scalar_storage_order") && raw (raw spelling(s, raw lex(s))).eq("big")) {
-                drop err(s, t.loc, TYP + 52i64, "npkcee can't do what #pragma scalar_storage_order big-endian asks for");
-            }
+            else if (raw sym_reads(s, t.sym, "scalar_storage_order")) { drop storage_order(s, t.loc); }
             // With -fopenmp-simd it's about loops that can be done some turns at a time, and one after the other is right too.
             else if (s.opt.openmp_simd && raw sym_reads(s, t.sym, "omp")) { }
-            else if (!(raw sym_reads(s, t.sym, "scalar_storage_order")) && !(raw sym_reads(s, t.sym, "region")) && !(raw sym_reads(s, t.sym, "endregion")) && !(raw sym_reads(s, t.sym, "mark"))) { drop unknown(s, raw spelling(s, t), t.loc); }
+            else if (!(raw sym_reads(s, t.sym, "region")) && !(raw sym_reads(s, t.sym, "endregion")) && !(raw sym_reads(s, t.sym, "mark"))) { drop unknown(s, raw spelling(s, t), t.loc); }
         }
     }
+    pass NIL;
+};
+
+// #pragma scalar_storage_order big-endian, little-endian or default: for the structs that come now.
+func:storage_order = NIL(Session->:s, Loc:loc) never fails {
+    string:first = raw spelling(s, raw lex(s)) + "";
+    if (raw first.eq("default")) { s.swapped = s.opt.swapped; pass NIL; }
+    string:dash = raw spelling(s, raw lex(s)) + "";
+    string:last = raw spelling(s, raw lex(s)) + "";
+    if (!(raw first.eq("big")) && !(raw first.eq("little")) || !(raw dash.eq("-")) || !(raw last.eq("endian"))) {
+        pass raw warn_as(s, loc, PRAGMAS, PP + 31i64, "#pragma scalar_storage_order is followed by big-endian, little-endian or default, and does nothing otherwise");
+    }
+    s.swapped = raw first.eq("big");
     pass NIL;
 };
 

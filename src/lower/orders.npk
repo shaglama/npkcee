@@ -1,0 +1,112 @@
+// Numbers that a struct has with their bytes the other way round: see sema/orders.npk.
+
+mod:orders;
+
+use "../abi/sysv.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "./build.npk".*;
+use "./built_in.npk".*;
+use "./halves.npk".*;
+use "./values.npk".*;
+use "./vectors.npk".*;
+
+// The bytes of a whole number of `n` bits, the last one first.
+func:turned_m = int64(Session->:s, int64:v, int64:n) never fails { pass is (n <= 8i64) : v : raw intrinsic(s, Intrin.Bswap, raw whole_m(n), v, 0i64, 0i64); };
+
+// Bytes can't be turned round one step at a time where others look on, and a long double has some that it doesn't use: GCC has neither.
+func:is_beyond = bool(Session->:s, Place:p) never fails {
+    int64:m = raw machine(s, is (raw is_complex(s, p.ty)) : raw elem_of(s, p.ty) : p.ty);
+    if (m != M_F80 && !(raw has_q(p.ty, Q_ATOMIC))) { pass false; }
+    drop err(s, s.cir.doing, TYP + 396i64, is (m == M_F80) : "npkcee can't work with a \"long double\" that has the other storage order" : "npkcee can't work with something _Atomic that has the other storage order");
+    pass true;
+};
+
+func:part_place = Place(Session->:s, Place:p, int64:n) never fails {
+    QT:part = raw elem_of(s, p.ty);
+    int64:by = n * raw size_of(s, part);
+    pass Place{ at: raw offset_m(s, p.at, by), ty: QT{ t: part.t, q: p.ty.q }, align: is (p.align < raw size_of(s, part)) : p.align : raw size_of(s, part), width: 0i64, bit: 0i64 };
+};
+
+// How many bits are read for a bit-field: whole bytes, and an even number of them if it's more than one, since that's what can be turned round.
+func:room_of = int64(Place:p) pure never fails { pass is (p.bit + p.width <= 8i64) : 8i64 : (p.bit + p.width + 15i64) / 16i64 * 16i64; };
+
+// All the bytes that have some of the bit-field, as one number whose highest bit is the first byte's. The byte that's one too many isn't there.
+func:read_bytes = int64(Session->:s, Place:p, bool:is_volatile) never fails {
+    int64:there = (p.bit + p.width + 7i64) / 8i64 * 8i64;
+    int64:room = raw room_of(p);
+    int64:v = raw load_m(s, raw whole_m(there), p.at, 1i64, is_volatile);
+    pass raw turned_m(s, raw resized(s, v, raw whole_m(room), true), room);
+};
+
+pub func:read_turned = int64(Session->:s, Place:p) never fails {
+    int64:m = raw machine(s, p.ty);
+    bool:is_volatile = raw has_q(p.ty, Q_VOLATILE);
+    if (raw is_beyond(s, p)) { pass is (m == M_NONE) : p.at : raw const_m(s, m, 0u128); }
+    if (m == M_NONE) {
+        int64:re = raw read_turned(s, raw part_place(s, p, 0i64));
+        int64:im = raw read_turned(s, raw part_place(s, p, 1i64));
+        pass raw kept_parts(s, Parts{ re: re, im: im }, raw unqual(p.ty));
+    }
+    if (p.width > 0i64) {
+        // C's first bit-field has the highest bits here: `bit` counts from there.
+        int64:n = raw room_of(p);
+        int64:w = raw whole_m(n);
+        int64:v = raw op2(s, IOp.Shl, w, raw read_bytes(s, p, is_volatile), raw number_m(s, w, p.bit));
+        v = raw op2(s, is (raw is_unsigned(s, p.ty)) : IOp.LShr : IOp.AShr, w, v, raw number_m(s, w, n - p.width));
+        pass raw resized(s, v, m, raw is_unsigned(s, p.ty));
+    }
+    int64:n = raw size_of(s, p.ty) * 8i64;
+    int64:v = raw turned_m(s, raw load_m(s, raw whole_m(n), p.at, p.align, is_volatile), n);
+    pass raw fit_bits(s, is (raw is_float_m(m)) : raw same_bits(s, v, m) : raw resized(s, v, m, true), p.ty);
+};
+
+// Puts `v` there. The answer is what's there then.
+pub func:write_turned = int64(Session->:s, Place:p, int64:v) never fails {
+    int64:m = raw machine(s, p.ty);
+    bool:is_volatile = raw has_q(p.ty, Q_VOLATILE);
+    if (raw is_beyond(s, p)) { pass v; }
+    if (m == M_NONE) {
+        Parts:both = raw read_parts(s, v, raw unqual(p.ty));
+        discard(raw write_turned(s, raw part_place(s, p, 0i64), both.re));
+        discard(raw write_turned(s, raw part_place(s, p, 1i64), both.im));
+        pass v;
+    }
+    if (p.width > 0i64) {
+        int64:n = raw room_of(p);
+        int64:w = raw whole_m(n);
+        int64:by = n - p.bit - p.width;
+        int64:bits = raw op2(s, IOp.And, w, raw resized(s, v, w, true), raw ones_m(s, w, p.width, 0i64));
+        bits = raw op2(s, IOp.Shl, w, bits, raw number_m(s, w, by));
+        if (p.width < (p.bit + p.width + 7i64) / 8i64 * 8i64) {
+            int64:others = raw op2(s, IOp.Xor, w, raw ones_m(s, w, p.width, by), raw const_m(s, w, ~0u128));
+            bits = raw op2(s, IOp.Or, w, raw op2(s, IOp.And, w, raw read_bytes(s, p, is_volatile), others), bits);
+        }
+        drop store_m(s, p.at, raw resized(s, raw turned_m(s, bits, n), raw whole_m((p.bit + p.width + 7i64) / 8i64 * 8i64), true), 1i64, is_volatile);
+        pass raw left_of(s, v, p);
+    }
+    int64:n = raw size_of(s, p.ty) * 8i64;
+    int64:w = raw whole_m(n);
+    int64:all = is (raw is_float_m(m)) : raw same_bits(s, v, w) : raw resized(s, v, w, true);
+    drop store_m(s, p.at, raw turned_m(s, all, n), p.align, is_volatile);
+    pass v;
+};
+
+// Puts the string `lit` in an array of `size` bytes at `at`, whose characters have more than one each.
+pub func:write_text = NIL(Session->:s, Place:p, int64:lit, int64:size) never fails {
+    QT:one = raw elem_of(s, p.ty);
+    int64:step = raw size_of(s, one);
+    for (int64:i in 0i64...size / step) {
+        uint128:v = 0u128;
+        for (int64:k in 0i64...step) { v = v | (s.bytes[s.strs[lit].at + i * step + k] => uint128) << ((8i64 * k) =>! uint128); }
+        Place:to = Place{ at: raw offset_m(s, p.at, i * step), ty: QT{ t: one.t, q: p.ty.q }, align: is (p.align < step) : p.align : step, width: 0i64, bit: 0i64 };
+        discard(raw write_turned(s, to, raw const_m(s, raw machine(s, one), v)));
+    }
+    pass NIL;
+};

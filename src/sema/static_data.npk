@@ -32,10 +32,19 @@ func:put_bytes = NIL(List<uint8>->:b, int64:at, uint128:v, int64:size) never fai
     pass NIL;
 };
 
-func:put_bits = NIL(List<uint8>->:b, int64:at, int64:bit, int64:width, uint128:v) never fails {
+// The last byte first.
+func:put_turned = NIL(List<uint8>->:b, int64:at, uint128:v, int64:size) never fails {
+    drop room_for(b, at + size);
+    uint128:left = v;
+    for (int64:i in 0i64...size) { (<-b)[at + size - 1i64 - i] = (left & 255u128) =>! uint8; left = left >> 8u128; }
+    pass NIL;
+};
+
+// `turn` is 7 where a byte's bits are counted from the highest one, and then the value's are too.
+func:put_bits = NIL(List<uint8>->:b, int64:at, int64:bit, int64:width, uint128:v, int64:turn) never fails {
     drop room_for(b, at + (bit + width + 7i64) / 8i64);
     for (int64:i in 0i64...width) {
-        int64:k = bit + i;
+        int64:k = is (turn == 0i64) : bit + i : (bit + width - 1i64 - i) ^ turn;
         uint8:mask = 1u8 << ((k % 8i64) =>! uint8);
         uint8:was = (<-b)[at + k / 8i64] & ~mask;
         (<-b)[at + k / 8i64] = is (((v >> (i =>! uint128)) & 1u128) == 1u128) : was | mask : was;
@@ -80,6 +89,11 @@ func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first,
             int64:n = lit.len;
             if (raw is_complete(s, it.ty) && raw size_of(s, it.ty) < n) { n = raw size_of(s, it.ty); }
             drop room_for(b, at + n);
+            if (raw is_array(s, it.ty) && raw has_q(raw elem_of(s, it.ty), Q_SWAPPED)) {
+                int64:step = raw size_of(s, raw elem_of(s, it.ty));
+                for (int64:k in 0i64...n) { (<-b)[at + k / step * step + step - 1i64 - k % step] = s.bytes[lit.at + k]; }
+                continue;
+            }
             for (int64:k in 0i64...n) { (<-b)[at + k] = s.bytes[lit.at + k]; }
             continue;
         }
@@ -95,22 +109,35 @@ func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first,
             else if (e.op != EOp.Load || !(raw put_copy(s, b, r, e.a, at, raw size_of(s, it.ty)))) { drop not_constant(s, it.e); }
             continue;
         }
+        bool:turned = raw has_q(it.ty, Q_SWAPPED);
         if (it.width > 0i64) {
             if (e.op == EOp.Big || e.op == EOp.Int && it.width > 128i64) {
                 Wide:w = raw wide_value(s, it.e);
                 int64:done = 0i64;
                 while (done < it.width) decreases it.width - done {
                     int64:n = is (it.width - done < 64i64) : it.width - done : 64i64;
-                    drop put_bits(b, at, it.bit + done, n, w.limb[done / 64i64] => uint128);
+                    drop put_bits(b, at, is (turned) : it.bit + it.width - done - n : it.bit + done, n, w.limb[done / 64i64] => uint128, is (turned) : 7i64 : 0i64);
                     done += n;
                 }
                 continue;
             }
             if (e.op != EOp.Int) { drop not_constant(s, it.e); continue; }
-            drop put_bits(b, at, it.bit, it.width, e.v);
+            drop put_bits(b, at, it.bit, it.width, e.v, is (turned) : 7i64 : 0i64);
             continue;
         }
         int64:size = raw size_of(s, it.ty);
+        if (turned) {
+            if (raw kind_of(s, is (raw is_complex(s, it.ty)) : raw elem_of(s, it.ty) : it.ty) == TKind.LDouble) { drop not_constant(s, it.e); }          // see lower/orders.npk
+            else if (e.op == EOp.Pair && raw is_known_number(s, it.e)) { drop put_turned(b, at, s.exprs[e.a.i].v, size / 2i64); drop put_turned(b, at + size / 2i64, s.exprs[e.b.i].v, size / 2i64); }
+            else if (e.op == EOp.Int || e.op == EOp.Flt) { drop put_turned(b, at, e.v, size); }
+            else if (e.op == EOp.Big) { for (int64:k in 0i64...e.count) { drop put_turned(b, at + size - 8i64 * (k + 1i64), s.limbs[e.n + k] => uint128, 8i64); } }
+            else {
+                Fixed:f = raw fixed_value(s, it.e);
+                if (f.fine && f.base == Base.Nothing) { drop put_turned(b, at, (f.add =>! uint64) => uint128, size); }
+                else { drop not_constant(s, it.e); }                // the linker can't put an address there
+            }
+            continue;
+        }
         if (e.op == EOp.Pair) {
             if (!(raw is_known_number(s, it.e))) { drop not_constant(s, it.e); continue; }
             drop put_bytes(b, at, s.exprs[e.a.i].v, size / 2i64);

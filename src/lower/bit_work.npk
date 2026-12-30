@@ -166,12 +166,14 @@ func:mark_used = NIL(Session->:s, List<uint8>->:used, int64:at, QT:ty) never fai
                 Member:m = s.members[r.first + i];
                 if (!m.is_bits) { if (raw is_complete(s, m.ty)) { drop mark_used(s, used, at + m.offset, m.ty); } continue; }
                 if (m.name.i == 0i64) { continue; }
-                for (int64:k in m.bit...m.bit + m.width) { drop mark_bit(used, (at + m.offset) * 8i64 + k); }
+                // With the other storage order they're counted from a byte's highest bit.
+                int64:turn = is (raw has_q(m.ty, Q_SWAPPED)) : 7i64 : 0i64;
+                for (int64:k in m.bit...m.bit + m.width) { drop mark_bit(used, (at + m.offset) * 8i64 + (k ^ turn)); }
             }
         },
         (TKind.Array) { for (int64:i in 0i64...d.len) { drop mark_used(s, used, at + i * raw size_of(s, d.elem), d.elem); } },
         (TKind.Complex) { drop mark_used(s, used, at, d.elem); drop mark_used(s, used, at + size / 2i64, d.elem); },
-        (TKind.BitInt) { for (int64:k in 0i64...raw bits_of(s, ty)) { drop mark_bit(used, at * 8i64 + k); } },
+        (TKind.BitInt) { for (int64:k in 0i64...raw bits_of(s, ty)) { drop mark_bit(used, at * 8i64 + (is (raw has_q(ty, Q_SWAPPED)) : (size - 1i64 - k / 8i64) * 8i64 + k % 8i64 : k)); } },
         (*) {
             int64:n = is (raw machine(s, ty) == M_F80) : 10i64 : size;
             for (int64:i in at...at + n) { if (i < used.count) { (<-used)[i] = 255u8; } }

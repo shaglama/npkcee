@@ -749,11 +749,18 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
                 Slot:o = s.cir.slots[i];
                 drop put_code(s, `  %s&{i} = alloca &{raw slot_type(s, o)}, align &{o.align}` + "\n");
             }
+            int64:seen = 0i64;
             for (int64:i in 1i64...s.cir.slots.count) {
                 int64:v = s.cir.slots[i].decl;
                 if (!s.opt.variables || v == 0i64) { continue; }
                 int64:number = 0i64;
-                for (int64:p in 0i64...s.param_count) { if (s.pdecls[s.first_param + p].i == v) { number = p + 1i64; } }
+                // The parameters have their slots in the same order, but for some that need none.
+                if (s.decls[v].param) {
+                    for (int64:p in 0i64...s.param_count) {
+                        int64:q = (seen + p) % s.param_count;
+                        if (s.pdecls[s.first_param + q].i == v) { number = q + 1i64; seen = q + 1i64; break; }
+                    }
+                }
                 drop put_code(s, raw variable_line(s, v, i, number, s.cir.function));
             }
             for (int64:i in 1i64...s.cir.slots.count) {
