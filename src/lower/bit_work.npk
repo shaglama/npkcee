@@ -1,0 +1,239 @@
+// Built-in functions about the bits of whole numbers of any width, sums with a carry, checksums, and what a type leaves unused.
+
+mod:bit_work;
+
+use "../abi/sysv.npk".*;
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/types.npk".*;
+use "./build.npk".*;
+use "./calls.npk".*;
+use "./values.npk".*;
+
+func:arg = int64(Session->:s, Expr:x, int64:i) never fails { pass raw value(s, s.elist[x.n + i]); };
+
+func:op_m = int64(Session->:s, IOp:op, int64:a, int64:b) never fails {
+    int64:v = raw op2(s, op, raw type_m(s, a), a, b);
+    s.cir.ins[v].wraps = true;
+    pass v;
+};
+
+func:near_m = int64(Session->:s, IOp:op, int64:a, int64:n) never fails { pass raw op_m(s, op, a, raw number_m(s, raw type_m(s, a), n)); };
+
+func:is_none = int64(Session->:s, int64:a) never fails { pass raw compare_m(s, Test.Eq, a, raw number_m(s, raw type_m(s, a), 0i64)); };
+
+// How many zeros the `bits` of `a` start or end with. All of them, for 0. What `a` has no use for is 0.
+func:zeros_first = int64(Session->:s, int64:a, int64:bits) never fails {
+    int64:m = raw type_m(s, a);
+    int64:n = raw intrinsic(s, Intrin.Ctlz, m, a, 0i64, 0i64);
+    s.cir.ins[n].n = 1i64;                              // it can be 0
+    int64:more = (raw bits_m(m)) - bits;
+    pass is (more == 0i64) : n : raw near_m(s, IOp.Sub, n, more);
+};
+
+func:zeros_last = int64(Session->:s, int64:a, int64:bits) never fails {
+    int64:m = raw type_m(s, a);
+    pass raw select_m(s, raw is_none(s, a), raw number_m(s, m, bits), raw intrinsic(s, Intrin.Cttz, m, a, 0i64, 0i64));
+};
+
+pub func:bits_of_any = int64(Session->:s, Expr:x) never fails {
+    QT:ty = raw plain(x.ty2);
+    int64:bits = raw bits_of(s, ty);
+    int64:a = raw arg(s, x, 0i64);
+    int64:m = raw type_m(s, a);
+    if (x.bi == Builtin.RotateLeft || x.bi == Builtin.RotateRight) { pass raw turned(s, a, raw arg(s, x, 1i64), ty, x.bi == Builtin.RotateRight); }
+    int64:r = 0i64;
+    int64:other = is (x.count == 2i64) : raw arg(s, x, 1i64) : 0i64;
+    // The questions about ones are those about zeros of the number turned over.
+    bool:ones = x.bi == Builtin.LeadingOnes || x.bi == Builtin.TrailingOnes || x.bi == Builtin.FirstLeadingZero || x.bi == Builtin.FirstTrailingZero;
+    int64:b = is (ones) : raw fit_bits(s, raw op2(s, IOp.Xor, m, a, raw number_m(s, m, -1i64)), ty) : a;
+    pick (x.bi) {
+        (Builtin.ClzG, Builtin.LeadingZeros, Builtin.LeadingOnes) { r = raw zeros_first(s, b, bits); },
+        (Builtin.CtzG, Builtin.TrailingZeros, Builtin.TrailingOnes) { r = raw zeros_last(s, b, bits); },
+        (Builtin.FirstLeadingOne, Builtin.FirstLeadingZero) { r = raw select_m(s, raw is_none(s, b), raw number_m(s, m, 0i64), raw near_m(s, IOp.Add, raw zeros_first(s, b, bits), 1i64)); },
+        (Builtin.FirstTrailingOne, Builtin.FirstTrailingZero, Builtin.FfsG) { r = raw select_m(s, raw is_none(s, b), raw number_m(s, m, 0i64), raw near_m(s, IOp.Add, raw zeros_last(s, b, bits), 1i64)); },
+        (Builtin.PopcountG, Builtin.CountOnes) { r = raw intrinsic(s, Intrin.Ctpop, m, a, 0i64, 0i64); },
+        (Builtin.CountZeros) { r = raw op_m(s, IOp.Sub, raw number_m(s, m, bits), raw intrinsic(s, Intrin.Ctpop, m, a, 0i64, 0i64)); },
+        (Builtin.HasSingleBit) { pass raw as_int(s, raw compare_m(s, Test.Eq, raw intrinsic(s, Intrin.Ctpop, m, a, 0i64, 0i64), raw number_m(s, m, 1i64)), M_I8); },
+        (Builtin.ParityG) { r = raw near_m(s, IOp.And, raw intrinsic(s, Intrin.Ctpop, m, a, 0i64, 0i64), 1i64); },
+        (Builtin.ClrsbG) {
+            // The zeros that it starts with once its sign is taken out, less the sign itself
+            int64:sign = raw near_m(s, IOp.AShr, a, (raw bits_m(m)) - 1i64);
+            r = raw near_m(s, IOp.Sub, raw zeros_first(s, raw op2(s, IOp.Xor, m, a, sign), bits), 1i64);
+        },
+        (Builtin.BitWidth) { r = raw op_m(s, IOp.Sub, raw number_m(s, m, bits), raw zeros_first(s, a, bits)); },
+        (Builtin.BitFloor) {
+            int64:by = raw op_m(s, IOp.Sub, raw number_m(s, m, bits - 1i64), raw zeros_first(s, a, bits));
+            // 0 has no such bit, and a shift by -1 no meaning
+            int64:none = raw is_none(s, a);
+            pass raw select_m(s, none, raw number_m(s, m, 0i64), raw op_m(s, IOp.Shl, raw number_m(s, m, 1i64), raw select_m(s, none, raw number_m(s, m, 0i64), by)));
+        },
+        (*) {
+            // BitCeil: 2 for the highest bit of what's one less, and nothing when that has no room
+            int64:small = raw compare_m(s, Test.Ule, a, raw number_m(s, m, 1i64));
+            int64:less = raw select_m(s, small, raw number_m(s, m, 1i64), raw near_m(s, IOp.Sub, a, 1i64));
+            int64:by = raw op_m(s, IOp.Sub, raw number_m(s, m, bits - 1i64), raw zeros_first(s, less, bits));
+            pass raw select_m(s, small, raw number_m(s, m, 1i64), raw fit_bits(s, raw op_m(s, IOp.Shl, raw number_m(s, m, 2i64), by), ty));
+        }
+    }
+    r = raw resized(s, r, M_I32, true);
+    if (other != 0i64) { pass raw select_m(s, raw is_none(s, a), other, r); }
+    pass r;
+};
+
+// `a` turned by `n` places, which are counted round.
+func:turned = int64(Session->:s, int64:a, int64:n, QT:ty, bool:right) never fails {
+    int64:bits = raw bits_of(s, ty);
+    int64:m = raw type_m(s, a);
+    int64:by = 0i64;
+    if ((bits & (bits - 1i64)) == 0i64) { by = raw near_m(s, IOp.And, raw resized(s, n, m, true), bits - 1i64); }
+    else {
+        // In a type with room for both.
+        int64:k = raw type_m(s, n);
+        int64:c = is ((raw bits_m(k)) < 32i64) : raw resized(s, n, M_I32, true) : n;
+        by = raw resized(s, raw near_m(s, IOp.URem, c, bits), m, true);
+    }
+    int64:rest = raw op_m(s, IOp.Sub, raw number_m(s, m, bits), by);
+    // Where there's nothing to do, the other part has no meaning.
+    int64:none = raw is_none(s, by);
+    rest = is ((bits & (bits - 1i64)) == 0i64) : raw near_m(s, IOp.And, rest, bits - 1i64) : raw select_m(s, none, raw number_m(s, m, 0i64), rest);
+    int64:high = raw op_m(s, IOp.Shl, a, is (right) : rest : by);
+    int64:low = raw op_m(s, IOp.LShr, a, is (right) : by : rest);
+    pass raw fit_bits(s, raw op2(s, IOp.Or, m, high, low), ty);
+};
+
+// a + b + c, or a - b - c, and what's carried out of that: 0 or 1.
+pub func:with_carry = int64(Session->:s, Expr:x) never fails {
+    int64:a = raw arg(s, x, 0i64);
+    int64:b = raw arg(s, x, 1i64);
+    int64:c = raw arg(s, x, 2i64);
+    int64:to = raw arg(s, x, 3i64);
+    int64:m = raw type_m(s, a);
+    Ins:i = raw step(IOp.Overflow, m, a, b);
+    i.which = is (x.bi == Builtin.AddCarry) : Intrin.UAddO : Intrin.USubO;
+    i.ty2 = M_I1;
+    int64:first = raw add(s, i);
+    int64:sum = raw extract(s, first, 0i64, m);
+    int64:out = raw extract(s, first, 1i64, M_I1);
+    i.a = sum;
+    i.b = c;
+    int64:second = raw add(s, i);
+    out = raw op2(s, IOp.Or, M_I1, out, raw extract(s, second, 1i64, M_I1));
+    drop store_m(s, to, raw as_int(s, out, m), raw m_bytes(m), false);
+    pass raw extract(s, second, 0i64, m);
+};
+
+// A checksum, bit by bit: the highest one first, or for `Rev` the lowest one.
+pub func:checksum = int64(Session->:s, Expr:x) never fails {
+    int64:sum = raw arg(s, x, 0i64);
+    int64:m = raw type_m(s, sum);
+    int64:data = raw resized(s, raw arg(s, x, 1i64), m, true);
+    int64:steps = raw bits_of(s, raw plain(x.ty2));
+    bool:rev = x.bi == Builtin.RevCrc;
+    uint128:by = s.exprs[s.elist[x.n + 2i64].i].v;
+    if (rev) {
+        // The polynomial is the other way round then.
+        uint128:r = 0u128;
+        for (int64:i in 0i64...m) { r = r | ((by >> (i =>! uint128)) & 1u128) << ((m - 1i64 - i) =>! uint128); }
+        by = r;
+    }
+    int64:poly = raw const_m(s, m, by);
+    sum = raw op2(s, IOp.Xor, m, sum, is (rev || steps == m) : data : raw near_m(s, IOp.Shl, data, m - steps));
+    for (int64:i in 0i64...steps) {
+        int64:out = is (rev) : raw compare_m(s, Test.Ne, raw near_m(s, IOp.And, sum, 1i64), raw number_m(s, m, 0i64)) : raw compare_m(s, Test.Slt, sum, raw number_m(s, m, 0i64));
+        int64:next = raw near_m(s, is (rev) : IOp.LShr : IOp.Shl, sum, 1i64);
+        sum = raw op2(s, IOp.Xor, m, next, raw select_m(s, out, poly, raw number_m(s, m, 0i64)));
+    }
+    pass sum;
+};
+
+// --- what a type leaves unused ------------------------------------------------------------------------------------------
+
+// Sets the bits that something of the type `ty` at the byte `at` uses.
+func:mark_used = NIL(Session->:s, List<uint8>->:used, int64:at, QT:ty) never fails {
+    TypeDesc:d = raw desc(s, ty);
+    int64:size = raw size_of(s, ty);
+    pick (d.kind) {
+        (TKind.Record) {
+            Record:r = s.records[d.rec.i];
+            for (int64:i in 0i64...r.count) {
+                Member:m = s.members[r.first + i];
+                if (!m.is_bits) { if (raw is_complete(s, m.ty)) { drop mark_used(s, used, at + m.offset, m.ty); } continue; }
+                if (m.name.i == 0i64) { continue; }
+                for (int64:k in m.bit...m.bit + m.width) { drop mark_bit(used, (at + m.offset) * 8i64 + k); }
+            }
+        },
+        (TKind.Array) { for (int64:i in 0i64...d.len) { drop mark_used(s, used, at + i * raw size_of(s, d.elem), d.elem); } },
+        (TKind.Complex) { drop mark_used(s, used, at, d.elem); drop mark_used(s, used, at + size / 2i64, d.elem); },
+        (TKind.BitInt) { for (int64:k in 0i64...raw bits_of(s, ty)) { drop mark_bit(used, at * 8i64 + k); } },
+        (*) {
+            int64:n = is (raw machine(s, ty) == M_F80) : 10i64 : size;
+            for (int64:i in at...at + n) { if (i < used.count) { (<-used)[i] = 255u8; } }
+        }
+    }
+    pass NIL;
+};
+
+func:mark_bit = NIL(List<uint8>->:used, int64:k) never fails {
+    if (k / 8i64 < used.count) { (<-used)[k / 8i64] = (<-used)[k / 8i64] | 1u8 << ((k % 8i64) =>! uint8); }
+    pass NIL;
+};
+
+func:clear_unused = NIL(Session->:s, int64:at, QT:ty) never fails {
+    int64:size = raw size_of(s, ty);
+    if (raw is_array(s, ty) && size > 256i64) {
+        QT:one = raw elem_of(s, ty);
+        while (raw is_array(s, one)) unbounded { one = raw elem_of(s, one); }           // a type has only so many levels
+        pass raw clear_each(s, at, one, raw number_m(s, M_I64, size));
+    }
+    List<uint8>:used = raw list_init::<uint8>(64i64);
+    for (int64:i in 0i64...size) { drop list_push(@used, 0u8); }
+    drop mark_used(s, @used, 0i64, ty);
+    int64:i = 0i64;
+    while (i < size) decreases size - i {
+        int64:from = i;
+        while (i < size && used[i] == 0u8) decreases size - i { i += 1i64; }
+        drop clear_bytes(s, raw offset_m(s, at, from), i - from, 1i64, false);
+        if (i >= size) { break; }
+        if (used[i] != 255u8) {
+            int64:there = raw offset_m(s, at, i);
+            drop store_m(s, there, raw near_m(s, IOp.And, raw load_m(s, M_I8, there, 1i64, false), used[i] => int64), 1i64, false);
+        }
+        i += 1i64;
+    }
+    pass NIL;
+};
+
+// The same for each `one` of an array that has `total` bytes.
+func:clear_each = NIL(Session->:s, int64:at, QT:one, int64:total) never fails {
+    int64:size = raw size_of(s, one);
+    if (size == 0i64) { pass NIL; }
+    int64:where_now = raw scratch(s, M_I64);
+    drop store_m(s, where_now, raw number_m(s, M_I64, 0i64), 8i64, false);
+    int64:again = raw new_block(s);
+    int64:body = raw new_block(s);
+    int64:done = raw new_block(s);
+    drop start_block(s, again);
+    int64:by = raw load_m(s, M_I64, where_now, 8i64, false);
+    drop go_if(s, raw compare_m(s, Test.Ult, by, total), body, done);
+    drop start_block(s, body);
+    drop clear_unused(s, raw index_m(s, at, by, 1i64), one);
+    drop store_m(s, where_now, raw near_m(s, IOp.Add, by, size), 8i64, false);
+    drop go_to(s, again);
+    drop start_block(s, done);
+    pass NIL;
+};
+
+pub func:clear_padding = NIL(Session->:s, Expr:x) never fails {
+    int64:at = raw arg(s, x, 0i64);
+    QT:ty = raw plain(x.ty2);
+    if (x.count == 1i64) { pass raw clear_unused(s, at, ty); }
+    while (raw is_array(s, ty)) unbounded { ty = raw elem_of(s, ty); }              // a type has only so many levels
+    pass raw clear_each(s, at, ty, raw arg(s, x, 1i64));
+};

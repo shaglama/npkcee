@@ -18,6 +18,7 @@ use "./driver/taken.npk".*;
 use "./driver/writing.npk".*;
 use "./emit/module_text.npk".*;
 use "./lower/overflows.npk".*;
+use "./parse/hints.npk".*;
 use "./parse/attributes.npk".*;
 use "./parse/builtins.npk".*;
 use "./parse/declaration.npk".*;
@@ -347,10 +348,22 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         }
         else if (raw a.eq("-fcf-protection") || raw starts(a, "-fcf-protection=")) {
             string:t = raw part(a, 15i64, a.len);
-            bool:all = t.len == 0i64 || raw t.eq("=full");
-            s.opt.guards_jumps = all || raw t.eq("=branch");
-            s.opt.guards_returns = all || raw t.eq("=return");
-            if (!all && !s.opt.guards_jumps && !s.opt.guards_returns && !(raw t.eq("=none")) && !(raw t.eq("=check"))) { drop complain(s, `npkcee doesn't know the "&{t}" in "&{a}"`); }
+            // More than one of these can be there, with commas: what a later one says is added, but for `none`.
+            bool:fine = true;
+            if (t.len == 0i64) { t = "=full"; }
+            s.opt.guards_jumps = false;
+            s.opt.guards_returns = false;
+            int64:start = 1i64;
+            for (int64:i in 1i64..t.len) {
+                if (i < t.len && t.ptr[i] != 44u8) { continue; }
+                string:one = raw part(t, start, i);
+                start = i + 1i64;
+                if (raw one.eq("none")) { s.opt.guards_jumps = false; s.opt.guards_returns = false; continue; }
+                if (raw one.eq("full") || raw one.eq("branch")) { s.opt.guards_jumps = true; }
+                if (raw one.eq("full") || raw one.eq("return")) { s.opt.guards_returns = true; }
+                if (!(raw one.eq("full")) && !(raw one.eq("branch")) && !(raw one.eq("return")) && !(raw one.eq("check"))) { fine = false; }
+            }
+            if (!fine) { drop complain(s, `npkcee doesn't know the "&{t}" in "&{a}"`); }
         }
         else if (raw a.eq("-fstrict-flex-arrays")) { s.opt.strict_ends = 3i64; }
         else if (raw a.eq("-fno-strict-flex-arrays")) { s.opt.strict_ends = 0i64; }
@@ -394,6 +407,9 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-mred-zone")) { s.opt.no_red_zone = false; }
         else if (raw a.eq("-fms-extensions") || raw a.eq("-fplan9-extensions")) { s.opt.ms = true; }
         else if (raw a.eq("-fcommon")) { s.opt.common = true; }
+        else if (raw a.eq("-fno-plt")) { s.opt.no_plt = true; }
+        else if (raw a.eq("-fplt")) { s.opt.no_plt = false; }
+        else if (raw starts(a, "-ftls-model=") && (raw tls_model(string_slice(a, 12i64, a.len) ?| "")) != 0i64) { s.opt.tls_model = raw tls_model(string_slice(a, 12i64, a.len) ?| ""); }
         else if (raw a.eq("-fno-common")) { s.opt.common = false; }
         else if (raw a.eq("-ffreestanding") || raw a.eq("-fno-hosted")) { s.opt.freestanding = true; s.opt.no_builtin = true; }
         else if (raw a.eq("-fhosted") || raw a.eq("-fno-freestanding")) { s.opt.freestanding = false; s.opt.no_builtin = false; }
@@ -434,6 +450,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             if (!(raw charset_called(s.opt.strings_named, @s.opt.strings_in))) { drop complain(s, `npkcee doesn't know the character set in "&{a}": it has UTF-8, ASCII, ISO-8859-1, ISO-8859-15 and Windows-1252`); }
         }
         else if (raw is_for_others(a)) { if (!job.only_options && !s.opt.quiet) { drop warn(s, NO_LOC, 3i64, `"&{a}" is for another language, and does nothing for C`); } }
+        else if (raw a.eq("-pedantic")) { drop read_wish(s, "-Wpedantic"); }
+        else if (raw a.eq("-pedantic-errors")) { drop read_wish(s, "-Wpedantic"); s.opt.pedantic_errors = true; }
         else if (raw is_harmless(a)) { }
         else if (raw is_beyond(a)) { drop complain(s, `npkcee doesn't do what "&{a}" asks for`); }
         else if (raw starts(a, "-") && a.len > 1i64) { drop complain(s, `npkcee doesn't know the option "&{a}"`); }

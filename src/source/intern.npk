@@ -170,18 +170,26 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop word_both(s, "deprecated", Word.Deprecated); drop word_both(s, "format", Word.Format); drop word_both(s, "format_arg", Word.FormatArg);
     drop word_both(s, "nonnull", Word.NonNull); drop word_both(s, "sentinel", Word.Sentinel); drop word_both(s, "warn_unused_result", Word.MustUse); drop word_both(s, "nodiscard", Word.Nodiscard);
     drop word_both(s, "maybe_unused", Word.MaybeUnused); drop word_both(s, "artificial", Word.Artificial);
-    drop known(s, "cold"); drop known(s, "hot"); drop word_both(s, "nothrow", Word.Nothrow); drop known(s, "leaf"); drop known(s, "pure");
-    drop known(s, "malloc");
+    string[16]:hints = [ "cold", "hot", "pure", "malloc", "flatten", "noplt", "nocf_check", "force_align_arg_pointer", "no_caller_saved_registers", "retain", "noipa",
+        "designated_init", "flag_enum", "interrupt", "noinit", "persistent" ];
+    for (int64:i in 0i64...16i64) { drop word_both(s, hints[i], Word.Hint); }
+    // What these say is for GCC's own passes and analyser, or for another language.
+    string[25]:said = [ "noclone", "no_icf", "no_split_stack", "no_stack_limit", "null_terminated_string_arg", "tainted_args", "expected_throw", "fd_arg", "fd_arg_read", "fd_arg_write",
+        "nodirect_extern_access", "objc_nullability", "objc_root_class", "warn_if_not_aligned", "warn_unused", "access", "simd", "target_clones", "cf_check", "indirect_return",
+        "function_return", "indirect_branch", "leaf", "uncounted", "ms_hook_prologue" ];
+    for (int64:i in 0i64...25i64) { drop known(s, said[i]); }
+    drop word_both(s, "optimize", Word.Optimize); drop word_both(s, "assume_aligned", Word.AlignedPlace); drop word_both(s, "copy", Word.CopyFrom); drop word_both(s, "assume", Word.Assume);
+    drop word_both(s, "nothrow", Word.Nothrow);
     drop word_both(s, "alloc_size", Word.AllocSize); drop known(s, "alloc_align");
-    drop known(s, "assume_aligned"); drop word_both(s, "returns_nonnull", Word.GivesPlace); drop word_both(s, "no_instrument_function", Word.Unwatched); drop word_both(s, "stack_protect", Word.Guarded);
-    drop word_both(s, "unavailable", Word.Unavailable); drop known(s, "flatten");
+    drop word_both(s, "returns_nonnull", Word.GivesPlace); drop word_both(s, "no_instrument_function", Word.Unwatched); drop word_both(s, "stack_protect", Word.Guarded);
+    drop word_both(s, "unavailable", Word.Unavailable);
     drop known(s, "bounded"); drop word_both(s, "nonstring", Word.NonString);
     drop word_both(s, "no_profile_instrument_function", Word.Uncounted); drop word_both(s, "patchable_function_entry", Word.Padded); drop word_both(s, "musttail", Word.MustTail); drop word(s, "push_options", Word.PushOptions); drop word(s, "pop_options", Word.PopOptions); drop word(s, "reset_options", Word.ResetOptions); drop word_both(s, "no_sanitize", Word.NoSanitize); drop word_both(s, "no_sanitize_address", Word.NoSanitize); drop word_both(s, "no_sanitize_thread", Word.NoSanitize); drop word_both(s, "no_sanitize_memory", Word.NoSanitize);
     drop word_both(s, "no_sanitize_undefined", Word.NoSanitize); drop word_both(s, "no_sanitize_coverage", Word.NoSanitize); drop word_both(s, "no_address_safety_analysis", Word.NoSanitize); drop word_both(s, "disable_sanitizer_instrumentation", Word.NoSanitize);
     drop word_both(s, "counted_by", Word.CountedBy); drop word(s, "__error__", Word.Err); drop word(s, "__warning__", Word.Warn);
     drop word_both(s, "no_stack_protector", Word.Unprotected); drop word_both(s, "uninitialized", Word.LeftAlone); drop word_both(s, "zero_call_used_regs", Word.Clears); drop known(s, "sysv_abi"); drop known(s, "gcc_struct"); drop word_both(s, "ifunc", Word.Ifunc);
     drop word_both(s, "ms_abi", Word.Beyond); drop word_both(s, "ms_struct", Word.Beyond); drop word_both(s, "vectorcall", Word.Beyond); drop word_both(s, "naked", Word.Naked);
-    drop word_both(s, "interrupt", Word.Beyond); drop word_both(s, "scalar_storage_order", Word.Beyond); drop word_both(s, "address_space", Word.Beyond); drop word_both(s, "symver", Word.Symver);
+    drop word_both(s, "scalar_storage_order", Word.Beyond); drop word_both(s, "address_space", Word.Beyond); drop word_both(s, "symver", Word.Symver);
     drop known(s, "externally_visible");
     drop known(s, "unsequenced"); drop known(s, "reproducible"); drop known(s, "no_reorder"); drop word_both(s, "target", Word.Target);
     drop word(s, "memory", Word.Memory); drop word(s, "cc", Word.Cc);

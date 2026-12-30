@@ -7,12 +7,15 @@ use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../emit/debug.npk".*;
 use "../emit/function_text.npk".*;
+use "../driver/sanitizers.npk".*;
 use "../sema/room.npk".*;
 use "../sema/types.npk".*;
+use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
@@ -139,7 +142,20 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     }
     else {
         for (int64:i in 0i64...(is (s.opt.no_sse2 || s.opt.no_x87) : s.param_count : 0i64)) { Decl:p = s.decls[s.pdecls[s.first_param + i].i]; drop check_registers(s, raw how(s, raw unqual(p.ty), false), p.loc); }
-        for (int64:i in 0i64...s.param_count) { drop receive(s, s.pdecls[s.first_param + i], @left, s.decls[f.i].old_style); }
+        for (int64:i in 0i64...s.param_count) {
+            int64:first = s.cir.params.count;
+            drop receive(s, s.pdecls[s.first_param + i], @left, s.decls[f.i].old_style);
+            // Nobody may call it with a null pointer there.
+            bool:asked = s.decls[f.i].nonnull == -1i64 || i < 62i64 && ((s.decls[f.i].nonnull >> i) & 1i64) == 1i64;
+            if (asked && s.cir.params.count == first + 1i64 && s.cir.params[first].ty == M_PTR && s.cir.params[first].byval == 0i64 && !s.opt.null_is_place && (s.opt.sanitize & SAN_NONNULL_ARG) == 0i64) {
+                s.cir.params[first].solid = true;
+            }
+        }
+        if ((s.decls[f.i].hints & HINT_INTERRUPT) != 0i64 && s.cir.params.count > 0i64) {
+            // What the processor puts on the stack: five words.
+            s.cir.params[0i64].byval = 40i64;
+            s.cir.params[0i64].align = 8i64;
+        }
         drop receive_rooms(s, f.i);
     }
     drop prepare_labels(s, body);

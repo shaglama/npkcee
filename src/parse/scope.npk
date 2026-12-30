@@ -172,6 +172,9 @@ pub func:keep_words = NIL(Decl->:to, Decl:from) never fails {
     to.no_string = to.no_string || from.no_string;
     to.says_signed = to.says_signed || from.says_signed;
     if (from.sentinel != 0i64) { to.sentinel = from.sentinel; }
+    to.hints = to.hints | from.hints;
+    if (from.gives_aligned != 0i64) { to.gives_aligned = from.gives_aligned; }
+    if (from.tls_model != 0i64) { to.tls_model = from.tls_model; }
     pass NIL;
 };
 

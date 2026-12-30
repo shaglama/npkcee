@@ -218,6 +218,7 @@ func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:
             (*) { drop err(s, loc, SYN + 91i64, `npkcee doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
         }
     }
+    if (o.len == 0i64) { w.text = "X"; reg = true; }              // "" is satisfied with anything
     QT:ty = s.exprs[o.e.i].ty;
     if (reg && raw asm_machine(s, ty) == M_NONE && !(raw is_array(s, ty) && !is_out) && !(raw is_bad(ty))) {
         // No register holds this one.

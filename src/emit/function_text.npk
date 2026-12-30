@@ -185,7 +185,7 @@ pub func:pass_text = string(Pass:p) never fails {
     if (p.byval > 0i64) { pass `ptr byval([&{p.byval} x i8]) align &{p.align}`; }
     if (p.sret > 0i64) { pass `ptr sret([&{p.sret} x i8]) align &{p.align}`; }
     if (p.ext != 0i64) { pass raw machine_name(p.ty) + (is (p.ext == 1i64) : " zeroext" : " signext"); }
-    pass raw machine_name(p.ty);
+    pass raw machine_name(p.ty) + (is (p.solid) : " nonnull" : "");
 };
 
 func:put_arguments = NIL(Session->:s, Ins:x) never fails {
@@ -216,6 +216,7 @@ func:call_text = string(Session->:s, Ins:x) never fails {
     t = "";
     if (x.sig.noreturn) { t = t + " noreturn"; }
     if (x.sig.returns_twice) { t = t + " returns_twice"; }
+    if (x.sig.merged) { t = t + " alwaysinline"; }
     if (s.rounds_somewhere) { t = t + " strictfp"; }
     if (x.op == IOp.Invoke) { t = t + ` to label %b&{x.m} unwind label %b&{x.v =>! int64}`; }
     pass t;
@@ -316,6 +317,8 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
         (Intrin.Fabs) { pass `call &{t} @llvm.fabs.&{f}(&{a})`; },
         (Intrin.Expect) { pass `call &{t} @llvm.expect.&{t}(&{a}, &{raw typed(s, x.b)})`; },
         (Intrin.ExpectSo) { pass `call &{t} @llvm.expect.with.probability.&{t}(&{a}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)})`; },
+        (Intrin.Prefetch) { pass `call void @llvm.prefetch.p0(&{a}, i32 &{x.n}, i32 &{x.m}, i32 1)`; },
+        (Intrin.Apart) { pass `call &{t} @llvm.arithmetic.fence.&{f}(&{a})`; },
         (Intrin.Copysign) { pass `call &{t} @llvm.copysign.&{f}(&{a}, &{raw typed(s, x.b)})`; },
         (Intrin.ReturnAddress) { pass `call ptr @llvm.returnaddress(&{a})`; },
         (Intrin.FrameAddress) { pass `call ptr @llvm.frameaddress.p0(&{a})`; },
@@ -557,6 +560,40 @@ pub func:room_words = string(Session->:s, Decl:d) never fails {
     pass is (d.room_times != 0i64) : ` allocsize(&{by}, &{times})` : ` allocsize(&{by})`;
 };
 
+// What goes before what a function returns, in LLVM's words: how it's called, and what's known of a pointer that it returns.
+pub func:return_words = string(Session->:s, Decl:d) never fails {
+    string:t = is ((d.hints & HINT_INTERRUPT) != 0i64) : "x86_intrcc " : "" + "";
+    if (d.kind != DKind.Func || !(raw is_pointer(s, raw elem_of(s, d.ty)))) { pass t; }
+    if ((d.hints & HINT_NEW) != 0i64) { t = t + "noalias "; }
+    if (d.gives_place && !s.opt.null_is_place && (s.opt.sanitize & SAN_NONNULL_RET) == 0i64) { t = t + "nonnull "; }
+    if (d.gives_aligned > 0i64) { t = t + `align &{d.gives_aligned} `; }
+    pass t;
+};
+
+// What's known of a function by its attributes, or asked for it. `here` is whether this is its body.
+pub func:hint_words = string(Session->:s, Decl:d, bool:here) never fails {
+    string:t = is ((s.opt.no_plt || (d.hints & HINT_NO_PLT) != 0i64) && !here) : " nonlazybind" : "" + "";
+    if (d.hints == 0i64) { pass t; }
+    if (!d.noreturn && !d.returns_twice) {
+        if ((d.hints & HINT_CONST) != 0i64) { t = t + " memory(none) willreturn nounwind"; }
+        else if ((d.hints & HINT_PURE) != 0i64) { t = t + " memory(read) willreturn nounwind"; }
+    }
+    if ((d.hints & HINT_COLD) != 0i64) { t = t + " cold"; }
+    else if ((d.hints & HINT_HOT) != 0i64) { t = t + " hot"; }
+    if ((d.hints & HINT_NO_CF) != 0i64) { t = t + " nocf_check"; }
+    if ((d.hints & HINT_REALIGN) != 0i64 && here) { t = t + ` "stackrealign"`; }
+    if ((d.hints & HINT_SAVES) != 0i64) { t = t + ` "no_caller_saved_registers"`; }
+    if ((d.hints & HINT_NO_OPT) != 0i64 && here && !d.inline_always) { t = t + " optnone"; }
+    pass t;
+};
+
+// Of a variable that each thread has one of.
+pub func:thread_words = string(Session->:s, Decl:d) never fails {
+    if (!d.tls) { pass ""; }
+    int64:n = is (d.tls_model != 0i64) : d.tls_model : s.opt.tls_model;
+    pass is (n <= 1i64) : "thread_local " + "" : `thread_local(&{is (n == 2i64) : "localdynamic" : (is (n == 3i64) : "initialexec" : "localexec")}) `;
+};
+
 // The attributes that all functions for one processor have. The command's has the first two groups: the second one is for a file that rounds in more than one way.
 pub func:group_of = string(Session->:s, Decl:d, bool:rounds) never fails {
     int64:more = is (rounds) : 1i64 : 0i64;
@@ -617,16 +654,16 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     string:counts = is (counters > 0i64 && s.opt.counts_to.len > 0i64) : raw counters_name(s, f.i) : "";
     int64:at = s.code.count;
     int64:first = s.refs.count;
-    drop put_code(s, `&{raw ext_name(s.cir.ret_ext)}&{raw pair_name(s.cir.ret, s.cir.ret2)} &{raw body_name(s, f.i)}(`);
+    drop put_code(s, `&{raw return_words(s, d)}&{raw ext_name(s.cir.ret_ext)}&{raw pair_name(s.cir.ret, s.cir.ret2)} &{raw body_name(s, f.i)}(`);
     for (int64:i in 0i64...s.cir.params.count) { drop put_code(s, `&{is (i > 0i64) : ", " : ""}&{raw pass_text(s.cir.params[i])} %p&{i}`); }
     if ((raw desc(s, d.ty)).proto == Proto.Variadic) { drop put_code(s, is (s.cir.params.count > 0i64) : ", ..." : "..."); }
     drop put_code(s, ")");
     if (d.inline_always && !d.naked) { drop put_code(s, " alwaysinline"); }
-    if (d.inline_never && !d.inline_always || d.naked) { drop put_code(s, " noinline"); }
+    if ((d.inline_never || (d.hints & (HINT_ALONE | HINT_NO_OPT)) != 0i64) && !d.inline_always || d.naked) { drop put_code(s, " noinline"); }
     if (d.naked) { drop put_code(s, " naked"); }
     if (!d.naked && d.is_inline && !d.inline_always && !d.inline_never) { drop put_code(s, " inlinehint"); }
     if (d.noreturn) { drop put_code(s, " noreturn"); }
-    drop put_code(s, raw room_words(s, d));
+    drop put_code(s, raw room_words(s, d) + raw hint_words(s, d, true));
     bool:always = d.guarded && (s.opt.protects_asked || s.opt.protector.len > 0i64);
     if (!d.unprotected && !d.naked) { drop put_code(s, is (always) : " sspreq" : s.opt.protector + ""); }
     if (!d.unwatched && !d.naked) { drop put_code(s, s.opt.counts); }

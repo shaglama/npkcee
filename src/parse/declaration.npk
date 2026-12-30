@@ -22,6 +22,7 @@ use "../lower/functions.npk".*;
 use "./attributes.npk".*;
 use "./declarator.npk".*;
 use "./expression.npk".*;
+use "./file_asm.npk".*;
 use "./initializer.npk".*;
 use "./scope.npk".*;
 use "./specifiers.npk".*;
@@ -377,7 +378,7 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c, bool:in_for, Spec:befor
         if (raw is_modified(s, v.ty)) { drop open_reach(s, s.scope, false); }
         if (v.kind == DKind.Typedef) { drop declare_typedef(s, v); }
         else if (v.kind == DKind.Func) {
-            if (in_for) { drop err(s, v.loc, SYN + 56i64, "a loop has variables of its own, but no functions"); }
+            if (in_for && raw is_asked(s, v.loc, " pedantic ")) { drop warn_as(s, v.loc, " pedantic ", SYN + 56i64, "a loop has variables of its own, but no functions"); }
             if (raw is_asked(s, v.loc, " nested-externs ")) { drop warn_as(s, v.loc, " nested-externs ", TYP + 279i64, `"&{raw name_of(s, v.name)}" isn't this function's, and is declared in here`); }
             discard(raw declare_function(s, @p, v));
             if (raw at(s, Tok.LBrace)) { relay wrong(s, 61i64, "a function can't be written inside another"); }
@@ -514,6 +515,16 @@ func:not_as_said = bool(Session->:s, TypeDesc:d, DOp:op) never fails {
     pass false;
 };
 
+// The processor calls it, with a pointer to what it was doing and maybe the number of an error, and it goes back with an instruction of its own.
+func:check_interrupt = NIL(Session->:s, DeclId:f) never fails {
+    Decl:d = s.decls[f.i];
+    QT:ret = raw elem_of(s, d.ty);
+    bool:fine = raw is_void(s, ret) && s.param_count >= 1i64 && s.param_count <= 2i64 && raw is_pointer(s, s.decls[s.pdecls[s.first_param].i].ty);
+    if (fine && s.param_count == 2i64) { QT:ty = s.decls[s.pdecls[s.first_param + 1i64].i].ty; fine = raw is_integer(s, ty) && raw size_of(s, ty) == 8i64; }
+    if (!fine) { drop err(s, d.loc, TYP + 344i64, "a function with the attribute \"interrupt\" returns nothing, and takes a pointer and maybe an unsigned long"); }
+    pass NIL;
+};
+
 func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
     Decl:v = given;
     if (v.alias.i != 0i64 || v.weakref) { drop stand_alone(s, @v, "which has a body"); }
@@ -580,6 +591,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
     Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
     drop link_sizes(s, @c, sizes);
     for (int64:i in 0i64...op.size_count) { drop link(s, @c, s.param_sizes[op.sizes + i]); }
+    if ((s.decls[f.i].hints & HINT_INTERRUPT) != 0i64) { drop check_interrupt(s, f); }
     int64:errors = s.errors;
     int64:nest = s.nest;
     bool:rounds = s.rounds;
@@ -611,10 +623,7 @@ func:external_declaration = NIL(Session->:s) {
     if (raw at(s, Tok.KwStaticAssert)) { pass relay static_assertion(s); }
     if (raw at(s, Tok.KwAsm)) {
         drop advance(s);
-        relay expect(s, Tok.LParen, `"("`);
-        drop list_push(@s.file_asm, relay string_name(s));
-        relay expect(s, Tok.RParen, `")"`);
-        pass relay expect(s, Tok.Semi, `";"`);
+        pass relay file_assembly(s);
     }
     Spec:p = relay specifiers(s, true);
     if (!p.infer && raw accept(s, Tok.Semi)) { pass raw nameless(s, @p); }

@@ -174,6 +174,9 @@ pub struct:Options = {
     int64:padded_before;        // and how many of them come before its address
     bool:no_dollars;            // -fno-dollars-in-identifiers
     bool:all_in_memory;         // -fpcc-struct-return: every struct is returned in memory
+    bool:pedantic_errors;       // -pedantic-errors: what ISO C doesn't have is an error, whatever -w says
+    bool:no_plt;                // -fno-plt: functions of other files are called by where they are, and not through a table of jumps
+    int64:tls_model;            // -ftls-model=, as in Decl
     bool:null_is_place;         // -fno-delete-null-pointer-checks: there can be something at address 0
     int64:small;                // 1 for -Os, 2 for -Oz
     string:protector;           // -fstack-protector and its stronger kinds, as an attribute of LLVM's
@@ -394,7 +397,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, no_headers: false, nameless: false, cpu: 0i64, no_tables: false, exceptions: false, no_cfi: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), comment_level: 3i64, const_strings: false, of_system: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, small_pic: false, optimize: false,
-        wrapv: false, trapv: false, c94: false, c89: false, gnu_inline: false, hides: false, protects_names: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, files_in: Charset.Utf8, strings_in: Charset.Utf8, strings_named: "UTF-8", bits_unsigned: false, comments: false, no_sse: false, no_sse2: false, no_x87: false, features: "", more_words: "", more_flags: raw list_init::<string>(2i64), padded: 0i64, padded_before: 0i64, no_dollars: false, all_in_memory: false, null_is_place: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, gcov: "", notes_to: "", counts_to: "", gcov_atomic: false, watched: "", unwatched: "", unwatched_files: "", sanitize: 0i64, goes_on: 0i64, traps: 0i64, minimal: false, scopes: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
+        wrapv: false, trapv: false, c94: false, c89: false, gnu_inline: false, hides: false, protects_names: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, files_in: Charset.Utf8, strings_in: Charset.Utf8, strings_named: "UTF-8", bits_unsigned: false, comments: false, no_sse: false, no_sse2: false, no_x87: false, features: "", more_words: "", more_flags: raw list_init::<string>(2i64), padded: 0i64, padded_before: 0i64, no_dollars: false, all_in_memory: false, null_is_place: false, pedantic_errors: false, no_plt: false, tls_model: 0i64, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, gcov: "", notes_to: "", counts_to: "", gcov_atomic: false, watched: "", unwatched: "", unwatched_files: "", sanitize: 0i64, goes_on: 0i64, traps: 0i64, minimal: false, scopes: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
     };
 };
 
@@ -470,7 +473,7 @@ pub func:new_session = Session(move Options:opt) never fails {
     drop list_push(@s.params, NO_QT);
     drop list_push(@s.records, Record{
         tag: NO_SYM, ty: NO_TYPE, is_union: false, is_enum: false, complete: false, packed: false, flexible: false, transparent: false,
-        first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM });
+        first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, hints: 0i64 });
     drop list_push(@s.members, Member{
         name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC });
     drop list_push(@s.decls, BLANK_DECL);

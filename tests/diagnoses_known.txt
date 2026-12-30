@@ -4,7 +4,6 @@ attr-access-read-only
 attr-access-read-write
 attr-access-write-only
 attr-alloc_align-2
-attr-assume_aligned-2
 attr-malloc
 attr-mode-1
 attr-unavailable-2
@@ -40,14 +39,12 @@ anon-struct-8
 array-const-3
 atomic-fetch-bool
 atomic-invalid
-attr-assume-2
 binary-constants-3
 bitfld-21
 c11-anon-struct-3
 c11-attr-syntax-1
 c11-binary-constants-2
 c11-complit-1
-c11-empty-init-1
 c11-enum-1
 c11-enum-4
 c11-labels-3
@@ -55,7 +52,6 @@ c11-noreturn-3
 c11-parm-omit-1
 c11-static-assert-8
 c2x-attr-deprecated-2
-c2x-attr-deprecated-3
 c2x-attr-deprecated-4
 c2x-attr-fallthrough-2
 c2x-attr-fallthrough-3
@@ -119,10 +115,8 @@ c99-const-expr-8
 c99-const-expr-9
 c99-flex-array-3
 c99-flex-array-5
-c99-flex-array-7
 c99-flex-array-typedef-3
 c99-flex-array-typedef-5
-c99-flex-array-typedef-7
 c99-func-4
 c99-impl-decl-1
 c99-impl-int-1
@@ -141,7 +135,6 @@ c99-typedef-1
 case-const-3
 comp-goto-3
 comp-return-1
-compound-literal-1
 decl-nospec-3
 diag-aka-2
 dollar
@@ -165,11 +158,9 @@ inline-9
 label-compound-stmt-1
 lvalue-6
 lvalue-7
-nonnull-2
 old-style-prom-3
 ordered-comparison-3
 parse-decl-after-label
-pointer-arith-8
 pr15236
 pr29521-2
 pr30551-3
@@ -214,7 +205,6 @@ always_inline3
 anon-struct-14
 attr-access
 attr-access-3
-attr-copy
 attr-section
 bconstp-4
 builtin-complex-err-2
@@ -295,7 +285,6 @@ O16384
 attr-ms_struct-packed1
 bf-ms-layout-3
 bf-ms-layout-4
-c11-atomic-2
 c2x-has-c-attribute-2
 c2x-has-c-attribute-3
 c90-array-lval-2
@@ -331,10 +320,8 @@ c90-digraph-1
 vla-24
 # Clang refuses these too
 20031002-1
-Walloca-15
 Walloca-16
 Wbuiltin-declaration-mismatch-3
-Wold-style-definition-2
 Woverlength-strings-pedantic-c89-asm
 Woverlength-strings-pedantic-c90-asm
 Woverlength-strings-pedantic-c99-asm
@@ -354,8 +341,6 @@ attr-copy-7
 attr-copy-8
 attr-weak-hidden-1
 attr-weakref-1
-auto-init-pr104550-2
-auto-init-pr104550-3
 builtin-apply1
 builtin-apply2
 builtin-apply3
@@ -365,14 +350,9 @@ builtin-has-attribute
 builtin-return-1
 builtin-tgmath-1
 builtin-unreachable-1
-builtins-1
 builtins-32
-builtins-55
-builtins-57
 builtins-60
-c11-align-7
 c11-atomic-1
-c11-stdarg-2
 c11-stdarg-3
 c23-attr-syntax-8
 c2x-nullptr-5
@@ -446,7 +426,6 @@ gimplefe-7
 gimplefe-8
 gimplefe-9
 globalalias
-gnu11-align-1
 iec-559-macros-2
 iec-559-macros-3
 iec-559-macros-4
@@ -473,8 +452,6 @@ parm-forwdecl-2
 parm-forwdecl-4
 parm-impl-decl-1
 parm-impl-decl-3
-pr100887
-pr101294
 pr103248
 pr105140
 pr105635
@@ -486,7 +463,6 @@ pr33919
 pr34351
 pr36901-1
 pr36901-2
-pr38245-3
 pr38338
 pr43564
 pr44290-1
@@ -529,7 +505,6 @@ reciprocal-math-1
 reciprocal-math-2
 rounding-math-1
 rounding-math-2
-spec-barrier-3
 stack-usage-2
 stdint-width-1
 strlenopt-55
@@ -541,7 +516,6 @@ uninit-29-gimple
 uninit-30-gimple
 uninit-31-gimple
 uninit-pr90394-1-gimple
-va-arg-5
 va-arg-pack-2
 var-expand3
 visibility-10
@@ -692,13 +666,6 @@ pr87985
 pr95115
 setjmp-3
 setjmp-4
-sibcall-1
-sibcall-10
-sibcall-2
-sibcall-3
-sibcall-4
-sibcall-9
-signbit-6
 spec-options
 split-1
 split-2

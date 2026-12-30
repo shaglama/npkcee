@@ -15,11 +15,13 @@ use "../driver/sanitizers.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/formats.npk".*;
 use "../sema/linker_names.npk".*;
+use "../sema/operators.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "./expression.npk".*;
+use "./hints.npk".*;
 use "./scope.npk".*;
 use "./strings.npk".*;
 use "./tokens.npk".*;
@@ -36,13 +38,14 @@ pub struct:Attrs = {
     SymId:cleanup;
     bool:falls;         // `fallthrough`, which is a statement's
     bool:tail;          // and `musttail`, a return's
+    ExprId:assumed;     // assume(...), which is a statement's too: this is so
     SymId:counted;      // counted_by(NAME)
     Loc:counted_at;
     Loc:loc;
 };
 
 pub func:no_attrs = Attrs() never fails {
-    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, falls: false, tail: false, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
+    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
 };
 
 // What -fzero-call-used-regs= and the attribute zero_call_used_regs take: the registers that a function clears before it goes back.
@@ -55,7 +58,7 @@ pub func:cleared = string(string:t) never fails {
 };
 
 // `( "text" )`, whose bytes become a name.
-func:string_argument = SymId(Session->:s) {
+pub func:string_argument = SymId(Session->:s) {
     relay expect(s, Tok.LParen, `"("`);
     SymId:name = relay string_name(s);
     relay expect(s, Tok.RParen, `")"`);
@@ -331,8 +334,22 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
             }
             pass relay expect(s, Tok.RParen, `")"`);
         },
-        (Word.MayAlias, Word.TlsModel, Word.Const, Word.Artificial, Word.KnownAttribute) { },
+        (Word.Hint) { a.d.hints = a.d.hints | raw hint_of(raw name_of(s, name.sym)); },
+        (Word.Optimize) { pass relay optimize_attribute(s, a); },
+        (Word.AlignedPlace) { pass relay aligned_attribute(s, a, name.loc); },
+        (Word.TlsModel) { pass relay tls_attribute(s, a, name.loc); },
+        (Word.Assume) {
+            relay expect(s, Tok.LParen, `"("`);
+            ExprId:e = raw condition(s, relay conditional(s));
+            // It's never worked out, so one that does something says nothing.
+            if (!(raw is_bad_expr(s, e)) && raw is_quiet(s, e)) { a.assumed = is (a.assumed.i == 0i64) : e : raw logical(s, EOp.LogAnd, a.assumed, e, name.loc); }
+            else if (a.assumed.i == 0i64) { a.assumed = raw int_of(s, 1i64, T_INT, name.loc); }
+            pass relay expect(s, Tok.RParen, `")"`);
+        },
+        (Word.CopyFrom) { pass relay copy_attribute(s, a, name.loc); },
+        (Word.MayAlias, Word.Const, Word.Artificial, Word.KnownAttribute) { if (w == Word.Const) { a.d.hints = a.d.hints | HINT_CONST; } },
         (*) {
+            if (name.kind == Tok.KwConst) { a.d.hints = a.d.hints | HINT_CONST; }
             if (name.kind != Tok.KwConst && name.kind != Tok.KwInline && (standard || !(raw is_unheard(s, vendor, name.sym)))) {
                 string:whose = is (vendor.i == 0i64) : "" : raw name_of(s, vendor) + "::";
                 drop warn(s, name.loc, TYP + 52i64, `npkcee doesn't know the attribute "&{whose}&{raw name_of(s, name.sym)}", and does nothing with it`);

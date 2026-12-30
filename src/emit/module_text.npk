@@ -259,8 +259,8 @@ pub func:object_align = int64(Session->:s, Decl:d) never fails {
 
 func:write_variable = NIL(Session->:s, NioW->:out, int64:n) {
     Decl:d = s.decls[n];
-    string:place = is (d.section.i != 0i64) : `, section "&{raw quoted(raw name_of(s, d.section))}"` : "";
-    string:tls = is (d.tls) : "thread_local " : "";
+    string:place = is (d.section.i != 0i64) : `, section "&{raw quoted(raw name_of(s, d.section))}"` : is ((d.hints & HINT_NO_INIT) != 0i64) : `, section ".noinit"` : is ((d.hints & HINT_PERSISTENT) != 0i64) : `, section ".persistent"` : "" + "";
+    string:tls = raw thread_words(s, d);
     if (!d.defined) {
         string:weak = is (d.weak || !d.strongly) : "extern_weak " : "external ";
         string:ty = is (raw is_complete(s, d.ty)) : raw type_words(s, d.ty) : "[0 x i8]";
@@ -312,7 +312,7 @@ func:signature = string(Session->:s, int64:n, string:name, bool:named, string:mo
         }
     }
     if (d.proto != Proto.Fixed) { t = t + (is (count > 0i64) : ", ..." : "..."); }
-    pass (is (back.ext == 1i64) : "zeroext " : (is (back.ext == 2i64) : "signext " : "")) + raw returned(back) + " " + name + t + more + ")";
+    pass raw return_words(s, s.decls[n]) + (is (back.ext == 1i64) : "zeroext " : (is (back.ext == 2i64) : "signext " : "")) + raw returned(back) + " " + name + t + more + ")";
 };
 
 // The body called `own` wants to know how large some members are, as in lower/calls.npk, and calls from other files don't say. This is
@@ -330,7 +330,7 @@ func:passed_on = string(Session->:s, int64:n, string:own) never fails {
     pass t + `  ret &{ret}&{is (nothing) : "" : " %r"}` + "\n}\n";
 };
 
-func:plain_pass = Pass(int64:ty) never fails { pass Pass{ val: 0i64, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64 }; };
+func:plain_pass = Pass(int64:ty) never fails { pass Pass{ val: 0i64, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false }; };
 
 func:write_pool = NIL(NioW->:out, List<uint8>->:pool, int64:from, int64:len) {
     int64:at = from;
@@ -397,16 +397,22 @@ func:write_callers = NIL(Session->:s, NioW->:out, string:name, bool:at_start) {
 };
 
 func:write_used = NIL(Session->:s, NioW->:out) {
+    // The linker may drop what the compiler has to keep, but for those with `retain`.
+    relay write_kept(s, out, "llvm.compiler.used", 0i64);
+    pass relay write_kept(s, out, "llvm.used", HINT_RETAIN);
+};
+
+func:write_kept = NIL(Session->:s, NioW->:out, string:name, int64:hint) {
     string:t = "";
     int64:count = 0i64;
     for (int64:i in 0i64...s.globals.count) {
         Decl:d = s.decls[s.globals[i].i];
-        if (!d.used || !d.defined || !d.needed || d.kind == DKind.Func && !(raw has_text(s, d))) { continue; }
+        if ((d.hints & HINT_RETAIN) != hint || !d.used && hint == 0i64 || !d.defined || !d.needed || d.kind == DKind.Func && !(raw has_text(s, d))) { continue; }
         t = t + (is (count > 0i64) : ", " : "") + "ptr " + raw global_name(s, s.globals[i].i);
         count += 1i64;
     }
     if (count == 0i64) { pass NIL; }
-    pass relay nio_put(out, `@llvm.compiler.used = appending global [&{count} x ptr] [&{t}], section "llvm.metadata"` + "\n");
+    pass relay nio_put(out, `@&{name} = appending global [&{count} x ptr] [&{t}], section "llvm.metadata"` + "\n");
 };
 
 // For -fstack-usage: each function's name for the linker, and what's said of it but for how many bytes it takes.
@@ -464,7 +470,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         if (d.alias.i != 0i64) {
             string:kind = is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "");
             string:ty = is (d.kind == DKind.Func) : "void ()" : `[&{raw size_of(s, d.ty)} x i8]`;
-            relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}&{is (d.tls) : "thread_local " : ""}&{is (d.chosen) : "ifunc" : "alias"} &{ty}, ptr &{raw global_name(s, raw stands_for(s, d.slot))}` + "\n");
+            relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}&{raw thread_words(s, d)}&{is (d.chosen) : "ifunc" : "alias"} &{ty}, ptr &{raw global_name(s, raw stands_for(s, d.slot))}` + "\n");
         }
         else if (d.kind == DKind.Var) { relay write_variable(s, out, n); }
     }
@@ -500,7 +506,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
             relay write_code(s, out, s.bodies[d.body]);
             continue;
         }
-        relay nio_put(out, "\n" + `declare &{is (d.weak || !d.strongly) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n, raw global_name(s, n), false, "")}&{is (d.nothrow && s.opt.exceptions) : " nounwind" : ""}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}&{raw room_words(s, d)}&{raw not_called_words(s, d)}` + "\n");
+        relay nio_put(out, "\n" + `declare &{is (d.weak || !d.strongly) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n, raw global_name(s, n), false, "")}&{is (d.nothrow && s.opt.exceptions) : " nounwind" : ""}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}&{raw room_words(s, d)}&{raw hint_words(s, d, false)}&{raw not_called_words(s, d)}` + "\n");
     }
     if (s.big_atomics) {
         relay nio_put(out, "\ndeclare void @__atomic_load(i64, ptr, ptr, i32)\ndeclare void @__atomic_store(i64, ptr, ptr, i32)\n");

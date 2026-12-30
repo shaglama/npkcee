@@ -81,9 +81,9 @@ pub func:is_nothing = bool(Wide:a) never fails {
     pass true;
 };
 
-func:wide_not = Wide(Wide:a) never fails { Wide:r = a; for (int64:i in 0i64...LIMBS) { r.limb[i] = ~a.limb[i]; } pass r; };
+pub func:wide_not = Wide(Wide:a) never fails { Wide:r = a; for (int64:i in 0i64...LIMBS) { r.limb[i] = ~a.limb[i]; } pass r; };
 
-func:wide_sum = Wide(Wide:a, Wide:b, bool:one_more) never fails {
+pub func:wide_sum = Wide(Wide:a, Wide:b, bool:one_more) never fails {
     Wide:r = a;
     uint128:carry = is (one_more) : 1u128 : 0u128;
     for (int64:i in 0i64...LIMBS) {
@@ -124,7 +124,7 @@ pub func:wide_shifted_left = Wide(Wide:a, int64:by) never fails {
     pass r;
 };
 
-func:wide_shifted_right = Wide(Wide:a, int64:by) never fails {
+pub func:wide_shifted_right = Wide(Wide:a, int64:by) never fails {
     Wide:r = raw blank();
     uint64:fill = is (raw is_below_zero(@a)) : ~0u64 : 0u64;
     int64:limbs = by / 64i64;

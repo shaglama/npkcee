@@ -1,0 +1,108 @@
+// asm outside of any function, with operands, as GCC has it since version 15. They're constants and addresses, and so they're written into the text here.
+
+mod:file_asm;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/settled.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./statement.npk".*;
+use "./tokens.npk".*;
+
+func:has_letter = bool(Session->:s, AsmOperand:o, uint8:c) never fails {
+    for (int64:i in 0i64...o.len) { if (s.text[o.at + i] == c) { pass true; } }
+    pass false;
+};
+
+// The name that the assembler has for `f`, and how far on. What it's about has to be in the program then.
+func:symbol_text = string(Session->:s, Fixed:f) never fails {
+    s.decls[f.n].used = true;
+    s.decls[f.n].seen = true;
+    s.decls[f.n].read = true;
+    string:t = raw name_of(s, is (s.decls[f.n].link_name.i != 0i64) : s.decls[f.n].link_name : s.decls[f.n].name) + "";
+    if (f.add == 0i64) { pass move(t); }
+    pass `&{f.add}+&{t}`;
+};
+
+// The operand `o` where the text has it with the letters `how`: "" for as it is, and "c" and "cc" for no more than the number or the name.
+func:operand_text = string(Session->:s, AsmOperand:o, string:how, Loc:loc) never fails {
+    if (raw is_bad_expr(s, o.e)) { pass ""; }
+    if (raw has_letter(s, o, 109u8)) {                      // "m": a place
+        Fixed:p = raw fixed_place(s, o.e);
+        if (!s.exprs[o.e.i].lval || !p.fine || p.base != Base.Decl) { drop err(s, s.exprs[o.e.i].loc, SYN + 96i64, "outside of a function an asm knows only what's there for as long as the program is"); pass ""; }
+        pass raw symbol_text(s, p) + "(%rip)";
+    }
+    ExprId:e = raw settled(s, raw value_of(s, o.e), true);
+    string:sign = is (how.len == 0i64) : "$" : "" + "";
+    if (raw is_int(s, e)) {
+        int128:v = s.exprs[e.i].v =>! int128;
+        int64:n = v =>! int64;
+        pass sign + (is (raw how.eq("n")) : `&{0i64 -% n}` : `&{n}`);
+    }
+    Fixed:f = raw fixed_value(s, e);
+    if (!f.fine || f.minus != 0i64 || f.base != Base.Decl) { drop err(s, s.exprs[o.e.i].loc, SYN + 96i64, "outside of a function an asm takes numbers that are known now, and addresses"); pass ""; }
+    if (raw has_letter(s, o, 58u8)) { sign = ""; }          // ":" says that the text defines it
+    pass sign + raw symbol_text(s, f);
+};
+
+// After `asm` and what goes with it, up to its end.
+pub func:file_assembly = NIL(Session->:s) {
+    Loc:loc = s.tok.loc;
+    discard(relay asm_statement(s, loc));
+    AsmStmt:x = s.asms[s.asms.count - 1i64];
+    if (x.basic) { drop list_push(@s.file_asm, raw intern(s, raw template_of(s, x))); pass NIL; }
+    if (x.label_count > 0i64) { drop err(s, loc, SYN + 96i64, "there's nothing to jump to outside of a function"); }
+    if (x.clobber_count > 0i64) { drop err(s, loc, SYN + 96i64, "outside of a function no register has anything in it"); }
+    string:t = raw template_of(s, x);
+    string:out = "";
+    int64:from = 0i64;
+    int64:i = 0i64;
+    while (i < t.len) decreases t.len - i {
+        if (t.ptr[i] != 37u8) { i += 1i64; continue; }
+        out = out + (string_slice(t, from, i) ?| "");
+        i += 1i64;
+        int64:letters = i;
+        while (i < t.len && (t.ptr[i] | 32u8) >= 97u8 && (t.ptr[i] | 32u8) <= 122u8) decreases t.len - i { i += 1i64; }
+        string:how = (string_slice(t, letters, i) ?| "") + "";
+        int64:which = -1i64;
+        if (i < t.len && t.ptr[i] >= 48u8 && t.ptr[i] <= 57u8) {
+            which = 0i64;
+            while (i < t.len && t.ptr[i] >= 48u8 && t.ptr[i] <= 57u8) decreases t.len - i { which = which *% 10i64 +% (t.ptr[i] => int64) - 48i64; i += 1i64; }
+        }
+        else if (i < t.len && t.ptr[i] == 91u8) {
+            int64:name = i + 1i64;
+            while (i < t.len && t.ptr[i] != 93u8) decreases t.len - i { i += 1i64; }
+            string:called = (string_slice(t, name, i) ?| "") + "";
+            for (int64:k in 0i64...x.outs + x.ins) { if (raw sym_reads(s, s.asm_operands[x.first + k].name, called)) { which = k; } }
+            i += 1i64;
+        }
+        else if (i < t.len && how.len == 0i64) {
+            // %% and the like, and %= for a number that no other asm has
+            uint8:c = t.ptr[i];
+            out = out + (is (c == 61u8) : `&{s.file_asm.count}` : (string_slice(t, i, i + 1i64) ?| "") + "");
+            i += 1i64;
+            from = i;
+            continue;
+        }
+        if (which < 0i64 || which >= x.outs + x.ins) { drop err(s, loc, SYN + 96i64, "this asm's text asks for an operand that it doesn't have"); pass NIL; }
+        out = out + raw operand_text(s, s.asm_operands[x.first + which], how, loc);
+        from = i;
+    }
+    out = out + (string_slice(t, from, t.len) ?| "");
+    drop list_push(@s.file_asm, raw intern(s, out));
+    pass NIL;
+};
+
+func:template_of = string(Session->:s, AsmStmt:x) never fails {
+    string:t = "";
+    List<uint8>:b = raw list_init::<uint8>(64i64);
+    for (int64:i in 0i64...x.len) { drop list_push(@b, s.text[x.at + i]); }
+    if (b.count == 0i64) { pass ""; }
+    uint8[]:view = b[0i64...b.count];
+    pass string_from_bytes(view.ptr, view.len) + "";
+};

@@ -126,6 +126,9 @@ func:say_as = NIL(Session->:s, Said:how, Loc:loc, string:names, int64:code, stri
 
 // How to say a warning with these names at `loc`. -w keeps it away, whatever else is said of it, and nothing is said of the system's own headers.
 pub func:warning_at = Said(Session->:s, Loc:loc, string:names) never fails {
+    if (s.opt.pedantic_errors && raw is_pedantic(names) && !s.stopped && (loc.v == 0i64 || s.opt.of_system || !((raw place_of(s, loc)).system))) {
+        pass is ((raw said_of(s, loc, names, Said.Warning)) == Said.Off) : Said.Off : Said.Error;
+    }
     if (s.stopped || s.opt.quiet || loc.v != 0i64 && !s.opt.of_system && (raw place_of(s, loc)).system) { pass Said.Off; }
     pass raw said_of(s, loc, names, is (s.opt.strict) : Said.Error : Said.Warning);
 };

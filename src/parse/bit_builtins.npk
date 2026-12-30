@@ -1,0 +1,141 @@
+// The built-in functions that take whole numbers of any type: how many zeros one starts with, where its last one is, what it is turned round.
+// __builtin_clzg and its like, and GCC's __builtin_stdc_*, which <stdbit.h> is made of.
+
+mod:bit_builtins;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/types.npk".*;
+use "../sema/wide.npk".*;
+use "../source/diag.npk".*;
+use "./builtins.npk".*;
+
+// What there's to know of the bits of a number: `bits` of them, and the places of the first and the last one, or `bits` and -1.
+#[derive(Copy)]
+struct:Bits = { int64:bits; int64:ones; int64:highest; int64:lowest; };
+
+func:bits_in = Bits(Wide:w, int64:bits) never fails {
+    Bits:b = Bits{ bits: bits, ones: 0i64, highest: -1i64, lowest: bits };
+    for (int64:i in 0i64...bits) {
+        if ((w.limb[i / 64i64] >> ((i % 64i64) =>! uint64) & 1u64) == 0u64) { continue; }
+        b.ones += 1i64;
+        b.highest = i;
+        if (b.lowest == bits) { b.lowest = i; }
+    }
+    pass b;
+};
+
+// The answer for a number that's known, or -1 when it has none.
+func:counted = int64(Builtin:which, Wide:w, int64:bits) never fails {
+    Bits:b = raw bits_in(w, bits);
+    Bits:c = raw bits_in(raw wide_not(w), bits);
+    pick (which) {
+        (Builtin.ClzG) { pass is (b.ones == 0i64) : -1i64 : bits - 1i64 - b.highest; },
+        (Builtin.CtzG) { pass is (b.ones == 0i64) : -1i64 : b.lowest; },
+        (Builtin.PopcountG, Builtin.CountOnes) { pass b.ones; },
+        (Builtin.ParityG) { pass b.ones & 1i64; },
+        (Builtin.FfsG) { pass is (b.ones == 0i64) : 0i64 : b.lowest + 1i64; },
+        // How many bits after the sign are the same as it.
+        (Builtin.ClrsbG) { pass bits - 2i64 - (is (b.highest == bits - 1i64) : c.highest : b.highest); },
+        (Builtin.LeadingZeros) { pass bits - 1i64 - b.highest; },
+        (Builtin.LeadingOnes) { pass bits - 1i64 - c.highest; },
+        (Builtin.TrailingZeros) { pass b.lowest; },
+        (Builtin.TrailingOnes) { pass c.lowest; },
+        (Builtin.FirstLeadingOne) { pass is (b.ones == 0i64) : 0i64 : bits - b.highest; },
+        (Builtin.FirstLeadingZero) { pass is (c.ones == 0i64) : 0i64 : bits - c.highest; },
+        (Builtin.FirstTrailingOne) { pass is (b.ones == 0i64) : 0i64 : b.lowest + 1i64; },
+        (Builtin.FirstTrailingZero) { pass is (c.ones == 0i64) : 0i64 : c.lowest + 1i64; },
+        (Builtin.CountZeros) { pass c.ones; },
+        (Builtin.HasSingleBit) { pass is (b.ones == 1i64) : 1i64 : 0i64; },
+        (*) { pass b.highest + 1i64; }           // BitWidth
+    }
+};
+
+// The power of 2 that's next to a number: not above it, or not below it. There's 0 for one that has no room.
+func:power_beside = Wide(Builtin:which, Wide:w, int64:bits) never fails {
+    Wide:one = raw wide_of(1u128, true);
+    Bits:b = raw bits_in(w, bits);
+    if (which == Builtin.BitFloor) { pass is (b.ones == 0i64) : w : raw wide_shifted_left(one, b.highest); }
+    if (b.highest <= 0i64) { pass one; }
+    pass raw wide_shifted_left(one, is (b.ones == 1i64) : b.highest : b.highest + 1i64);
+};
+
+// The first argument, or the second one of a rotation, which can have a sign.
+func:whole_argument = NIL(Session->:s, Builtin:b, ExprId:e, bool:first, Loc:loc) {
+    QT:ty = raw type_of(s, e);
+    TKind:k = raw kind_of(s, ty);
+    bool:signed = b == Builtin.FfsG || b == Builtin.ClrsbG;
+    if (raw is_integer(s, ty) && (k != TKind.Bool || !first) && k != TKind.Enum && (!first || ty.t.i != T_CHAR.i) && (!first || raw is_unsigned(s, ty) != signed)) { pass NIL; }
+    drop err(s, loc, TYP + 336i64, `this takes a whole number &{is (!first) : "and" : (is (signed) : "with a sign, and" : "without a sign, and")} not a "&{raw type_text(s, raw unqual(ty))}"`);
+    fail BadArguments;
+};
+
+pub func:of_any_width = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, Loc:loc) {
+    bool:turns = b == Builtin.RotateLeft || b == Builtin.RotateRight;
+    relay count_args(s, args, is (turns) : 2i64 : 1i64, is (turns || b == Builtin.ClzG || b == Builtin.CtzG) : 2i64 : 1i64, loc);
+    ExprId:a = (<-args)[0i64];
+    relay whole_argument(s, b, a, true, loc);
+    QT:ty = raw unqual(raw type_of(s, a));
+    if (raw is_bit_field(s, a)) {
+        // It's as wide as it is, and not as its type.
+        int64:width = raw field_width(s, a);
+        if (width > 0i64 && width < raw bits_of(s, ty)) {
+            (<-args)[0i64] = raw cast_to(s, a, raw bit_int(s, width, raw is_unsigned(s, ty)));
+            ExprId:r = relay of_any_width(s, b, args, loc);
+            pass is (turns || b == Builtin.BitCeil || b == Builtin.BitFloor) : raw cast_to(s, r, ty) : r;
+        }
+    }
+    int64:bits = raw bits_of(s, ty);
+    bool:known = raw is_int(s, a) || raw is_big(s, a);
+    if (turns) {
+        relay whole_argument(s, b, (<-args)[1i64], false, loc);
+        // One below 0 is as large as it is without a sign, as for the `unsigned` of C2y's functions.
+        ExprId:by = raw promoted(s, (<-args)[1i64]);
+        if (raw is_int(s, by) && !(raw is_unsigned(s, raw type_of(s, by))) && (s.exprs[by.i].v =>! int128) < 0i128) {
+            drop warn_as(s, loc, " shift-count-negative ", TYP + 340i64, "this turns a number by less than nothing, which counts as a large number of places");
+        }
+        QT:how = raw unqual(raw type_of(s, by));
+        if (!(raw is_unsigned(s, how))) { by = raw cast_to(s, by, is (raw kind_of(s, how) == TKind.BitInt) : raw bit_int(s, raw bits_of(s, how), true) : raw plain(raw unsigned_of(raw number_kind(s, how)))); }
+        (<-args)[1i64] = by;
+        if (known && raw is_int(s, by)) {
+            int64:left = (s.exprs[by.i].v % (bits =>! uint128)) =>! int64;
+            if (b == Builtin.RotateRight && left > 0i64) { left = bits - left; }
+            Wide:w = raw wide_value(s, a);
+            Wide:high = raw wide_shifted_left(w, left);
+            Wide:low = raw wide_shifted_right(w, bits - left);
+            pass raw wide_expr(s, is (left == 0i64) : w : raw wide_sum(high, low, false), ty, loc);
+        }
+        pass raw call_builtin(s, b, args, ty, ty.t, loc);
+    }
+    if (args.count == 2i64) {
+        ExprId:other = raw promoted(s, (<-args)[1i64]);
+        if ((raw unqual(raw type_of(s, other))).t.i != T_INT.i) { drop err(s, loc, TYP + 336i64, `what it is for 0 has to be an "int", and this is a "&{raw type_text(s, raw type_of(s, other))}"`); fail BadArguments; }
+        (<-args)[1i64] = other;
+    }
+    bool:power = b == Builtin.BitCeil || b == Builtin.BitFloor;
+    if (known) {
+        Wide:w = raw wide_fitted(raw wide_value(s, a), bits, true);
+        if (power) { pass raw wide_expr(s, raw power_beside(b, w, bits), ty, loc); }
+        int64:n = raw counted(b, w, bits);
+        if (n >= 0i64) {
+            if (args.count == 2i64 && !(raw is_quiet(s, (<-args)[1i64]))) { pass raw call_builtin(s, b, args, raw plain(T_INT), ty.t, loc); }
+            pass raw int_of(s, n, raw answer_of(b), loc);
+        }
+        if (args.count == 2i64) { pass (<-args)[1i64]; }
+    }
+    pass raw call_builtin(s, b, args, is (power) : ty : raw plain(raw answer_of(b)), ty.t, loc);
+};
+
+func:answer_of = TypeId(Builtin:b) never fails {
+    pick (b) {
+        (Builtin.ClzG, Builtin.CtzG, Builtin.PopcountG, Builtin.ParityG, Builtin.FfsG, Builtin.ClrsbG) { pass T_INT; },
+        (Builtin.HasSingleBit) { pass T_BOOL; },
+        (*) { pass T_UINT; }
+    }
+};
