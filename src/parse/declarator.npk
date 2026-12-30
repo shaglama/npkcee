@@ -7,6 +7,7 @@
 
 mod:declarator;
 
+use "../contracts/builtin_list.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
@@ -14,6 +15,7 @@ use "../contracts/debug_state.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../driver/sanitizers.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/settled.npk".*;
@@ -24,6 +26,7 @@ use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "./attributes.npk".*;
+use "./builtins.npk".*;
 use "./expression.npk".*;
 use "./scope.npk".*;
 use "./specifiers.npk".*;
@@ -333,9 +336,15 @@ func:variable_array = QT(Session->:s, QT:elem, ExprId:length, Loc:loc) never fai
         pass raw array_of(s, elem, 1i64);
     }
     DeclId:keeper = raw hidden_variable(s, raw plain(T_ULONG), loc);
-    ExprId:n = raw cast_to(s, length, raw plain(T_ULONG));
-    if (s.opt.debug) {
-        // A debugger wants the length itself.
+    ExprId:sure = length;
+    if ((s.opt.sanitize & SAN_LENGTH) != 0i64) {
+        List<ExprId>:one = raw list_init::<ExprId>(1i64);
+        drop list_push(@one, length);
+        sure = raw call_builtin(s, Builtin.SureLength, @one, raw type_of(s, length), T_VOID, loc);
+    }
+    ExprId:n = raw cast_to(s, sure, raw plain(T_ULONG));
+    if (s.opt.debug || (s.opt.sanitize & SAN_BOUNDS) != 0i64) {
+        // A debugger wants the length itself, and so do checks of what's in it.
         DeclId:count = raw hidden_variable(s, raw plain(T_ULONG), loc);
         s.decls[keeper.i].same = count.i;
         drop kept(s, count, n, loc);

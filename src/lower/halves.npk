@@ -74,6 +74,13 @@ func:helped = Parts(Session->:s, int64:helper, Parts:a, Parts:b, QT:ty) never fa
 
 // `a` op `b`, whose parts are all of the type `part`. The result is of `ty`, a complex type.
 pub func:complex_worked_out = Parts(Session->:s, EOp:op, Parts:a, Parts:b, QT:ty, int64:helper) never fails {
+    s.cir.unseen = true;
+    Parts:r = raw parts_worked_out(s, op, a, b, ty, helper);
+    s.cir.unseen = false;
+    pass r;
+};
+
+func:parts_worked_out = Parts(Session->:s, EOp:op, Parts:a, Parts:b, QT:ty, int64:helper) never fails {
     QT:part = raw elem_of(s, ty);
     if (op == EOp.Add || op == EOp.Sub) {
         int64:re = raw worked_out(s, op, a.re, b.re, part);

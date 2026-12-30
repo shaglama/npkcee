@@ -21,9 +21,11 @@ use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
+use "./coverage.npk".*;
 use "./data_text.npk".*;
 use "./debug.npk".*;
 use "./function_text.npk".*;
+use "./tells_text.npk".*;
 
 // --- the end of the file: C17 6.9.2 --------------------------------------------------------------------
 
@@ -384,6 +386,10 @@ func:write_callers = NIL(Session->:s, NioW->:out, string:name, bool:at_start) {
         t = t + (is (count > 0i64) : ", " : "") + `{ i32, ptr, ptr } { i32 &{turn}, ptr &{raw global_name(s, s.globals[i].i)}, ptr null }`;
         count += 1i64;
     }
+    if (s.opt.counts_to.len > 0i64) {
+        t = t + (is (count > 0i64) : ", " : "") + `{ i32, ptr, ptr } { i32 100, ptr @.gcov.&{is (at_start) : "start" : "stop"}, ptr null }`;
+        count += 1i64;
+    }
     if (count == 0i64) { pass NIL; }
     pass relay nio_put(out, `@&{name} = appending global [&{count} x { i32, ptr, ptr }] [&{t}]` + "\n");
 };
@@ -399,6 +405,17 @@ func:write_used = NIL(Session->:s, NioW->:out) {
     }
     if (count == 0i64) { pass NIL; }
     pass relay nio_put(out, `@llvm.compiler.used = appending global [&{count} x ptr] [&{t}], section "llvm.metadata"` + "\n");
+};
+
+// The functions that are counted and get into the program, as places in the session's `covered`.
+func:covered_functions = List<int64>(Session->:s) never fails {
+    List<int64>:r = raw list_init::<int64>(16i64);
+    for (int64:i in 0i64...s.globals.count) {
+        Decl:d = s.decls[s.globals[i].i];
+        if (!d.needed || d.kind != DKind.Func || d.alias.i != 0i64 || !(raw has_text(s, d)) || s.bodies[d.body].covered == 0i64) { continue; }
+        drop list_push(@r, s.bodies[d.body].covered);
+    }
+    pass move(r);
 };
 
 pub func:write_module = NIL(Session->:s, NioW->:out) {
@@ -435,6 +452,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         }
         else if (d.kind == DKind.Var) { relay write_variable(s, out, n); }
     }
+    List<int64>:covered = raw covered_functions(s);
     relay write_callers(s, out, "llvm.global_ctors", true);
     relay write_callers(s, out, "llvm.global_dtors", false);
     relay write_used(s, out);
@@ -472,6 +490,13 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         relay nio_put(out, "\ndeclare void @__atomic_load(i64, ptr, ptr, i32)\ndeclare void @__atomic_store(i64, ptr, ptr, i32)\n");
         relay nio_put(out, "declare void @__atomic_exchange(i64, ptr, ptr, ptr, i32)\ndeclare zeroext i1 @__atomic_compare_exchange(i64, ptr, ptr, ptr, i32, i32)\n");
     }
+    if (s.opt.gcov.len > 0i64) {
+        int64:stamp = 0i64;
+        List<uint8>:notes = raw notes_file(s, @covered, @stamp);
+        s.notes_file = move(notes);
+        if (s.opt.counts_to.len > 0i64) { relay nio_put(out, raw coverage_text(s, @covered, stamp)); }
+    }
+    if (s.tells.count > 0i64) { relay nio_put(out, raw tells_text(s)); }
     if (s.unwinds) { relay nio_put(out, "\ndeclare i32 @__gcc_personality_v0(...)\n"); }
     string:asks = (is (s.opt.null_is_place) : " null_pointer_is_valid" : "") + (is (s.opt.small == 2i64) : " minsize optsize" : (is (s.opt.small == 1i64) : " optsize" : ""));
     if (s.opt.realigns) { asks = asks + ` "stackrealign"`; }

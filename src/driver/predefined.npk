@@ -5,6 +5,7 @@ mod:predefined;
 
 use "../contracts/session.npk".*;
 use "./processor.npk".*;
+use "./sanitizers.npk".*;
 
 func:def = string(string:name, string:value) never fails { pass `#define &{name} &{value}` + "\n"; };
 
@@ -99,6 +100,8 @@ pub func:predefined = string(Session->:s) never fails {
         t = t + raw def("__pic__", how) + raw def("__PIC__", how) + (is (s.opt.pie) : raw def("__pie__", how) + raw def("__PIE__", how) : "");
     }
     if (s.opt.small > 0i64) { t = t + raw ones("__OPTIMIZE_SIZE__"); }
+    if ((s.opt.sanitize & SAN_ADDRESS) != 0i64) { t = t + raw ones("__SANITIZE_ADDRESS__"); }
+    if ((s.opt.sanitize & SAN_THREAD) != 0i64) { t = t + raw ones("__SANITIZE_THREAD__"); }
     if (s.opt.rounding) { t = t + raw ones("__ROUNDING_MATH__"); }
     if (s.opt.exceptions) { t = t + raw ones("__EXCEPTIONS"); }
     t = t + raw def("__GCC_IEC_559", is (s.opt.single) : "0" : "2") + raw def("__GCC_IEC_559_COMPLEX", is (s.opt.single) : "0" : "2") + raw ones("__FLT_IS_IEC_60559__ __DBL_IS_IEC_60559__ __LDBL_IS_IEC_60559__");

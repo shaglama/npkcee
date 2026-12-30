@@ -31,6 +31,15 @@ pub func:block_of = int64(Session->:s, int64:label) never fails {
 // Each such thing knows the one around it, so what's around a place is a chain. Leaving
 // goes up it, as far as where the way leads.
 
+// LLVM hears where the variable `d` begins, or ends.
+func:mark_life = NIL(Session->:s, Intrin:which, int64:d) never fails {
+    Ins:x = raw step(IOp.Intrinsic, M_NONE, raw slot_address(s, raw slot_for(s, d)), 0i64);
+    x.which = which;
+    x.n = raw size_of(s, s.decls[d].ty);
+    discard(raw add(s, x));
+    pass NIL;
+};
+
 func:undo_one = NIL(Session->:s, int64:u) never fails {
     int64:d = s.cir.undo[u].decl;
     if (raw is_variable(s, s.decls[d].ty)) {
@@ -38,8 +47,9 @@ func:undo_one = NIL(Session->:s, int64:u) never fails {
         discard(raw op2(s, IOp.StackRestore, M_NONE, saved, 0i64));
         pass NIL;
     }
-    int64:at = raw slot_address(s, raw slot_for(s, d));
-    pass raw call_with_address(s, s.decls[d].cleanup, at);
+    if (s.decls[d].cleanup.i != 0i64) { drop call_with_address(s, s.decls[d].cleanup, raw slot_address(s, raw slot_for(s, d))); }
+    if (s.decls[d].ends == 2i64) { drop mark_life(s, Intrin.LifeEnd, d); }
+    pass NIL;
 };
 
 pub func:undo_to = NIL(Session->:s, int64:stop) never fails {
@@ -70,12 +80,12 @@ pub func:jump_to = NIL(Session->:s, int64:label) never fails {
 };
 
 func:needs_undo = bool(Session->:s, int64:d) never fails {
-    pass !s.decls[d].lasting && (s.decls[d].cleanup.i != 0i64 || raw is_variable(s, s.decls[d].ty));
+    pass !s.decls[d].lasting && (s.decls[d].cleanup.i != 0i64 || s.decls[d].ends == 2i64 || raw is_variable(s, s.decls[d].ty));
 };
 
 // Which thing is around each label, before any goto needs to know. The walk is the one
-// that lowering does. The answer is what's around whatever comes after.
-pub func:place_labels = int64(Session->:s, StmtId:first, int64:around) never fails {
+// that lowering does. The answer is what's around whatever comes after. `outside` is what's around the innermost switch.
+func:walk_labels = int64(Session->:s, StmtId:first, int64:around, int64:outside) never fails {
     int64:now = around;
     StmtId:i = first;
     while (i.i != 0i64) unbounded {             // the chain ends
@@ -88,22 +98,110 @@ pub func:place_labels = int64(Session->:s, StmtId:first, int64:around) never fai
                     s.decls[st.n].body = now;
                 }
             },
-            (SOp.Labeled) { s.labels[st.label.i].scope = now; },
+            (SOp.Labeled) {
+                s.labels[st.label.i].scope = now;
+                if (s.labels[st.label.i].name.i == 0i64) { drop passed_by(s, now, outside); }           // a `case`
+            },
+            (SOp.Goto) { drop list_push(@s.cir.gotos, Goto{ from: now, label: st.label.i }); },
             (*) { }
         }
-        int64:first_part = raw place_labels(s, st.s1, now);
+        int64:first_part = raw walk_labels(s, st.s1, now, is (st.op == SOp.Switch) : now : outside);
         // What a `for` declares is around its body too.
-        discard(raw place_labels(s, st.s2, is (st.op == SOp.For) : first_part : now));
+        discard(raw walk_labels(s, st.s2, is (st.op == SOp.For) : first_part : now, outside));
         i = st.next;
     }
     pass now;
 };
 
+pub func:place_labels = NIL(Session->:s, StmtId:first, int64:around) never fails {
+    int64:from = s.cir.gotos.count;
+    discard(raw walk_labels(s, first, around, around));
+    for (int64:i in from...s.cir.gotos.count) {
+        int64:there = s.labels[s.cir.gotos[i].label].scope;
+        drop passed_by(s, there, raw shared_undo(s, s.cir.gotos[i].from, there));
+    }
+    pass NIL;
+};
+
+// The variables of blocks that LLVM hears the beginning and the end of. With -fsanitize=address it tells of the use of one that's gone, and
+// otherwise variables of blocks that aren't open together share their place on the stack. It's for those that can't just be in a register.
+//
+// For LLVM one that a jump gets to, and not by way of its declaration, would never have begun. So there's nothing about those (`passed_by`).
+// Where a jump could lead anywhere, or comes out of a statement expression, there's nothing about any variable of the function.
+
+func:passed_by = NIL(Session->:s, int64:inside, int64:stop) never fails {
+    int64:u = inside;
+    while (u != stop && u != 0i64) unbounded {          // the chain ends
+        int64:d = s.cir.undo[u].decl;
+        if (s.decls[d].ends == 2i64) { s.decls[d].ends = 1i64; }
+        u = s.cir.undo[u].outer;
+    }
+    pass NIL;
+};
+
+func:may_end = bool(Session->:s, Decl:v) never fails {
+    if (v.lasting || v.param || v.is_register || raw is_variable(s, v.ty) || !(raw is_complete(s, v.ty))) { pass false; }
+    pass raw size_of(s, v.ty) > 0i64;
+};
+
+func:choose_ends = NIL(Session->:s, StmtId:body) never fails {
+    bool:some = s.opt.optimize || s.opt.scopes;
+    bool:any_goto = false;
+    int64:locals = 0i64;
+    for (int64:i in 1i64...s.stmts.count) {
+        Stmt:st = s.stmts[i];
+        if (st.op == SOp.GotoValue) { some = false; }
+        if (st.op == SOp.Goto) { any_goto = true; }
+        if (st.op != SOp.Local) { continue; }
+        Decl:v = s.decls[st.n];
+        int64:ends = is (raw may_end(s, v)) : (is (raw is_array(s, v.ty) || raw is_record(s, v.ty)) : 2i64 : 1i64) : 0i64;
+        s.decls[st.n].ends = ends;
+        locals += 1i64;
+    }
+    if (locals == 0i64) { pass NIL; }
+    if (any_goto && raw gotos_in(s, body) < raw gotos_in_all(s)) { some = false; }
+    if (!some || s.asm_labels.count > 1i64) {
+        for (int64:i in 1i64...s.stmts.count) { if (s.stmts[i].op == SOp.Local) { s.decls[s.stmts[i].n].ends = 0i64; } }
+        pass NIL;
+    }
+    // Those of the function's outermost block are there for as long as it runs.
+    StmtId:i = body;
+    while (i.i != 0i64) unbounded { if (s.stmts[i.i].op == SOp.Local) { s.decls[s.stmts[i.i].n].ends = 0i64; } i = s.stmts[i.i].next; }         // the chain ends
+    for (int64:k in 1i64...s.exprs.count) {
+        Expr:x = s.exprs[k];
+        if (x.op != EOp.AddrOf || s.exprs[x.a.i].op != EOp.Var) { continue; }
+        int64:d = s.exprs[x.a.i].n;
+        if (s.decls[d].ends == 1i64) { s.decls[d].ends = 2i64; }
+    }
+    pass NIL;
+};
+
+func:gotos_in_all = int64(Session->:s) never fails {
+    int64:n = 0i64;
+    for (int64:i in 1i64...s.stmts.count) { if (s.stmts[i].op == SOp.Goto) { n += 1i64; } }
+    pass n;
+};
+
+// Without those in statement expressions.
+func:gotos_in = int64(Session->:s, StmtId:first) never fails {
+    int64:n = 0i64;
+    StmtId:i = first;
+    while (i.i != 0i64) unbounded {             // the chain ends
+        Stmt:st = s.stmts[i.i];
+        if (st.op == SOp.Goto) { n += 1i64; }
+        n = n + raw gotos_in(s, st.s1);
+        n = n + raw gotos_in(s, st.s2);
+        i = st.next;
+    }
+    pass n;
+};
+
 pub func:prepare_labels = NIL(Session->:s, StmtId:body) never fails {
+    drop choose_ends(s, body);
     // Most functions have nothing to undo.
     bool:some = false;
     for (int64:i in 1i64...s.stmts.count) { if (s.stmts[i].op == SOp.Local && raw needs_undo(s, s.stmts[i].n)) { some = true; } }
-    if (some) { discard(raw place_labels(s, body, 0i64)); }
+    if (some) { drop place_labels(s, body, 0i64); }
     pass NIL;
 };
 
@@ -126,6 +224,7 @@ func:local = NIL(Session->:s, Stmt:st) never fails {
         pass NIL;
     }
     int64:slot = raw slot_for(s, st.n);
+    if (d.ends == 2i64) { drop mark_life(s, Intrin.LifeStart, st.n); }
     if (raw is_variable(s, d.ty)) {
         int64:keep = raw new_slot(s, 8i64, 8i64, M_PTR, 0i64);
         s.decls[st.n].init = keep;
@@ -312,6 +411,13 @@ func:choice_of = NIL(Session->:s, Stmt:st) never fails {
     pass raw start_block(s, done);
 };
 
+// The jump that has just been made is there in the program, and not only here: --coverage counts its line.
+func:it_is_meant = NIL(Session->:s) never fails {
+    int64:n = s.cir.ins.count - 1i64;
+    if (s.cir.ins[n].op == IOp.Br) { s.cir.ins[n].wraps = true; }
+    pass NIL;
+};
+
 func:one = NIL(Session->:s, Stmt:st) never fails {
     if (st.loc.v != 0i64) { s.cir.here = st.loc; }
     if (st.op == SOp.Empty) { if (st.n == 1i64) { s.cir.did = NO_LOC; } }               // [[fallthrough]];
@@ -343,18 +449,25 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
             }
             else if (s.labels[st.label.i].falls || s.cir.now == 0i64) { s.cir.did = NO_LOC; }
             drop start_block(s, raw block_of(s, st.label.i));
+            if (s.opt.gcov.len > 0i64) {                    // for --coverage its line counts too, and nothing's done there
+                Ins:mark = raw step(IOp.None, M_NONE, 0i64, 0i64);
+                mark.loc = st.loc;
+                discard(raw add(s, mark));
+            }
             drop note_passed(s, st.label.i);
             if (s.labels[st.label.i].taken) { s.cir.blocks[s.cir.now].taken = true; }
             drop statements(s, st.s1);
         },
         (SOp.Goto) {
             drop jump_to(s, st.label.i);
+            drop it_is_meant(s);
         },
         (SOp.GotoValue) { drop end_with(s, raw step(IOp.IndirectBr, M_NONE, raw value(s, st.a), 0i64)); },
         (SOp.Break, SOp.Continue) {
             int64:n = s.cir.leaves.count - (is (st.op == SOp.Break) : 4i64 : 2i64);
             drop undo_to(s, s.cir.leaves[n + 1i64]);
             drop go_to(s, s.cir.leaves[n]);
+            drop it_is_meant(s);
         },
         (SOp.Return) { drop return_value(s, st.a); },
         (SOp.Asm) { drop asm_steps(s, st.n); },
@@ -366,9 +479,8 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
     pass NIL;
 };
 
-// A chain of them. What they had to undo is undone at the end.
-pub func:statements = NIL(Session->:s, StmtId:first) never fails {
-    int64:outer = s.cir.undo_now;
+// A chain of them. What they had to undo is still there to be undone.
+pub func:each_of = NIL(Session->:s, StmtId:first) never fails {
     int64:open = s.cir.open.count;
     StmtId:i = first;
     while (i.i != 0i64) unbounded {             // the chain ends
@@ -376,6 +488,13 @@ pub func:statements = NIL(Session->:s, StmtId:first) never fails {
         i = s.stmts[i.i].next;
     }
     if (s.cir.open.count > open) { drop list_truncate(@s.cir.open, open); }
+    pass NIL;
+};
+
+// And with that undone.
+pub func:statements = NIL(Session->:s, StmtId:first) never fails {
+    int64:outer = s.cir.undo_now;
+    drop each_of(s, first);
     if (s.cir.now != 0i64) { drop undo_to(s, outer); }
     s.cir.undo_now = outer;
     pass NIL;

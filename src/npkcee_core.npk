@@ -12,6 +12,7 @@ use "./contracts/source.npk".*;
 use "./driver/dependencies.npk".*;
 use "./driver/predefined.npk".*;
 use "./driver/processor.npk".*;
+use "./driver/sanitizers.npk".*;
 use "./driver/writing.npk".*;
 use "./emit/module_text.npk".*;
 use "./lower/overflows.npk".*;
@@ -116,13 +117,13 @@ func:long_number_after = int64(Session->:s, string:a, int64:from, int64:most) ne
 
 // These change what a program means, so doing nothing about them would be wrong.
 func:is_beyond = bool(string:a) never fails {
-    string[28]:known = [
-        "-finstrument-functions", "-fsanitize", "-fopenmp", "-fopenacc",
+    string[26]:known = [
+        "-fopenmp", "-fopenacc",
         "-fnested-functions", "-m32", "-mx32", "-m16", "-mlong-double-64", "-mlong-double-128", "-funsigned-bitfields", "-fno-signed-bitfields",
         "-fprofile", "-fcoverage", "-fsplit-stack", "-fgnu-tm", "-fblocks", "-mno-sse", "-msoft-float",
         "-fleading-underscore", "-fpcc-struct-return", "-freg-struct-return", "-fsso-struct", "-fcheck-pointer-bounds",
         "-fno-dollars-in-identifiers", "-fwide-exec-charset", "-gbtf", "-gctf" ];
-    for (int64:i in 0i64...28i64) { if (raw starts(a, known[i])) { pass true; } }
+    for (int64:i in 0i64...26i64) { if (raw starts(a, known[i])) { pass true; } }
     if (raw starts(a, "-fexec-charset=") || raw starts(a, "-finput-charset=")) {
         string:t = raw part(a, is (raw starts(a, "-fe")) : 15i64 : 16i64, a.len);
         pass !(raw t.eq("utf-8")) && !(raw t.eq("UTF-8")) && !(raw t.eq("utf8")) && !(raw t.eq("UTF8"));
@@ -276,6 +277,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     int64:exceptions = 0i64;                                        // 1 for -fexceptions, 2 for -fno-exceptions, 0 if it goes by the next one
     bool:at_faults = false;                                         // -fnon-call-exceptions
     bool:counted = false;                                           // -pg
+    Sanitize:checks = raw no_sanitizers();
     bool:at_entry = false;                                          // -mfentry: before the function has done anything
     bool:without_leaves = false;                                    // -momit-leaf-frame-pointer
     int64:i = 1i64;
@@ -327,6 +329,10 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "--asm-outside=")) { job.outside = raw part(a, 14i64, a.len); }
         else if (raw starts(a, "--deps=")) { job.deps = raw part(a, 7i64, a.len); }
         else if (raw starts(a, "--deps-for=")) { job.deps_for = raw part(a, 11i64, a.len); }
+        else if (raw starts(a, "--gcov=")) { s.opt.gcov = raw part(a, 7i64, a.len); }
+        else if (raw starts(a, "--notes=")) { s.opt.notes_to = raw part(a, 8i64, a.len); }
+        else if (raw starts(a, "--counts=")) { s.opt.counts_to = raw part(a, 9i64, a.len); }
+        else if (raw a.eq("--gcov-atomic")) { s.opt.gcov_atomic = true; }
         else if (raw a.eq("--deps-own")) { job.deps_own = true; }
         else if (raw a.eq("--deps-phony")) { job.deps_phony = true; }
         else if (raw a.eq("--deps-missing")) { job.deps_missing = true; }
@@ -449,6 +455,12 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-m") && raw ask_cpu(@cpu, a)) { }
         else if (raw a.eq("-undef")) { s.opt.nameless = true; }
         else if (raw a.eq("-nostdinc")) { s.opt.no_headers = true; }
+        else if (raw read_sanitizer(@checks, a)) { }
+        else if (raw a.eq("-finstrument-functions")) { s.opt.watched = ` "instrument-function-entry"="__cyg_profile_func_enter" "instrument-function-exit"="__cyg_profile_func_exit"`; }
+        else if (raw a.eq("-finstrument-functions-after-inlining")) { s.opt.watched = ` "instrument-function-entry-inlined"="__cyg_profile_func_enter" "instrument-function-exit-inlined"="__cyg_profile_func_exit"`; }
+        else if (raw a.eq("-fno-instrument-functions")) { s.opt.watched = ""; }
+        else if (raw starts(a, "-finstrument-functions-exclude-function-list=")) { s.opt.unwatched = raw part(a, 45i64, a.len); }
+        else if (raw starts(a, "-finstrument-functions-exclude-file-list=")) { s.opt.unwatched_files = raw part(a, 41i64, a.len); }
         else if (raw is_beyond(a)) { drop complain(s, `npkcee doesn't do what "&{a}" asks for`); }
         else if (raw is_harmless(a)) { }
         else if (raw starts(a, "-") && a.len > 1i64) { drop complain(s, `npkcee doesn't know the option "&{a}"`); }
@@ -460,6 +472,14 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     // With -MD or -MMD beside -M or -MM every header has to be there, as with GCC.
     if (job.deps_missing && !job.deps_beside) { s.opt.missing = is (job.deps_own) : Missing.ToldIfOwn : Missing.Told; }
     else if (job.deps_only && job.deps_own && !job.deps_beside) { s.opt.missing = Missing.WrongIfOwn; }
+    string:clashing = raw clash(@checks);
+    if (clashing.len > 0i64) { drop complain(s, clashing); }
+    s.opt.sanitize = checks.asked;
+    s.opt.goes_on = checks.goes_on;
+    s.opt.traps = checks.traps;
+    s.opt.minimal = checks.minimal;
+    s.opt.scopes = checks.scopes && (checks.asked & (SAN_ADDRESS | SAN_MEMORY)) != 0i64;
+    if ((checks.asked & SAN_STRICT) != 0i64) { s.opt.strict_ends = 3i64; }
     s.opt.exceptions = exceptions == 1i64 || exceptions == 0i64 && at_faults;
     s.opt.no_tables = !any_time && !at_calls && !s.opt.exceptions;
     s.opt.cpu = raw cpu_has(@cpu);
@@ -565,6 +585,11 @@ func:make_files = NIL(Session->:s, Job->:job) {
     if (job.only_pp || !job.only_check && s.errors == 0i64) {
         Result<NIL>:r = write_output(s, job, to);
         if (r.is_error) { drop not_written(s, to, r.err); fail CannotWrite; }
+    }
+    if (s.opt.notes_to.len > 0i64 && s.errors == 0i64 && !job.only_pp && !job.only_check) {
+        uint8[]:view = s.notes_file[0i64...s.notes_file.count];
+        string:notes = string_concat("", string_from_bytes(view.ptr, view.len));
+        relay put_in(s, s.opt.notes_to, notes, false);
     }
     // These two are empty: that they're there says it.
     if (job.careful.len > 0i64 && s.careful_registers && s.errors == 0i64) { relay put_in(s, job.careful, "", false); }

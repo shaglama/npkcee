@@ -9,6 +9,7 @@ use "../contracts/session.npk".*;
 use "../contracts/source.npk".*;
 use "../contracts/words.npk".*;
 use "../contracts/builtin_list.npk".*;
+use "../driver/sanitizers.npk".*;
 use "../lex/literals.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
@@ -94,6 +95,9 @@ func:has_feature = bool(Session->:s, string:given, bool:extension) never fails {
     for (int64:i in 0i64...7i64) { if (raw name.eq(c11[i])) { pass is (i == 6i64) : extension : extension || !s.opt.c89 && s.opt.std >= 11i64; } }
     string[8]:always = [ "attribute_deprecated_with_message", "attribute_unavailable_with_message", "enumerator_attributes", "tls", "gnu_asm", "statement_attributes_with_gnu_syntax", "gnu_asm_goto_with_outputs", "attribute_overloadable" ];
     for (int64:i in 0i64...7i64) { if (raw name.eq(always[i])) { pass true; } }
+    string[5]:checks = [ "address_sanitizer", "thread_sanitizer", "memory_sanitizer", "leak_sanitizer", "undefined_behavior_sanitizer" ];
+    int64[5]:bits = [ SAN_ADDRESS, SAN_THREAD, SAN_MEMORY, SAN_LEAK, SAN_RULES ];
+    for (int64:i in 0i64...5i64) { if (raw name.eq(checks[i])) { pass (s.opt.sanitize & bits[i]) != 0i64; } }
     if (raw name.eq("c_fixed_enum") || raw name.eq("cxx_binary_literals")) { pass extension || s.opt.std >= 23i64; }
     pass false;
 };
@@ -118,7 +122,7 @@ func:has_name = Num(Session->:s, Reading->:r, Word:which) {
             (Word.Noreturn) { v = 202202i64; standard = true; },
             (Word.Packed, Word.Aligned, Word.Unused, Word.Used, Word.Section, Word.Alias, Word.Visibility, Word.Constructor, Word.Destructor,
              Word.ReturnsTwice, Word.Weak, Word.AlwaysInline, Word.NoInline, Word.GnuInline, Word.Common, Word.NoCommon,
-             Word.KnownAttribute, Word.Unavailable, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias, Word.Weakref, Word.Ifunc, Word.Naked, Word.Symver, Word.Err, Word.Warn, Word.Unprotected, Word.Guarded, Word.Unwatched, Word.Nothrow, Word.LeftAlone, Word.Clears, Word.Format, Word.FormatArg, Word.NonNull, Word.Sentinel, Word.MustUse, Word.NonString, Word.CountedBy, Word.AllocSize, Word.VectorSize, Word.Const, Word.TlsModel) { v = 1i64; },
+             Word.KnownAttribute, Word.Unavailable, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias, Word.Weakref, Word.Ifunc, Word.Naked, Word.Symver, Word.Err, Word.Warn, Word.Unprotected, Word.Guarded, Word.Unwatched, Word.Nothrow, Word.LeftAlone, Word.Clears, Word.Format, Word.FormatArg, Word.NonNull, Word.Sentinel, Word.MustUse, Word.NonString, Word.CountedBy, Word.NoSanitize, Word.GivesPlace, Word.Uncounted, Word.AllocSize, Word.VectorSize, Word.Const, Word.TlsModel) { v = 1i64; },
             (*) { }                 // nothing else is an attribute that means something to npkcee
         }
         if (which == Word.HasAttribute) { v = is (v > 0i64) : 1i64 : 0i64; }

@@ -4,14 +4,17 @@
 mod:function_text;
 
 use "../abi/sysv.npk".*;
+use "./coverage.npk".*;
 use "./data_text.npk".*;
 use "./debug.npk".*;
+use "./tells_text.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../driver/sanitizers.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
 use "../source/intern.npk".*;
@@ -19,7 +22,7 @@ use "../source/intern.npk".*;
 // The low 64 bits of a number.
 func:low_half = uint128(uint128:v) pure never fails { pass (v << 64u128) >> 64u128; };
 
-func:put = NIL(Session->:s, string:t) never fails {
+pub func:put_code = NIL(Session->:s, string:t) never fails {
     for (int64:i in 0i64...t.len) { drop list_push(@s.code, t.ptr[i]); }
     pass NIL;
 };
@@ -67,6 +70,12 @@ pub func:machine_name = string(int64:m) never fails {
 
 // A name as the linker has it.
 pub func:global_name = string(Session->:s, int64:d) never fails {
+    if (s.opt.counts_to.len > 0i64 && s.decls[d].kind == DKind.Func && !s.decls[d].defined && (s.decls[d].link_name.i == 0i64 || s.decls[d].link_name.i == s.decls[d].name.i) && s.decls[d].linkage == Linkage.External) {
+        // libgcov has its own of these, which write the counts first: after them there's another program, or two that would both write them.
+        string:plain = raw name_of(s, s.decls[d].name) + "";
+        string[7]:own = [ "fork", "execl", "execlp", "execle", "execv", "execvp", "execve" ];
+        for (int64:i in 0i64...7i64) { if (raw own[i].eq(plain)) { pass `@"__gcov_&{plain}"`; } }
+    }
     SymId:name = is (s.decls[d].link_name.i != 0i64) : s.decls[d].link_name : s.decls[d].name;
     pass `@"&{raw quoted(raw name_of(s, name))}"`;
 };
@@ -170,9 +179,9 @@ pub func:pass_text = string(Pass:p) never fails {
 func:put_arguments = NIL(Session->:s, Ins:x) never fails {
     for (int64:i in 0i64...x.count) {
         Pass:p = s.cir.args[x.n + i];
-        drop put(s, (is (i > 0i64) : ", " : "(") + raw pass_text(p) + " " + raw operand(s, p.val));
+        drop put_code(s, (is (i > 0i64) : ", " : "(") + raw pass_text(p) + " " + raw operand(s, p.val));
     }
-    pass raw put(s, is (x.count > 0i64) : ")" : "()");
+    pass raw put_code(s, is (x.count > 0i64) : ")" : "()");
 };
 
 // What can be long is written as it comes, and a string is made of the rest.
@@ -188,9 +197,9 @@ func:call_text = string(Session->:s, Ins:x) never fails {
     if (whom.op == IOp.Global && whom.n != s.fun.i && s.decls[whom.n].beside != 0i64 && !x.sig.real) {
         drop names(s, false, whom.n);
         string:name = raw global_name(s, whom.n);
-        drop put(s, t + (string_slice(name, 0i64, name.len - 1i64) ?| "") + `.inline"`);
+        drop put_code(s, t + (string_slice(name, 0i64, name.len - 1i64) ?| "") + `.inline"`);
     }
-    else { drop put(s, t + raw operand(s, x.a)); }
+    else { drop put_code(s, t + raw operand(s, x.a)); }
     drop put_arguments(s, x);
     t = "";
     if (x.sig.noreturn) { t = t + " noreturn"; }
@@ -256,7 +265,7 @@ func:clear_directly = string(Session->:s, int64:n, Ins:x) never fails {
         // `at` is a multiple of `one`, since they only get smaller.
         int64:align = is (x.m > one) : one : (is (x.m < 1i64) : 1i64 : x.m);
         string:to = is (at == 0i64) : base + "" : `%z&{n}.&{at}`;
-        if (at > 0i64) { drop put(s, `  &{t}` + "\n" + `  &{to} = getelementptr i8, ptr &{base}, i64 &{at}` + "\n"); }
+        if (at > 0i64) { drop put_code(s, `  &{t}` + "\n" + `  &{to} = getelementptr i8, ptr &{base}, i64 &{at}` + "\n"); }
         t = `store &{raw arm_value(one * 8i64, x.v * (72340172838076673u128 >> ((64i64 - one * 8i64) =>! uint128)))}, ptr &{to}, align &{align}`;        // `v` in each byte
         at += one;
     }
@@ -269,6 +278,8 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
     string:f = is (raw is_float_m(x.ty)) : raw float_suffix(x.ty) : "";
     pick (x.which) {
         (Intrin.VaStart) { pass `call void @llvm.va_start.p0(&{a})`; },
+        (Intrin.LifeStart) { pass `call void @llvm.lifetime.start.p0(i64 &{x.n}, &{a})`; },
+        (Intrin.LifeEnd) { pass `call void @llvm.lifetime.end.p0(i64 &{x.n}, &{a})`; },
         (Intrin.VaEnd) { pass `call void @llvm.va_end.p0(&{a})`; },
         (Intrin.ObjectSize) { pass `call i64 @llvm.objectsize.i64.p0(&{a}, i1 &{x.n == 1i64}, i1 true, i1 &{x.m == 1i64})`; },
         (Intrin.IsConstant) { pass `call i1 @llvm.is.constant.&{is (raw is_float_m(s.cir.ins[x.a].ty)) : raw float_suffix(s.cir.ins[x.a].ty) : (is (s.cir.ins[x.a].ty == M_PTR) : "p0" : raw machine_name(s.cir.ins[x.a].ty))}(&{a})`; },
@@ -349,17 +360,17 @@ func:end_text = string(Session->:s, Ins:x) never fails {
         (IOp.Br) { pass `br label %b&{x.n}`; },
         (IOp.CondBr) { pass `br i1 &{raw operand(s, x.a)}, label %b&{x.n}, label %b&{x.m}`; },
         (IOp.Switch) {
-            drop put(s, `switch &{raw typed(s, x.a)}, label %b&{x.m} [`);
+            drop put_code(s, `switch &{raw typed(s, x.a)}, label %b&{x.m} [`);
             int64:m = s.cir.ins[x.a].ty;
-            for (int64:i in 0i64...x.count) { drop put(s, "\n" + `    &{raw arm_value(m, s.cir.arms[x.n + i].low)}, label %b&{s.cir.arms[x.n + i].block}`); }
+            for (int64:i in 0i64...x.count) { drop put_code(s, "\n" + `    &{raw arm_value(m, s.cir.arms[x.n + i].low)}, label %b&{s.cir.arms[x.n + i].block}`); }
             pass "\n  ]";
         },
         (IOp.IndirectBr) {
-            drop put(s, `indirectbr ptr &{raw operand(s, x.a)}, [`);
+            drop put_code(s, `indirectbr ptr &{raw operand(s, x.a)}, [`);
             bool:first = true;
             for (int64:i in 1i64...s.cir.blocks.count) {
                 if (!s.cir.blocks[i].taken || !s.cir.blocks[i].reached) { continue; }
-                drop put(s, (is (first) : "" : ", ") + `label %b&{i}`);
+                drop put_code(s, (is (first) : "" : ", ") + `label %b&{i}`);
                 first = false;
             }
             pass "]";
@@ -405,9 +416,9 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
     if (x.ty != M_NONE) { made = `  %v&{n} = `; }
     string:t = raw rounded_text(s, x);
     if (t.len > 0i64) {
-        drop put(s, made);
-        drop put(s, t);
-        pass raw put(s, "\n");
+        drop put_code(s, made);
+        drop put_code(s, t);
+        pass raw put_code(s, "\n");
     }
     pick (x.op) {
         (IOp.None, IOp.Const, IOp.Null, IOp.Global, IOp.StrAddr, IOp.SlotAddr, IOp.Param, IOp.LabelAddr) { pass NIL; },
@@ -443,25 +454,29 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         },
         (IOp.Splat) {
             string:ty = raw machine_name(x.ty);
-            drop put(s, `  %w&{n} = insertelement &{ty} poison, &{raw typed(s, x.a)}, i64 0` + "\n");
+            drop put_code(s, `  %w&{n} = insertelement &{ty} poison, &{raw typed(s, x.a)}, i64 0` + "\n");
             t = `shufflevector &{ty} %w&{n}, &{ty} poison, <&{raw lanes_m(x.ty)} x i32> zeroinitializer`;
         },
         (IOp.Shuffle) { t = `shufflevector &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{s.cir.texts[x.n]}`; },
         (IOp.Offset) { t = `getelementptr i8, &{raw typed(s, x.a)}, i64 &{x.n}`; },
         (IOp.Index) { t = `getelementptr &{is (x.n == 1i64) : "i8" : `[&{x.n} x i8]`}, &{raw typed(s, x.a)}, &{raw typed(s, x.b)}`; },
         (IOp.Choose) { t = `select &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}`; },
-        (IOp.Call, IOp.Invoke) { drop put(s, made); made = ""; t = raw call_text(s, x); },
+        (IOp.Call, IOp.Invoke) { drop put_code(s, made); made = ""; t = raw call_text(s, x); },
         (IOp.Landing) {
-            drop put(s, `  %v&{n} = landingpad &{"{ ptr, i32 }"} cleanup` + "\n");
+            drop put_code(s, `  %v&{n} = landingpad &{"{ ptr, i32 }"} cleanup` + "\n");
             t = `store &{"{ ptr, i32 }"} %v&{n}, &{raw typed(s, x.a)}, align 8`;
         },
         (IOp.Resume) {
-            drop put(s, `  %v&{n} = load &{"{ ptr, i32 }"}, &{raw typed(s, x.a)}, align 8` + "\n");
+            drop put_code(s, `  %v&{n} = load &{"{ ptr, i32 }"}, &{raw typed(s, x.a)}, align 8` + "\n");
             t = `resume &{"{ ptr, i32 }"} %v&{n}`;
         },
         (IOp.Intrinsic) { t = raw intrinsic_text(s, x); },
         (IOp.Overflow) {
-            string:name = is (x.which == Intrin.SAddO) : "sadd" : (is (x.which == Intrin.SSubO) : "ssub" : "smul");
+            string:name = "smul";
+            pick (x.which) {
+                (Intrin.SAddO) { name = "sadd"; }, (Intrin.SSubO) { name = "ssub"; }, (Intrin.UAddO) { name = "uadd"; }, (Intrin.USubO) { name = "usub"; }, (Intrin.UMulO) { name = "umul"; },
+                (*) { }
+            }
             t = `call &{raw pair_name(x.ty, x.ty2)} @llvm.&{name}.with.overflow.&{raw machine_name(x.ty)}(&{raw typed(s, x.a)}, &{raw typed(s, x.b)})`;
         },
         (IOp.Extract) { t = `extractvalue &{raw whole_name(s, x.a)} &{raw operand(s, x.a)}, &{x.n}`; },
@@ -469,28 +484,29 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         (IOp.Cas) {
             t = "cmpxchg " + vol + `&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)} &{raw order_name(x.order)} &{raw order_name(x.otherwise)}`;
         },
+        (IOp.Tell) { t = raw tell_text(s, x, is (x.a != 0i64) : raw typed(s, x.a) : "", is (x.b != 0i64) : raw typed(s, x.b) : ""); },
         (IOp.Fence) { t = "fence " + (is (x.wraps) : `syncscope("singlethread") ` : "") + raw order_name(x.order); },
         (IOp.Asm, IOp.AsmGoto) {
             if (x.ty2 > 1i64) { made = `  %v&{n} = `; }
             t = raw asm_text(s, x);
         },
         (IOp.Ret) {
-            if (s.cir.clears) { drop put(s, raw clearing()); }
+            if (s.cir.clears) { drop put_code(s, raw clearing()); }
             if (x.ty2 != M_NONE) {
                 string:both = raw pair_name(x.ty, x.ty2);
-                drop put(s, `  %r&{n}.0 = insertvalue &{both} poison, &{raw typed(s, x.a)}, 0` + "\n");
-                drop put(s, `  %r&{n}.1 = insertvalue &{both} %r&{n}.0, &{raw typed(s, x.b)}, 1` + "\n");
-                pass raw put(s, `  ret &{both} %r&{n}.1` + "\n");
+                drop put_code(s, `  %r&{n}.0 = insertvalue &{both} poison, &{raw typed(s, x.a)}, 0` + "\n");
+                drop put_code(s, `  %r&{n}.1 = insertvalue &{both} %r&{n}.0, &{raw typed(s, x.b)}, 1` + "\n");
+                pass raw put_code(s, `  ret &{both} %r&{n}.1` + "\n");
             }
-            drop put(s, "  ");
+            drop put_code(s, "  ");
             made = "";
             t = raw end_text(s, x);
         },
-        (*) { drop put(s, "  "); made = ""; t = raw end_text(s, x); }
+        (*) { drop put_code(s, "  "); made = ""; t = raw end_text(s, x); }
     }
-    drop put(s, made);
-    drop put(s, t);
-    pass raw put(s, "\n");
+    drop put_code(s, made);
+    drop put_code(s, t);
+    pass raw put_code(s, "\n");
 };
 
 pub func:place_words = string(Session->:s, Decl:d) never fails {
@@ -528,6 +544,16 @@ pub func:room_words = string(Session->:s, Decl:d) never fails {
     pass is (d.room_times != 0i64) : ` allocsize(&{by}, &{times})` : ` allocsize(&{by})`;
 };
 
+// Which of LLVM's checks are for this function: see src/driver/sanitizers.npk.
+func:checked_words = string(Session->:s, Decl:d) never fails {
+    int64:asked = s.opt.sanitize & ~d.unchecked;
+    string:t = is ((asked & SAN_ADDRESS) != 0i64) : " sanitize_address" : "";
+    if ((asked & SAN_THREAD) != 0i64) { t = t + " sanitize_thread"; }
+    if ((asked & SAN_MEMORY) != 0i64) { t = t + " sanitize_memory"; }
+    if ((d.unchecked & SAN_COVERAGE) != 0i64) { t = t + " nosanitize_coverage"; }
+    pass t;
+};
+
 // Everything after `define` and its linkage.
 func:slot_type = string(Session->:s, Slot:o) never fails {
     if (o.ty != M_NONE) { pass raw machine_name(o.ty); }
@@ -548,7 +574,7 @@ func:mark_lines = NIL(Session->:s, int64:from, string:words) never fails {
         if (t[i] != 10u8) { drop list_push(@s.code, t[i]); continue; }
         // A switch is one instruction on many lines.
         bool:inside = i - start > 2i64 && (t[start + 2i64] == 32u8 || t[i - 1i64] == 91u8);
-        if (!inside) { drop put(s, words); }
+        if (!inside) { drop put_code(s, words); }
         drop list_push(@s.code, 10u8);
         start = i + 1i64;
     }
@@ -559,56 +585,63 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (raw is_beside(s, f.i)) { s.decls[f.i].beside = 1i64; }
     else if (s.decls[f.i].beside != 0i64) { s.decls[f.i].beside = 2i64; }
     Decl:d = s.decls[f.i];
+    int64:covered = raw cover(s, f);
+    int64:counters = s.covered[covered].counters;
+    string:counts = is (counters > 0i64 && s.opt.counts_to.len > 0i64) : raw counters_name(s, f.i) : "";
     int64:at = s.code.count;
     int64:first = s.refs.count;
-    drop put(s, `&{raw ext_name(s.cir.ret_ext)}&{raw pair_name(s.cir.ret, s.cir.ret2)} &{raw body_name(s, f.i)}(`);
-    for (int64:i in 0i64...s.cir.params.count) { drop put(s, `&{is (i > 0i64) : ", " : ""}&{raw pass_text(s.cir.params[i])} %p&{i}`); }
-    if ((raw desc(s, d.ty)).proto == Proto.Variadic) { drop put(s, is (s.cir.params.count > 0i64) : ", ..." : "..."); }
-    drop put(s, ")");
-    if (d.inline_always && !d.naked) { drop put(s, " alwaysinline"); }
-    if (d.inline_never && !d.inline_always || d.naked) { drop put(s, " noinline"); }
-    if (d.naked) { drop put(s, " naked"); }
-    if (!d.naked && d.is_inline && !d.inline_always && !d.inline_never) { drop put(s, " inlinehint"); }
-    if (d.noreturn) { drop put(s, " noreturn"); }
-    drop put(s, raw room_words(s, d));
+    drop put_code(s, `&{raw ext_name(s.cir.ret_ext)}&{raw pair_name(s.cir.ret, s.cir.ret2)} &{raw body_name(s, f.i)}(`);
+    for (int64:i in 0i64...s.cir.params.count) { drop put_code(s, `&{is (i > 0i64) : ", " : ""}&{raw pass_text(s.cir.params[i])} %p&{i}`); }
+    if ((raw desc(s, d.ty)).proto == Proto.Variadic) { drop put_code(s, is (s.cir.params.count > 0i64) : ", ..." : "..."); }
+    drop put_code(s, ")");
+    if (d.inline_always && !d.naked) { drop put_code(s, " alwaysinline"); }
+    if (d.inline_never && !d.inline_always || d.naked) { drop put_code(s, " noinline"); }
+    if (d.naked) { drop put_code(s, " naked"); }
+    if (!d.naked && d.is_inline && !d.inline_always && !d.inline_never) { drop put_code(s, " inlinehint"); }
+    if (d.noreturn) { drop put_code(s, " noreturn"); }
+    drop put_code(s, raw room_words(s, d));
     bool:always = d.guarded && (s.opt.protects_asked || s.opt.protector.len > 0i64);
-    if (!d.unprotected && !d.naked) { drop put(s, is (always) : " sspreq" : s.opt.protector + ""); }
-    if (!d.unwatched && !d.naked) { drop put(s, s.opt.counts); }
+    if (!d.unprotected && !d.naked) { drop put_code(s, is (always) : " sspreq" : s.opt.protector + ""); }
+    if (!d.unwatched && !d.naked) { drop put_code(s, s.opt.counts); }
+    if (!d.naked) { drop put_code(s, raw checked_words(s, d)); }
+    if (s.opt.watched.len > 0i64 && !d.unwatched && !d.naked && !(raw is_left_out(s, d))) { drop put_code(s, s.opt.watched); }
     string:clears = is (d.naked) : "skip" : (is (d.clears.i != 0i64) : raw name_of(s, d.clears) + "" : s.opt.clears + "");
     s.cir.clears = raw clears.eq("all") && (s.cir.ret == M_F80 || s.cir.ret2 == M_F80);
     if (s.cir.clears) { clears = "all-gpr"; }
-    if (clears.len > 0i64 && !(raw clears.eq("skip"))) { drop put(s, ` "zero-call-used-regs"="&{clears}"`); }
+    if (clears.len > 0i64 && !(raw clears.eq("skip"))) { drop put_code(s, ` "zero-call-used-regs"="&{clears}"`); }
     if (s.cir.flight != 0i64) { s.unwinds = true; }
-    drop put(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp #1" : " #0") + raw place_words(s, d) + (is (s.cir.flight != 0i64) : " personality ptr @__gcc_personality_v0" : "") + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
+    drop put_code(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp #1" : " #0") + raw place_words(s, d) + (is (s.cir.flight != 0i64) : " personality ptr @__gcc_personality_v0" : "") + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
     for (int64:k in 0i64...s.cir.order.count) {
         int64:b = s.cir.order[k];
         if (!s.cir.blocks[b].reached) { continue; }
-        drop put(s, `b&{b}:` + "\n");
+        drop put_code(s, `b&{b}:` + "\n");
         if (k == 0i64) {
             for (int64:i in 1i64...s.cir.slots.count) {
                 Slot:o = s.cir.slots[i];
-                drop put(s, `  %s&{i} = alloca &{raw slot_type(s, o)}, align &{o.align}` + "\n");
+                drop put_code(s, `  %s&{i} = alloca &{raw slot_type(s, o)}, align &{o.align}` + "\n");
             }
             for (int64:i in 1i64...s.cir.slots.count) {
                 int64:v = s.cir.slots[i].decl;
                 if (!s.opt.variables || v == 0i64) { continue; }
                 int64:number = 0i64;
                 for (int64:p in 0i64...s.param_count) { if (s.pdecls[s.first_param + p].i == v) { number = p + 1i64; } }
-                drop put(s, raw variable_line(s, v, i, number, s.cir.function));
+                drop put_code(s, raw variable_line(s, v, i, number, s.cir.function));
             }
             for (int64:i in 1i64...s.cir.slots.count) {
-                if (s.opt.variables && s.cir.slots[i].decl != 0i64) { drop put(s, raw length_line(s, s.cir.slots[i].decl, i, s.cir.function)); }
+                if (s.opt.variables && s.cir.slots[i].decl != 0i64) { drop put_code(s, raw length_line(s, s.cir.slots[i].decl, i, s.cir.function)); }
             }
         }
         for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+            if (counts.len > 0i64 && s.cir.bump_of[i] != 0i64) { drop write_bumps(s, i, false, counters, counts); }
             int64:from = s.code.count;
             drop write_step(s, i);
             bool:placed = s.cir.ins[i].loc.v != 0i64 || s.cir.ins[i].op == IOp.Call || s.cir.ins[i].op == IOp.Invoke;
             if (s.opt.debug && placed && s.code.count > from) { drop mark_lines(s, from, `, !dbg !&{raw here(s, s.cir.ins[i].loc, s.cir.ins[i].scope)}`); }
+            if (counts.len > 0i64 && s.cir.bump_of[i] != 0i64) { drop write_bumps(s, i, true, counters, counts); }
         }
     }
     if (s.opt.debug) { drop close_function(s); }
-    drop put(s, "}\n");
+    drop put_code(s, "}\n");
     // The labels in what the function keeps between calls are known by their blocks now.
     int64:r = s.relocs.count - 1i64;
     while (r >= 0i64 && s.relocs[r].fun.i == f.i) decreases r + 1i64 {
@@ -620,7 +653,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
         }
         r -= 1i64;
     }
-    drop list_push(@s.bodies, Body{ at: at, len: s.code.count - at, notes: notes, notes_len: s.dbg.own.count - notes, first: first, count: s.refs.count - first, decl: f.i });
+    drop list_push(@s.bodies, Body{ at: at, len: s.code.count - at, notes: notes, notes_len: s.dbg.own.count - notes, first: first, count: s.refs.count - first, decl: f.i, covered: covered });
     s.decls[f.i].body = s.bodies.count - 1i64;
     pass NIL;
 };

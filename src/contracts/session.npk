@@ -163,6 +163,18 @@ pub struct:Options = {
     int64:fills;                // -ftrivial-auto-var-init: what a variable has that isn't given a value: 1 for zeros, 2 for bytes that stand out, or 0
     bool:guards_jumps;          // -fcf-protection=branch
     bool:guards_returns;        // -fcf-protection=return
+    string:gcov;                // --coverage: the version of GCC's library that writes the counts, in 4 letters, or nothing
+    string:notes_to;            // the file for what gcov has to know, or nothing
+    string:counts_to;           // and the one that the program writes the counts to, or nothing
+    bool:gcov_atomic;           // threads can count at the same time
+    string:watched;             // -finstrument-functions: what each function calls first and last, as attributes of LLVM's
+    string:unwatched;           // -finstrument-functions-exclude-function-list=: parts of names, with commas around each,
+    string:unwatched_files;     // and of the files that they're in
+    int64:sanitize;             // -fsanitize=: which checks there are, a bit for each, as src/driver/sanitizers.npk has them
+    int64:goes_on;              // the ones after which the program goes on
+    int64:traps;                // and the ones that end it without a word
+    bool:minimal;               // they only call a small library, which says which kind it was
+    bool:scopes;                // LLVM hears when a variable begins and ends
     int64:strict_ends;          // -fstrict-flex-arrays: from 0, where any array at the end of a struct may be longer than it says, to 3, where only one without a length is
     int64:code_model;           // -mcmodel: 0 for small, 1 for medium, 2 for large, 3 for kernel
     bool:short_enums;           // -fshort-enums: each is as small as with the attribute `packed`
@@ -322,6 +334,10 @@ pub struct:Session = {
     List<CopyCall>:copy_calls;
     int64:copying;              // the copy that's being lowered, or -1
     Loc:asked_at;               // for this call, or NO_LOC
+    List<Covered>:covered;      // for --coverage: the functions that are counted, from 1 on,
+    List<uint8>:notes;          // and what gcov has to know of each
+    List<uint8>:notes_file;     // and all of it together, as it goes in the file
+    List<Tell>:tells;           // what the checks of -fsanitize= tell
     int64:markers;              // how many calls there are that LLVM has to leave out
     // functions that write where a pointer says
     List<Filler>:fillers;
@@ -351,7 +367,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, no_headers: false, nameless: false, cpu: 0i64, no_tables: false, exceptions: false, no_cfi: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), comment_level: 3i64, const_strings: false, of_system: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, small_pic: false, optimize: false,
-        wrapv: false, trapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
+        wrapv: false, trapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, gcov: "", notes_to: "", counts_to: "", gcov_atomic: false, watched: "", unwatched: "", unwatched_files: "", sanitize: 0i64, goes_on: 0i64, traps: 0i64, minimal: false, scopes: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
     };
 };
 
@@ -405,7 +421,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         asms: raw list_init::<AsmStmt>(4i64), asm_operands: raw list_init::<AsmOperand>(4i64), asm_clobbers: raw list_init::<SymId>(4i64),
         asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, in_list: false, switches: 0i64, loops: 0i64, breaks: 0i64,
         dops: raw list_init::<DOp>(32i64), pdecls: raw list_init::<DeclId>(64i64), sizes: raw list_init::<StmtId>(4i64), param_sizes: raw list_init::<StmtId>(4i64),
-        passes_on: false, packs: 0i64, pack_loc: NO_LOC, trees: raw list_init::<Tree>(16i64), copies: raw list_init::<TreeCopy>(16i64), known_args: raw list_init::<KnownArg>(16i64), copy_calls: raw list_init::<CopyCall>(8i64), copying: -1i64, asked_at: NO_LOC, markers: 0i64,
+        passes_on: false, packs: 0i64, pack_loc: NO_LOC, trees: raw list_init::<Tree>(16i64), copies: raw list_init::<TreeCopy>(16i64), known_args: raw list_init::<KnownArg>(16i64), copy_calls: raw list_init::<CopyCall>(8i64), copying: -1i64, asked_at: NO_LOC, covered: raw list_init::<Covered>(4i64), notes: raw list_init::<uint8>(64i64), notes_file: raw list_init::<uint8>(64i64), tells: raw list_init::<Tell>(4i64), markers: 0i64,
         fillers: raw list_init::<Filler>(64i64), fillings: raw list_init::<Filling>(8i64), told_order: raw list_init::<Loc>(4i64), told_there: raw list_init::<Loc>(4i64), told: raw list_init::<Loc>(4i64),
         bytes: raw list_init::<uint8>(4096i64), strs: raw list_init::<StrLit>(64i64), inits: raw list_init::<Init>(64i64),
         relocs: raw list_init::<Reloc>(64i64), globals: raw list_init::<DeclId>(256i64), unnamed: 0i64,
@@ -435,6 +451,7 @@ pub func:new_session = Session(move Options:opt) never fails {
     drop list_push(@s.strs, StrLit{ at: 0i64, len: 0i64, width: 1i64, used: false });
     drop list_push(@s.inits, Init{ at: 0i64, len: 0i64, first: 0i64, count: 0i64 });
     drop list_push(@s.bodies, BLANK_BODY);
+    drop list_push(@s.covered, Covered{ decl: 0i64, at: 0i64, len: 0i64, counters: 0i64, ident: 0i64, lines: 0i64, shape: 0i64 });
     drop fresh_tree(@s);
     drop list_push(@s.trees, raw blank_tree(0i64, NO_STMT));
     for (int64:i in 0i64...8192i64) { drop list_push(@s.sym_slots, 0i32); }

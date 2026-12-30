@@ -1,0 +1,463 @@
+// --coverage: how often each part of a program runs, in the files that GCC's gcov reads.
+//
+// A function is a graph of nodes with arcs between them. Node 0 is the way in, node 1 the way out, and each of the others is a block, or a part of
+// one: it ends at a call, since that may never come back. The number of times that some of the arcs were taken gives all the others, as what goes
+// into a node comes out of it. So arcs that make up a tree have no counter, and the others have one.
+//
+// The .gcno file has the graph, and which lines the nodes are from. The program has the counters. GCC's library libgcov writes them to the .gcda
+// file when it ends, and the tables for that are here too. What's in both is as GCC 12 to 15 have it: gcov-io.h and libgcov.h say how.
+
+mod:coverage;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+use "./function_text.npk".*;
+
+fixed int64:ON_TREE = 1i64;
+fixed int64:FAKE    = 2i64;             // it's only taken if a call never comes back
+fixed int64:FALLS   = 4i64;             // it goes on without a jump
+fixed int64:IF_SO   = 8i64;
+fixed int64:IF_NOT  = 16i64;
+
+// An arc, and where it's counted: at the step `at`, before or after it, or nowhere if that's 0.
+#[derive(Copy)]
+struct:Arc = { int64:from; int64:to; int64:flags; int64:at; bool:after; bool:own; };
+
+struct:Graph = {
+    List<int64>:node_of;                // of each block: its first node, or 0
+    List<int64>:edge_of;                // while a switch is looked at: the block for the way to each block, or 0
+    List<int64>:landing;                // for a block whose address is taken: the block that a jump by address goes to first, or 0
+    List<Arc>:arcs;                     // by where they come from
+    List<int64>:joined;                 // for the tree: nodes that hang together lead to the same one
+    int64:nodes;
+};
+
+// --- bytes ------------------------------------------------------------------------------------------------------------
+
+func:put_word = NIL(List<uint8>->:to, int64:v) never fails {
+    for (int64:i in 0i64...4i64) { drop list_push(to, ((v >> (i * 8i64)) & 255i64) =>! uint8); }
+    pass NIL;
+};
+
+func:put_string = NIL(List<uint8>->:to, string:t) never fails {
+    drop put_word(to, t.len + 1i64);
+    for (int64:i in 0i64...t.len) { drop list_push(to, t.ptr[i]); }
+    pass raw list_push(to, 0u8);
+};
+
+func:put_all = NIL(List<uint8>->:to, List<uint8>->:from) never fails {
+    for (int64:i in 0i64...from.count) { drop list_push(to, (<-from)[i]); }
+    pass NIL;
+};
+
+// 32 bits that are others for other bytes: FNV-1a.
+func:mixed = int64(int64:before, int64:byte) pure never fails { pass ((before ^ byte) *% 16777619i64) & 4294967295i64; };
+fixed int64:MIX_START = 2166136261i64;
+func:mix_text = int64(int64:before, string:t) never fails { int64:h = before; for (int64:i in 0i64...t.len) { h = raw mixed(h, t.ptr[i] => int64); } pass h; };
+func:mix_bytes = int64(int64:before, List<uint8>->:t) never fails { int64:h = before; for (int64:i in 0i64...t.count) { h = raw mixed(h, (<-t)[i] => int64); } pass h; };
+
+// --- the graph ---------------------------------------------------------------------------------------------------------
+
+// A new block on the way to `to`, so that this way can be counted by itself.
+func:edge_to = int64(Session->:s, int64:to) never fails {
+    int64:first = s.cir.ins.count;
+    Ins:i = BLANK_INS;
+    i.op = IOp.Br;
+    i.n = to;
+    i.loc = s.cir.here;
+    i.scope = s.cir.scope;
+    drop list_push(@s.cir.ins, i);
+    drop list_push(@s.cir.blocks, Block{ first: first, stop: first + 1i64, placed: true, reached: true, taken: false });
+    drop list_push(@s.cir.order, s.cir.blocks.count - 1i64);
+    pass s.cir.blocks.count - 1i64;
+};
+
+func:arc = NIL(Graph->:g, int64:from, int64:to, int64:flags, int64:at, bool:after, bool:own) never fails {
+    pass raw list_push(@g.arcs, Arc{ from: from, to: to, flags: flags, at: at, after: after, own: own });
+};
+
+// One that goes by way of the block `edge`, which only it does.
+func:arc_by = NIL(Session->:s, Graph->:g, int64:from, int64:edge, int64:flags) never fails {
+    int64:at = s.cir.blocks[edge].first;
+    pass raw arc(g, from, g.node_of[s.cir.ins[at].n], flags, at, false, true);
+};
+
+// May this call never come back, though nothing says so? Then what comes after it can run less often than what's before. C's own functions that say
+// `nothrow` do come back, and others that say it can still end the program. With libgcov's `fork` all counts begin anew.
+func:splits = bool(Session->:s, Ins:x) never fails {
+    if (x.op != IOp.Call || x.sig.noreturn) { pass false; }
+    if (!x.sig.nothrow || x.sig.returns_twice || s.cir.ins[x.a].op != IOp.Global) { pass true; }
+    string:name = raw name_of(s, s.decls[s.cir.ins[x.a].n].name) + "";
+    if (raw name.eq("fork")) { pass true; }
+    for (int64:i in 0i64...s.library.count) { if (raw s.library[i].name.eq(name)) { pass false; } }
+    pass true;
+};
+
+// Is there nothing from the step `from` to the end of the block `b` but a jump that the program doesn't have? Then that's no node.
+func:only_leads_on = bool(Session->:s, int64:b, int64:from) never fails {
+    Block:k = s.cir.blocks[b];
+    if (k.taken || s.cir.ins[k.stop - 1i64].op != IOp.Br) { pass false; }
+    for (int64:i in from...k.stop) { if (!(raw is_talk(s.cir.ins[i]))) { pass false; } }
+    pass true;
+};
+
+// The first block from `b` on that has something in it, or `b` if there's none. The function's first block always is one.
+func:where_to = int64(Session->:s, int64:b) never fails {
+    int64:x = b;
+    int64:left = 1000i64;
+    while (left > 0i64) decreases left {
+        left -= 1i64;
+        if (x == s.cir.order[0i64] || !(raw only_leads_on(s, x, s.cir.blocks[x].first))) { pass x; }
+        x = s.cir.ins[s.cir.blocks[x].stop - 1i64].n;
+        if (x == b) { pass b; }
+    }
+    pass b;
+};
+
+func:leads_on = bool(Session->:s, int64:b) never fails { pass (raw where_to(s, b)) != b; };
+
+func:root = int64(Graph->:g, int64:node) never fails {
+    int64:n = node;
+    while (g.joined[n] != n) unbounded {        // each leads closer to the last
+        g.joined[n] = g.joined[g.joined[n]];
+        n = g.joined[n];
+    }
+    pass n;
+};
+
+// The ways of a computed goto and of a switch get blocks of their own.
+func:make_edges = NIL(Session->:s, Graph->:g) never fails {
+    int64:count = s.cir.order.count;
+    for (int64:o in 0i64...count) {
+        int64:b = s.cir.order[o];
+        if (!s.cir.blocks[b].reached) { continue; }
+        int64:last = s.cir.blocks[b].stop - 1i64;
+        Ins:e = s.cir.ins[last];
+        if (e.op == IOp.CondBr && e.n != e.m) {
+            int64:yes = raw edge_to(s, e.n);
+            int64:no = raw edge_to(s, e.m);
+            s.cir.ins[last].n = yes;
+            s.cir.ins[last].m = no;
+        }
+        if (e.op == IOp.Switch) {
+            int64:other = raw edge_to(s, e.m);
+            s.cir.ins[last].m = other;
+            g.edge_of[e.m] = other;
+            for (int64:i in e.n...e.n + e.count) {
+                int64:to = s.cir.arms[i].block;
+                if (g.edge_of[to] == 0i64) { int64:way = raw edge_to(s, to); g.edge_of[to] = way; }
+                s.cir.arms[i].block = g.edge_of[to];
+            }
+            g.edge_of[e.m] = 0i64;
+            for (int64:i in e.n...e.n + e.count) { g.edge_of[s.cir.ins[s.cir.blocks[s.cir.arms[i].block].first].n] = 0i64; }
+        }
+        if (e.op != IOp.IndirectBr || g.landing[0i64] != 0i64) { continue; }
+        g.landing[0i64] = 1i64;
+        for (int64:i in 1i64...g.landing.count) {
+            if (!s.cir.blocks[i].taken || !s.cir.blocks[i].reached) { continue; }
+            int64:way = raw edge_to(s, i);
+            s.cir.blocks[i].taken = false;
+            s.cir.blocks[way].taken = true;
+            g.landing[i] = way;
+        }
+        for (int64:i in 0i64...s.cir.ins.count) { if (s.cir.ins[i].op == IOp.LabelAddr && g.landing[s.cir.ins[i].n] != 0i64) { s.cir.ins[i].n = g.landing[s.cir.ins[i].n]; } }
+        for (int64:i in 1i64...s.labels.count) { if (s.labels[i].block != 0i64 && s.labels[i].block < g.landing.count && g.landing[s.labels[i].block] != 0i64) { s.labels[i].block = g.landing[s.labels[i].block]; } }
+    }
+    pass NIL;
+};
+
+func:make_arcs = NIL(Session->:s, Graph->:g, int64:count, int64:first_block) never fails {
+    drop arc(g, 0i64, g.node_of[first_block], FALLS, s.cir.blocks[first_block].first, false, false);
+    for (int64:o in 0i64...count) {
+        int64:b = s.cir.order[o];
+        if (s.cir.blocks[b].reached && s.cir.ins[s.cir.blocks[b].first].op == IOp.Landing) { drop arc(g, 0i64, g.node_of[b], 0i64, s.cir.blocks[b].first, true, true); }
+    }
+    int64:jumps = 0i64;                         // the node that every jump by address goes through
+    for (int64:o in 0i64...count) {
+        int64:b = s.cir.order[o];
+        if (!s.cir.blocks[b].reached || o > 0i64 && raw leads_on(s, b)) { continue; }
+        int64:n = g.node_of[b];
+        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+            Ins:x = s.cir.ins[i];
+            if (raw splits(s, x)) {
+                bool:last = raw only_leads_on(s, b, i + 1i64);
+                drop arc(g, n, is (last) : g.node_of[s.cir.ins[s.cir.blocks[b].stop - 1i64].n] : n + 1i64, FALLS, i, true, false);
+                drop arc(g, n, 1i64, FAKE, 0i64, false, false);
+                if (last) { break; }
+                n += 1i64;
+                continue;
+            }
+            if (i < s.cir.blocks[b].stop - 1i64) { continue; }
+            pick (x.op) {
+                (IOp.Br) { drop arc(g, n, g.node_of[x.n], FALLS, i, false, false); },
+                (IOp.CondBr) {
+                    if (x.n == x.m) { drop arc(g, n, g.node_of[x.n], FALLS, i, false, false); }
+                    else { drop arc_by(s, g, n, x.n, FALLS | IF_SO); drop arc_by(s, g, n, x.m, IF_NOT); }
+                },
+                (IOp.Switch) {
+                    drop arc_by(s, g, n, x.m, 0i64);
+                    int64:before = g.arcs.count - 1i64;
+                    for (int64:k in x.n...x.n + x.count) {
+                        // Cases that lead to one place are one after the other mostly, and it's enough to look at the marks.
+                        int64:way = s.cir.arms[k].block;
+                        if (way == x.m || g.edge_of[s.cir.ins[s.cir.blocks[way].first].n] == n) { continue; }
+                        g.edge_of[s.cir.ins[s.cir.blocks[way].first].n] = n;
+                        drop arc_by(s, g, n, way, 0i64);
+                    }
+                },
+                (IOp.Ret) { drop arc(g, n, 1i64, 0i64, i, false, false); },
+                (IOp.IndirectBr) {
+                    if (jumps == 0i64) { jumps = g.nodes; g.nodes += 1i64; }
+                    drop arc(g, n, jumps, 0i64, i, false, false);
+                },
+                (IOp.AsmGoto) {
+                    int64:from = x.v =>! int64;
+                    for (int64:k in 0i64..(s.cir.arms[from].low =>! int64)) { int64:to = s.cir.arms[from + k].block; drop arc(g, n, g.node_of[to], is (k == 0i64) : FALLS : 0i64, s.cir.blocks[to].first, false, true); }
+                },
+                (IOp.Invoke) {
+                    drop arc(g, n, g.node_of[x.m], FALLS, s.cir.blocks[x.m].first, false, false);
+                    drop arc(g, n, 1i64, FAKE, 0i64, false, false);
+                },
+                (*) { drop arc(g, n, 1i64, FAKE, 0i64, false, false); }
+            }
+        }
+    }
+    if (jumps == 0i64) { pass NIL; }
+    for (int64:i in 1i64...g.landing.count) { if (g.landing[i] != 0i64) { drop arc_by(s, g, jumps, g.landing[i], 0i64); } }
+    pass NIL;
+};
+
+// Which arcs make up the tree. Those that can't be counted come first, and then those that would need a jump of their own.
+func:make_tree = NIL(Graph->:g) never fails {
+    for (int64:i in 0i64...g.nodes) { drop list_push(@g.joined, i); }
+    g.joined[1i64] = 0i64;                      // what goes out comes in again, for all that the sums are about
+    for (int64:turn in 0i64...3i64) {
+        for (int64:i in 0i64...g.arcs.count) {
+            Arc:a = g.arcs[i];
+            bool:now = is (turn == 0i64) : a.at == 0i64 : (is (turn == 1i64) : a.at != 0i64 && a.own : a.at != 0i64 && !a.own);
+            if (!now) { continue; }
+            int64:x = raw root(g, a.from);
+            int64:y = raw root(g, a.to);
+            if (x == y) { continue; }
+            g.joined[x] = y;
+            g.arcs[i].flags = a.flags | ON_TREE;
+        }
+    }
+    pass NIL;
+};
+
+// --- the notes -----------------------------------------------------------------------------------------------------------
+
+struct:LineList = { List<uint8>:bytes; SymId:file; int64:line; int64:count; };
+
+func:note_line = NIL(Session->:s, LineList->:to, Loc:loc) never fails {
+    if (loc.v == 0i64) { pass NIL; }
+    Place:p = raw place_of(s, loc);
+    if (p.name.i == to.file.i && p.line == to.line) { pass NIL; }
+    if (p.name.i != to.file.i) { drop put_word(@to.bytes, 0i64); drop put_string(@to.bytes, raw name_of(s, p.name)); to.file = p.name; }
+    if (p.line > 0i64) { drop put_word(@to.bytes, p.line); to.count += 1i64; }
+    to.line = p.line;
+    pass NIL;
+};
+
+// The lines of one node, once all of its steps have been by. The list is empty after that.
+func:close_lines = NIL(List<uint8>->:notes, LineList->:from, int64:node) never fails {
+    if (from.count > 0i64) {
+        drop put_word(notes, 21299200i64);              // GCOV_TAG_LINES, 01450000
+        drop put_word(notes, from.bytes.count + 12i64);
+        drop put_word(notes, node);
+        drop put_all(notes, @from.bytes);
+        drop put_word(notes, 0i64);
+        drop put_word(notes, 0i64);
+    }
+    drop list_clear(@from.bytes);
+    from.file = NO_SYM;
+    from.line = 0i64;
+    from.count = 0i64;
+    pass NIL;
+};
+
+// Not something that the program does there. A jump is only if the program has it, as in `break;`.
+func:is_talk = bool(Ins:x) pure never fails {
+    pass x.op == IOp.Br && !x.wraps || x.op == IOp.SlotAddr || x.op == IOp.Const || x.op == IOp.Param || x.op == IOp.Intrinsic && (x.which == Intrin.LifeStart || x.which == Intrin.LifeEnd);
+};
+
+// Sets up the counters of the function that has just been made, and writes its part of the notes. The answer is its place in the session's `covered`, or 0.
+pub func:cover = int64(Session->:s, DeclId:f) never fails {
+    Decl:d = s.decls[f.i];
+    if (s.opt.gcov.len == 0i64 || d.uncounted || d.naked || raw only_here_too(s, is (d.copy_of != 0i64) : s.decls[d.copy_of] : d)) { pass 0i64; }
+    Graph:g = Graph{ node_of: raw list_init::<int64>(64i64), edge_of: raw list_init::<int64>(64i64), landing: raw list_init::<int64>(64i64), arcs: raw list_init::<Arc>(64i64), joined: raw list_init::<int64>(64i64), nodes: 2i64 };
+    int64:count = s.cir.order.count;
+    int64:first_block = s.cir.order[0i64];
+    for (int64:i in 0i64...s.cir.blocks.count) { drop list_push(@g.node_of, 0i64); drop list_push(@g.edge_of, 0i64); drop list_push(@g.landing, 0i64); }
+    for (int64:o in 0i64...count) {
+        int64:b = s.cir.order[o];
+        if (!s.cir.blocks[b].reached || o > 0i64 && raw leads_on(s, b)) { continue; }
+        g.node_of[b] = g.nodes;
+        g.nodes += 1i64;
+        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) { if (raw splits(s, s.cir.ins[i]) && !(raw only_leads_on(s, b, i + 1i64))) { g.nodes += 1i64; } }
+    }
+    for (int64:o in 1i64...count) {
+        int64:b = s.cir.order[o];
+        if (s.cir.blocks[b].reached && raw leads_on(s, b)) { g.node_of[b] = g.node_of[raw where_to(s, b)]; }
+    }
+    drop make_edges(s, @g);
+    drop make_arcs(s, @g, count, first_block);
+    drop make_tree(@g);
+    for (int64:k in 0i64...s.cir.ins.count) { drop list_push(@s.cir.bump_of, 0i64); }
+    List<uint8>:arcs = raw list_init::<uint8>(256i64);
+    int64:counters = 0i64;
+    int64:i = 0i64;
+    while (i < g.arcs.count) unbounded {            // each turn takes the arcs of one node
+        int64:stop = i;
+        while (stop < g.arcs.count && g.arcs[stop].from == g.arcs[i].from) decreases g.arcs.count - stop { stop += 1i64; }
+        drop put_word(@arcs, 21168128i64);              // GCOV_TAG_ARCS, 01430000
+        drop put_word(@arcs, (stop - i) * 8i64 + 4i64);
+        drop put_word(@arcs, g.arcs[i].from);
+        for (int64:k in i...stop) {
+            Arc:a = g.arcs[k];
+            drop put_word(@arcs, a.to);
+            drop put_word(@arcs, a.flags);
+            if ((a.flags & ON_TREE) != 0i64) { continue; }
+            int64:before = s.cir.bump_of[a.at];
+            drop list_push(@s.cir.bumps, Bump{ after: a.after, counter: counters, next: before });
+            s.cir.bump_of[a.at] = s.cir.bumps.count;
+            counters += 1i64;
+        }
+        i = stop;
+    }
+    string:name = raw name_of(s, is (d.link_name.i != 0i64) : d.link_name : d.name) + "";
+    Place:start = raw place_of(s, d.loc);
+    Place:last = raw place_of(s, s.tok.loc);
+    Covered:c = Covered{ decl: f.i, at: s.notes.count, len: 0i64, counters: counters, ident: 0i64, lines: 0i64, shape: raw mix_bytes(MIX_START, @arcs) };
+    c.ident = (raw mix_text(raw mixed(raw mixed(MIX_START, s.covered.count & 255i64), s.covered.count >> 8i64), name)) & 2147483647i64;
+    c.lines = raw mix_text(raw mixed(raw mixed(MIX_START, start.line & 255i64), start.line >> 8i64), raw name_of(s, start.name));
+    List<uint8>:head = raw list_init::<uint8>(64i64);
+    drop put_word(@head, c.ident); drop put_word(@head, c.lines); drop put_word(@head, c.shape);
+    drop put_string(@head, name);
+    drop put_word(@head, 0i64);
+    drop put_string(@head, raw name_of(s, start.name));
+    drop put_word(@head, start.line); drop put_word(@head, start.column); drop put_word(@head, last.line); drop put_word(@head, last.column);
+    drop put_word(@s.notes, 16777216i64);               // GCOV_TAG_FUNCTION, 01000000
+    drop put_word(@s.notes, head.count);
+    drop put_all(@s.notes, @head);
+    drop put_word(@s.notes, 21037056i64);               // GCOV_TAG_BLOCKS, 01410000
+    drop put_word(@s.notes, 4i64);
+    drop put_word(@s.notes, g.nodes);
+    drop put_all(@s.notes, @arcs);
+    LineList:lines = LineList{ bytes: raw list_init::<uint8>(64i64), file: NO_SYM, line: 0i64, count: 0i64 };
+    drop note_line(s, @lines, d.loc);
+    for (int64:o in 0i64...count) {
+        int64:b = s.cir.order[o];
+        if (!s.cir.blocks[b].reached || o > 0i64 && raw leads_on(s, b)) { continue; }
+        int64:n = g.node_of[b];
+        for (int64:k in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+            Ins:x = s.cir.ins[k];
+            if (!(raw is_talk(x))) { drop note_line(s, @lines, x.loc); }
+            if (!(raw splits(s, x))) { continue; }
+            drop close_lines(@s.notes, @lines, n);
+            if (raw only_leads_on(s, b, k + 1i64)) { break; }
+            n += 1i64;
+        }
+        drop close_lines(@s.notes, @lines, n);
+    }
+    c.len = s.notes.count - c.at;
+    drop list_push(@s.covered, c);
+    pass s.covered.count - 1i64;
+};
+
+// -finstrument-functions isn't for a function if a part of its name or of its file's is in one of the lists.
+pub func:is_left_out = bool(Session->:s, Decl:d) never fails {
+    string[2]:lists = [ s.opt.unwatched + "", s.opt.unwatched_files + "" ];
+    for (int64:k in 0i64...2i64) {
+        if (lists[k].len == 0i64) { continue; }
+        string:name = raw name_of(s, is (k == 0i64) : d.name : (raw place_of(s, d.loc)).name) + "";
+        int64:from = 0i64;
+        for (int64:i in 0i64..lists[k].len) {
+            if (i < lists[k].len && lists[k].ptr[i] != 44u8) { continue; }
+            string:one = (string_slice(lists[k], from, i) ?| "") + "";
+            from = i + 1i64;
+            for (int64:at in 0i64..name.len - one.len) { if (one.len > 0i64 && raw one.eq(string_slice(name, at, at + one.len) ?| "")) { pass true; } }
+        }
+    }
+    pass false;
+};
+
+// --- in the program --------------------------------------------------------------------------------------------------------
+
+// What counts, right before or after the step `at`.
+pub func:write_bumps = NIL(Session->:s, int64:at, bool:after, int64:counters, string:name) never fails {
+    int64:k = s.cir.bump_of[at];
+    while (k > 0i64) decreases k {              // each comes after the ones it leads to
+        Bump:b = s.cir.bumps[k - 1i64];
+        k = b.next;
+        if (b.after != after) { continue; }
+        string:place = `getelementptr inbounds ([&{counters} x i64], ptr &{name}, i64 0, i64 &{b.counter})`;
+        if (s.opt.gcov_atomic) { drop put_code(s, `  %c&{b.counter} = atomicrmw add ptr &{place}, i64 1 monotonic` + "\n"); continue; }
+        drop put_code(s, `  %c&{b.counter} = load i64, ptr &{place}, align 8` + "\n" + `  %d&{b.counter} = add i64 %c&{b.counter}, 1` + "\n" + `  store i64 %d&{b.counter}, ptr &{place}, align 8` + "\n");
+    }
+    pass NIL;
+};
+
+pub func:counters_name = string(Session->:s, int64:d) never fails {
+    string:t = raw global_name(s, d);
+    pass `@"__gcov0.` + (string_slice(t, 2i64, t.len) ?| "");
+};
+
+// How many kinds of counters the library has, by its version. Only the first kind is used here.
+func:kinds_of = int64(string:version) never fails {
+    int64:major = ((version.ptr[0i64] => int64) - 65i64) * 10i64 + (version.ptr[1i64] => int64) - 48i64;
+    pass is (major < 14i64) : 8i64 : (is (major == 14i64) : 9i64 : 10i64);
+};
+
+func:version_word = int64(string:version) never fails {
+    int64:v = 0i64;
+    for (int64:i in 0i64...4i64) { v = v * 256i64 + (version.ptr[i] => int64); }
+    pass v;
+};
+
+// The notes of the functions in `which`, as a file. The stamp says that it goes with the program.
+pub func:notes_file = List<uint8>(Session->:s, List<int64>->:which, int64->:stamp) never fails {
+    List<uint8>:body = raw list_init::<uint8>(4096i64);
+    for (int64:i in 0i64...which.count) {
+        Covered:c = s.covered[(<-which)[i]];
+        for (int64:k in c.at...c.at + c.len) { drop list_push(@body, s.notes[k]); }
+    }
+    <-stamp = raw mix_bytes(raw mix_text(MIX_START, s.opt.folder), @body);
+    List<uint8>:all = raw list_init::<uint8>(body.count + 256i64);
+    drop put_word(@all, 1734569583i64);                 // "gcno"
+    drop put_word(@all, raw version_word(s.opt.gcov));
+    drop put_word(@all, <-stamp);
+    drop put_word(@all, 0i64);
+    drop put_string(@all, s.opt.folder);
+    drop put_word(@all, 1i64);
+    drop put_all(@all, @body);
+    pass move(all);
+};
+
+// The tables for libgcov, for the functions in `which`.
+pub func:coverage_text = string(Session->:s, List<int64>->:which, int64:stamp) never fails {
+    string:t = "\n";
+    string:list = "";
+    for (int64:i in 0i64...which.count) {
+        Covered:c = s.covered[(<-which)[i]];
+        string:name = raw counters_name(s, c.decl);
+        t = t + `&{name} = internal global [&{c.counters} x i64] zeroinitializer, align 8` + "\n";
+        t = t + `@.gcov.fun.&{i} = internal constant { ptr, i32, i32, i32, { i32, ptr } } { ptr @.gcov.info, i32 &{c.ident}, i32 &{c.lines}, i32 &{c.shape}, { i32, ptr } { i32 &{c.counters}, ptr &{name} } }, align 8` + "\n";
+        list = list + (is (i > 0i64) : ", " : "") + `ptr @.gcov.fun.&{i}`;
+    }
+    int64:kinds = raw kinds_of(s.opt.gcov);
+    string:merge = "ptr @__gcov_merge_add";
+    for (int64:i in 1i64...kinds) { merge = merge + ", ptr null"; }
+    t = t + `@.gcov.funs = internal constant [&{which.count} x ptr] [&{list}], align 8` + "\n";
+    t = t + `@.gcov.file = private unnamed_addr constant [&{s.opt.counts_to.len + 1i64} x i8] c"&{raw quoted(s.opt.counts_to)}\00", align 1` + "\n";
+    t = t + `@.gcov.info = internal global { i32, ptr, i32, i32, ptr, [&{kinds} x ptr], i32, ptr } { i32 &{raw version_word(s.opt.gcov)}, ptr null, i32 &{stamp}, i32 &{raw mix_text(stamp, s.opt.counts_to)}, ptr @.gcov.file, [&{kinds} x ptr] [&{merge}], i32 &{which.count}, ptr @.gcov.funs }, align 8` + "\n";
+    t = t + "\ndeclare void @__gcov_merge_add(ptr, i32)\ndeclare void @__gcov_init(ptr)\ndeclare void @__gcov_exit()\n";
+    t = t + "\ndefine internal void @.gcov.start() nounwind {\n  call void @__gcov_init(ptr @.gcov.info)\n  ret void\n}\n";
+    pass t + "\ndefine internal void @.gcov.stop() nounwind {\n  call void @__gcov_exit()\n  ret void\n}\n";
+};

@@ -64,6 +64,7 @@ pub func:new_trail = Trail(Session->:s) never fails {
                     drop open_it(s, @t, x.b);
                 },
                 (*) {
+                    if (x.op == IOp.Intrinsic && (x.which == Intrin.LifeStart || x.which == Intrin.LifeEnd)) { continue; }
                     drop open_it(s, @t, x.a);
                     drop open_it(s, @t, x.b);
                     drop open_it(s, @t, x.c);

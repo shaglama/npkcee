@@ -14,6 +14,7 @@ use "../contracts/cir.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../driver/sanitizers.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/settled.npk".*;
@@ -22,6 +23,7 @@ use "../source/diag.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
 use "./built_in.npk".*;
+use "./checks.npk".*;
 use "./halves.npk".*;
 use "./statements.npk".*;
 use "./vectors.npk".*;
@@ -121,9 +123,18 @@ func:place_align = int64(Session->:s, ExprId:e) never fails decreases s.exprs[e.
     }
 };
 
+// An array of arrays becomes a pointer to its first row, and that to its first element. The answer is where the row came from.
+func:behind_row = ExprId(Session->:s, ExprId:e) never fails {
+    ExprId:p = e;
+    while (s.exprs[p.i].op == EOp.Cast && s.exprs[p.i].count > 0i64) unbounded { p = s.exprs[p.i].a; }          // the tree ends
+    pass p;
+};
+
 pub func:place_of = Place(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     Place:p = Place{ at: 0i64, ty: x.ty, align: raw align_of(s, x.ty), width: 0i64, bit: 0i64 };
+    int64:how = s.cir.touch;
+    s.cir.touch = 0i64;
     pick (x.op) {
         (EOp.Var, EOp.Fun) { pass raw variable_place(s, x.n, x.ty); },
         (EOp.Str) {
@@ -132,11 +143,14 @@ pub func:place_of = Place(Session->:s, ExprId:e) never fails {
             p.at = raw add(s, i);
         },
         (EOp.Deref) {
+            s.cir.reaches = s.exprs[(raw behind_row(s, x.a)).i].op == EOp.PtrAdd;
             p.at = raw value(s, x.a);
             p.align = raw place_align(s, e);
+            if (s.opt.sanitize != 0i64) { drop check_access(s, x.a, p.at, x.ty, p.align, how, x.loc); }
         },
         (EOp.Member) {
             Member:m = s.members[x.n];
+            s.cir.touch = 3i64;
             Place:of = raw thing(s, x.a);
             p.at = raw offset_m(s, of.at, m.offset);
             // What's known of the alignment is what the record's and the offset leave of it.
@@ -162,6 +176,7 @@ pub func:place_of = Place(Session->:s, ExprId:e) never fails {
 // The place of a struct, which can be a value and then is somewhere all the same.
 func:thing = Place(Session->:s, ExprId:e) never fails {
     if (s.exprs[e.i].lval) { pass raw place_of(s, e); }
+    s.cir.touch = 0i64;
     int64:at = raw in_memory(s, raw value(s, e));
     QT:ty = s.exprs[e.i].ty;
     pass Place{ at: at, ty: ty, align: raw align_of(s, ty), width: 0i64, bit: 0i64 };
@@ -236,6 +251,7 @@ pub func:read_place = int64(Session->:s, Place:p) never fails {
     if (m == M_F80 && raw has_q(p.ty, Q_ATOMIC)) { pass raw from_whole(s, raw atomic_load(s, p.at, M_I128, Order.SeqCst), m); }
     int64:v = raw load_m(s, m, p.at, p.align, is_volatile);
     if (raw has_q(p.ty, Q_ATOMIC)) { drop atomic_order(s); }
+    if (raw number_kind(s, p.ty) == TKind.Bool && raw wants(s, SAN_BOOL)) { drop check_truth(s, v, p.ty); }
     pass v;
 };
 
@@ -326,6 +342,7 @@ pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
         if (a == b) { pass v; }
         pass raw op2(s, is (b < a) : IOp.FTrunc : IOp.FExt, b, v, 0i64);
     }
+    if (raw wants(s, SAN_FLOAT_CAST)) { drop check_float_cast(s, v, raw unqual(from), raw unqual(to)); }
     // One that doesn't fit is undefined, but programs do it. The next larger type is what
     // x86 has an instruction for, and what other compilers go through.
     if (raw is_unsigned(s, to)) {
@@ -375,6 +392,7 @@ pub func:sure_to_fit = int64(Session->:s, Intrin:which, int64:a, int64:b, QT:ty)
 // `a` op `b`, both already of the type `ty`.
 pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never fails {
     int64:m = raw type_m(s, a);
+    if ((op == EOp.Div || op == EOp.Rem) && raw lanes_m(m) == 0i64 && raw wants(s, SAN_DIV_ZERO | SAN_SIGNED | SAN_FLOAT_ZERO)) { drop check_division(s, a, b, ty); }
     if (raw is_float_m(raw elem_m(m))) {
         pick (op) {
             (EOp.Add) { pass raw op2(s, IOp.FAdd, m, a, b); },
@@ -384,6 +402,7 @@ pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never 
         }
     }
     bool:uns = raw is_unsigned(s, ty);
+    if ((op == EOp.Add || op == EOp.Sub || op == EOp.Mul) && raw lanes_m(m) == 0i64 && (uns || !s.opt.wrapv) && raw wants(s, is (uns) : SAN_UNSIGNED : SAN_SIGNED)) { pass raw checked_sum(s, op, a, b, ty); }
     if (s.opt.trapv && !uns && raw lanes_m(m) == 0i64) {
         if (op == EOp.Add) { pass raw sure_to_fit(s, Intrin.SAddO, a, b, ty); }
         if (op == EOp.Sub) { pass raw sure_to_fit(s, Intrin.SSubO, a, b, ty); }
@@ -397,7 +416,10 @@ pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never 
         (EOp.Shl) { i = IOp.Shl; }, (*) { i = is (uns) : IOp.LShr : IOp.AShr; }
     }
     int64:c = b;
-    if (op == EOp.Shl || op == EOp.Shr) { c = raw resized(s, b, m, true); }
+    if (op == EOp.Shl || op == EOp.Shr) {
+        if (raw lanes_m(m) == 0i64 && raw wants(s, SAN_SHIFT_BY | SAN_SHIFT_BASE)) { c = raw checked_shift(s, op, a, b, ty); }
+        c = raw resized(s, c, m, true);
+    }
     Ins:x = raw step(i, m, a, c);
     x.wraps = uns || s.opt.wrapv || raw kind_of(s, ty) == TKind.BitInt || op == EOp.Shl || raw lanes_m(m) > 0i64;
     pass raw fit_bits(s, raw add(s, x), ty);
@@ -527,7 +549,7 @@ func:note_strays = NIL(Session->:s, ExprId:e) never fails {
 };
 
 // Is this the last member of a struct, and one that old programs use for more: of 0 or 1, or by a pointer to the struct?
-func:may_go_on = bool(Session->:s, ExprId:e) never fails {
+pub func:may_go_on = bool(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (x.op != EOp.Member) { pass false; }
     Record:r = s.records[(raw desc(s, raw type_of(s, x.a))).rec.i];
@@ -551,7 +573,9 @@ func:note_reading = NIL(Session->:s, ExprId:e, int64:v) never fails {
 func:updated = int64(Session->:s, Expr:x, bool:post) never fails {
     int64:b = raw value(s, x.b);
     drop note_strays(s, x.a);
+    s.cir.touch = is (post) : 0i64 : 1i64;
     Place:p = raw place_of(s, x.a);
+    s.cir.doing = x.loc;
     QT:ty = raw unqual(p.ty);
     if (raw has_q(p.ty, Q_ATOMIC) && p.width == 0i64 && raw machine(s, ty) != M_NONE) { pass raw updated_atomically(s, x, p, b, post); }
     int64:was = raw read_place(s, p);
@@ -564,7 +588,12 @@ func:updated = int64(Session->:s, Expr:x, bool:post) never fails {
 };
 
 pub func:next_value = int64(Session->:s, Expr:x, int64:was, int64:b, QT:ty) never fails {
-    if (x.op2 == EOp.PtrAdd) { pass raw moved_m(s, was, b, x); }
+    if (x.op2 == EOp.PtrAdd) {
+        if (!s.opt.wrapv && raw wants(s, SAN_POINTER)) { s.cir.doing = x.loc; drop check_way(s, was, b, x); }
+        pass raw moved_m(s, was, b, x);
+    }
+    s.cir.doing = x.loc;
+    s.cir.by = raw unqual(raw type_of(s, x.b));
     QT:work = raw plain(x.ty2);
     if (raw is_complex(s, work)) { pass raw complex_next(s, x, was, b, ty); }
     int64:a = raw converted_m(s, was, ty, work);
@@ -595,7 +624,10 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
         (EOp.AddrOf) { pass (raw thing(s, x.a)).at; },
         (EOp.Load) {
             drop note_strays(s, x.a);
-            int64:v = raw read_place(s, raw place_of(s, x.a));
+            s.cir.touch = 0i64;
+            Place:from = raw place_of(s, x.a);
+            s.cir.doing = x.loc;
+            int64:v = raw read_place(s, from);
             drop note_reading(s, x.a, v);
             pass v;
         },
@@ -607,12 +639,20 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
                 if (s.exprs[x.a.i].op == EOp.Load && s.cir.reads.count > reads) { drop list_truncate(@s.cir.reads, reads); }
                 pass 0i64;
             }
+            s.cir.doing = x.loc;
             pass raw converted_m(s, v, s.exprs[x.a.i].ty, x.ty);
         },
         (EOp.Neg) {
             if (m == M_NONE) { pass raw complex_value(s, x); }
             int64:v = raw value(s, x.a);
             if (raw is_float_m(raw elem_m(m))) { pass raw op2(s, IOp.FNeg, m, v, 0i64); }
+            if (raw lanes_m(m) == 0i64 && (is (raw is_unsigned(s, x.ty)) : raw wants(s, SAN_UNSIGNED) : !s.opt.wrapv && raw wants(s, SAN_SIGNED))) {
+                s.cir.doing = x.loc;
+                drop check_negated(s, v, x.ty);
+                int64:r = raw op2(s, IOp.Sub, m, raw number_m(s, m, 0i64), v);
+                s.cir.ins[r].wraps = true;
+                pass raw fit_bits(s, r, x.ty);
+            }
             pass raw worked_out(s, EOp.Sub, raw number_m(s, m, 0i64), v, x.ty);
         },
         (EOp.BitNot) {
@@ -628,6 +668,8 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
             if (m == M_NONE) { pass raw complex_value(s, x); }
             int64:a = raw value(s, x.a);
             int64:b = raw value(s, x.b);
+            s.cir.doing = x.loc;
+            s.cir.by = raw unqual(raw type_of(s, x.b));
             pass raw worked_out(s, x.op, a, b, x.ty);
         },
         (EOp.Eq, EOp.Ne, EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge) {
@@ -640,8 +682,13 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
             pass is (raw lanes_m(m) > 0i64) : raw resized(s, yes, m, false) : raw as_int(s, yes, M_I32);
         },
         (EOp.PtrAdd) {
+            bool:reached = s.cir.reaches;
+            // The row that this is in has to be there in any case.
+            ExprId:row = raw behind_row(s, x.a);
+            s.cir.reaches = row.i != x.a.i && s.exprs[row.i].op == EOp.PtrAdd;
             int64:p = raw value(s, x.a);
             int64:by = raw value(s, x.b);
+            if (s.opt.sanitize != 0i64) { drop check_moved(s, x, p, by, reached); }
             pass raw moved_m(s, p, by, x);
         },
         (EOp.PtrDiff) { pass raw difference(s, x); },
@@ -656,6 +703,7 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
         (EOp.Assign) {
             int64:v = raw value(s, x.b);
             drop note_strays(s, x.a);
+            s.cir.touch = 1i64;
             Place:p = raw place_of(s, x.a);
             pass raw write_place(s, p, v);
         },
@@ -664,9 +712,17 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
         (EOp.Call) { pass raw call(s, x); },
         (EOp.StmtExpr) {
             int64:outer = s.cir.undo_now;
-            discard(raw place_labels(s, s.stmts[x.n].s1, outer));       // the walk over the function's doesn't come here
-            drop statements(s, s.stmts[x.n].s1);
+            drop place_labels(s, s.stmts[x.n].s1, outer);           // the walk over the function's doesn't come here
+            drop each_of(s, s.stmts[x.n].s1);
             int64:v = is (x.a.i != 0i64) : raw value(s, x.a) : 0i64;
+            // Its value is taken before anything's undone, and a struct's is an address, which can be that of a variable in here.
+            if (x.a.i != 0i64 && s.cir.undo_now != outer && s.cir.now != 0i64 && raw is_record(s, x.ty) && raw size_of(s, x.ty) > 0i64) {
+                int64:size = raw size_of(s, x.ty);
+                int64:align = raw align_of(s, x.ty);
+                int64:kept = raw slot_address(s, raw new_slot(s, size, align, 0i64, 0i64));
+                drop copy_bytes(s, kept, v, size, align, false);
+                v = kept;
+            }
             drop undo_to(s, outer);
             s.cir.undo_now = outer;
             pass v;

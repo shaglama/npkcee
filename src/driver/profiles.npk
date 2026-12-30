@@ -1,0 +1,83 @@
+// Options about how often each part of a program runs: --coverage and its parts are for people to look at, with GCC's gcov (emit/coverage.npk), and
+// -fprofile-generate is for the compiler, which with -fprofile-use goes by what was counted. For that there are LLVM's passes and library.
+
+mod:profiles;
+
+pub struct:Profile = {
+    bool:arcs;                  // -fprofile-arcs: the program counts, and writes a .gcda file
+    bool:notes;                 // -ftest-coverage: there's a .gcno file. --coverage is both
+    string:folder;              // -fprofile-dir=: where the .gcda goes
+    bool:shared;                // -fprofile-update=atomic
+    bool:made;                  // -fprofile-generate
+    string:made_in;             // and the folder after its `=`
+    bool:used;                  // -fprofile-use
+    string:used_from;           // and the file or the folder after its `=`
+    string:wrong;               // what's wrong with an option, or nothing
+};
+
+pub func:no_profile = Profile() never fails {
+    pass Profile{ arcs: false, notes: false, folder: "", shared: false, made: false, made_in: "", used: false, used_from: "", wrong: "" };
+};
+
+func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
+func:starts = bool(string:t, string:with_what) never fails { pass t.len >= with_what.len && raw with_what.eq(string_slice(t, 0i64, with_what.len) ?| ""); };
+
+// Is `a` one of these options? Then what it says is in `p`.
+pub func:read_profile = bool(Profile->:p, string:a) never fails {
+    if (raw a.eq("--coverage") || raw a.eq("-coverage")) { p.arcs = true; p.notes = true; }
+    else if (raw a.eq("-fprofile-arcs")) { p.arcs = true; }
+    else if (raw a.eq("-fno-profile-arcs")) { p.arcs = false; }
+    else if (raw a.eq("-ftest-coverage")) { p.notes = true; }
+    else if (raw a.eq("-fno-test-coverage")) { p.notes = false; }
+    else if (raw starts(a, "-fprofile-dir=")) { p.folder = raw part(a, 14i64, a.len); }
+    else if (raw starts(a, "-fprofile-update=")) {
+        string:t = raw part(a, 17i64, a.len);
+        p.shared = raw t.eq("atomic") || raw t.eq("prefer-atomic");
+        if (!p.shared && !(raw t.eq("single"))) { p.wrong = `npkcee: after -fprofile-update= there can be single, atomic or prefer-atomic, and not "&{t}"`; }
+    }
+    else if (raw a.eq("-fprofile-generate")) { p.made = true; p.made_in = ""; }
+    else if (raw starts(a, "-fprofile-generate=")) { p.made = true; p.made_in = raw part(a, 19i64, a.len); }
+    else if (raw a.eq("-fno-profile-generate")) { p.made = false; }
+    else if (raw a.eq("-fprofile-use")) { p.used = true; p.used_from = ""; }
+    else if (raw starts(a, "-fprofile-use=")) { p.used = true; p.used_from = raw part(a, 14i64, a.len); }
+    else if (raw a.eq("-fno-profile-use")) { p.used = false; }
+    // About how GCC goes about it. A name in a .gcda file always has its whole path here.
+    else if (raw a.eq("-fprofile-abs-path") || raw a.eq("-fno-profile-abs-path") || raw a.eq("-fprofile-correction") || raw a.eq("-fno-profile-correction") || raw a.eq("-fprofile-partial-training") || raw a.eq("-fno-profile-partial-training")
+        || raw a.eq("-fprofile-values") || raw a.eq("-fno-profile-values") || raw a.eq("-fprofile-reorder-functions") || raw a.eq("-fno-profile-reorder-functions") || raw a.eq("-fbranch-probabilities") || raw a.eq("-fno-branch-probabilities") || raw starts(a, "-fprofile-reproducible=")) { }
+    else { pass false; }
+    if (p.made && p.used) { p.wrong = "npkcee: -fprofile-generate and -fprofile-use can't be together"; }
+    pass true;
+};
+
+// Which version of GCC its library libgcov is from, as the files have it: "B52*" for 15.2. The library compares that with what a program says, so the
+// four letters are in its code, the last one first, more than once. Nothing if it isn't a version that npkcee knows.
+pub func:gcov_version = string(string:library) never fails {
+    string:kinds = "*ep";                           // one that's out, one that's worked on, and one that's nearly out
+    int64[300]:times = [];
+    int64:best = -1i64;
+    for (int64:i in 3i64...library.len) {
+        if (library.ptr[i] != 66u8) { continue; }
+        int64:kind = -1i64;
+        for (int64:k in 0i64...3i64) { if (kinds.ptr[k] == library.ptr[i - 3i64]) { kind = k; } }
+        int64:minor = (library.ptr[i - 2i64] => int64) - 48i64;
+        int64:major = (library.ptr[i - 1i64] => int64) - 48i64;
+        if (kind < 0i64 || minor < 0i64 || minor > 9i64 || major < 2i64 || major > 5i64) { continue; }
+        int64:at = kind * 100i64 + major * 10i64 + minor;
+        times[at] += 1i64;
+        if (best < 0i64 || times[at] > times[best]) { best = at; }
+    }
+    if (best < 0i64 || times[best] < 2i64) { pass ""; }
+    pass `B&{best / 10i64 % 10i64}&{best % 10i64}&{string_slice(kinds, best / 100i64, best / 100i64 + 1i64) ?| ""}`;
+};
+
+// What a .gcda file is called with -fprofile-dir=: the whole path, with # for each /, as with GCC.
+pub func:in_one_name = string(string:path) never fails {
+    string:t = "";
+    int64:from = 0i64;
+    for (int64:i in 0i64..path.len) {
+        if (i < path.len && path.ptr[i] != 47u8) { continue; }
+        t = t + (is (i > 0i64 && from > 0i64) : "#" : "") + raw part(path, from, i);
+        from = i + 1i64;
+    }
+    pass t;
+};

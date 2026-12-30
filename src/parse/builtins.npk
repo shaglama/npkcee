@@ -299,7 +299,7 @@ func:library_node = ExprId(Session->:s, SymId:builtin, Loc:loc) never fails {
 
 // --- the rest ------------------------------------------------------------------------------------------------
 
-func:call_builtin = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, QT:ty, TypeId:of, Loc:loc) never fails {
+pub func:call_builtin = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, QT:ty, TypeId:of, Loc:loc) never fails {
     Expr:e = raw node(EOp.BuiltinCall, ty, NO_EXPR, NO_EXPR, loc);
     e.bi = b;
     e.count = args.count;
@@ -926,6 +926,7 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
             }
             pass raw pair(s, raw cast_to(s, (<-args)[0i64], part), raw cast_to(s, (<-args)[1i64], part), raw complex_of(s, part), loc);
         },
+        (Builtin.SureLength) { fail BadArguments; },            // it has no name
         (Builtin.StackSave) {
             relay count_args(s, args, 0i64, 0i64, loc);
             pass raw call_builtin(s, b, args, p, T_VOID, loc);

@@ -28,7 +28,7 @@ func:left_in = int64(int64:size, int64:offset) pure never fails { pass is (offse
 
 // Old programs write `char a[1];` at the end of a struct, and take as much memory as they want for it. -fstrict-flex-arrays says which
 // lengths can be meant like that: any, 0 and 1, 0, or only `char a[]`.
-func:may_be_longer = bool(Session->:s, QT:t, int64:strict) never fails {
+pub func:may_be_longer = bool(Session->:s, QT:t, int64:strict) never fails {
     int64:len = (raw desc(s, t)).len;
     if (len < 0i64) { pass true; }
     pass strict < (is (len == 0i64) : 3i64 : (is (len == 1i64) : 2i64 : 1i64));
