@@ -12,7 +12,7 @@ A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp
 - **GNU C** as real programs use it: statement expressions, inline assembly, vectors, functions inside others, labels as values, over a hundred attributes, and the builtins.
 - **MMX, SSE, AVX, AVX2 and AVX-512**, AES, SHA, FMA and the other sets of instructions with their functions in `<immintrin.h>`, `target(...)` and `ifunc`.
 - **OpenMP 4.5** and most of 5.0, with GCC's `libgomp`.
-- **Numbers**: `__int128`, `_BitInt` up to 65,535 bits, `_Float16`, `__float128`, complex numbers, and decimal floating point.
+- **Numbers**: `__int128`, `_BitInt` up to 65,535 bits, `_Float16`, `__bf16`, `__float128`, complex numbers, and decimal floating point.
 - **Checks** that go into a program: `-fsanitize=` for addresses, threads, leaks, memory without a value and C's own rules, `_FORTIFY_SOURCE`, stack protectors, and `--coverage`.
 - **Warnings** with GCC's names, over 150 of them, and messages in plain words.
 - **The options of `gcc` and `clang`**, so that `make CC=npkcee` works. One that would change what a program does and isn't there is refused.

@@ -32,10 +32,10 @@ WIDTHS = {"bits7": 7, "bits65": 65, "ubits100": 100, "bits128": 128, "bits200": 
 SCALARS += list(WIDTHS)
 WEIGHTS += [1] * len(WIDTHS)
 # And the smallest and the largest floating type.
-OTHERS = {"half": "_Float16", "quad": "__float128", "chalf": "_Complex _Float16", "cquad": "_Complex _Float128"}
+OTHERS = {"half": "_Float16", "brain": "__bf16", "quad": "__float128", "chalf": "_Complex _Float16", "cquad": "_Complex _Float128"}
 SCALARS += list(OTHERS)
 DECIMAL = {"float": "dec32", "double": "dec64", "quad": "dec128", "long double": "dec128"}
-WEIGHTS += [3, 4, 2, 2]
+WEIGHTS += [3, 2, 4, 2, 2]
 SMALL = ["int", "unsigned", "long", "unsigned long", "long long", "double", "void *", "_Complex float", "_Complex int", "v2si", "v2sf", "v4hi", "bits7", "half"]
 WHOLE = {"signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16, "int": 32, "unsigned": 32, "long": 64, "unsigned long": 64, "long long": 64}
 
@@ -61,7 +61,7 @@ class Maker:
             return DECIMAL[t]
         # And GCC 13 loses half of the bytes of a union with a vector of one __int128. Two _Float16 are passed another way by Clang.
         # And GCC 15 loses the second eight bytes of a struct with four _Complex _Float16.
-        return "quad" if t == "chalf" and self.gcc else "float" if t in ("v1sf", "v2hf") and not self.gcc else "v2di" if t == "v1ti" and self.gcc else t
+        return "half" if t == "brain" and not self.gcc else "quad" if t == "chalf" and self.gcc else "float" if t in ("v1sf", "v2hf") and not self.gcc else "v2di" if t == "v1ti" and self.gcc else t
 
     def type(self, record_chance):
         if self.records and self.r.random() < record_chance:
@@ -131,7 +131,7 @@ class Maker:
         elif t in ("chalf", "cquad"):
             for part in ("__real__", "__imag__"):
                 self.show(t[1:], "%s %s" % (part, path), out, depth)
-        elif t in ("float", "double", "half", "quad", "dec32", "dec64", "dec128"):
+        elif t in ("float", "double", "half", "brain", "quad", "dec32", "dec64", "dec128"):
             out.append('printf(" %%.4f", (double)%s);' % path)
         elif t == "long double":
             out.append('printf(" %%.4Lf", %s);' % path)

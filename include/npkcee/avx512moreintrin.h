@@ -308,9 +308,9 @@ __NPKCEE_BITALGVL __mmask16 _mm_bitshuffle_epi64_mask(__m128i __a, __m128i __b) 
 __NPKCEE_BITALGVL __mmask16 _mm_mask_bitshuffle_epi64_mask(__mmask16 __u, __m128i __a, __m128i __b) { __NPKCEE_K2M(__mmask16, "vpshufbitqmb ") }
 
 // --- BF16: floats with the upper half of their bits ---------------------------------------------------------------
-typedef short __m128bh __attribute__((__vector_size__(16), __may_alias__));
-typedef short __m256bh __attribute__((__vector_size__(32), __may_alias__));
-typedef short __m512bh __attribute__((__vector_size__(64), __may_alias__));
+typedef __bf16 __m128bh __attribute__((__vector_size__(16), __may_alias__));
+typedef __bf16 __m256bh __attribute__((__vector_size__(32), __may_alias__));
+typedef __bf16 __m512bh __attribute__((__vector_size__(64), __may_alias__));
 __NPKCEE_BF16 __m512bh _mm512_cvtne2ps_pbh(__m512 __a, __m512 __b) { __NPKCEE_2(__m512bh, "vcvtne2ps2bf16 ") }
 __NPKCEE_BF16 __m512bh _mm512_mask_cvtne2ps_pbh(__m512bh __w, __mmask32 __u, __m512 __a, __m512 __b) { __NPKCEE_2M("vcvtne2ps2bf16 ") }
 __NPKCEE_BF16 __m512bh _mm512_maskz_cvtne2ps_pbh(__mmask32 __u, __m512 __a, __m512 __b) { __NPKCEE_2Z(__m512bh, "vcvtne2ps2bf16 ") }
@@ -347,6 +347,8 @@ __NPKCEE_BF16VL __m128 _mm_maskz_dpbf16_ps(__mmask8 __u, __m128 __a, __m128bh __
 __NPKCEE_BF16VL __m128 _mm_cvtpbh_ps(__m128bh __a) { return (__m128)_mm_slli_epi32(_mm_cvtepi16_epi32((__m128i)__a), 16); }
 __NPKCEE_BF16VL __m128 _mm_mask_cvtpbh_ps(__m128 __w, __mmask8 __u, __m128bh __a) { return (__m128)__builtin_npkcee_pick(__u, (__v4sf)_mm_cvtpbh_ps(__a), (__v4sf)__w); }
 __NPKCEE_BF16VL __m128 _mm_maskz_cvtpbh_ps(__mmask8 __u, __m128bh __a) { return (__m128)__builtin_npkcee_pick(__u, (__v4sf)_mm_cvtpbh_ps(__a), (__v4sf){ 0 }); }
+__NPKCEE_BF16 float _mm_cvtsbh_ss(__bf16 __a) { return (float)__a; }
+__NPKCEE_BF16VL __bf16 _mm_cvtness_sbh(float __a) { __m128bh __r; __asm__("vcvtneps2bf16 %1, %0" : "=v"(__r) : "v"((__m128){ __a })); return __r[0]; }
 
 // --- VP2INTERSECT: which elements are among the other's, both ways ------------------------------------------------
 __NPKCEE_INTERSECT void _mm512_2intersect_epi32(__m512i __a, __m512i __b, __mmask16 *__p, __mmask16 *__q) { __asm__("vp2intersectd %3, %2, %%k2; kmovw %%k2, %k0; kmovw %%k3, %k1" : "=r"(*__p), "=r"(*__q) : "v"(__a), "v"(__b) : "k2", "k3"); }

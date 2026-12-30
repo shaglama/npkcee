@@ -448,7 +448,8 @@ def main():
     for _ in range(count):
         m = [("-mno-" if rnd.random() < .4 else "-m") + rnd.choice(FLAGS) for _ in range(rnd.randint(1, 4))]
         if rnd.random() < .6: m.insert(rnd.randint(0, len(m)), "-march=" + rnd.choice(names))
-        mixes.append(m)
+        # Without one of AVX-512's sets, GCC keeps what avx10.1 has of it, and diamondrapids.
+        if not (re.search("avx10|diamond", " ".join(m)) and "-mno-avx" in " ".join(m)): mixes.append(m)
     with tempfile.TemporaryDirectory(prefix="npkcee-options-") as folder:
         folder = keep or folder
         for name, text in {**HEADERS, "sizes.c": SIZES, "functions.c": FUNCTIONS, "at_once.c": AT_ONCE, "large.c": LARGE, "counted.c": COUNTED, "signs.c": SIGNS, "stacks.c": STACKS, "notes.c": NOTES, "intel.c": INTEL, "wide.c": LONG_DOUBLES, "powers.c": POWERS, "padded.c": PADDED, "apart.c": APART, "fast.c": FAST, "kept.c": KEPT, "one.c": "int x;\n", **{f"name{i}.c": t + "\n" for i, t in enumerate(NAMES)}}.items():

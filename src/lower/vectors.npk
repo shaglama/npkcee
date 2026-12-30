@@ -11,6 +11,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/types.npk".*;
+use "./brain.npk".*;
 use "./build.npk".*;
 
 func:bounded = int64(int64:n) pure never fails { pass is (n > 16i64) : 16i64 : n; };
@@ -99,6 +100,12 @@ pub func:picked = int64(Session->:s, int64:a, int64:b, int64:mask) never fails {
 
 // Each element of `v` as its counterpart in `to`, by the same steps as a number.
 pub func:each_converted = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
+    if (raw is_brain(s, from) || raw is_brain(s, to)) {
+        QT:floats = raw as_floats(s, from);
+        if (raw is_brain(s, from)) { pass is (raw is_brain(s, to)) : v : raw each_converted(s, raw up_to_float(s, v), floats, to); }
+        bool:real = raw is_float_m(raw elem_m(raw type_m(s, v)));
+        pass raw down_to_brain(s, is (real) : v : raw each_converted(s, v, from, floats));
+    }
     int64:a = raw type_m(s, v);
     int64:b = raw machine(s, to);
     int64:lanes = raw lanes_m(a);

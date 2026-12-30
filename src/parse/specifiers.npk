@@ -570,6 +570,7 @@ func:from_words = QT(Session->:s, Words->:w, Loc:loc) never fails {
     }
     else { fine = !u && !w.signed_one && !sized; }          // void, float, _Bool
     if (w.cplx && raw is_decimal(s, raw plain(t))) { drop err(s, loc, SYN + 11i64, "there are no complex numbers that are decimal"); pass raw plain(T_BAD); }
+    if (w.cplx && t.i == T_BRAIN.i) { drop err(s, loc, SYN + 11i64, "there are no complex numbers made of __bf16"); pass raw plain(T_BAD); }
     if (w.cplx) {
         if (b.i == 0i64 && !u && !w.signed_one && !sized) { t = T_DOUBLE; drop tell_extension(s, loc, SYN + 103i64, "only GNU C takes _Complex alone for `_Complex double`"); }
         else if (raw is_integer(s, raw plain(t))) { drop tell_extension(s, loc, SYN + 103i64, "only GNU C has complex numbers whose parts are whole"); }

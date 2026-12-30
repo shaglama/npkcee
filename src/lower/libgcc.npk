@@ -80,7 +80,7 @@ pub func:long_product = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) neve
 
 func:float_letters = string(TKind:k) pure never fails {
     pick (k) {
-        (TKind.Half) { pass "hf"; }, (TKind.Float) { pass "sf"; }, (TKind.Double) { pass "df"; }, (TKind.LDouble) { pass "xf"; }, (TKind.Quad) { pass "tf"; },
+        (TKind.Half) { pass "hf"; }, (TKind.Brain) { pass "bf"; }, (TKind.Float) { pass "sf"; }, (TKind.Double) { pass "df"; }, (TKind.LDouble) { pass "xf"; }, (TKind.Quad) { pass "tf"; },
         (TKind.Dec32) { pass "sd"; }, (TKind.Dec64) { pass "dd"; }, (*) { pass "td"; }
     }
 };
@@ -98,7 +98,7 @@ pub func:float_to_long = int64(Session->:s, int64:v, QT:from, QT:to) never fails
     TKind:k = raw kind_of(s, from);
     int64:m = raw machine(s, to);
     int64:room = raw room_for_one(s, m);
-    if (k == TKind.Half) {                                      // there's none for that
+    if (k == TKind.Half || k == TKind.Brain) {                                      // there's none for that
         QT:wider = raw plain(T_FLOAT);
         pass raw float_to_long(s, raw converted_m(s, v, from, wider), wider, to);
     }

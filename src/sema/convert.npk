@@ -151,6 +151,7 @@ pub func:float_kind = FKind(Session->:s, QT:ty) never fails {
         (TKind.Float) { pass FKind.Single; },
         (TKind.LDouble) { pass FKind.Extended; },
         (TKind.Half) { pass FKind.Half; },
+        (TKind.Brain) { pass FKind.Brain; },
         (TKind.Quad) { pass FKind.Quad; },
         (*) { pass FKind.Double; }
     }

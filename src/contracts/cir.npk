@@ -26,6 +26,7 @@ pub fixed int64:M_I32  = 32i64;
 pub fixed int64:M_I64  = 64i64;
 pub fixed int64:M_I128 = 128i64;
 pub fixed int64:M_F16  = 1016i64;
+pub fixed int64:M_BF16 = 1017i64;                // __bf16, while it becomes another type: see lower/brain.npk
 pub fixed int64:M_F32  = 1032i64;
 pub fixed int64:M_F64  = 1064i64;
 pub fixed int64:M_F80  = 1080i64;

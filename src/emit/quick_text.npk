@@ -1,0 +1,127 @@
+// The steps that a function has most of, written straight into the text. function_text.npk makes strings of the others, which takes longer: for
+// these alone that was half of npkcee's time.
+
+mod:quick_text;
+
+use "../contracts/cir.npk".*;
+use "../contracts/session.npk".*;
+use "./function_text.npk".*;
+
+pub func:put_number = NIL(Session->:s, uint64:n) never fails {
+    uint64:p = 1u64;
+    while (n / p >= 10u64) unbounded { p = p * 10u64; }                 // 19 times at most
+    while (p > 0u64) unbounded { drop list_push(@s.code, ((n / p % 10u64) =>! uint8) + 48u8); p = p / 10u64; }
+    pass NIL;
+};
+
+func:put_count = NIL(Session->:s, int64:n) never fails { pass raw put_number(s, n =>! uint64); };
+
+func:put_type = NIL(Session->:s, int64:m) never fails {
+    pick (m) {
+        (M_PTR) { pass raw put_code(s, "ptr"); }, (M_I32) { pass raw put_code(s, "i32"); }, (M_I64) { pass raw put_code(s, "i64"); }, (M_I8) { pass raw put_code(s, "i8"); },
+        (M_I1) { pass raw put_code(s, "i1"); }, (M_I16) { pass raw put_code(s, "i16"); }, (*) { pass raw put_code(s, raw machine_name(m)); }
+    }
+};
+
+pub func:put_operand = NIL(Session->:s, int64:v) never fails {
+    IOp:op = s.cir.ins[v].op;
+    int64:m = s.cir.ins[v].ty;
+    if (op == IOp.Const && m > M_I1 && m <= M_I64) {
+        uint64:low = (raw low_half(s.cir.ins[v].v)) =>! uint64;
+        if (m < 64i64) { low = low & ((1u64 << (m =>! uint64)) - 1u64); }
+        pass raw put_number(s, low);
+    }
+    if (op == IOp.SlotAddr) { drop put_code(s, "%s"); pass raw put_count(s, s.cir.ins[v].n); }
+    if (op == IOp.Param) { drop put_code(s, "%p"); pass raw put_count(s, s.cir.ins[v].n); }
+    if (op == IOp.Const || op == IOp.Null || op == IOp.Global || op == IOp.BigConst || op == IOp.StrAddr || op == IOp.LabelAddr) { pass raw put_code(s, raw operand(s, v)); }
+    drop put_code(s, "%v");
+    pass raw put_count(s, v);
+};
+
+pub func:put_typed = NIL(Session->:s, int64:v) never fails {
+    if (s.cir.ins[v].op == IOp.InSegment) { drop put_code(s, raw kind_word(s, v)); }
+    else { drop put_type(s, s.cir.ins[v].ty); }
+    drop put_code(s, " ");
+    pass raw put_operand(s, v);
+};
+
+func:put_result = NIL(Session->:s, int64:n, string:what) never fails {
+    drop put_code(s, "  %v");
+    drop put_count(s, n);
+    drop put_code(s, " = ");
+    pass raw put_code(s, what);
+};
+
+// The step `x`, which is the one at `n`, if it's one of those.
+pub func:quick_step = bool(Session->:s, int64:n, Ins:x) never fails {
+    if (s.rounds_somewhere || x.order != Order.None && (x.op == IOp.Load || x.op == IOp.Store)) { pass false; }
+    pick (x.op) {
+        (IOp.Load) {
+            drop put_result(s, n, is (x.is_volatile) : "load volatile " : "load ");
+            drop put_type(s, x.ty);
+            drop put_code(s, ", ");
+            drop put_typed(s, x.a);
+            drop put_code(s, ", align ");
+            drop put_count(s, x.n);
+        },
+        (IOp.Store) {
+            drop put_code(s, is (x.is_volatile) : "  store volatile " : "  store ");
+            drop put_typed(s, x.b);
+            drop put_code(s, ", ");
+            drop put_typed(s, x.a);
+            drop put_code(s, ", align ");
+            drop put_count(s, x.n);
+        },
+        (IOp.Add, IOp.Sub, IOp.Mul, IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr) {
+            drop put_result(s, n, raw two_name(x.op));
+            drop put_code(s, is (!x.wraps && (x.op == IOp.Add || x.op == IOp.Sub || x.op == IOp.Mul)) : " nsw " : " ");
+            drop put_typed(s, x.a);
+            drop put_code(s, ", ");
+            drop put_operand(s, x.b);
+        },
+        (IOp.ICmp) {
+            drop put_result(s, n, "icmp ");
+            drop put_code(s, raw test_name(x.test));
+            drop put_code(s, " ");
+            drop put_typed(s, x.a);
+            drop put_code(s, ", ");
+            drop put_operand(s, x.b);
+        },
+        (IOp.Trunc, IOp.ZExt, IOp.SExt, IOp.FTrunc, IOp.FExt, IOp.SToF, IOp.UToF, IOp.FToS, IOp.FToU, IOp.PToI, IOp.IToP, IOp.Bits) {
+            drop put_result(s, n, raw two_name(x.op));
+            drop put_code(s, " ");
+            drop put_typed(s, x.a);
+            drop put_code(s, " to ");
+            drop put_type(s, x.ty);
+        },
+        (IOp.Offset) {
+            if (x.n < 0i64) { pass false; }
+            drop put_result(s, n, "getelementptr i8, ");
+            drop put_typed(s, x.a);
+            drop put_code(s, ", i64 ");
+            drop put_count(s, x.n);
+        },
+        (IOp.Index) {
+            drop put_result(s, n, is (x.n == 1i64) : "getelementptr i8, " : "getelementptr [");
+            if (x.n != 1i64) { drop put_count(s, x.n); drop put_code(s, " x i8], "); }
+            drop put_typed(s, x.a);
+            drop put_code(s, ", ");
+            drop put_typed(s, x.b);
+        },
+        (IOp.Br) {
+            drop put_code(s, "  br label %b");
+            drop put_count(s, x.n);
+        },
+        (IOp.CondBr) {
+            drop put_code(s, "  br i1 ");
+            drop put_operand(s, x.a);
+            drop put_code(s, ", label %b");
+            drop put_count(s, x.n);
+            drop put_code(s, ", label %b");
+            drop put_count(s, x.m);
+        },
+        (*) { pass false; }
+    }
+    drop put_code(s, "\n");
+    pass true;
+};

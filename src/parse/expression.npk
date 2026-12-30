@@ -77,9 +77,9 @@ func:int_literal = ExprId(Session->:s, Token:t) never fails {
 
 // GNU's suffixes for floating numbers: that of _Float32 and its like, and q and w. No type if it's none of these.
 func:float_named = TypeId(Session->:s, int64:at, int64:len) never fails {
-    string[9]:names = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q", "w", "f80" ];
-    TypeId[9]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_QUAD, T_LDOUBLE, T_LDOUBLE ];
-    for (int64:i in 0i64...9i64) {
+    string[10]:names = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q", "w", "f80", "bf16" ];
+    TypeId[10]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_QUAD, T_LDOUBLE, T_LDOUBLE, T_BRAIN ];
+    for (int64:i in 0i64...10i64) {
         bool:same = len == names[i].len;
         for (int64:k in 0i64...len) { if (same && (s.text[at + k] | 32u8) != names[i].ptr[k]) { same = false; } }
         if (same) { pass raw as_told(s, types[i], i == 5i64); }

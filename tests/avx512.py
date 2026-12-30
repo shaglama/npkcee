@@ -185,7 +185,7 @@ def codes(cc, folder, i, name):
 
 
 # These have a sequence of instructions, and Clang another one.
-APART_FROM = re.compile("bitshuffle|cvtpbh|2intersect|_sqrt_(round_)?s|conj_pch|_reduce_m|_p[bh]h?_mask|_mask3?_fc?madd(_round)?_sch|_sh[lr]di_")
+APART_FROM = re.compile("bitshuffle|cvtness_sbh|cvtpbh|2intersect|_sqrt_(round_)?s|conj_pch|_reduce_m|_p[bh]h?_mask|_mask3?_fc?madd(_round)?_sch|_sh[lr]di_")
 
 
 def same_code(folder, i, functions, seed, other):
@@ -220,29 +220,34 @@ def main():
     rounds, seed = int(words[0]) if words else 6, int(words[1]) if len(words) > 1 else 1
     functions = [f for f in found() if re.search(only, f.name)]
     functions = functions[seed % some::some]
+    these = {f.name for f in found(HEADERS[:4])}
     theirs = subprocess.run([other, "-print-file-name=include"], capture_output=True, text=True).stdout.strip()
     there = set(re.findall(r"\b_\w+", "".join(open(h, errors="replace").read() for h in glob.glob(theirs + "/*intrin.h"))))
     ours = [f.name for f in functions if f.name not in there]
     functions = [f for f in functions if f.name in there]
-    if other != "gcc": functions = [f for f in functions if not re.search(r"reduce_(add|mul)_p", f.name)]
+    # In which order all of them are brought together shows with some numbers, and that's GCC's.
+    if other != "gcc": functions = [f for f in functions if not re.search(r"reduce_(add|mul|max|min)_p", f.name)]
     with tempfile.TemporaryDirectory(prefix="npkcee-avx512-") as folder:
         if keep: os.makedirs(keep, exist_ok=True)
         folder = keep or folder
         apart = [functions[i:i + APART] for i in range(0, len(functions), APART)]
         later = {f.name for f in found(HEADERS[4:])}
-        if not code: apart = [[f for f in part if f.name in later] for part in apart]
+        if not code: apart = [[f for f in part if f.name in later and other != "gcc"] for part in apart]
         with ThreadPoolExecutor(os.cpu_count()) as pool: bad = [x for l in pool.map(lambda x: same_code(folder, f"code{x[0]}", x[1], seed, other), enumerate(apart)) for x in l]
         if code or bad:
             print("\n".join(bad))
             print(f"{len(functions)} functions, and {len(bad)} of them are other instructions than with {other}")
             return bool(bad)
+        alike_ = sum(map(len, apart))
+        functions = [f for f in functions if f.name in these]
+        apart = [functions[i:i + APART] for i in range(0, len(functions), APART)]
         with ThreadPoolExecutor(os.cpu_count()) as pool: results = list(pool.map(lambda x: compare(folder, x[0], x[1], seed, rounds, other), enumerate(apart)))
     if any(bad is None for bad, _ in results):
-        print("this processor has no AVX-512, so nothing is tried")
+        print(f"this processor has no AVX-512, so nothing is tried. {alike_} of the later functions are the same instructions as {other}'s")
         return 0
     bad = [line for lines, _ in results for line in lines]
     print("\n".join(bad[:40]))
-    print(f"{len(functions)} of AVX-512's functions, {sum(n for _, n in results)} answers, {len(bad)} functions wrong" + (f", and {len(ours)} that {other} hasn't" if ours else ""))
+    print(f"{len(functions)} of AVX-512's functions, {sum(n for _, n in results)} answers, {len(bad)} functions wrong" + f"; {alike_} of the later ones are the same instructions as {other}'s" + (f"; {len(ours)} aren't {other}'s" if ours else ""))
     return bool(bad)
 
 

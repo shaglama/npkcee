@@ -78,6 +78,7 @@ step "structs with Windows' bit-fields, against GCC" tests/layouts.py $(pick 400
 step "MMX, SSE and AES, against Clang" tests/sse.py $(pick 4 30)
 step "AVX, AVX2, FMA and F16C, against Clang" tests/avx.py $(pick 4 30)
 step "AVX-512 and later, against Clang" tests/avx512.py $(pick 3 30)
+step "all elements of a vector as one, against GCC" tests/avx512.py $(pick 6 40) 1 --other gcc --only reduce_
 step "the headers for AVX-512, as the script writes them" scripts/avx512.py --check
 step "every way out of a block, against Clang and GCC" tests/leaving.py $(pick 150 1500)
 step "work with vectors, against Clang" tests/vectors.py $(pick 2000 40000)

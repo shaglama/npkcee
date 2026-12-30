@@ -24,7 +24,7 @@ pub func:machine = int64(Session->:s, QT:ty) never fails {
         (TKind.Float, TKind.Dec32) { pass M_F32; },
         (TKind.Double, TKind.Dec64) { pass M_F64; },
         (TKind.LDouble) { pass M_F80; },
-        (TKind.Half) { pass M_F16; },
+        (TKind.Half, TKind.Brain) { pass M_F16; },
         (TKind.Quad, TKind.Dec128) { pass M_F128; },
         (TKind.Pointer, TKind.Nullptr) { pass M_PTR; },
         (*) { pass is (d.kind == TKind.BitInt && d.size > 16i64) : 0i64 - d.size * 8i64 : d.size * 8i64; }
@@ -99,7 +99,7 @@ func:classify_into = NIL(Session->:s, QT:ty, int64:offset, Halves->:h) never fai
             if (d.size == 16i64) { drop add_class(h, offset, Class8.Sse); drop add_class(h, offset + 8i64, Class8.SseUp); }
             else { drop add_class(h, offset, is (raw lone_float(s, ty)) : Class8.Memory : (is (d.size == 8i64 || raw is_float(s, d.elem)) : Class8.Sse : Class8.Whole)); }
         },
-        (TKind.Float, TKind.Double, TKind.Half, TKind.Dec32, TKind.Dec64) { drop add_class(h, offset, Class8.Sse); },
+        (TKind.Float, TKind.Double, TKind.Half, TKind.Brain, TKind.Dec32, TKind.Dec64) { drop add_class(h, offset, Class8.Sse); },
         (TKind.Quad, TKind.Dec128) { drop add_class(h, offset, Class8.Sse); drop add_class(h, offset + 8i64, Class8.SseUp); },
         (TKind.LDouble) { drop add_class(h, offset, Class8.X87); drop add_class(h, offset + 8i64, Class8.X87Up); },
         (TKind.Int128, TKind.UInt128) { drop add_class(h, offset, Class8.Whole); drop add_class(h, offset + 8i64, Class8.Whole); },

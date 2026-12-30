@@ -924,7 +924,7 @@ def write_more():
         fn(s, k, f"{px(n)}_bitshuffle_epi64_mask", [f"{t} __a", f"{t} __b"], f'__NPKCEE_K2({k}, "vpshufbitqmb ")')
         fn(s, k, f"{px(n)}_mask_bitshuffle_epi64_mask", [f"{k} __u", f"{t} __a", f"{t} __b"], f'__NPKCEE_K2M({k}, "vpshufbitqmb ")')
     section("BF16: floats with the upper half of their bits")
-    raw("typedef short __m128bh __attribute__((__vector_size__(16), __may_alias__));\ntypedef short __m256bh __attribute__((__vector_size__(32), __may_alias__));\ntypedef short __m512bh __attribute__((__vector_size__(64), __may_alias__));")
+    raw("typedef __bf16 __m128bh __attribute__((__vector_size__(16), __may_alias__));\ntypedef __bf16 __m256bh __attribute__((__vector_size__(32), __may_alias__));\ntypedef __bf16 __m512bh __attribute__((__vector_size__(64), __may_alias__));")
     all_widths("BF16", "cvtne2ps_pbh", "vcvtne2ps2bf16", "bh", ["ps", "ps"])
     for n in SIZES:
         s, to, t = by_size("BF16", n), vec("bh", max(128, n // 2)), vec("ps", n)
@@ -934,6 +934,8 @@ def write_more():
         wide = f"(__m{n})_mm{n if n > 128 else ''}_slli_epi32(_mm{n if n > 128 else ''}_cvtepi16_epi32((__m{max(128, n // 2)}i)"
         fn(s, t, f"{px(n)}_cvtpbh_ps", [f"{to} __a"], f"return {wide}__a), 16);")
         picked("BF16", "cvtpbh_ps", "ps", [to], sizes=(n,))
+    fn("BF16", "float", "_mm_cvtsbh_ss", ["__bf16 __a"], "return (float)__a;")
+    fn("BF16VL", "__bf16", "_mm_cvtness_sbh", ["float __a"], '__m128bh __r; __asm__("vcvtneps2bf16 %1, %0" : "=v"(__r) : "v"((__m128){ __a })); return __r[0];')
     section("VP2INTERSECT: which elements are among the other's, both ways")
     for kind, letter in ("epi32", "d"), ("epi64", "q"):
         for n in SIZES:

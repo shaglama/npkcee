@@ -598,7 +598,7 @@ func:not_a_number = ExprId(Session->:s, List<ExprId>->:args, TypeId:ty, bool:qui
             if (d < 0i64 || d >= 16i64) { break; }
             v = v *% base +% (d =>! uint128);
         }
-        int64:p = is (ty.i == T_FLOAT.i) : 24i64 : (is (ty.i == T_DOUBLE.i) : 53i64 : (is (ty.i == T_HALF.i) : 11i64 : (is (ty.i == T_QUAD.i) : 113i64 : 64i64)));
+        int64:p = is (ty.i == T_FLOAT.i) : 24i64 : (is (ty.i == T_DOUBLE.i) : 53i64 : (is (ty.i == T_HALF.i) : 11i64 : (is (ty.i == T_BRAIN.i) : 8i64 : (is (ty.i == T_QUAD.i) : 113i64 : 64i64))));
         v = v & ((1u128 << ((p - 2i64) =>! uint128)) - 1u128);
         uint128:whole = 1u128 << 127u128;
         if (quiet) { whole = whole | (1u128 << 126u128); }
@@ -633,6 +633,7 @@ func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:co
     }
     if (count == 2i64) { ty = raw common_type(s, (<-args)[0i64], (<-args)[1i64]); }
     if (!(raw is_float(s, ty))) { ty = raw plain(T_DOUBLE); }
+    if (raw kind_of(s, ty) == TKind.Brain) { ty = raw plain(T_FLOAT); }
     for (int64:i in first...count) { drop converted(s, args, i, ty); }
     // Of a constant the answer is one too: some of these are in static data.
     ExprId:a = (<-args)[first];

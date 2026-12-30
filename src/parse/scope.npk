@@ -143,9 +143,9 @@ pub func:note_first = NIL(Session->:s, DeclId:d) never fails {
 // The names of floating types that GCC has. Those with as many bits as `float` and `double` are the same types here, as glibc has it for a compiler
 // that doesn't know them.
 pub func:declare_floats = NIL(Session->:s) never fails {
-    string[11]:names = [ "_Float16", "_Float32", "_Float64", "_Float128", "_Float32x", "_Float64x", "__float80", "_Decimal32", "_Decimal64", "_Decimal128", "_Decimal64x" ];
-    TypeId[11]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_LDOUBLE, T_DEC32, T_DEC64, T_DEC128, T_DEC128 ];
-    for (int64:i in 0i64...11i64) {
+    string[12]:names = [ "_Float16", "_Float32", "_Float64", "_Float128", "_Float32x", "_Float64x", "__float80", "_Decimal32", "_Decimal64", "_Decimal128", "_Decimal64x", "__bf16" ];
+    TypeId[12]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_LDOUBLE, T_DEC32, T_DEC64, T_DEC128, T_DEC128, T_BRAIN ];
+    for (int64:i in 0i64...12i64) {
         Decl:d = BLANK_DECL;
         d.kind = DKind.Typedef;
         d.name = raw intern(s, names[i]);

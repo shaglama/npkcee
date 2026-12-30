@@ -9,6 +9,7 @@ use "./coverage.npk".*;
 use "./data_text.npk".*;
 use "./debug.npk".*;
 use "./tells_text.npk".*;
+use "./quick_text.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
@@ -23,7 +24,7 @@ use "../sema/types.npk".*;
 use "../source/intern.npk".*;
 
 // The low 64 bits of a number.
-func:low_half = uint128(uint128:v) pure never fails { pass (v << 64u128) >> 64u128; };
+pub func:low_half = uint128(uint128:v) pure never fails { pass (v << 64u128) >> 64u128; };
 
 pub func:put_code = NIL(Session->:s, string:t) never fails {
     for (int64:i in 0i64...t.len) { drop list_push(@s.code, t.ptr[i]); }
@@ -66,6 +67,7 @@ pub func:machine_name = string(int64:m) never fails {
     if (m == M_NONE) { pass "void"; }
     if (m == M_F32) { pass "float"; }
     if (m == M_F16) { pass "half"; }
+    if (m == M_BF16) { pass "bfloat"; }
     if (m == M_F64) { pass "double"; }
     if (m == M_F80) { pass "x86_fp80"; }
     if (m == M_F128) { pass "fp128"; }
@@ -156,7 +158,7 @@ pub func:constant_text = string(int64:m, uint128:v) never fails {
     pass "u0x" + raw hex(v, 32i64);
 };
 
-func:operand = string(Session->:s, int64:v) never fails {
+pub func:operand = string(Session->:s, int64:v) never fails {
     Ins:x = s.cir.ins[v];
     pick (x.op) {
         (IOp.Const) { pass raw constant_text(x.ty, x.v); },
@@ -178,7 +180,7 @@ func:operand = string(Session->:s, int64:v) never fails {
 func:typed = string(Session->:s, int64:v) never fails { pass raw kind_word(s, v) + " " + raw operand(s, v); };
 
 // Its type, where a pointer can be one into a segment.
-func:kind_word = string(Session->:s, int64:v) never fails {
+pub func:kind_word = string(Session->:s, int64:v) never fails {
     pass is (s.cir.ins[v].op == IOp.InSegment) : `ptr addrspace(&{s.cir.ins[v].n})` : raw machine_name(s.cir.ins[v].ty) + "";
 };
 
@@ -209,7 +211,10 @@ func:put_arguments = NIL(Session->:s, Ins:x) never fails {
     for (int64:i in 0i64...x.count) {
         Pass:p = s.cir.args[x.n + i];
         if (raw is_spare(s, x, p)) { continue; }
-        drop put_code(s, (is (some) : ", " : "(") + raw pass_text(p) + " " + raw operand(s, p.val));
+        drop put_code(s, is (some) : ", " : "(");
+        drop put_code(s, raw pass_text(p));
+        drop put_code(s, " ");
+        drop put_operand(s, p.val);
         some = true;
     }
     pass raw put_code(s, is (some) : ")" : "()");
@@ -251,7 +256,7 @@ func:order_name = string(Order:o) never fails {
     }
 };
 
-func:test_name = string(Test:t) never fails {
+pub func:test_name = string(Test:t) never fails {
     pick (t) {
         (Test.Eq) { pass "eq"; }, (Test.Ne) { pass "ne"; }, (Test.Slt) { pass "slt"; }, (Test.Sle) { pass "sle"; },
         (Test.Sgt) { pass "sgt"; }, (Test.Sge) { pass "sge"; }, (Test.Ult) { pass "ult"; }, (Test.Ule) { pass "ule"; },
@@ -261,7 +266,7 @@ func:test_name = string(Test:t) never fails {
     }
 };
 
-func:two_name = string(IOp:op) never fails {
+pub func:two_name = string(IOp:op) never fails {
     pick (op) {
         (IOp.Add) { pass "add"; }, (IOp.Sub) { pass "sub"; }, (IOp.Mul) { pass "mul"; }, (IOp.SDiv) { pass "sdiv"; }, (IOp.UDiv) { pass "udiv"; },
         (IOp.SRem) { pass "srem"; }, (IOp.URem) { pass "urem"; }, (IOp.And) { pass "and"; }, (IOp.Or) { pass "or"; }, (IOp.Xor) { pass "xor"; },
@@ -461,6 +466,7 @@ func:rounded_text = string(Session->:s, Ins:x) never fails {
 func:write_step = NIL(Session->:s, int64:n) never fails {
     Ins:x = s.cir.ins[n];
     x.is_volatile = x.is_volatile || s.cir.lands;            // whoever jumps here from another function finds the variables as they are
+    if (raw quick_step(s, n, x)) { pass NIL; }
     string:vol = is (x.is_volatile) : "volatile " : "";
     string:made = "  ";
     if (x.ty != M_NONE) { made = `  %v&{n} = `; }

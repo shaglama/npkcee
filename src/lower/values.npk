@@ -20,6 +20,7 @@ use "../sema/operators.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
+use "./brain.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
 use "./built_in.npk".*;
@@ -385,6 +386,7 @@ pub func:as_int = int64(Session->:s, int64:bit, int64:m) never fails { pass raw 
 // Is a value of the type `ty` anything but zero?
 func:truth_as = int64(Session->:s, int64:v, QT:ty) never fails {
     if (raw is_decimal(s, ty)) { pass raw decimal_truth(s, v, ty); }
+    if (raw is_brain(s, ty)) { pass raw truth(s, raw up_to_float(s, v)); }
     pass raw truth(s, is (raw is_complex(s, ty)) : raw complex_converted(s, v, ty, raw plain(T_BOOL)) : v);
 };
 
@@ -445,8 +447,9 @@ pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
     if (raw lanes_m(a) > 0i64 || raw lanes_m(b) > 0i64) { pass raw same_bits(s, v, b); }
     if (t == TKind.Bool) {
         if (raw number_kind(s, from) == TKind.Bool) { pass v; }
-        pass raw as_int(s, raw truth(s, v), M_I8);
+        pass raw as_int(s, raw truth(s, is (raw kind_of(s, from) == TKind.Brain) : raw up_to_float(s, v) : v), M_I8);
     }
+    if (raw kind_of(s, from) == TKind.Brain || t == TKind.Brain) { pass raw brain_converted(s, v, from, to); }
     bool:uns = raw is_unsigned(s, from);
     if (raw is_int_m(a)) {
         if (raw is_int_m(b)) { pass raw fit_bits(s, raw resized(s, v, b, uns), to); }
@@ -516,6 +519,7 @@ pub func:sure_to_fit = int64(Session->:s, Intrin:which, int64:a, int64:b, QT:ty)
 pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never fails {
     int64:m = raw type_m(s, a);
     if (raw is_decimal(s, ty)) { pass raw decimal_sum(s, op, a, b, ty); }
+    if (raw is_brain(s, ty)) { pass raw down_to_brain(s, raw worked_out(s, op, raw up_to_float(s, a), raw up_to_float(s, b), raw as_floats(s, ty))); }
     if ((op == EOp.Div || op == EOp.Rem) && raw lanes_m(m) == 0i64 && raw wants(s, SAN_DIV_ZERO | SAN_SIGNED | SAN_FLOAT_ZERO)) { drop check_division(s, a, b, ty); }
     if (raw is_float_m(raw elem_m(m))) {
         pick (op) {
@@ -776,6 +780,7 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
         (EOp.Neg) {
             if (m == M_NONE) { pass raw complex_value(s, x); }
             int64:v = raw value(s, x.a);
+            if (raw is_brain(s, x.ty)) { pass raw brain_negated(s, v); }
             if (raw is_float_m(raw elem_m(m))) { pass raw op2(s, IOp.FNeg, m, v, 0i64); }
             if (raw lanes_m(m) == 0i64 && (is (raw is_unsigned(s, x.ty)) : raw wants(s, SAN_UNSIGNED) : !s.opt.wrapv && raw wants(s, SAN_SIGNED))) {
                 s.cir.doing = x.loc;
@@ -809,6 +814,7 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
             int64:b = raw value(s, x.b);
             QT:of = s.exprs[x.a.i].ty;
             if (raw is_decimal(s, of)) { pass raw as_int(s, raw decimal_test(s, x.op, a, b, of), M_I32); }
+            if (raw is_brain(s, of)) { a = raw up_to_float(s, a); b = raw up_to_float(s, b); }
             int64:yes = raw compare_m(s, raw test_for(x.op, raw elem_m(raw type_m(s, a)), raw is_unsigned(s, of)), a, b);
             if (s.cir.ins[yes].op == IOp.FCmp && x.op != EOp.Eq && x.op != EOp.Ne) { s.cir.ins[yes].wraps = true; }
             pass is (raw lanes_m(m) > 0i64) : raw resized(s, yes, m, false) : raw as_int(s, yes, M_I32);
