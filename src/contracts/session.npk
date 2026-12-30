@@ -106,6 +106,11 @@ pub struct:Options = {
     bool:assembly;              // the file is for an assembler: `$` is in no name, and a `#` can start a comment
     bool:preprocessed;          // the file has had its macros, and says in its first line what it was made of
     bool:freestanding;
+    bool:no_headers;            // -nostdinc
+    bool:nameless;              // -undef: only the macros are there that C itself speaks of
+    int64:cpu;                  // which instructions it's for, as src/driver/processor.npk has them
+    bool:no_tables;             // -fno-asynchronous-unwind-tables: nobody can find their way from a function to what called it
+    bool:no_cfi;                // -fno-dwarf2-cfi-asm, which only changes what a macro says
     bool:show_columns;
     bool:quiet;                 // no warnings
     bool:strict;                // a warning is an error
@@ -116,6 +121,7 @@ pub struct:Options = {
     int64:max_steps;            // how many macros may be expanded
     bool:pic;                   // the code can be put anywhere
     bool:pie;                   // and it's for a program
+    bool:small_pic;             // -fpic or -fpie rather than -fPIC or -fPIE: only a macro tells
     bool:optimize;              // something after npkcee will: only __OPTIMIZE__ tells
     bool:wrapv;                 // signed arithmetic goes round
     bool:trapv;                 // -ftrapv: the program ends where it doesn't fit
@@ -146,12 +152,24 @@ pub struct:Options = {
     bool:null_is_place;         // -fno-delete-null-pointer-checks: there can be something at address 0
     int64:small;                // 1 for -Os, 2 for -Oz
     string:protector;           // -fstack-protector and its stronger kinds, as an attribute of LLVM's
+    bool:protects_asked;        // -fstack-protector-explicit: only what has the attribute `stack_protect`
     bool:probes;                // -fstack-clash-protection
     string:clears;              // -fzero-call-used-regs: which registers a function clears before it goes back, as LLVM calls it, or ""
     int64:fills;                // -ftrivial-auto-var-init: what a variable has that isn't given a value: 1 for zeros, 2 for bytes that stand out, or 0
     bool:guards_jumps;          // -fcf-protection=branch
     bool:guards_returns;        // -fcf-protection=return
     int64:strict_ends;          // -fstrict-flex-arrays: from 0, where any array at the end of a struct may be longer than it says, to 3, where only one without a length is
+    int64:code_model;           // -mcmodel: 0 for small, 1 for medium, 2 for large, 3 for kernel
+    bool:short_enums;           // -fshort-enums: each is as small as with the attribute `packed`
+    bool:short_wchar;           // -fshort-wchar: wchar_t has 16 bits
+    bool:single;                // -fsingle-precision-constant: 1.0 is a float
+    bool:packs;                 // -fpack-struct: each struct has the attribute `packed`
+    int64:pack;                 // -fpack-struct=N: that's as if a #pragma pack(N) came first
+    int64:asm_words;            // are `asm` and `typeof` more than names? 1 for -fasm, 2 for -fno-asm, and 0 as -std= has it
+    bool:realigns;              // -mstackrealign: a function doesn't rely on how the stack is aligned where it's called
+    string:counts;              // -pg: what each function calls first, as an attribute of LLVM's
+    string:frames;              // which functions have a frame pointer: all, non-leaf or none
+    bool:shows_files;           // -H
     int64:now;                  // when it is, in seconds since 1970 began
     string:zone;                // where: the file of a time zone, or a rule for one, or nothing for Greenwich
     bool:is_told;               // what $SOURCE_DATE_EPOCH says counts instead, in Greenwich, and here it is
@@ -318,9 +336,9 @@ pub struct:Session = {
 
 pub func:new_options = Options() never fails {
     pass Options{
-        std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), keep_pragmas: false,
-        max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, optimize: false,
-        wrapv: false, trapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
+        std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, no_headers: false, nameless: false, cpu: 0i64, no_tables: false, no_cfi: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), keep_pragmas: false,
+        max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, small_pic: false, optimize: false,
+        wrapv: false, trapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
     };
 };
 
@@ -388,7 +406,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         at: 0i64, len: 0i64, hash: 0u64, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL, bound: 0i64, poisoned: NO_LOC, foretold: 0i64 });
     drop list_push(@s.files, SourceFile{
         name: NO_SYM, path: NO_SYM, folder: NO_SYM, root: -1i64, at: 0i64, len: 0i64, first_line: 0i64, line_count: 0i64,
-        guard: NO_SYM, once: false, system: false, notes: raw list_init::<LineNote>(1i64), included_at: NO_LOC });
+        guard: NO_SYM, once: false, times: 0i64, system: false, notes: raw list_init::<LineNote>(1i64), included_at: NO_LOC });
     drop list_push(@s.macros, Macro{
         name: NO_SYM, is_function: false, variadic: false, gnu_rest: false, params: 0i64, first_param: 0i64, first: 0i64, count: 0i64,
         plain: true, active: false, special: Special.Ordinary, loc: NO_LOC });

@@ -122,13 +122,16 @@ func:say_as = NIL(Session->:s, Said:how, Loc:loc, int64:code, string:message) ne
     pass NIL;
 };
 
-// A warning with these names: see warnings.npk. -w keeps it away, whatever else is said of it.
+// How to say a warning with these names at `loc`. -w keeps it away, whatever else is said of it, and nothing is said of the system's own headers.
+pub func:warning_at = Said(Session->:s, Loc:loc, string:names) never fails {
+    if (s.stopped || s.opt.quiet || loc.v != 0i64 && (raw place_of(s, loc)).system) { pass Said.Off; }
+    pass raw said_of(s, loc, names, is (s.opt.strict) : Said.Error : Said.Warning);
+};
+
+// A warning with these names: see warnings.npk.
 pub func:warn_as = NIL(Session->:s, Loc:loc, string:names, int64:code, string:message) never fails {
     s.said = false;
-    if (s.stopped || s.opt.quiet) { pass NIL; }
-    // Nothing is said of the system's own headers.
-    if (loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
-    Said:how = raw said_of(s, loc, names, is (s.opt.strict) : Said.Error : Said.Warning);
+    Said:how = raw warning_at(s, loc, names);
     if (how == Said.Error) { s.strict_errors += 1i64; }
     pass raw say_as(s, how, loc, code, message);
 };
@@ -156,6 +159,16 @@ pub func:old_mistake = NIL(Session->:s, Loc:loc, string:names, int64:code, strin
     if (s.stopped || loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
     bool:allowed = (s.opt.c89 || s.opt.permissive) && !(s.opt.strict && !s.opt.quiet);
     pass raw say_as(s, raw said_of(s, loc, names, is (allowed) : Said.Warning : Said.Error), loc, code, message);
+};
+
+// One that was no mistake at all in C89. There it's only told of with -Wall, or when its name asks for it.
+pub func:once_fine = NIL(Session->:s, Loc:loc, string:names, int64:code, string:message) never fails {
+    if (!s.opt.c89) { pass raw old_mistake(s, loc, names, code, message); }
+    s.said = false;
+    if (s.stopped || s.opt.quiet || loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
+    Said:how = raw said_of(s, loc, names, Said.Off);
+    if (how == Said.Error) { s.strict_errors += 1i64; }
+    pass raw say_as(s, how, loc, code, message);
 };
 
 pub func:note = NIL(Session->:s, Loc:loc, string:message) never fails {

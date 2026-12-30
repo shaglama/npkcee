@@ -236,7 +236,7 @@ func:return_statement = StmtId(Session->:s, Loc:loc) {
         }
         else { st.a = raw assign_to(s, e, ret, "what's returned"); }
     }
-    else if (!(raw is_void(s, ret))) { drop old_mistake(s, loc, OLD_RETURN, TYP + 135i64, `this function returns a "&{raw type_text(s, ret)}", and there's nothing here`); }
+    else if (!(raw is_void(s, ret))) { drop once_fine(s, loc, is (s.opt.c89) : " return-mismatch return-type all " : OLD_RETURN + "", TYP + 135i64, `this function returns a "&{raw type_text(s, ret)}", and there's nothing here`); }
     relay expect(s, Tok.Semi, `";"`);
     pass raw add_stmt(s, st);
 };

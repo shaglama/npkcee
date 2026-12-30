@@ -24,6 +24,7 @@ use "../sema/settled.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "./functions.npk".*;
 
 // --- the tree ---------------------------------------------------------------------------------------------------
@@ -54,7 +55,7 @@ pub func:keep_tree = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     for (int64:i in 0i64...s.exprs.count) {
         if (s.exprs[i].op != EOp.Fun) { continue; }
         Decl:d = s.decls[s.exprs[i].n];
-        if (d.not_called.i != 0i64 && !d.disliked || d.tree != 0i64 && s.trees[d.tree].goes_wrong) { t.goes_wrong = true; }
+        if (d.not_called.i != 0i64 || d.tree != 0i64 && s.trees[d.tree].goes_wrong) { t.goes_wrong = true; }
     }
     s.decls[f.i].tree = s.trees.count;
     pass raw list_push(@s.trees, move(t));
@@ -148,15 +149,19 @@ pub func:calls_copy = NIL(Session->:s, int64:copy, Loc:loc) never fails {
     pass raw list_push(@s.copy_calls, CopyCall{ copy: copy, from: s.copying, block: s.cir.now, loc: raw in_program(s, loc), reached: false });
 };
 
-// GNU's error("...") is said of a function that nobody may call. The call is a mistake if it's still there when LLVM has done its work, and then
-// LLVM says so, but not where. So each call of the function `n` is of another one, that has npkcee's own words for this place: see
-// src/driver/leftover.npk.
+// GNU's error("...") is said of a function that nobody may call, and warning("...") of one that nobody should. It's told of the calls that are
+// still there when LLVM has done its work, and LLVM knows which, but not where they are. So each call of the function `n` is of another one,
+// that has npkcee's own words for this place: see src/driver/leftover.npk.
 pub func:marker = int64(Session->:s, int64:n, Loc:loc) never fails {
     Decl:d = s.decls[n];
-    if (d.not_called.i == 0i64 || d.disliked || d.body != 0i64 || !s.opt.optimize) { pass n; }
-    string:all = raw message_text(s, Severity.Error, raw in_program(s, loc), TYP + 192i64, raw name_of(s, d.not_called) + "");
+    if (d.not_called.i == 0i64 || d.body != 0i64) { pass n; }
+    Loc:place = raw in_program(s, loc);
+    Said:how = is (d.disliked) : raw warning_at(s, place, raw names_of(TYP + 192i64)) : Said.Error;
+    if (how == Said.Off) { pass n; }
+    string:all = raw message_text(s, is (how == Said.Error) : Severity.Error : Severity.Warning, place, TYP + 192i64, raw name_of(s, d.not_called) + "");
     s.markers += 1i64;
     d = raw one_more(s, n);
+    d.disliked = how != Said.Error;
     d.linkage = Linkage.External;
     d.not_called = raw intern(s, "\x01" + `&{s.markers}:&{all.len}:&{all}`);
     DeclId:id = raw add_decl(s, d);

@@ -601,7 +601,8 @@ for line, *told in each(NAMED, [f"{ways} {what}" for ways in FOR_HEADERS for wha
 # A rule has no ./ in front of a file, as with both; GCC has a file twice that's included by two names.
 for line, *told in each({"w.h": "", "sub/x.h": "", "r.c": '#include <w.h>\n#include "./sub/x.h"\n#include ".//sub/x.h"\n'}, [f"$CC {options} -MP {name}" for options in ("-I. -MM", "-I ./ -MM", "-I .//. -M", "-I ./sub/.. -MMD -MF - -c") for name in ("r.c", "./r.c", ".//./r.c", "sub/../r.c")], NPKCEE, "clang-20", "gcc"):
     told = [(code, rules(out)) for code, out, *_ in told]
-    check(line, told[0] == told[1] and told[0][0] == 0 and {target: set(own) for target, (own, _) in told[0][1].items()} == {target: set(own) for target, (own, _) in told[2][1].items()}, f"\n  npkcee  {told[0]}\n  Clang   {told[1]}\n  GCC     {told[2]}")
+    clang, gcc = ({target: (own, theirs) for target, (own, theirs) in rules.items()} for _, rules in told[1:])
+    check(line, [code for code, _ in told] == [0] * 3 and {t: own for t, (own, _) in told[0][1].items()} == {t: own for t, (own, _) in clang.items()} and {t: (set(own), theirs) for t, (own, theirs) in told[0][1].items()} == {t: (set(own), theirs) for t, (own, theirs) in gcc.items()}, f"\n  npkcee  {told[0]}\n  Clang   {told[1]}\n  GCC     {told[2]}")
 MAKE = "for n in 1 2 3; do mkdir -p lib$n; echo \"int which(void) { return $n; }\" > w$n.c; gcc -c w$n.c && ar rcs lib$n/libw.a w$n.o; done; gcc -c w3.c && ar rcs lib3/libm.a w3.o; "
 FOR_LIBRARIES = ["LIBRARY_PATH=lib1:lib2 $CC l.c -lw", "LIBRARY_PATH=lib1:lib2 $CC l.c -L lib3 -lw", "LIBRARY_PATH=lib1:lib2 $CC l.c -lw -Llib3", "LIBRARY_PATH=$PWD/lib2 $CC l.c -lw", "LIBRARY_PATH=no/such:lib2 $CC l.c -lw", "cd lib2; LIBRARY_PATH=: $CC ../l.c -lw", "cd lib2; LIBRARY_PATH=:../lib1 $CC ../l.c -lw", "cd lib2; LIBRARY_PATH=../lib1: $CC ../l.c -lw",
                  "LIBRARY_PATH=lib1 $CC -static l.c -lw", "LIBRARY_PATH=lib1 $CC l.c", "$CC l.c -lw", "LIBRARY_PATH=lib3 $CC l.c -lm", "LIBRARY_PATH=lib1 $CC -fuse-ld=bfd l.c -lw", "LIBRARY_PATH=lib2 $CC -shared -fPIC l.c -lw -o p.so && gcc -c none.c && ld -r none.o -o p", "LIBRARY_PATH=lib1:lib2 $CC -B lib3 l.c -lw"]
@@ -659,10 +660,12 @@ for line, *told in each(PLACES, [f"$CC -E -P {ways} all.c" for ways in WAYS], NP
     names = [re.findall(r"\bint ((?:first|after|other|root|here)_\w+);", t[1]) for t in told]
     check(line, all((t[0], n) == (0, names[0]) for t, n in zip(told, names)) and (names[0] or "no/such" in line or "=/ " in line or line.split()[3:5] == ["--sysroot=root", "-nostdinc"]), str(names))
 check("--include-directory-after", comes_of(PLACES, NPKCEE, "$CC -E -P --include-directory-after=after all.c")[1] == comes_of(PLACES, NPKCEE, "$CC -E -P -idirafter after all.c")[1])
-# What's in those counts as the system's: -MMD leaves it out, and there are no warnings about it.
-for line, *told in each(PLACES, [f"$CC {how} {ways} one.c" for how in ("-MM", "-M", "-MMD -MF rule -c", "-MD -MF rule -c") for ways in ("-I after", "-idirafter after", "--sysroot=root -idirafter after", "--sysroot=root/ -isystem =/opt/include -I after")], NPKCEE, "clang-20"):
-    found = [(t[0], rules(t[1] + t[3].get("rule", b"").decode())) for t in told]
-    check(line, found[0] == found[1] and found[0][0] == 0 and len(found[0][1]) == 1, str(found))
+# What's in those counts as the system's: -MMD leaves it out, and there are no warnings about it. As GCC, and unlike Clang, npkcee reads
+# <stdc-predef.h> before the file, where there's one.
+for line, *told in each(PLACES, [f"$CC {how} {ways} one.c" for how in ("-MM", "-M", "-MMD -MF rule -c", "-MD -MF rule -c") for ways in ("-I after", "-idirafter after", "--sysroot=root -idirafter after", "--sysroot=root/ -isystem =/opt/include -I after")], NPKCEE, "clang-20", "gcc"):
+    texts = [t[1] + t[3].get("rule", b"").decode() for t in told]
+    found = [(t[0], {target: own for target, (own, _) in rules(text).items()}, "/stdc-predef.h" in text) for t, text in zip(told, texts)]
+    check(line, found[0] == (*found[1][:2], found[2][2]) and found[0][0] == 0 and len(found[0][1]) == 1, str(found))
 for line, *told in each(PLACES, [f"$CC -c {ways} twice.c" for ways in ("-I after", "-isystem after", "-idirafter after", "-idirafter after -Werror")], NPKCEE, "gcc", "clang-20"):
     said = [(t[0], "TWICE" in t[2]) for t in told]
     check(line, said[0] == said[1] == said[2] and said[0] == (0, "-I" in line), str(said))
@@ -1146,7 +1149,7 @@ with concurrent.futures.ThreadPoolExecutor(8) as pool:
     for options, mine, theirs in zip(WRONG + RIGHT, *(pool.map(lambda o, c=c: made_by(c, o), WRONG + RIGHT) for c in (NPKCEE, "gcc"))):
         check(options, mine[:2] == theirs[:2] == ((False, []) if options in WRONG else (True, mine[1])) and mine[3].count("error:") == (options in WRONG), f"\n  npkcee  {mine}\n  GCC     {theirs}")
     # What npkcee knows and can't do is refused too. When only a program was put together it was passed over.
-    for options, (fine, new, out, err) in zip(LACKS := ["-fopenmp main.o -o x", "-fsanitize=address main.o -o x", "-m32 -c a.s", "-mcmodel=large -c a.s", "-fprofile-arcs main.o -o x"], pool.map(lambda o: made_by(NPKCEE, o), LACKS)):
+    for options, (fine, new, out, err) in zip(LACKS := ["-fopenmp main.o -o x", "-fsanitize=address main.o -o x", "-m32 -c a.s", "-mno-sse -c a.s", "-fprofile-arcs main.o -o x"], pool.map(lambda o: made_by(NPKCEE, o), LACKS)):
         check(options, not fine and not new and f'"{options.split()[0]}" asks for' in err, err)
     # Clang's. To GCC it's -d with some letters after it.
     check("-dynamic", all(made_by(NPKCEE, f"-dynamic {name} -o x")[:2] == (True, ["x"]) for name in ("main.c", "main.o")))
@@ -1618,10 +1621,10 @@ for more in [], ["-fvisibility=hidden"], ["-fvisibility=default"]:
         told.append(sorted((r[7], r[5]) for r in rows if len(r) == 8 and r[4] == "GLOBAL"))
     check("who sees what " + " ".join(more), len(told[0]) >= 11 and told[0] == told[1], str(told))
 # What npkcee can't do is refused, and not left out without a word.
-for option in ("-m32", "-fshort-enums", "-fexec-charset=latin1", "-mcmodel=large", "-fsanitize=address", "-fprofile-arcs", "-fpack-struct", "-ftrivial-auto-var-init=one", "-fzero-call-used-regs=some"):
+for option in ("-m32", "-finstrument-functions", "-fexec-charset=latin1", "-mno-sse", "-fsanitize=address", "-fprofile-arcs", "-mlong-double-64", "-ftrivial-auto-var-init=one", "-fzero-call-used-regs=some", "-march=pentium", "-mtune=foo", "-mcmodel=tiny", "-fpack-struct=3"):
     code, _, err = typed("int x;\n", NPKCEE, option, "-x", "c", "-c", "-", "-o", "no.o")
     check(option + " is refused", code != 0 and option in err and not os.path.exists(folder + "/no.o"), err)
-for option in ("-fexec-charset=UTF-8", "-mcmodel=small", "-march=native", "-fstack-protector-strong", "-ffunction-sections", "-O9"):
+for option in ("-fexec-charset=UTF-8", "-mcmodel=small", "-mcmodel=large", "-march=native", "-mtune=znver4", "-fstack-protector-strong", "-ffunction-sections", "-O9", "-fshort-enums", "-fpack-struct=4", "-pg"):
     check(option + " is taken", typed("int x;\n", NPKCEE, option, "-x", "c", "-c", "-", "-o", "yes.o")[0] == 0)
 TOP = "int f(int x) { volatile int a[4]; a[x] = 1; return a[0]; }\n"
 check("-mno-red-zone", ["sub" in typed(TOP, NPKCEE, "-O2", *o, "-x", "c", "-S", "-", "-o", "-")[1] for o in ([], ["-mno-red-zone"])] == [False, True])
@@ -1721,7 +1724,7 @@ check("a version, with -fcommon", typed(version("v@V1") + "int v;\n", NPKCEE, "-
 # A function that's an error to call is one only if a call is left when the optimizer is done.
 marked = 'void bad(void) __attribute__((error("no such size"))), meh(void) __attribute__((__warning__("rather not")));\nvoid f(int n) { if (sizeof n != %d) bad(); if (n) meh(); }\n'
 said = [typed(marked % n, NPKCEE, *words, "-c", "-x", "c", "-", "-o", "marked.o") for n, *words in ((4, "-O2"), (4, "-O2", "-w"), (8, "-O2"), (4, "-O0"))]
-check('error("...")', [x[0] for x in said] == [0, 0, 1, 0] and ["rather not" in x[2] for x in said] == [True, False, True, False] and "no such size" in said[2][2], str(said))
+check('error("...")', [x[0] for x in said] == [0, 0, 1, 0] and ["rather not" in x[2] for x in said] == [True, False, True, True] and "no such size" in said[2][2], str(said))
 check("-E and a header", "#define FIRST 5\n" in run(folder, NPKCEE, "-E", "-dM", "first.h")[1] and run(folder, NPKCEE, "-c", "first.h")[0] != 0)
 # Started by its name from here, whatever $PWD says.
 os.symlink(NPKCEE + "_core", folder + "/npkcee_core"); shutil.copy(NPKCEE, folder + "/npkcee"); put("bare.c", "int bare;\n")

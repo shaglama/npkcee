@@ -31,8 +31,7 @@ pub func:word_of = Word(Session->:s, Token:t) never fails {
 pub func:is_defined = bool(Session->:s, SymId:sym) never fails {
     if (s.syms[sym.i].macro_id.i != 0i64) { pass true; }
     pick (s.syms[sym.i].word) {
-        (Word.HasInclude, Word.HasIncludeNext, Word.HasCAttribute, Word.HasAttribute, Word.HasBuiltin) { pass true; },
-        (Word.HasEmbed) { pass s.opt.std >= 23i64; },
+        (Word.HasInclude, Word.HasIncludeNext, Word.HasEmbed, Word.HasCAttribute, Word.HasAttribute, Word.HasBuiltin) { pass true; },
         (*) { pass false; }         // no other word is an operator
     }
 };
@@ -257,7 +256,50 @@ func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
     if (guard.i != 0i64 && s.syms[guard.i].macro_id.i != 0i64) { pass NIL; }
     s.files[id.i].included_at = hash.loc;
     if (once) { s.files[id.i].once = true; }
+    s.files[id.i].times += 1i64;
+    drop show_include(s, path);
     pass raw enter_file(s, id);
+};
+
+// -H: the files that are gone into, each with a dot for every file that's open. As with GCC, what -include and its like name
+// isn't shown, nor what those ask for.
+func:show_include = NIL(Session->:s, SymId:path) never fails {
+    int64:at = is (s.outer.count > 0i64) : s.outer[0i64].pos : s.now.pos;
+    if (!s.opt.shows_files || s.main_file.i == 0i64 || at - s.files[s.main_file.i].at <= s.before) { pass NIL; }
+    string:t = ".";
+    for (int64:i in 0i64...s.outer.count) { t = t + "."; }
+    Result<NIL>:r = nio_put(@s.err, `&{t} &{raw name_of(s, path)}` + "\n");
+    if (r.is_error) { s.broken_output = true; }
+    pass NIL;
+};
+
+// And at the end those that were read once, but would be read again if they were asked for again.
+pub func:show_unguarded = NIL(Session->:s) never fails {
+    List<SymId>:all = raw list_init::<SymId>(16i64);
+    for (int64:i in 1i64...s.files.count) {
+        int64:times = 0i64;
+        for (int64:k in 1i64...s.files.count) { if (s.files[k].path.i == s.files[i].path.i) { times += s.files[k].times; } }
+        if (s.files[i].times != 1i64 || times != 1i64 || s.files[i].once || s.files[i].guard.i != 0i64) { continue; }
+        drop list_push(@all, s.files[i].path);
+        int64:k = all.count - 1i64;
+        while (k > 0i64 && raw is_before(raw name_of(s, all[k]), raw name_of(s, all[k - 1i64]))) decreases k {
+            SymId:other = all[k - 1i64];
+            all[k - 1i64] = all[k];
+            all[k] = other;
+            k -= 1i64;
+        }
+    }
+    string:t = is (all.count > 0i64) : "Multiple include guards may be useful for:\n" : "";
+    for (int64:i in 0i64...all.count) { t = t + raw name_of(s, all[i]) + "\n"; }
+    Result<NIL>:r = nio_put(@s.err, t);
+    if (r.is_error) { s.broken_output = true; }
+    pass NIL;
+};
+
+func:is_before = bool(string:a, string:b) never fails {
+    int64:i = 0i64;
+    while (i < a.len && i < b.len && a.ptr[i] == b.ptr[i]) decreases a.len - i { i += 1i64; }
+    pass i < b.len && (i == a.len || a.ptr[i] < b.ptr[i]);
 };
 
 pub fixed int64:MAX_TEXT = 1073741824i64;

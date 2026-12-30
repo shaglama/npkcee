@@ -37,6 +37,7 @@ pub struct:SourceFile = {
     int64:line_count;
     SymId:guard;        // the macro that guards all of it, if one does
     bool:once;
+    int64:times;        // how often an #include has gone into it
     bool:system;        // it's from one of the system's folders, or one of the system's files asked for it
     List<LineNote>:notes;       // in the order of their places
     Loc:included_at;
