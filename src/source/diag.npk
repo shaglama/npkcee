@@ -112,19 +112,21 @@ pub func:reads_no_more = bool(Session->:s) never fails { pass s.cut_short || s.s
 // Is all that npkcee has read so far sound? A warning that's an error by -Werror changes nothing about that.
 pub func:is_sound = bool(Session->:s) never fails { pass s.errors == s.strict_errors; };
 
-// As a warning or as an error. `said` is whether it was shown, so that a note can follow it.
-func:say_as = NIL(Session->:s, Said:how, Loc:loc, int64:code, string:message) never fails {
+// As a warning or as an error, with the option that's about it. `said` is whether it was shown, so that a note can follow it.
+func:say_as = NIL(Session->:s, Said:how, Loc:loc, string:names, int64:code, string:message) never fails {
     if (how == Said.Off || how == Said.Warning && s.opt.quiet) { pass NIL; }
     s.said = true;
-    if (how == Said.Error) { pass raw err(s, loc, code, message); }
+    string:name = raw first_name(names);
+    string:tail = is (name.len == 0i64) : "" + "" : ` [-W&{name}]`;
+    if (how == Said.Error) { pass raw err(s, loc, code, message + tail); }
     s.warnings += 1i64;
-    drop say(s, Severity.Warning, loc, code, message);
+    drop say(s, Severity.Warning, loc, code, message + tail);
     pass NIL;
 };
 
 // How to say a warning with these names at `loc`. -w keeps it away, whatever else is said of it, and nothing is said of the system's own headers.
 pub func:warning_at = Said(Session->:s, Loc:loc, string:names) never fails {
-    if (s.stopped || s.opt.quiet || loc.v != 0i64 && (raw place_of(s, loc)).system) { pass Said.Off; }
+    if (s.stopped || s.opt.quiet || loc.v != 0i64 && !s.opt.of_system && (raw place_of(s, loc)).system) { pass Said.Off; }
     pass raw said_of(s, loc, names, is (s.opt.strict) : Said.Error : Said.Warning);
 };
 
@@ -133,7 +135,7 @@ pub func:warn_as = NIL(Session->:s, Loc:loc, string:names, int64:code, string:me
     s.said = false;
     Said:how = raw warning_at(s, loc, names);
     if (how == Said.Error) { s.strict_errors += 1i64; }
-    pass raw say_as(s, how, loc, code, message);
+    pass raw say_as(s, how, loc, names, code, message);
 };
 
 pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
@@ -149,7 +151,7 @@ pub func:tell = NIL(Session->:s, Loc:loc, int64:code, string:message) never fail
     bool:strict = s.opt.strict && !((raw place_of(s, loc)).system);
     Said:how = raw said_of(s, loc, TOLD, is (strict) : Said.Error : Said.Warning);
     if (how == Said.Error) { s.strict_errors += 1i64; }
-    pass raw say_as(s, how, loc, code, message);
+    pass raw say_as(s, how, loc, TOLD, code, message);
 };
 
 // A mistake that C had room for once: `names` is one of warnings.npk's OLD_ ones. It's an error, and -w doesn't keep it away, but for
@@ -158,7 +160,7 @@ pub func:old_mistake = NIL(Session->:s, Loc:loc, string:names, int64:code, strin
     s.said = false;
     if (s.stopped || loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
     bool:allowed = (s.opt.c89 || s.opt.permissive) && !(s.opt.strict && !s.opt.quiet);
-    pass raw say_as(s, raw said_of(s, loc, names, is (allowed) : Said.Warning : Said.Error), loc, code, message);
+    pass raw say_as(s, raw said_of(s, loc, names, is (allowed) : Said.Warning : Said.Error), loc, names, code, message);
 };
 
 // One that was no mistake at all in C89. There it's only told of with -Wall, or when its name asks for it.
@@ -168,7 +170,7 @@ pub func:once_fine = NIL(Session->:s, Loc:loc, string:names, int64:code, string:
     if (s.stopped || s.opt.quiet || loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
     Said:how = raw said_of(s, loc, names, Said.Off);
     if (how == Said.Error) { s.strict_errors += 1i64; }
-    pass raw say_as(s, how, loc, code, message);
+    pass raw say_as(s, how, loc, names, code, message);
 };
 
 pub func:note = NIL(Session->:s, Loc:loc, string:message) never fails {

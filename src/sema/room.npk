@@ -36,7 +36,7 @@ func:may_be_longer = bool(Session->:s, QT:t, int64:strict) never fails {
 
 // The same for a variable: what its initializer gives a member `char a[];` comes after the rest, and that initializer can be in another
 // file, or further on in this one. A function's own has it at once, or never.
-func:may_grow = bool(Session->:s, int64:d) never fails {
+pub func:may_grow = bool(Session->:s, int64:d) never fails {
     if (s.decls[d].linkage == Linkage.None || s.decls[d].image != 0i64 || !(raw is_record(s, s.decls[d].ty))) { pass false; }
     if (s.decls[d].defined && s.decls[d].depth > 0i64) { pass false; }
     pass s.records[(raw desc(s, s.decls[d].ty)).rec.i].flexible;

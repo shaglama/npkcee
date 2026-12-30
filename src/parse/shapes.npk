@@ -1,0 +1,256 @@
+// How statements stand, for -Wmisleading-indentation, -Wdangling-else, -Wempty-body, -Wswitch and the comments that say that a case goes on into the next.
+
+mod:shapes;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/doubts.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+use "../source/warnings.npk".*;
+use "./tokens.npk".*;
+
+fixed string:HOLLOW = " empty-body extra ";
+fixed string:HANGING = " dangling-else parentheses all ";
+fixed string:MISLED = " misleading-indentation all ";
+
+pub func:asks = bool(Session->:s) never fails { pass s.opt.wishes.count > 0i64 || s.changes.count > 0i64; };
+
+// --- where a statement stands ---------------------------------------------------------------------------------------
+
+// The column that something is seen in: a tab goes to the next that's one more than 8, 16 and so on. And the first on its line that isn't blank.
+#[derive(Copy)]
+struct:Seen = { int64:line; int64:column; int64:first; };
+
+func:seen_at = Seen(Session->:s, Loc:loc) never fails {
+    Place:p = raw place_of(s, loc);
+    int64:at = s.files[p.file.i].at + p.line_start;
+    int64:column = 1i64;
+    int64:first = 0i64;
+    for (int64:i in 0i64...p.column) {
+        uint8:c = s.text[at + i];
+        if (first == 0i64 && c != 32u8 && c != 9u8) { first = column; }
+        if (i == p.column - 1i64) { break; }
+        column = is (c == 9u8) : (column - 1i64) / 8i64 * 8i64 + 9i64 : column + 1i64;
+    }
+    pass Seen{ line: p.physical, column: column, first: first };
+};
+
+// Is something at the start of a line between these two further left than `column`? It can be an #else, where the lines after it belong to another program.
+func:goes_out_between = bool(Session->:s, Loc:from, Loc:to, int64:column) never fails {
+    int64:base = s.files[(raw loc_file(from)).i].at;
+    int64:i = base + raw loc_offset(from);
+    int64:stop = base + raw loc_offset(to);
+    int64:at = 0i64;                            // the column on this line, or 0 before its first one
+    while (i < stop) decreases stop - i {
+        uint8:c = s.text[i];
+        i += 1i64;
+        if (c == 10u8) { at = 1i64; continue; }
+        if (at == 0i64) { continue; }
+        if (c == 32u8) { at += 1i64; continue; }
+        if (c == 9u8) { at = (at - 1i64) / 8i64 * 8i64 + 9i64; continue; }
+        if (at < column && !(c == 47u8 && s.text[i] == 42u8) && !(c == 47u8 && s.text[i] == 47u8)) { pass true; }
+        at = 0i64;
+    }
+    pass false;
+};
+
+// `guard` is where an `if`, an `else`, a `for` or a `while` is, and `body` the first token of what it's about, which has no braces. The parser is after that.
+pub func:doubt_indent = NIL(Session->:s, string:word, Loc:guard, Token:body) never fails {
+    if (body.kind == Tok.LBrace || !(raw asks(s)) || s.stopped) { pass NIL; }
+    Token:next = s.tok;
+    if (next.kind == Tok.RBrace || next.kind == Tok.Eof || next.kind == Tok.KwElse || next.loc.v == 0i64) { pass NIL; }
+    // Of what one use of a macro makes nobody sees how it stands.
+    Loc:from = raw in_file(s, guard);
+    Loc:middle = raw in_file(s, body.loc);
+    Loc:to = raw in_file(s, next.loc);
+    // What such a macro is given stands where it's used, and it isn't after the statement for that.
+    if (raw is_expansion(guard) && (raw loc_file(to)).i == (raw loc_file(s.outer_end)).i && raw loc_offset(to) <= raw loc_offset(s.outer_end)) { pass NIL; }
+    if (middle.v == to.v && from.v != to.v && raw is_expansion(body.loc) && raw is_expansion(next.loc) && raw is_asked(s, middle, " multistatement-macros all ")) {
+        pass raw warn_as(s, middle, " multistatement-macros all ", TYP + 324i64, `this macro stands for more than one statement, and only the first belongs to the "&{word}"`);
+    }
+    if (from.v == to.v || middle.v == to.v || (raw loc_file(from)).i != (raw loc_file(to)).i || (raw loc_file(middle)).i != (raw loc_file(to)).i) { pass NIL; }
+    bool:nothing = body.kind == Tok.Semi;
+    if (next.kind == Tok.Semi) { pass NIL; }
+    if (!(raw is_asked(s, guard, MISLED))) { pass NIL; }
+    Seen:g = raw seen_at(s, from);
+    Seen:b = raw seen_at(s, middle);
+    Seen:n = raw seen_at(s, to);
+    bool:wrong = false;
+    if (n.line == b.line) { wrong = !nothing && (g.line < b.line || g.column == g.first); }
+    else if (n.line > b.line && n.column == n.first && !(raw goes_out_between(s, middle, to, n.column))) {
+        // `while (x);` and then something that's further right, or a block.
+        if (nothing) { wrong = n.column > g.first || next.kind == Tok.LBrace && n.column == g.first; }
+        else { wrong = b.column == n.column && g.first != b.column && b.column == b.first && b.column > g.first; }
+    }
+    if (!wrong) { pass NIL; }
+    drop warn_as(s, guard, MISLED, TYP + 236i64, `this "&{word}" is only about the statement after it`);
+    if (s.said) { drop note(s, next.loc, "and this isn't part of it, though it looks like that"); }
+    pass NIL;
+};
+
+pub func:doubt_empty = NIL(Session->:s, string:word, Loc:loc) never fails {
+    if (raw is_asked(s, loc, HOLLOW)) { drop warn_as(s, loc, HOLLOW, TYP + 237i64, `this "&{word}" does nothing, and braces would show that it's meant`); }
+    pass NIL;
+};
+
+pub func:doubt_hanging = NIL(Session->:s, Loc:loc) never fails {
+    if (raw is_asked(s, loc, HANGING)) { drop warn_as(s, loc, HANGING, TYP + 238i64, `the "else" in here belongs to the last "if", which braces would show`); }
+    pass NIL;
+};
+
+// --- switch ------------------------------------------------------------------------------------------------------------
+
+fixed string:CASES = " switch all ";
+
+// Is the constant `v` in one of the cases from `first` on?
+func:has_case = bool(Session->:s, int64:first, uint128:v, bool:uns) never fails {
+    int64:i = first;
+    uint128:flip = is (uns) : 0u128 : 1u128 << 127u128;
+    while (i != 0i64) unbounded {               // the chain ends
+        Case:c = s.cases[i];
+        if ((v ^ flip) >= (c.low ^ flip) && (v ^ flip) <= (c.high ^ flip)) { pass true; }
+        i = c.next;
+    }
+    pass false;
+};
+
+// Has the switch `id` a case for each constant of its enum? If it's asked for, what isn't there is told of.
+pub func:doubt_switch = NIL(Session->:s, StmtId:id) never fails {
+    Stmt:st = s.stmts[id.i];
+    bool:otherwise = st.label.i != 0i64;
+    if (!otherwise && raw is_asked(s, st.loc, " switch-default ")) { drop warn_as(s, st.loc, " switch-default ", TYP + 239i64, "this switch has no default"); }
+    ExprId:e = raw before_widening(s, st.a);
+    if (raw kind_of(s, raw type_of(s, e)) != TKind.Enum && s.exprs[e.i].op == EOp.Cast) { e = s.exprs[e.i].a; }
+    drop first_step(s, st);
+    QT:ty = raw type_of(s, e);
+    if (raw kind_of(s, ty) != TKind.Enum) { pass NIL; }
+    Record:r = s.records[(raw desc(s, ty)).rec.i];
+    if (!r.complete) { pass NIL; }
+    bool:uns = raw is_unsigned(s, raw type_of(s, st.a));
+    int64:missing = 0i64;
+    for (int64:i in r.first...r.first + r.count) {
+        Decl:d = s.decls[i];
+        if (d.kind != DKind.EnumConst || d.same != (raw desc(s, ty)).rec.i || raw has_case(s, st.n, raw fitted(s, d.v, raw type_of(s, st.a)), uns)) { continue; }
+        missing += 1i64;
+        if (d.unused) { continue; }
+        string:names = is (!otherwise && raw is_asked(s, st.loc, CASES)) : CASES + "" : " switch-enum " + "";
+        if (raw is_asked(s, st.loc, names)) { drop warn_as(s, st.loc, names, TYP + 240i64, `this switch has nothing for "&{raw name_of(s, d.name)}"`); }
+    }
+    if (missing == 0i64) { s.stmts[id.i].item = 1i64; }
+    int64:i = st.n;
+    while (i != 0i64) unbounded {               // the chain ends
+        Case:c = s.cases[i];
+        i = c.next;
+        bool:known = false;
+        for (int64:k in r.first...r.first + r.count) {
+            if (s.decls[k].kind == DKind.EnumConst && s.decls[k].same == (raw desc(s, ty)).rec.i) {
+                uint128:v = raw fitted(s, s.decls[k].v, raw type_of(s, st.a));
+                if (v == c.low || c.low != c.high && v == c.high) { known = true; break; }
+            }
+        }
+        if (!known && raw is_asked(s, c.loc, CASES)) { drop warn_as(s, c.loc, CASES, TYP + 241i64, `"&{raw type_text(s, raw unqual(ty))}" has no constant with the value of this case`); }
+    }
+    pass NIL;
+};
+
+// The first statement of a chain that does something, also when it's in a block.
+func:first_of = StmtId(Session->:s, StmtId:chain) never fails {
+    StmtId:i = chain;
+    while (i.i != 0i64) unbounded {             // the chain ends
+        Stmt:x = s.stmts[i.i];
+        if (x.op == SOp.Block) {
+            StmtId:inner = raw first_of(s, x.s1);
+            if (inner.i != 0i64) { pass inner; }
+        }
+        else if (x.op != SOp.Empty && !(x.op == SOp.Local && x.item == 0i64)) { pass i; }
+        i = x.next;
+    }
+    pass NO_STMT;
+};
+
+// What stands before a switch's first case is never done.
+func:first_step = NIL(Session->:s, Stmt:st) never fails {
+    if (s.stmts[st.s1.i].op != SOp.Block) { pass NIL; }
+    StmtId:i = raw first_of(s, s.stmts[st.s1.i].s1);
+    Stmt:x = s.stmts[i.i];
+    if (i.i == 0i64 || x.op == SOp.Labeled || x.op == SOp.VlaSize) { pass NIL; }
+    if (x.op == SOp.Block || x.op == SOp.If || x.op == SOp.While || x.op == SOp.DoWhile || x.op == SOp.For || x.op == SOp.Switch) { pass NIL; }                // there can be a case inside
+    pass raw warn_as(s, x.loc, " switch-unreachable ", TYP + 242i64, "this comes before the first case, so it's never done");
+};
+
+// --- comments: "fall through" ----------------------------------------------------------------------------------------------
+
+func:is_blank = bool(uint8:c) pure never fails { pass c == 32u8 || c == 9u8 || c == 46u8 || c == 33u8 || c == 10u8 || c == 42u8; };          // and . ! *
+
+// Do the letters of `t` from `at` on spell `word`, whatever their size?
+func:spells = bool(string:t, int64:at, string:word) never fails {
+    if (at + word.len > t.len) { pass false; }
+    for (int64:i in 0i64...word.len) { if ((t.ptr[at + i] | 32u8) != (word.ptr[i] | 32u8)) { pass false; } }
+    pass true;
+};
+
+// "fall through", "FALLTHRU", "Falls through.", "else, fall-through", "intentional fallthrough", with whatever comes after a dash; "-fallthrough", "@fallthrough@" too.
+func:says_so = bool(string:t) never fails {
+    int64:i = 0i64;
+    while (i < t.len && (raw is_blank(t.ptr[i]) || t.ptr[i] == 45u8 || t.ptr[i] == 64u8)) decreases t.len - i { i += 1i64; }
+    if (raw spells(t, i, "lint -")) { i += 6i64; }
+    if (raw spells(t, i, "else")) { i += 4i64; if (i < t.len && t.ptr[i] == 44u8) { i += 1i64; } i += 1i64; }
+    else if (raw spells(t, i, "intentionally ")) { i += 14i64; }
+    else if (raw spells(t, i, "intentional ")) { i += 12i64; }
+    if (!(raw spells(t, i, "fall"))) { pass false; }
+    i += 4i64;
+    if (i < t.len && (t.ptr[i] | 32u8) == 115u8) { i += 1i64; }                    // falls
+    if (i < t.len && (t.ptr[i] == 32u8 || t.ptr[i] == 45u8)) { i += 1i64; }
+    if (raw spells(t, i, "through")) { i += 7i64; } else if (raw spells(t, i, "thru")) { i += 4i64; } else { pass false; }
+    while (i < t.len && (raw is_blank(t.ptr[i]) || t.ptr[i] == 64u8)) decreases t.len - i { i += 1i64; }
+    pass i == t.len || t.ptr[i] == 45u8;
+};
+
+// Is it a comment that will do, by -Wimplicit-fallthrough=N?
+func:does = bool(Session->:s, string:t) never fails {
+    if (s.opt.comment_level != 2i64) { pass s.opt.comment_level == 1i64 || raw says_so(t); }
+    for (int64:i in 0i64...t.len) {
+        if (!(raw spells(t, i, "fall"))) { continue; }
+        int64:k = i + 4i64;
+        if (k < t.len && (t.ptr[k] | 32u8) == 115u8) { k += 1i64; }
+        while (k < t.len && (t.ptr[k] == 32u8 || t.ptr[k] == 9u8 || t.ptr[k] == 45u8)) decreases t.len - k { k += 1i64; }
+        if (raw spells(t, k, "through") || raw spells(t, k, "thru")) { pass true; }
+    }
+    pass false;
+};
+
+// Does a comment right before `loc` say that the case before goes on here? Other comments can come between.
+pub func:follows_on = bool(Session->:s, Loc:loc) never fails {
+    if (!(raw asks(s)) || raw is_expansion(loc) || s.opt.comment_level > 4i64) { pass false; }
+    int64:base = s.files[(raw loc_file(loc)).i].at;
+    int64:p = base + raw loc_offset(loc);
+    while (p > base) unbounded {                // each turn goes back
+        while (p > base && (s.text[p - 1i64] == 32u8 || s.text[p - 1i64] == 9u8 || s.text[p - 1i64] == 10u8)) decreases p { p -= 1i64; }
+        if (p - 2i64 < base) { pass false; }
+        if (s.text[p - 1i64] == 47u8 && s.text[p - 2i64] == 42u8) {
+            int64:stop = p - 2i64;
+            p = stop;
+            while (p - 2i64 >= base && !(s.text[p - 1i64] == 42u8 && s.text[p - 2i64] == 47u8)) decreases p { p -= 1i64; }
+            if (p - 2i64 < base) { pass false; }
+            if (raw does(s, raw text_of(s, p, stop - p))) { pass true; }
+            p -= 2i64;
+            continue;
+        }
+        int64:line = p;
+        while (line > base && s.text[line - 1i64] != 10u8) decreases line { line -= 1i64; }
+        int64:at = line;
+        while (at + 1i64 < p && !(s.text[at] == 47u8 && s.text[at + 1i64] == 47u8)) decreases p - at { at += 1i64; }
+        if (at + 1i64 >= p) { pass false; }
+        if (raw does(s, raw text_of(s, at + 2i64, p - at - 2i64))) { pass true; }
+        p = at;
+    }
+    pass false;
+};

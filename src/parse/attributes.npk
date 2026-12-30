@@ -11,12 +11,14 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../contracts/words.npk".*;
 use "../sema/convert.npk".*;
+use "../sema/formats.npk".*;
 use "../sema/linker_names.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "./expression.npk".*;
+use "./scope.npk".*;
 use "./strings.npk".*;
 use "./tokens.npk".*;
 
@@ -30,11 +32,14 @@ pub struct:Attrs = {
     bool:pointer_mode;
     int64:vector;       // the bytes of a vector_size, or 0
     SymId:cleanup;
+    bool:falls;         // `fallthrough`, which is a statement's
+    SymId:counted;      // counted_by(NAME)
+    Loc:counted_at;
     Loc:loc;
 };
 
 pub func:no_attrs = Attrs() never fails {
-    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, loc: NO_LOC };
+    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, falls: false, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
 };
 
 // What -fzero-call-used-regs= and the attribute zero_call_used_regs take: the registers that a function clears before it goes back.
@@ -89,6 +94,21 @@ func:other_name = NIL(Session->:s, Attrs->:a, bool:chosen, Loc:loc) {
     more.alias = relay string_argument(s);
     more.chosen = chosen;
     pass raw stand_for(s, @a.d, more, NO_SYM, loc);
+};
+
+// Which of sema/formats.npk's sorts the attribute `format` means by this word, or 0.
+func:sort_of_format = int64(string:t) never fails {
+    if (raw t.eq("printf") || raw t.eq("__printf__") || raw t.eq("gnu_printf") || raw t.eq("__gnu_printf__") || raw t.eq("syslog") || raw t.eq("__syslog__")) { pass PRINTS; }
+    if (raw t.eq("scanf") || raw t.eq("__scanf__") || raw t.eq("gnu_scanf") || raw t.eq("__gnu_scanf__")) { pass SCANS; }
+    if (raw t.eq("strftime") || raw t.eq("__strftime__") || raw t.eq("gnu_strftime") || raw t.eq("__gnu_strftime__")) { pass TIMES; }
+    if (raw t.eq("strfmon") || raw t.eq("__strfmon__") || raw t.eq("gnu_strfmon") || raw t.eq("__gnu_strfmon__")) { pass MONEY; }
+    pass 0i64;
+};
+
+func:expect_word = NIL(Session->:s) {
+    if (s.tok.sym.i == 0i64) { relay wrong(s, 3i64, `"&{raw spelling(s, s.tok)}" is no sort of format`); }
+    drop advance(s);
+    pass NIL;
 };
 
 // One attribute. The parser is after its name.
@@ -214,7 +234,48 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
             if (a.vector == 0i64) { a.vector = -1i64; }          // which is no more a size
             pass NIL;
         },
-        (Word.MayAlias, Word.TlsModel, Word.Const, Word.Fallthrough, Word.Deprecated, Word.Nodiscard, Word.Artificial, Word.KnownAttribute) { },
+        (Word.Fallthrough) { a.falls = true; },
+        (Word.Nodiscard, Word.MustUse) { a.d.must_use = true; },
+        (Word.NonString) { a.d.no_string = true; },
+        (Word.CountedBy) {
+            relay expect(s, Tok.LParen, `"("`);
+            a.counted_at = s.tok.loc;
+            a.counted = relay expect_name(s, "the name of a member");
+            pass relay expect(s, Tok.RParen, `")"`);
+        },
+        (Word.Deprecated) {
+            a.d.deprecated = true;
+            if (raw at(s, Tok.LParen) && (raw peek(s)).kind == Tok.Str) { a.d.advice = relay string_argument(s); }
+        },
+        (Word.Format) {
+            relay expect(s, Tok.LParen, `"("`);
+            string:sort = raw spelling(s, s.tok);
+            relay expect_word(s);
+            relay expect(s, Tok.Comma, `","`);
+            int64:which = relay constant_value(s, "an attribute's argument");
+            relay expect(s, Tok.Comma, `","`);
+            int64:from = relay constant_value(s, "an attribute's argument");
+            int64:kind = raw sort_of_format(sort);
+            if (kind == 0i64) { drop warn_as(s, name.loc, " format all ", TYP + 52i64, `npkcee knows no format "&{sort}", so this does nothing`); }
+            else if (which < 1i64 || which > 1000i64 || from < 0i64 || from > 1000i64 || from != 0i64 && from <= which) { drop err(s, name.loc, TYP + 52i64, "these aren't the numbers of a format's parameter and of the first that it's about"); }
+            else { a.d.format = raw format_of(kind, which, is (kind == TIMES) : 0i64 : from); }
+            pass relay expect(s, Tok.RParen, `")"`);
+        },
+        (Word.FormatArg) { a.d.format_arg = relay number_argument(s, 0i64); pass NIL; },
+        (Word.Sentinel) {
+            if (raw at(s, Tok.LParen) && (raw peek(s)).kind != Tok.RParen) { a.d.sentinel = 1i64 + relay number_argument(s, 0i64); pass NIL; }
+            a.d.sentinel = 1i64;
+        },
+        (Word.NonNull) {
+            if (!(raw accept(s, Tok.LParen)) || raw accept(s, Tok.RParen)) { a.d.nonnull = -1i64; pass NIL; }
+            while (true) unbounded {                // each turn reads a number
+                int64:which = relay constant_value(s, "an attribute's argument");
+                if (which > 0i64 && which < 63i64) { a.d.nonnull = a.d.nonnull | (1i64 << (which - 1i64)); }
+                if (!(raw accept(s, Tok.Comma))) { break; }
+            }
+            pass relay expect(s, Tok.RParen, `")"`);
+        },
+        (Word.MayAlias, Word.TlsModel, Word.Const, Word.Artificial, Word.KnownAttribute) { },
         (*) {
             if (name.kind != Tok.KwConst && name.kind != Tok.KwInline && (standard || !(raw is_unheard(s, vendor, name.sym)))) {
                 string:whose = is (vendor.i == 0i64) : "" : raw name_of(s, vendor) + "::";
@@ -295,6 +356,7 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     to.d.inline_never = to.d.inline_never || from.d.inline_never;
     to.d.gnu_inline = to.d.gnu_inline || from.d.gnu_inline;
     to.d.unavailable = to.d.unavailable || from.d.unavailable;
+    drop keep_words(@to.d, from.d);
     to.d.nocommon = to.d.nocommon || from.d.nocommon;
     to.d.common = to.d.common || from.d.common;
     if (from.d.section.i != 0i64) { to.d.section = from.d.section; }
@@ -316,5 +378,6 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     if (from.mode != 0i64) { to.mode = from.mode; }
     if (from.vector != 0i64) { to.vector = from.vector; to.loc = from.loc; }
     if (from.cleanup.i != 0i64) { to.cleanup = from.cleanup; }
+    if (from.counted.i != 0i64) { to.counted = from.counted; to.counted_at = from.counted_at; }
     pass NIL;
 };

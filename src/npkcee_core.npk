@@ -191,8 +191,20 @@ func:read_wish = NIL(Session->:s, string:a) never fails {
     else if (raw starts(a, "-Wno-")) { what = Said.Off; from = 5i64; }
     Wish:w = raw wish_of(s, what, raw part(a, from, a.len));
     if (what == Said.Warning) { w.what = what; }            // -Wno-error= is about errors alone, whatever the level
+    if (raw a.eq("-W")) { w = Wish{ what: Said.On, name: raw intern(s, "extra") }; }            // which is what it was called before
     drop list_push(@s.opt.wishes, w);
+    if (raw a.eq("-Wformat=2")) { drop list_push(@s.opt.wishes, Wish{ what: Said.On, name: raw intern(s, "format-2") }); }
+    if (raw starts(a, "-Wimplicit-fallthrough=") && a.len == 24i64) { s.opt.comment_level = (a.ptr[23i64] => int64) - 48i64; }
+    if (what == Said.On && raw a.eq("-Wsystem-headers")) { s.opt.of_system = true; }
     pass NIL;
+};
+
+// GCC has some warnings that need two options: of a parameter that nobody uses it speaks with -Wextra, if it does of variables, as with -Wall. That's
+// `unused-extra` here.
+func:join_wishes = NIL(Session->:s) never fails {
+    s.opt.const_strings = raw said_by_options(s, " write-strings writable-strings ", Said.Off) != Said.Off;
+    if (raw said_by_options(s, " unused all ", Said.Off) == Said.Off || raw said_by_options(s, " extra ", Said.Off) == Said.Off) { pass NIL; }
+    pass raw list_push(@s.opt.wishes, Wish{ what: Said.On, name: raw intern(s, "unused-extra") });
 };
 
 // OLD=NEW, after an option's first `=`. The last `=` is the one between them, as with GCC 15.
@@ -444,6 +456,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else { job.input = move(a); }
     }
     if (hardened && !job.only_options) { drop harden(s, job, argv); }
+    drop join_wishes(s);
     // With -MD or -MMD beside -M or -MM every header has to be there, as with GCC.
     if (job.deps_missing && !job.deps_beside) { s.opt.missing = is (job.deps_own) : Missing.ToldIfOwn : Missing.Told; }
     else if (job.deps_only && job.deps_own && !job.deps_beside) { s.opt.missing = Missing.WrongIfOwn; }
@@ -604,6 +617,7 @@ func:main = int32(cstring[]:argv) {
     drop start_main(@s, raw add_file(@s, name, name, content, -1i64, false, NO_LOC));
     if (!job.only_pp) {
         drop translation_unit(@s);
+        if (raw is_sound(@s)) { drop tell_unused_macros(@s); }
         drop end_of_file(@s);
         // Whatever has no meaning has had its error.
         if (s.first_bad.v != 0i64 && s.errors == 0i64) { drop fatal(@s, s.first_bad, GEN + 2i64, "npkcee can't make sense of this, and doesn't say why: that's a mistake in npkcee"); }

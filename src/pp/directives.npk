@@ -29,9 +29,9 @@ pub func:word_of = Word(Session->:s, Token:t) never fails {
 };
 
 pub func:is_defined = bool(Session->:s, SymId:sym) never fails {
-    if (s.syms[sym.i].macro_id.i != 0i64) { pass true; }
+    if (s.syms[sym.i].macro_id.i != 0i64) { s.macros[s.syms[sym.i].macro_id.i].used = true; pass true; }
     pick (s.syms[sym.i].word) {
-        (Word.HasInclude, Word.HasIncludeNext, Word.HasEmbed, Word.HasCAttribute, Word.HasAttribute, Word.HasBuiltin) { pass true; },
+        (Word.HasInclude, Word.HasIncludeNext, Word.HasEmbed, Word.HasCAttribute, Word.HasAttribute, Word.HasBuiltin, Word.HasFeature, Word.HasExtension) { pass true; },
         (*) { pass false; }         // no other word is an operator
     }
 };
@@ -447,13 +447,27 @@ func:macro_name = SymId(Session->:s, string:directive) never fails {
     pass t.sym;
 };
 
+// A macro of the main file goes, and nobody has used it. What a header has is for others too.
+func:tell_unused_macro = NIL(Session->:s, MacroId:m) never fails {
+    Macro:x = s.macros[m.i];
+    if (m.i == 0i64 || x.used || x.special != Special.Ordinary || x.loc.v <= 0i64 || (raw loc_file(x.loc)).i != s.main_file.i || raw loc_offset(x.loc) < s.before) { pass NIL; }
+    if (raw is_asked(s, x.loc, " unused-macros ")) { drop warn_as(s, x.loc, " unused-macros ", PP + 60i64, `nobody uses the macro "&{raw name_of(s, x.name)}"`); }
+    pass NIL;
+};
+
+pub func:tell_unused_macros = NIL(Session->:s) never fails {
+    if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass NIL; }
+    for (int64:i in 1i64...s.macros.count) { if (s.syms[s.macros[i].name.i].macro_id.i == i) { drop tell_unused_macro(s, MacroId{ i: i }); } }
+    pass NIL;
+};
+
 func:define = NIL(Session->:s) never fails {
     SymId:name = raw macro_name(s, "#define");
     if (name.i == 0i64) { pass raw finish_line(s); }
     Loc:loc = raw here(s, s.now.pos - s.syms[name.i].len);
     Macro:m = Macro{
         name: name, is_function: false, variadic: false, gnu_rest: false, params: 0i64, first_param: s.macro_params.count,
-        first: s.macro_body.count, count: 0i64, plain: true, active: false, special: Special.Ordinary, loc: loc };
+        first: s.macro_body.count, count: 0i64, plain: true, active: false, used: false, special: Special.Ordinary, loc: loc };
     if (raw next_char_is(s, 40u8)) {
         discard(raw lex(s));
         m.is_function = true;
@@ -467,6 +481,7 @@ func:define = NIL(Session->:s) never fails {
             drop list_truncate(@s.macro_params, m.first_param);
             pass NIL;
         }
+        drop tell_unused_macro(s, was);
         bool:own = s.macros[was.i].special != Special.Ordinary;
         drop warn_as(s, loc, is (own) : " builtin-macro-redefined " : raw names_of(PP + 8i64), PP + 8i64, `"&{raw name_of(s, name)}" was defined as something else`);
         if (s.macros[was.i].loc.v != 0i64 && s.said) { drop note(s, s.macros[was.i].loc, "here"); }
@@ -481,7 +496,7 @@ pub func:define_special = NIL(Session->:s, string:name, Special:which) never fai
     s.syms[sym.i].macro_id = MacroId{ i: s.macros.count };
     drop list_push(@s.macros, Macro{
         name: sym, is_function: false, variadic: false, gnu_rest: false, params: 0i64, first_param: 0i64, first: 0i64, count: 0i64,
-        plain: true, active: false, special: which, loc: NO_LOC });
+        plain: true, active: false, used: false, special: which, loc: NO_LOC });
     pass NIL;
 };
 
@@ -668,7 +683,7 @@ func:directive = Token(Session->:s, Token:hash) never fails {
         (Word.Define)  { drop define(s); },
         (Word.Undef)   {
             SymId:name = raw macro_name(s, "#undef");
-            if (name.i != 0i64) { s.syms[name.i].macro_id = NO_MACRO; drop nothing_after(s, "the name"); }
+            if (name.i != 0i64) { drop tell_unused_macro(s, s.syms[name.i].macro_id); s.syms[name.i].macro_id = NO_MACRO; drop nothing_after(s, "the name"); }
             else { drop finish_line(s); }
         },
         (Word.Include) { drop include(s, hash, false, false); },

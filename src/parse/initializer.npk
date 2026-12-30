@@ -16,13 +16,16 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/sequence.npk".*;
 use "../sema/static_data.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "./expression.npk".*;
 use "./scope.npk".*;
+use "./shapes.npk".*;
 use "./specifiers.npk".*;
 use "./strings.npk".*;
 use "./tokens.npk".*;
@@ -39,6 +42,8 @@ struct:Fill = {
     int64:extent;           // where the last value ends: a flexible member makes that more than the type's size
     List<ExprId>:shared;    // values for more than one element that do something besides: once is enough
     bool:jumped;            // there was a designator, so a value can take another's place
+    bool:covered;           // and the last one did
+    bool:does_more;         // of one that's more than a value, such as a call
 };
 
 #[derive(Copy)]
@@ -47,6 +52,7 @@ struct:Step = {
     int64:offset;
     int64:next;             // the index of its element or member that's next
     int64:count;            // how many it has
+    bool:named;             // a designator goes in there
 };
 
 struct:Spot = { QT:ty; int64:offset; int64:bit; int64:width; };
@@ -64,7 +70,7 @@ func:past_unnamed = NIL(Session->:s, Step->:p) never fails {
 };
 
 func:step_into = Step(Session->:s, QT:ty, int64:offset) never fails {
-    Step:p = Step{ ty: ty, offset: offset, next: 0i64, count: 0i64 };
+    Step:p = Step{ ty: ty, offset: offset, next: 0i64, count: 0i64, named: false };
     TypeDesc:d = raw desc(s, ty);
     if (d.kind != TKind.Record) { p.count = is (d.len == UNKNOWN_LEN) : NO_END : d.len; }
     else { p.count = s.records[d.rec.i].count; }
@@ -130,6 +136,8 @@ func:clear_bits = NIL(Session->:s, Fill->:f, int64:from, int64:stop) never fails
         int64:low = it.offset * 8i64 + it.bit;
         int64:high = low + (is (it.width > 0i64) : it.width : raw size_of(s, it.ty) * 8i64);
         if (low < stop && high > from) {
+            f.covered = true;
+            if (!(raw is_quiet(s, it.e))) { f.does_more = true; }
             if (s.exprs[it.e.i].op == EOp.Str && raw is_array(s, it.ty)) {
                 // `{ "foo" }, [0].text[0] = 'b'` leaves the rest of the string.
                 int64:wide = raw size_of(s, raw elem_of(s, it.ty));
@@ -194,6 +202,7 @@ func:choose = NIL(Session->:s, Fill->:f, Step->:p) never fails {
 };
 
 func:put_item = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
+    drop doubt_order(s, e);
     drop clear_spot(s, f, at);
     int64:len = is (raw is_complete(s, at.ty)) : raw size_of(s, at.ty) : 0i64;
     if (s.exprs[e.i].op == EOp.Str && len == 0i64) { len = raw size_of(s, raw type_of(s, e)); }
@@ -217,6 +226,9 @@ func:put_string = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
     int64:len = (raw desc(s, raw type_of(s, e))).len;
     TypeDesc:d = raw desc(s, at.ty);
     if (d.len == UNKNOWN_LEN) { drop open_ended(s, f, at.ty, at.offset, s.exprs[e.i].loc); }
+    if (d.len >= 0i64 && len - 1i64 == d.len && !s.no_string && raw is_asked(s, s.exprs[e.i].loc, UNENDED)) {
+        drop warn_as(s, s.exprs[e.i].loc, UNENDED, TYP + 270i64, `there's no room for the 0 at the end of this string, and nothing says that it needs none: the attribute "nonstring" does`);
+    }
     if (d.len >= 0i64 && len - 1i64 > d.len) { drop warn(s, s.exprs[e.i].loc, TYP + 120i64, `this string is longer than the &{d.len} elements it's for`); }
     pass raw put_item(s, f, at, e);
 };
@@ -265,7 +277,9 @@ func:to_member = bool(Session->:s, Fill->:f, List<Step>->:steps, SymId:name) nev
         Step:p = (<-steps)[top];
         drop choose(s, f, @p);
         if (!inside) { pass true; }
-        drop list_push(steps, raw step_into(s, m.ty, p.offset + m.offset));
+        Step:into = raw step_into(s, m.ty, p.offset + m.offset);
+        into.named = true;
+        drop list_push(steps, into);
         pass raw to_member(s, f, steps, name);
     }
     pass false;
@@ -284,7 +298,9 @@ func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, List<Range>->:m
             // Into what the last one named.
             Spot:inner = raw spot_of(s, (<-steps)[steps.count - 1i64]);
             if (!(raw is_aggregate(s, inner.ty))) { relay wrong(s, 40i64, `a "&{raw type_text(s, inner.ty)}" has no parts`); }
-            drop list_push(steps, raw step_into(s, inner.ty, inner.offset));
+            Step:into = raw step_into(s, inner.ty, inner.offset);
+            into.named = true;
+            drop list_push(steps, into);
         }
         first = false;
         int64:top = steps.count - 1i64;
@@ -349,6 +365,40 @@ func:repeat = NIL(Session->:s, Fill->:f, List<Step>->:steps, Range:many, int64:f
     pass NIL;
 };
 
+// --- what's likely to be a mistake --------------------------------------------------------------------------------
+
+fixed string:UNENDED = " unterminated-string-initialization extra ";
+fixed string:NOT_ALL = " missing-field-initializers extra ";
+fixed string:NO_BRACES = " missing-braces all ";
+fixed string:TWICE = " override-init initializer-overrides extra ";
+
+// Which members have no value at the end of the braces. `{ 0 }` is how C writes that nothing has one.
+func:tell_missing = NIL(Session->:s, List<Step>->:steps, bool:named, bool:zeros) never fails {
+    if (zeros || !(raw is_asked(s, s.tok.loc, NOT_ALL))) { pass NIL; }
+    int64:i = steps.count;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        Step:p = (<-steps)[i];
+        if (i < steps.count - 1i64) { drop go_on(s, @p); }          // what's above it is that member
+        if (!(raw is_record(s, p.ty)) || p.next >= p.count || i == 0i64 && named || p.named) { continue; }
+        Record:r = s.records[(raw desc(s, p.ty)).rec.i];
+        Member:m = s.members[r.first + p.next];
+        if (r.is_union || m.name.i == 0i64 || raw is_array(s, m.ty) && !(raw is_complete(s, m.ty))) { continue; }
+        drop warn_as(s, s.tok.loc, NOT_ALL, TYP + 271i64, `there's no value here for "&{raw name_of(s, m.name)}" in "&{raw type_text(s, raw unqual(p.ty))}"`);
+    }
+    pass NIL;
+};
+
+func:tell_covered = NIL(Session->:s, Fill->:f, Loc:loc) never fails {
+    if (!f.covered) { pass NIL; }
+    bool:more = f.does_more;
+    f.covered = false;
+    f.does_more = false;
+    if (more) { drop warn_as(s, loc, " override-init-side-effects ", TYP + 272i64, "this takes the place of a value that was given before, and that did something besides"); }
+    else if (raw is_asked(s, loc, TWICE)) { drop warn_as(s, loc, TWICE, TYP + 272i64, "this takes the place of a value that was given before"); }
+    pass NIL;
+};
+
 // --- braces ------------------------------------------------------------------------------------------------------
 
 // Are the parts of this one byte each, and any byte does?
@@ -388,9 +438,17 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
     List<Step>:steps = raw list_init::<Step>(4i64);
     drop list_push(@steps, raw step_into(s, ty, whole.offset));
     bool:first = true;
+    int64:values = 0i64;
+    bool:zero = false;                          // the last of them was a 0
+    bool:deeper = false;                        // something in here has no braces of its own
+    bool:some_named = false;
     while (!(raw at(s, Tok.RBrace))) unbounded {            // each turn reads a value
         List<Range>:many = raw list_init::<Range>(0i64);
         bool:named = raw at(s, Tok.Dot) || raw at(s, Tok.LBracket) || raw at(s, Tok.Ident) && (raw peek(s)).kind == Tok.Colon;
+        Loc:its = s.tok.loc;
+        values += 1i64;
+        zero = false;
+        some_named = some_named || named;
         if (named) { relay designator(s, f, @steps, @many); }
         else {
             // Out of whatever is full.
@@ -410,6 +468,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
             int64:from = f.items.count;
             if (raw at(s, Tok.LBrace)) {
                 drop clear_spot(s, f, @spot);
+                drop tell_covered(s, f, its);
                 int64:n = relay braced(s, f, spot.ty, @spot);
                 if ((raw desc(s, spot.ty)).len == UNKNOWN_LEN && raw is_array(s, spot.ty)) {
                     int64:stop = spot.offset + n * raw size_of(s, raw elem_of(s, spot.ty));
@@ -436,7 +495,13 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
                     pass (raw desc(s, raw type_of(s, e))).len;
                 }
                 if (raw is_bad_expr(s, e)) { drop list_push(@f.items, Item{ offset: spot.offset, ty: raw plain(T_VOID), bit: 0i64, width: 0i64, e: e, next: 0i64 }); }
-                else { drop put_value(s, f, @steps, spot, e); }
+                else {
+                    zero = raw is_int(s, e) && s.exprs[e.i].v == 0u128;
+                    int64:deep = steps.count;
+                    drop put_value(s, f, @steps, spot, e);
+                    deeper = deeper || steps.count > deep;
+                    drop tell_covered(s, f, its);
+                }
             }
             // `[0 ... 2][0 ... 1] = x`: the innermost first, and then all of that again for the ones around it.
             int64:left = many.count;
@@ -453,6 +518,11 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
     if (first && s.opt.std < 23i64 && !s.opt.gnu) { drop warn(s, loc, TYP + 124i64, "there's nothing in these braces"); }
+    if (raw asks(s)) {
+        bool:zeros = values == 1i64 && zero;
+        if (deeper && !zeros && raw is_asked(s, loc, NO_BRACES)) { drop warn_as(s, loc, NO_BRACES, TYP + 273i64, "something in here is a struct or an array of its own, and has no braces"); }
+        if (!first) { drop tell_missing(s, @steps, some_named, zeros); }
+    }
     relay expect(s, Tok.RBrace, `"," or "}"`);
     s.nest -= 1i64;
     pass largest;
@@ -492,7 +562,7 @@ func:keep_items = int64(Session->:s, Fill->:f) never fails {
 // What comes after the `=`, for a variable of type `ty`, whose length it can settle. The
 // answer is the first of its items, or 0 when there are none.
 pub func:initializer = int64(Session->:s, QT->:ty) {
-    Fill:f = Fill{ items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), extent: 0i64, shared: raw list_init::<ExprId>(1i64), jumped: false, whole: <-ty, told: false };
+    Fill:f = Fill{ items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), extent: 0i64, shared: raw list_init::<ExprId>(1i64), jumped: false, covered: false, does_more: false, whole: <-ty, told: false };
     Spot:whole = Spot{ ty: <-ty, offset: 0i64, bit: 0i64, width: 0i64 };
     TypeDesc:d = raw desc(s, whole.ty);
     int64:count = 0i64;

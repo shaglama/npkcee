@@ -11,6 +11,9 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../source/diag.npk".*;
 use "../source/warnings.npk".*;
+use "./called.npk".*;
+use "./changes.npk".*;
+use "./doubts.npk".*;
 use "./softfloat.npk".*;
 use "./types.npk".*;
 use "./vector_ops.npk".*;
@@ -205,7 +208,7 @@ func:cast_constant = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
     bool:uns = raw is_unsigned(s, ty);
     if (w.fits && raw fitted(s, w.value, ty) == w.value && !(uns && r.neg && w.value != 0u128)) { pass raw loosened(s, raw int_expr(s, w.value, ty, x.loc), x.loose); }
     // C leaves open what one that doesn't fit gives. It's the nearest that does, as GCC has it, and 0 for a NaN.
-    drop warn(s, x.loc, TYP + 177i64, `this number doesn't fit in "&{raw type_text(s, ty)}"`);
+    if (s.aside == 0i64) { drop warn(s, x.loc, TYP + 177i64, `this number doesn't fit in "&{raw type_text(s, ty)}"`); }
     int64:bits = raw size_of(s, ty) * 8i64;
     uint128:v = 0u128;
     if (r.class != Class.Nan) {
@@ -303,9 +306,31 @@ pub func:address_as = ExprId(Session->:s, ExprId:e, QT:ty, Loc:loc) never fails 
     pass raw add_expr(s, raw node(EOp.AddrOf, ty, e, NO_EXPR, loc));
 };
 
+// Somebody wants to know what's in `e`: that's what a variable is there for.
+pub func:mark_read = NIL(Session->:s, ExprId:e) never fails {
+    ExprId:p = e;
+    while (p.i != 0i64) unbounded {             // the tree ends
+        Expr:x = s.exprs[p.i];
+        pick (x.op) {
+            (EOp.Var) { s.decls[x.n].read = true; pass NIL; },
+            (EOp.Member, EOp.Part, EOp.Deref, EOp.PtrAdd, EOp.AddrOf, EOp.Assign) { p = x.a; },
+            (EOp.Cast) { if (x.count == 0i64) { pass NIL; } p = x.a; },
+            (EOp.Comma) { p = x.b; },
+            (*) { pass NIL; }
+        }
+    }
+    pass NIL;
+};
+
+// What a statement comes to, or the left side of a comma: `x = 1` alone doesn't read x.
+pub func:unread_value = ExprId(Session->:s, ExprId:e) never fails {
+    pass is (s.exprs[e.i].op == EOp.Assign || s.exprs[e.i].op == EOp.Comma) : e : raw value_of(s, e);
+};
+
 // What an expression is worth where a value is wanted.
 pub func:value_of = ExprId(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
+    if (x.lval || x.op == EOp.Assign || x.op == EOp.Comma) { drop mark_read(s, e); }
     pick (raw kind_of(s, x.ty)) {
         (TKind.Array) {
             QT:to = raw pointer_to(s, raw elem_of(s, x.ty));
@@ -423,7 +448,13 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
     Expr:x = s.exprs[e.i];
     if (raw is_bad(x.ty) || raw is_bad(to)) { pass e; }
     TKind:t = raw kind_of(s, to);
-    if (raw is_arithmetic(s, x.ty) && raw is_arithmetic(s, to)) { pass raw cast_to(s, e, to); }
+    if (raw is_arithmetic(s, x.ty) && raw is_arithmetic(s, to)) {
+        drop doubt_number(s, e, to, 0i64);
+        drop doubt_change(s, e, to, x.loc);
+        drop doubt_enums(s, e, to);
+        if (raw number_kind(s, to) == TKind.Bool && raw number_kind(s, x.ty) != TKind.Bool) { drop doubt_truth(s, e, e); }
+        pass raw cast_to(s, e, to);
+    }
     if (t == TKind.Vector && raw is_vector(s, x.ty)) {
         ExprId:v = raw vector_as(s, e, to, x.loc);
         if (v.i != 0i64) { pass v; }
@@ -434,10 +465,11 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
         pass raw bad_expr(s, x.loc);
     }
     bool:from_pointer = raw is_pointer(s, x.ty);
-    if (raw number_kind(s, to) == TKind.Bool && (from_pointer || raw kind_of(s, x.ty) == TKind.Nullptr)) { pass raw cast_to(s, e, to); }
+    if (raw number_kind(s, to) == TKind.Bool && (from_pointer || raw kind_of(s, x.ty) == TKind.Nullptr)) { drop doubt_truth(s, e, e); pass raw cast_to(s, e, to); }
     if (t == TKind.Pointer || t == TKind.Nullptr) {
         if (raw is_null(s, e)) { pass raw cast_to(s, e, to); }
         if (t == TKind.Pointer && from_pointer) {
+            drop doubt_room(s, e, to);
             QT:p = raw elem_of(s, to);
             QT:q = raw elem_of(s, x.ty);
             if ((raw qualifiers_of(s, q) & ~(raw qualifiers_of(s, p)) & ~Q_ALIGN) != 0i64 && !(raw is_function(s, q)) && !(raw is_array(s, q) && !(raw same_target(s, p, q)))) {
@@ -448,6 +480,7 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
                 if (raw is_function(s, p) && raw is_function(s, q)) { drop old_mistake(s, x.loc, OLD_POINTER, TYP + 4i64, message); }
                 else { drop warn(s, x.loc, TYP + 4i64, message); }
             }
+            else if (raw differ_in_sign(s, p, q) && !(raw same_target(s, p, q))) { drop doubt_signs(s, x.ty, to, x.loc, what); }
             pass raw cast_to(s, e, to);
         }
         if (t == TKind.Pointer && raw is_integer(s, x.ty)) {

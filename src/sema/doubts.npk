@@ -1,0 +1,684 @@
+// What C allows and hardly anyone means: `if (a = b)`, `a < b < c`, `x & 1 == 0`. npkcee speaks of these when an option such as -Wall asks for
+// it, by the names that GCC has for them, and where GCC does.
+
+mod:doubts;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+use "./changes.npk".*;
+use "./convert.npk".*;
+use "./operators.npk".*;
+use "./types.npk".*;
+
+fixed string:BRACKETS = " parentheses all ";
+fixed string:SAME = " tautological-compare all ";
+fixed string:NOT_WHOLE = " logical-not-parentheses all ";
+fixed string:TRUTHS = " bool-compare all ";
+fixed string:SIGNS = " sign-compare extra ";
+fixed string:LIMITS = " type-limits extra ";
+fixed string:PLACES = " address all ";
+fixed string:IDLE = " unused-value unused all ";
+
+// --- what an expression is like ---------------------------------------------------------------------------
+
+// The operator that `e` was written with. In brackets it's Bad: then whoever wrote it knew what comes first.
+func:bare_op = EOp(Session->:s, ExprId:e) never fails { pass is (s.exprs[e.i].paren) : EOp.Bad : s.exprs[e.i].written; };
+
+func:is_sum = bool(EOp:op) pure never fails { pass op == EOp.Add || op == EOp.Sub; };
+
+// Is it true or false, and nothing else? With `&`, `|`, `^` and `~` of what is, it still looks like that.
+func:looks_true = bool(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Cast && raw is_integer(s, x.ty)) { pass raw looks_true(s, x.a); }
+    if (x.op == EOp.BitAnd || x.op == EOp.BitOr || x.op == EOp.BitXor) { pass raw looks_true(s, x.a) && raw looks_true(s, x.b); }
+    pass is (x.op == EOp.BitNot) : raw looks_true(s, x.a) : raw is_truth(s, e) || x.op == EOp.Int && x.v <= 1u128;
+};
+
+pub func:is_truth = bool(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (raw number_kind(s, x.ty) == TKind.Bool) { pass true; }
+    if (x.op == EOp.Cast && raw is_integer(s, x.ty)) { pass raw is_truth(s, x.a); }
+    EOp:op = is (x.op == EOp.Int) : x.written : x.op;           // one that's worked out was a comparison all the same
+    pass raw is_compare(op) || op == EOp.LogNot || op == EOp.LogAnd || op == EOp.LogOr;
+};
+
+// Without the conversions to wider integers that C does on its own.
+pub func:before_widening = ExprId(Session->:s, ExprId:e) never fails {
+    ExprId:r = e;
+    while (s.exprs[r.i].op == EOp.Cast && raw is_integer(s, s.exprs[r.i].ty)) unbounded {               // the tree ends
+        ExprId:a = s.exprs[r.i].a;
+        QT:from = raw type_of(s, a);
+        if (!(raw is_integer(s, from)) || raw bits_of(s, from) >= raw bits_of(s, s.exprs[r.i].ty)) { break; }
+        r = a;
+    }
+    pass r;
+};
+
+// Do these two stand for the same thing, with nothing that happens on the way?
+pub func:same_expression = bool(Session->:s, ExprId:a, ExprId:b) never fails {
+    if (a.i == b.i) { pass a.i == 0i64 || raw is_quiet(s, a); }
+    if (a.i == 0i64 || b.i == 0i64) { pass false; }
+    Expr:x = s.exprs[a.i];
+    Expr:y = s.exprs[b.i];
+    if (x.op != y.op || !(raw same(raw unqual(x.ty), raw unqual(y.ty))) || raw has_q(x.ty, Q_VOLATILE) || raw has_q(x.ty, Q_ATOMIC) || x.n != y.n || x.v != y.v) { pass false; }
+    pick (x.op) {
+        (EOp.Bad, EOp.Call, EOp.BuiltinCall, EOp.StmtExpr, EOp.Assign, EOp.AssignOp, EOp.PostOp, EOp.VaArg, EOp.Compound, EOp.Held) { pass false; },
+        (*) { pass raw same_expression(s, x.a, y.a) && raw same_expression(s, x.b, y.b) && raw same_expression(s, x.c, y.c); }
+    }
+};
+
+// How many bits a number without a sign takes: a known one those that it has.
+func:width_of = int64(Session->:s, ExprId:e) never fails {
+    int64:n = raw bits_of(s, raw type_of(s, e));
+    if (!(raw is_int(s, e))) { pass is (raw is_truth(s, e)) : 1i64 : n; }
+    while (n > 0i64 && (s.exprs[e.i].v >> ((n - 1i64) =>! uint128)) == 0u128) decreases n { n -= 1i64; }
+    pass n;
+};
+
+// A number that's less wide than what's worked with, and never below 0: one without a sign, 0 or 1, or a known one.
+func:is_small = bool(Session->:s, ExprId:e) never fails { pass raw is_unsigned(s, raw type_of(s, e)) || raw is_truth(s, e) || raw is_int(s, e) && raw never_negative(s, e); };
+
+// Is this a call of one of these functions, which have a space on each side? They're the library's.
+func:calls = bool(Session->:s, ExprId:e, string:names) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op != EOp.Call || s.exprs[x.a.i].op != EOp.AddrOf || s.exprs[s.exprs[x.a.i].a.i].op != EOp.Fun) { pass false; }
+    string:name = " " + raw name_of(s, s.decls[s.exprs[s.exprs[x.a.i].a.i].n].name) + " ";
+    for (int64:i in 0i64..names.len - name.len) { if (raw name.eq(string_slice(names, i, i + name.len) ?| "")) { pass true; } }
+    pass false;
+};
+
+// Is there a `v[3]` in it? A program that compares two of those has a macro for the 3, and another time it's something else.
+func:at_known_index = bool(Session->:s, ExprId:e) never fails {
+    if (e.i == 0i64) { pass false; }
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Deref) {
+        Expr:p = s.exprs[x.a.i];
+        if (p.op == EOp.PtrAdd && raw is_int(s, p.b) || p.op == EOp.AddrOf && raw is_array(s, raw type_of(s, p.a))) { pass true; }
+    }
+    pass raw at_known_index(s, x.a) || raw at_known_index(s, x.b) || raw at_known_index(s, x.c);
+};
+
+// Can nobody be surprised by a number below 0 here?
+pub func:never_negative = bool(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (raw is_unsigned(s, x.ty)) { pass true; }
+    pick (x.op) {
+        (EOp.Int) { pass (x.v =>! int128) >= 0i128; },
+        (EOp.Cast) {
+            QT:from = raw type_of(s, x.a);
+            if (!(raw is_integer(s, from))) { pass false; }
+            if (raw is_unsigned(s, from)) { pass raw bits_of(s, from) < raw bits_of(s, x.ty) || raw is_bit_field(s, x.a); }
+            pass raw bits_of(s, from) <= raw bits_of(s, x.ty) && raw never_negative(s, x.a);
+        },
+        (EOp.Load) { pass raw is_bit_field(s, e) && raw is_unsigned(s, x.ty); },
+        (EOp.Eq, EOp.Ne, EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge, EOp.LogNot, EOp.LogAnd, EOp.LogOr) { pass true; },
+        (EOp.BitAnd) { pass raw never_negative(s, x.a) || raw never_negative(s, x.b); },
+        (EOp.BitOr, EOp.BitXor, EOp.Div) { pass raw never_negative(s, x.a) && raw never_negative(s, x.b); },
+        (EOp.Rem, EOp.Shr) { pass raw never_negative(s, x.a); },
+        (EOp.Add, EOp.Mul) {
+            // Two narrow ones without a sign have a sum that fits.
+            ExprId:a = raw before_widening(s, x.a);
+            ExprId:b = raw before_widening(s, x.b);
+            if (!(raw is_small(s, a)) || !(raw is_small(s, b))) { pass raw is_above(s, e); }
+            int64:p = raw width_of(s, a);
+            int64:q = raw width_of(s, b);
+            int64:room = raw bits_of(s, x.ty);
+            if (raw is_above(s, e)) { pass true; }
+            pass is (x.op == EOp.Add) : p + 1i64 < room && q + 1i64 < room : p + q < room;
+        },
+        (EOp.Cond) { pass raw never_negative(s, x.b) && raw never_negative(s, x.c); },
+        (EOp.Comma) { pass raw never_negative(s, x.b); },
+        (EOp.Assign) { pass raw never_negative(s, x.b); },
+        (EOp.StmtExpr) { pass x.a.i != 0i64 && raw never_negative(s, x.a); },
+        (EOp.Call) { pass raw calls(s, e, " abs labs llabs ffs ffsl ffsll "); },
+        (*) { pass raw is_above(s, e); }
+    }
+};
+
+// --- two operands -------------------------------------------------------------------------------------------
+
+func:goes_first = NIL(Session->:s, EOp:inner, EOp:outer, Loc:loc) never fails {
+    pass raw warn_as(s, loc, BRACKETS, TYP + 210i64, `"&{raw op_text(inner)}" goes before "&{raw op_text(outer)}" here, and brackets would show that it's meant`);
+};
+
+// C says which operator goes first. Of some that isn't what people think.
+func:in_brackets = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
+    EOp:p = raw bare_op(s, a);
+    EOp:q = raw bare_op(s, b);
+    if (p == EOp.Bad && q == EOp.Bad || !(raw is_asked(s, loc, BRACKETS))) { pass NIL; }
+    EOp:inner = EOp.Bad;
+    pick (op) {
+        (EOp.Shl, EOp.Shr) { inner = is (raw is_sum(p)) : p : (is (raw is_sum(q)) : q : EOp.Bad); },
+        (EOp.LogOr) { if (p == EOp.LogAnd || q == EOp.LogAnd) { inner = EOp.LogAnd; } },
+        (EOp.BitOr, EOp.BitXor, EOp.BitAnd) {
+            EOp[2]:sides = [ q, p ];                // the left one counts
+            for (int64:i in 0i64...2i64) { if (raw is_compare(sides[i])) { inner = sides[i]; } }
+            for (int64:i in 0i64...2i64) {
+                if (raw is_sum(sides[i]) || op != EOp.BitAnd && sides[i] == EOp.BitAnd || op == EOp.BitOr && sides[i] == EOp.BitXor) { inner = sides[i]; }
+            }
+            if (inner == EOp.Bad && op != EOp.BitXor) {
+                if (p == EOp.LogNot && !(raw looks_true(s, b))) {
+                    pass raw warn_as(s, loc, BRACKETS, TYP + 210i64, `"!" is for one side of this "&{raw op_text(op)}" alone, where "~" or "&{raw op_text(op)}&{raw op_text(op)}" may be meant`);
+                }
+            }
+        },
+        (EOp.Eq, EOp.Ne) { inner = is (raw is_compare(p)) : p : (is (raw is_compare(q)) : q : EOp.Bad); },
+        (EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge) {
+            bool:left = raw is_compare(p) && p != EOp.Eq && p != EOp.Ne;
+            bool:right = raw is_compare(q) && q != EOp.Eq && q != EOp.Ne;
+            if (left || right) { pass raw warn_as(s, loc, BRACKETS, TYP + 211i64, `"a &{raw op_text(is (left) : p : op)} b &{raw op_text(is (left) : op : q)} c" doesn't say that b is between the others: it compares c with 0 or 1`); }
+        },
+        (*) { }
+    }
+    if (inner != EOp.Bad) { drop goes_first(s, inner, op, loc); }
+    pass NIL;
+};
+
+// How `op` comes out, when what's left of it is `less`, the same or more than what's right of it.
+func:comes_out = bool(EOp:op, int64:order) pure never fails {
+    pick (op) {
+        (EOp.Eq) { pass order == 0i64; },
+        (EOp.Ne) { pass order != 0i64; },
+        (EOp.Lt) { pass order < 0i64; },
+        (EOp.Le) { pass order <= 0i64; },
+        (EOp.Gt) { pass order > 0i64; },
+        (*) { pass order >= 0i64; }
+    }
+};
+
+func:always = string(bool:what) never fails { pass is (what) : "always true" + "" : "always false" + ""; };
+
+// `op` seen from the other side.
+func:turned = EOp(EOp:op) pure never fails {
+    pick (op) {
+        (EOp.Lt) { pass EOp.Gt; }, (EOp.Le) { pass EOp.Ge; }, (EOp.Gt) { pass EOp.Lt; }, (EOp.Ge) { pass EOp.Le; }, (*) { pass op; }
+    }
+};
+
+// A comparison of something that's from `low` to `high` with the number `v`: what comes of it, whatever that something is.
+func:settled_by = Truth(EOp:op, int128:low, int128:high, int128:v) pure never fails {
+    if (high < v) { pass is (raw comes_out(op, -1i64)) : Truth.Yes : Truth.No; }
+    if (low > v) { pass is (raw comes_out(op, 1i64)) : Truth.Yes : Truth.No; }
+    if (low == v && op == EOp.Ge || high == v && op == EOp.Le) { pass Truth.Yes; }
+    if (low == v && op == EOp.Lt || high == v && op == EOp.Gt) { pass Truth.No; }
+    pass Truth.Unknown;
+};
+
+pub func:lowest_of = int128(Session->:s, QT:ty) never fails {
+    if (raw is_unsigned(s, ty)) { pass 0i128; }
+    pass (0u128 -% (1u128 << ((raw bits_of(s, ty) - 1i64) =>! uint128))) =>! int128;
+};
+
+pub func:highest_of = int128(Session->:s, QT:ty) never fails {
+    int64:bits = raw bits_of(s, ty) - (is (raw is_unsigned(s, ty)) : 0i64 : 1i64);
+    if (bits >= 127i64) { pass (~0u128 >> 1u128) =>! int128; }
+    pass ((1u128 << (bits =>! uint128)) -% 1u128) =>! int128;
+};
+
+// `known` is a number, and `e` isn't.
+func:with_number = NIL(Session->:s, EOp:op, ExprId:e, ExprId:known, Loc:loc) never fails {
+    QT:both = raw common_type(s, e, known);
+    if (raw bits_of(s, both) > 64i64) { pass NIL; }
+    int128:v = raw fitted(s, s.exprs[known.i].v, both) =>! int128;
+    if (s.exprs[e.i].op != EOp.Cast && raw is_truth(s, e)) {
+        Truth:t = raw settled_by(op, 0i128, 1i128, v);
+        if (t != Truth.Unknown && raw is_asked(s, loc, TRUTHS)) {
+            drop warn_as(s, loc, TRUTHS, TYP + 214i64, `one side of this is 0 or 1, so it's &{raw always(t == Truth.Yes)}`);
+        }
+        pass NIL;
+    }
+    ExprId:narrow = raw before_widening(s, e);
+    QT:ty = raw type_of(s, narrow);
+    if (raw kind_of(s, ty) == TKind.Enum && v == 0i128 || raw number_kind(s, ty) == TKind.Bool) { pass NIL; }                   // whether it has a sign is up to the compiler
+    int128:low = raw lowest_of(s, ty);
+    int128:high = raw highest_of(s, ty);
+    if (raw is_bit_field(s, narrow) && raw is_unsigned(s, ty) && !(raw is_unsigned(s, both)) && raw bits_of(s, both) <= 32i64) { pass NIL; }              // an int like others
+    bool:all = raw bits_of(s, ty) == raw bits_of(s, both);          // then only whether it's below 0 can be a mistake
+    if (raw is_bit_field(s, narrow) && (!(raw is_unsigned(s, ty)) || raw bits_of(s, both) > 32i64 || narrow.i != e.i)) {
+        Expr:m = s.exprs[narrow.i];
+        if (m.op == EOp.Load) { m = s.exprs[m.a.i]; }
+        int64:own = s.members[m.n].width - (is (raw is_unsigned(s, ty)) : 0i64 : 1i64);
+        high = ((1u128 << (own =>! uint128)) -% 1u128) =>! int128;
+        low = is (raw is_unsigned(s, ty)) : 0i128 : 0i128 - high - 1i128;
+        all = false;
+    }
+    if (low < 0i128 && raw is_unsigned(s, both) || all && (v != 0i128 || !(raw is_unsigned(s, ty)))) { pass NIL; }              // what's below 0 is a large number then
+    Truth:t = raw settled_by(op, low, high, v);
+    if (t == Truth.Unknown || !(raw is_asked(s, loc, LIMITS))) { pass NIL; }
+    pass raw warn_as(s, loc, LIMITS, TYP + 215i64, `this is &{raw always(t == Truth.Yes)}: nothing in "&{raw type_text(s, ty)}" makes a difference to it`);
+};
+
+func:signs_differ = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
+    QT:p = raw type_of(s, a);
+    QT:q = raw type_of(s, b);
+    if (raw is_unsigned(s, p) == raw is_unsigned(s, q) || !(raw is_unsigned(s, raw common_type(s, a, b)))) { pass NIL; }
+    ExprId:signed = is (raw is_unsigned(s, p)) : b : a;
+    ExprId:other = is (raw is_unsigned(s, p)) : a : b;
+    if (raw never_negative(s, signed)) { pass NIL; }
+    // Whether two are the same shows all the same, where the other one is a number that fits.
+    if ((op == EOp.Eq || op == EOp.Ne) && raw is_int(s, other) && (s.exprs[other.i].v =>! int128) <= raw highest_of(s, raw promoted_type(s, signed))) { pass NIL; }
+    if (!(raw is_asked(s, loc, SIGNS))) { pass NIL; }
+    pass raw warn_as(s, loc, SIGNS, TYP + 216i64, `this compares a "&{raw type_text(s, p)}" with a "&{raw type_text(s, q)}", and what's below 0 counts as a large number there`);
+};
+
+// Can this pointer never be null, by what the program says here? With `moved` it's enough that something is added to it.
+func:is_somewhere = bool(Session->:s, ExprId:e, bool:moved) never fails {
+    ExprId:p = e;
+    bool:row = false;
+    while (true) unbounded {                    // the tree ends
+        Expr:x = s.exprs[p.i];
+        if (x.op == EOp.Cast && raw is_pointer(s, x.ty) && raw is_pointer(s, raw type_of(s, x.a))) { row = row || x.count > 0i64; p = x.a; continue; }
+        if (x.op == EOp.PtrAdd) { if (moved || row) { pass true; } p = x.a; continue; }
+        if (x.op == EOp.LabelAddr) { pass true; }
+        if (x.op != EOp.AddrOf) { pass false; }
+        p = x.a;
+        break;
+    }
+    bool:in_member = false;
+    while (s.exprs[p.i].op == EOp.Member || s.exprs[p.i].op == EOp.Part) unbounded { p = s.exprs[p.i].a; in_member = true; }
+    Expr:t = s.exprs[p.i];
+    if (t.op == EOp.Deref) { pass in_member; }
+    pass t.op == EOp.Str || t.op == EOp.Compound || (t.op == EOp.Var || t.op == EOp.Fun) && !(s.decls[t.n].weak && !s.decls[t.n].defined && !s.decls[t.n].tentative);
+};
+
+// The variable or function whose address `e` is, in quotes, or else only words for it.
+func:whose_address = string(Session->:s, ExprId:e) never fails {
+    ExprId:p = e;
+    while (s.exprs[p.i].op == EOp.Cast && s.exprs[p.i].count == 0i64) unbounded { p = s.exprs[p.i].a; }
+    if (s.exprs[p.i].op == EOp.AddrOf) {
+        Expr:t = s.exprs[s.exprs[p.i].a.i];
+        if (t.op == EOp.Var || t.op == EOp.Fun) { pass `"&{raw name_of(s, s.decls[t.n].name)}" always has an address`; }
+    }
+    pass "this address is never null" + "";
+};
+
+// Both sides as they were written, `x` and `y`, and their values, `a` and `b`.
+pub func:doubt_pair = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, ExprId:b, Loc:loc) never fails {
+    drop in_brackets(s, op, x, y, loc);
+    if (op == EOp.Div && s.exprs[x.i].op == EOp.Int && s.exprs[x.i].n < 0i64 && s.exprs[y.i].op == EOp.Int && s.exprs[y.i].n < 0i64) { drop sizes_divided(s, x, y, loc); }
+    if (op == EOp.LogAnd || op == EOp.LogOr) { drop doubt_logic(s, op, a, b, loc); }
+    if (!(raw is_compare(op))) { pass NIL; }
+    QT:p = raw type_of(s, a);
+    QT:q = raw type_of(s, b);
+    bool:equality = op == EOp.Eq || op == EOp.Ne;
+    if (raw bare_op(s, x) == EOp.LogNot && raw bare_op(s, y) != EOp.LogNot && raw is_number(s, q) && !(equality && raw is_int(s, b) && s.exprs[b.i].v == 0u128) && !(raw looks_true(s, b)) && raw number_kind(s, raw type_of(s, s.exprs[a.i].a)) != TKind.Bool && raw is_asked(s, loc, NOT_WHOLE)) {
+        drop warn_as(s, loc, NOT_WHOLE, TYP + 212i64, `"!" is for what's left of this "&{raw op_text(op)}" alone, and not for all of it`);
+    }
+    if (raw is_integer(s, p) && raw is_integer(s, q)) {
+        drop complement(s, op, a, b, loc);
+        drop bits_compared(s, op, a, b, loc);
+        bool:one = raw is_int(s, a);
+        bool:two = raw is_int(s, b);
+        if (one != two && s.aside == 0i64) { drop with_number(s, is (one) : raw turned(op) : op, is (one) : b : a, is (one) : a : b, loc); }
+        if (s.aside == 0i64) { drop signs_differ(s, op, a, b, loc); }
+    }
+    if (raw is_float(s, raw part_type(s, p)) || raw is_float(s, raw part_type(s, q))) {
+        if (equality && raw is_asked(s, loc, " float-equal ")) { drop warn_as(s, loc, " float-equal ", TYP + 217i64, "numbers with a fraction are rounded, so two that should be the same may not be"); }
+    }
+    else if (!(raw is_constant(s, a)) && !(raw is_expansion(loc)) && s.exprs[a.i].written != EOp.Cast && s.exprs[b.i].written != EOp.Cast && raw same_expression(s, a, b) && !(raw at_known_index(s, a)) && raw is_asked(s, loc, SAME)) {
+        drop warn_as(s, loc, SAME, TYP + 213i64, `both sides of this are the same, so it's &{raw always(raw comes_out(op, 0i64))}`);
+    }
+    if (raw is_pointer(s, p) || raw is_pointer(s, q)) { drop places_compared(s, op, x, y, a, b, loc); }
+    QT:m = raw enum_of(s, a);
+    QT:n = raw enum_of(s, b);
+    if (m.t.i != 0i64 && n.t.i != 0i64 && m.t.i != n.t.i && raw is_asked(s, loc, " enum-compare all ")) {
+        drop warn_as(s, loc, " enum-compare all ", TYP + 219i64, `this compares a "&{raw type_text(s, m)}" with a "&{raw type_text(s, n)}"`);
+    }
+    pass NIL;
+};
+
+// A complex number's parts, or the number itself.
+func:part_type = QT(Session->:s, QT:ty) never fails { pass is (raw is_complex(s, ty)) : raw elem_of(s, ty) : ty; };
+
+// The enum that this is one of, or whose constant it is. To C that's an `int`.
+pub func:enum_of = QT(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (raw kind_of(s, x.ty) == TKind.Enum) { pass raw unqual(x.ty); }
+    if (x.op != EOp.Int || x.n <= 0i64) { pass NO_QT; }
+    pass raw plain(s.records[s.decls[x.n].same].ty);
+};
+
+// ~b of something that's true or false.
+pub func:doubt_inverted = NIL(Session->:s, ExprId:a, Loc:loc) never fails {
+    if (s.aside > 0i64 || !(raw is_truth(s, a)) || !(raw is_asked(s, loc, " bool-operation all "))) { pass NIL; }
+    pass raw warn_as(s, loc, " bool-operation all ", TYP + 321i64, `"~" of what's 0 or 1 is never 0: "!" may be meant`);
+};
+
+fixed string:LOGIC = " logical-op ";
+
+// The two sides of an && or an ||.
+func:doubt_logic = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
+    if (raw is_constant(s, a) || !(raw is_asked(s, loc, LOGIC))) { pass NIL; }
+    if (raw is_int(s, b) && s.exprs[b.i].v > 1u128 && !(raw is_truth(s, b))) { pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `what's right of this "&{raw op_text(op)}" is always true, so "&{is (op == EOp.LogAnd) : "&" : "|"}" may be meant`); }
+    if (!(raw is_expansion(loc)) && raw same_expression(s, a, b)) { pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `both sides of this "&{raw op_text(op)}" are the same`); }
+    // x == 1 && x == 2, or x != 1 || x != 2.
+    Expr:x = s.exprs[a.i];
+    Expr:y = s.exprs[b.i];
+    EOp:apart = is (op == EOp.LogAnd) : EOp.Eq : EOp.Ne;
+    if (x.op != apart || y.op != apart || !(raw is_int(s, x.b)) || !(raw is_int(s, y.b)) || s.exprs[x.b.i].v == s.exprs[y.b.i].v || !(raw same_expression(s, x.a, y.a))) { pass NIL; }
+    pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `this is &{raw always(op == EOp.LogOr)}, whatever is compared here`);
+};
+
+// (x & 4) == 3, or (x | 4) == 3: whatever x is, that isn't so.
+func:bits_compared = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
+    if (op != EOp.Eq && op != EOp.Ne || raw is_int(s, a) == raw is_int(s, b)) { pass NIL; }
+    uint128:want = s.exprs[(is (raw is_int(s, a)) : a : b).i].v;
+    Expr:x = s.exprs[(raw before_widening(s, is (raw is_int(s, a)) : b : a)).i];
+    if (x.op != EOp.BitAnd && x.op != EOp.BitOr || raw is_int(s, x.a) == raw is_int(s, x.b)) { pass NIL; }
+    uint128:mask = s.exprs[(is (raw is_int(s, x.a)) : x.a : x.b).i].v;
+    bool:apart = is (x.op == EOp.BitAnd) : (mask & want) != want : (mask | want) != want;
+    if (apart && raw is_asked(s, loc, SAME)) {
+        drop warn_as(s, loc, SAME, TYP + 228i64, `"&{raw op_text(x.op)}" with a number like this never gives the other one, so this is &{raw always(op == EOp.Ne)}`);
+    }
+    pass NIL;
+};
+
+// The `x` of a `~x` that's an int, or a wider number, only since C widens what's narrower and has no sign. `~x` has ones where x had nothing.
+func:widened_and_turned = ExprId(Session->:s, ExprId:e) never fails {
+    ExprId:p = raw before_widening(s, e);
+    int64:least = 128i64;                       // the bits that are left after all the casts
+    while (s.exprs[p.i].op == EOp.Cast && raw is_integer(s, s.exprs[p.i].ty) && raw is_integer(s, raw type_of(s, s.exprs[p.i].a))) unbounded {               // the tree ends
+        if (raw bits_of(s, s.exprs[p.i].ty) < least) { least = raw bits_of(s, s.exprs[p.i].ty); }
+        p = s.exprs[p.i].a;
+    }
+    if (s.exprs[p.i].op != EOp.BitNot) { pass NO_EXPR; }
+    ExprId:x = raw before_widening(s, s.exprs[p.i].a);
+    if (!(raw is_unsigned(s, raw type_of(s, x))) || raw bits_of(s, raw type_of(s, x)) >= raw bits_of(s, s.exprs[p.i].ty) || raw bits_of(s, raw type_of(s, x)) >= least || raw number_kind(s, raw type_of(s, x)) == TKind.Bool) { pass NO_EXPR; }
+    pass x;
+};
+
+func:complement = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
+    ExprId:p = raw widened_and_turned(s, a);
+    ExprId:q = raw widened_and_turned(s, b);
+    if ((p.i == 0i64) == (q.i == 0i64)) { pass NIL; }
+    ExprId:x = is (p.i != 0i64) : p : q;
+    ExprId:turned = is (p.i != 0i64) : a : b;
+    ExprId:other = is (p.i != 0i64) : b : a;
+    if (raw is_int(s, turned)) { pass NIL; }
+    int64:bits = raw bits_of(s, raw type_of(s, x));
+    if (raw is_int(s, other)) {
+        // Whether it can be so: above what x has, all are ones.
+        uint128:v = s.exprs[other.i].v;
+        uint128:above = ((1u128 << (raw bits_of(s, raw type_of(s, turned)) =>! uint128)) -% 1u128) & ~((1u128 << (bits =>! uint128)) -% 1u128);
+        if ((v & above) == above && above != 0u128) { pass NIL; }
+    }
+    else {
+        ExprId:n = raw before_widening(s, other);
+        if (!(raw is_unsigned(s, raw type_of(s, n))) || raw bits_of(s, raw type_of(s, n)) >= raw bits_of(s, raw type_of(s, turned))) { pass NIL; }
+    }
+    if (raw is_asked(s, loc, SIGNS)) { drop warn_as(s, loc, SIGNS, TYP + 229i64, `"~" turns the bits of what C has made an "int" of, so there are ones above those of the "&{raw type_text(s, raw unqual(raw type_of(s, x)))}", and this compares them too`); }
+    pass NIL;
+};
+
+func:places_compared = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, ExprId:b, Loc:loc) never fails {
+    if (raw is_array(s, raw type_of(s, x)) && raw is_array(s, raw type_of(s, y)) && s.exprs[x.i].op != EOp.Str && s.exprs[y.i].op != EOp.Str) {
+        if (raw is_asked(s, loc, " array-compare all ")) { drop warn_as(s, loc, " array-compare all ", TYP + 220i64, "this compares where two arrays are, and not what's in them"); }
+        pass NIL;
+    }
+    bool:zero_a = raw is_int(s, a) && s.exprs[a.i].v == 0u128;
+    bool:zero_b = raw is_int(s, b) && s.exprs[b.i].v == 0u128;
+    bool:text = s.exprs[x.i].op == EOp.Str && !zero_b || s.exprs[y.i].op == EOp.Str && !zero_a;
+    if (text) {
+        if (raw is_asked(s, loc, PLACES)) { drop warn_as(s, loc, PLACES, TYP + 218i64, "this compares where a string is, and not what's in it: strcmp does that"); }
+        pass NIL;
+    }
+    if (op != EOp.Eq && op != EOp.Ne) { pass NIL; }
+    ExprId:other = is (zero_b) : a : (is (zero_a) : b : NO_EXPR);
+    if (other.i == 0i64 || s.exprs[x.i].op == EOp.Str || s.exprs[y.i].op == EOp.Str || raw is_expansion(loc) || !(raw is_somewhere(s, other, true)) || !(raw is_asked(s, loc, PLACES))) { pass NIL; }
+    pass raw warn_as(s, loc, PLACES, TYP + 218i64, `&{raw whose_address(s, other)}, so this is &{raw always(op == EOp.Ne)}`);
+};
+
+// sizeof a / sizeof *a is how many elements an array has, and nothing like it for a pointer.
+func:sizes_divided = NIL(Session->:s, ExprId:x, ExprId:y, Loc:loc) never fails {
+    Sized:a = s.sized[0i64 - s.exprs[x.i].n];
+    Sized:b = s.sized[0i64 - s.exprs[y.i].n];
+    if (raw is_pointer(s, a.ty) && a.e.i != 0i64 && raw same(raw unqual(raw elem_of(s, a.ty)), raw unqual(b.ty)) && !(raw is_void(s, b.ty))) {
+        if (raw is_asked(s, loc, " sizeof-pointer-div all ")) { drop warn_as(s, loc, " sizeof-pointer-div all ", TYP + 292i64, "this divides the size of a pointer, and not that of what it points at"); }
+        pass NIL;
+    }
+    if (!(raw is_array(s, a.ty)) || s.exprs[y.i].paren) { pass NIL; }
+    QT:elem = raw unqual(raw elem_of(s, a.ty));
+    if (raw is_array(s, elem) || raw size_of(s, elem) == raw size_of(s, b.ty) || raw number_kind(s, elem) == TKind.Char || !(raw is_asked(s, loc, " sizeof-array-div all "))) { pass NIL; }
+    pass raw warn_as(s, loc, " sizeof-array-div all ", TYP + 292i64, `this isn't how many elements the array has: they're of the type "&{raw type_text(s, elem)}", and not "&{raw type_text(s, raw unqual(b.ty))}"`);
+};
+
+// --- true or false ----------------------------------------------------------------------------------------------
+
+// `x` as it was written, and `a` its value, where only whether it's true counts.
+pub func:doubt_truth = NIL(Session->:s, ExprId:x, ExprId:a) never fails {
+    Expr:e = s.exprs[x.i];
+    if (e.written == EOp.Assign && !e.paren && raw is_asked(s, e.loc, BRACKETS)) {
+        drop warn_as(s, e.loc, BRACKETS, TYP + 221i64, `this is "=" and not "==". If that's meant, another pair of brackets shows it`);
+    }
+    if (raw is_pointer(s, raw type_of(s, a)) && raw is_somewhere(s, a, false) && s.exprs[x.i].op != EOp.Str && raw is_asked(s, s.exprs[a.i].loc, PLACES)) {
+        drop warn_as(s, s.exprs[a.i].loc, PLACES, TYP + 218i64, `&{raw whose_address(s, a)}, so this is always true`);
+    }
+    if (raw is_integer(s, raw type_of(s, a))) { drop doubt_number_as_truth(s, a); }
+    pass NIL;
+};
+
+// The two sides of a `c ? a : b`, which comes to a `ty`.
+pub func:doubt_sides = NIL(Session->:s, ExprId:a, ExprId:b, QT:ty) never fails {
+    if (s.aside > 0i64 || !(raw is_integer(s, ty)) || !(raw is_unsigned(s, ty))) { pass NIL; }
+    QT:p = raw type_of(s, a);
+    QT:q = raw type_of(s, b);
+    if (!(raw is_integer(s, p)) || !(raw is_integer(s, q)) || raw is_unsigned(s, p) == raw is_unsigned(s, q)) { pass NIL; }
+    ExprId:signed = is (raw is_unsigned(s, p)) : b : a;
+    Loc:loc = s.exprs[signed.i].loc;
+    if (raw never_negative(s, signed) || !(raw is_asked(s, loc, SIGNS))) { pass NIL; }
+    pass raw warn_as(s, loc, SIGNS, TYP + 226i64, `one side of this is a "&{raw type_text(s, raw type_of(s, signed))}", and what's below 0 becomes a large number, since the other is a "&{raw type_text(s, is (raw is_unsigned(s, p)) : p : q)}"`);
+};
+
+// `x ?: y`, where `x` is only true or false: then it's 1 if it isn't y.
+pub func:doubt_left_out = NIL(Session->:s, ExprId:x, Loc:loc) never fails {
+    ExprId:e = x;
+    while (s.exprs[e.i].op == EOp.Comma) unbounded { e = s.exprs[e.i].b; }              // the tree ends
+    if (s.aside > 0i64 || raw number_kind(s, raw type_of(s, e)) == TKind.Bool || !(raw is_truth(s, e)) || !(raw is_asked(s, loc, BRACKETS))) { pass NIL; }
+    pass raw warn_as(s, loc, BRACKETS, TYP + 227i64, `what's left of "?:" is 1 whenever it's taken, so that may not be what's meant`);
+};
+
+fixed string:NUMBERS = " int-in-bool-context all ";
+
+func:doubt_number_as_truth = NIL(Session->:s, ExprId:given) never fails {
+    ExprId:a = given;
+    while (s.exprs[a.i].op == EOp.Cast && raw is_integer(s, s.exprs[a.i].ty) && raw is_integer(s, raw type_of(s, s.exprs[a.i].a)) && raw bits_of(s, s.exprs[a.i].ty) >= raw bits_of(s, raw type_of(s, s.exprs[a.i].a))) unbounded { a = s.exprs[a.i].a; }           // the tree ends
+    Expr:e = s.exprs[a.i];
+    pick (e.op) {
+        (EOp.Mul) { if (!(raw is_truth(s, e.a)) && !(raw is_truth(s, e.b)) && raw is_asked(s, e.loc, NUMBERS)) { drop warn_as(s, e.loc, NUMBERS, TYP + 222i64, `only whether this is 0 counts here, so "&&" may be meant and not "*"`); } },
+        (EOp.Shl) {
+            if (!(raw is_unsigned(s, e.ty)) && raw is_asked(s, e.loc, NUMBERS)) { drop warn_as(s, e.loc, NUMBERS, TYP + 222i64, `only whether this is 0 counts here, so "<" may be meant and not "<<"`); }
+        },
+        (EOp.Cond) {
+            bool:one = raw is_int(s, e.b) && s.exprs[e.b.i].v > 1u128 || raw is_int(s, e.c) && s.exprs[e.c.i].v > 1u128;
+            if (one && raw is_asked(s, e.loc, NUMBERS)) { drop warn_as(s, e.loc, NUMBERS, TYP + 222i64, "only whether this is 0 counts here, and not which number it is"); }
+        },
+        (EOp.BitNot) {
+            ExprId:x = raw widened_and_turned(s, a);
+            if (x.i != 0i64 && raw is_asked(s, e.loc, SIGNS)) { drop warn_as(s, e.loc, SIGNS, TYP + 229i64, `"~" turns the bits of what C has made an "int" of, so there are ones above those of the "&{raw type_text(s, raw unqual(raw type_of(s, x)))}", and this is always true`); }
+        },
+        (*) { }
+    }
+    pass NIL;
+};
+
+// --- values that go nowhere --------------------------------------------------------------------------------------
+
+// Does nothing come of working `e` out? With `whole` there's something in it that does something, and what's left over goes nowhere.
+#[derive(Copy)]
+pub enum:Use = { Fine; Idle; Lost; };
+
+func:does_something = bool(Session->:s, ExprId:e) never fails { pass !(raw is_quiet(s, e)); };
+
+pub func:use_of = Use(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (raw is_void(s, x.ty) || raw is_bad(x.ty)) { pass Use.Fine; }
+    pick (x.op) {
+        (EOp.Assign, EOp.AssignOp, EOp.PostOp, EOp.Call, EOp.BuiltinCall, EOp.VaArg, EOp.StmtExpr, EOp.Bad) { pass Use.Fine; },
+        (EOp.Comma) {
+            // The left side has had its turn.
+            Use:u = raw use_of(s, x.b);
+            pass is (u == Use.Idle && raw does_something(s, x.a)) : Use.Lost : u;
+        },
+        (EOp.Cond) { pass is (raw does_something(s, e)) : Use.Fine : Use.Idle; },
+        (EOp.LogAnd, EOp.LogOr) {
+            // `ok || (stop(), 0)` is one way to write an `if`.
+            ExprId:last = x.b;
+            while (s.exprs[last.i].op == EOp.LogAnd || s.exprs[last.i].op == EOp.LogOr) unbounded { last = s.exprs[last.i].b; }       // the tree ends
+            if (s.exprs[last.i].op == EOp.Comma && raw is_constant(s, s.exprs[last.i].b) && raw does_something(s, last)) { pass Use.Fine; }
+            if (s.exprs[last.i].op == EOp.Call && raw number_kind(s, raw type_of(s, last)) == TKind.Bool) { pass Use.Fine; }
+        },
+        (*) { }
+    }
+    if (x.op == EOp.Load && raw has_q(raw type_of(s, x.a), Q_ATOMIC)) { pass Use.Fine; }
+    if (!(raw does_something(s, e))) { pass Use.Idle; }
+    pass is (x.op == EOp.Load && raw has_q(raw type_of(s, x.a), Q_VOLATILE)) : Use.Fine : Use.Lost;
+};
+
+// The function that `e` calls, or none.
+pub func:called_by = DeclId(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op != EOp.Call || s.exprs[x.a.i].op != EOp.AddrOf || s.exprs[s.exprs[x.a.i].a.i].op != EOp.Fun) { pass NO_DECL; }
+    pass DeclId{ i: s.exprs[s.exprs[x.a.i].a.i].n };
+};
+
+// What some functions return isn't to be left lying, such as whether they worked.
+func:doubt_left = NIL(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Comma) { pass raw doubt_left(s, x.b); }
+    if (x.op == EOp.Cond) { drop doubt_left(s, x.b); pass raw doubt_left(s, x.c); }
+    if (x.op == EOp.StmtExpr && x.a.i != 0i64) { pass raw doubt_left(s, x.a); }
+    DeclId:d = raw called_by(s, e);
+    if (d.i == 0i64 || !s.decls[d.i].must_use || raw is_void(s, x.ty)) { pass NIL; }
+    pass raw warn_as(s, x.loc, " unused-result ", TYP + 266i64, `nobody looks at what "&{raw name_of(s, s.decls[d.i].name)}" returns, and it says that somebody has to`);
+};
+
+// `e` is all of a statement, at `loc`.
+pub func:doubt_statement = NIL(Session->:s, ExprId:e, Loc:loc) never fails {
+    if (s.aside > 0i64 || s.opt.quiet) { pass NIL; }
+    drop doubt_left(s, e);
+    Use:u = raw use_of(s, e);
+    if (u == Use.Fine || !(raw is_asked(s, loc, IDLE))) { pass NIL; }
+    pass raw warn_as(s, loc, IDLE, TYP + (is (u == Use.Idle) : 223i64 : 224i64), is (u == Use.Idle) : "this does nothing" : "nobody uses the value of this");
+};
+
+pub func:doubt_left_of_comma = NIL(Session->:s, ExprId:e, Loc:loc) never fails {
+    if (s.aside > 0i64) { pass NIL; }
+    Use:u = raw use_of(s, e);
+    if (u == Use.Fine || !(raw is_asked(s, loc, IDLE))) { pass NIL; }
+    pass raw warn_as(s, loc, IDLE, TYP + (is (u == Use.Idle) : 223i64 : 224i64), is (u == Use.Idle) : `what's left of this "," does nothing` : `nobody uses the value of what's left of this ","`);
+};
+
+// --- numbers as other types ------------------------------------------------------------------------------------------
+
+// --- pointers ----------------------------------------------------------------------------------------------------
+
+// `char *` and `unsigned char *`, or `int *` and `unsigned *`: C says that they're two, and everybody mixes them.
+pub func:doubt_signs = NIL(Session->:s, QT:from, QT:to, Loc:loc, string:what) never fails {
+    if (!(raw is_asked(s, loc, " pointer-sign pedantic all "))) { pass NIL; }
+    pass raw warn_as(s, loc, " pointer-sign pedantic all ", TYP + 293i64, `&{what} goes from "&{raw type_text(s, from)}" to "&{raw type_text(s, to)}", and only one of what they point at has a sign`);
+};
+
+// Steps of a pointer to nothing, or to a function.
+pub func:doubt_steps = NIL(Session->:s, QT:to, Loc:loc) never fails {
+    if (!(raw is_asked(s, loc, " pointer-arith pedantic "))) { pass NIL; }
+    pass raw warn_as(s, loc, " pointer-arith pedantic ", TYP + 290i64, `C has no steps for a pointer to "&{raw type_text(s, to)}", and GNU's go on by a byte`);
+};
+
+// A cast that's written, of `a` to a `ty`.
+pub func:doubt_cast = NIL(Session->:s, ExprId:a, QT:ty, Loc:loc) never fails {
+    QT:from = raw type_of(s, a);
+    Expr:x = s.exprs[a.i];
+    if (x.op == EOp.Call && !(raw is_void(s, ty)) && raw kind_of(s, from) != raw kind_of(s, ty) && !(raw is_pointer(s, from) && raw is_pointer(s, ty)) && raw is_asked(s, loc, " bad-function-cast ")) {
+        bool:alike = raw is_integer(s, from) && raw is_integer(s, ty) || raw is_float(s, from) && raw is_float(s, ty);
+        if (!alike) { drop warn_as(s, loc, " bad-function-cast ", TYP + 294i64, `the function returns a "&{raw type_text(s, from)}", which this makes a "&{raw type_text(s, ty)}" of`); }
+    }
+    if (!(raw is_pointer(s, from)) || !(raw is_pointer(s, ty))) { pass NIL; }
+    QT:p = raw elem_of(s, from);
+    QT:q = raw elem_of(s, ty);
+    if (raw is_function(s, p) && raw is_function(s, q)) { pass raw doubt_functions(s, p, q, loc); }
+    int64:lost = raw qualifiers_of(s, p) & ~(raw qualifiers_of(s, q)) & (Q_CONST | Q_VOLATILE);
+    if (lost != 0i64 && !(raw is_function(s, p)) && raw is_asked(s, loc, " cast-qual ")) {
+        drop warn_as(s, loc, " cast-qual ", TYP + 295i64, `this cast takes away the "&{is ((lost & Q_CONST) != 0i64) : "const" : "volatile"}" of what's pointed at`);
+    }
+    else if (raw is_pointer(s, p) && raw is_pointer(s, q) && (raw qualifiers_of(s, raw elem_of(s, q)) & ~(raw qualifiers_of(s, raw elem_of(s, p))) & (Q_CONST | Q_VOLATILE)) != 0i64 && (q.q & Q_CONST) == 0i64 && raw is_asked(s, loc, " cast-qual ")) {
+        drop warn_as(s, loc, " cast-qual ", TYP + 295i64, "this cast lets someone write to what's const, by way of the pointer in between: that has to be const too");
+    }
+    if (raw is_complete(s, p) && raw is_complete(s, q) && !(raw is_void(s, p)) && !(raw is_void(s, q)) && raw align_of(s, q) > raw align_of(s, p) && raw is_asked(s, loc, " cast-align=strict ")) {
+        if (x.op == EOp.AddrOf && raw aligned_enough(s, x.a, raw align_of(s, q))) { pass NIL; }
+        drop warn_as(s, loc, " cast-align=strict ", TYP + 296i64, `a "&{raw type_text(s, raw unqual(q))}" is aligned to &{raw align_of(s, q)} bytes, and what this pointer points at to &{raw align_of(s, p)}`);
+    }
+    pass NIL;
+};
+
+func:aligned_enough = bool(Session->:s, ExprId:e, int64:align) never fails {
+    Expr:x = s.exprs[e.i];
+    pass x.op == EOp.Var && s.decls[x.n].align >= align;
+};
+
+fixed string:CALLED = " cast-function-type extra ";
+
+// A function that's called as another type gets what it doesn't expect. `void (*)(void)` is what stands for any of them.
+func:doubt_functions = NIL(Session->:s, QT:p, QT:q, Loc:loc) never fails {
+    TypeDesc:a = raw desc(s, p);
+    TypeDesc:b = raw desc(s, q);
+    bool:for_all = raw is_void(s, a.elem) && a.count == 0i64 && a.proto != Proto.Variadic || raw is_void(s, b.elem) && b.count == 0i64 && b.proto != Proto.Variadic;
+    if (for_all || a.proto == Proto.Open || b.proto == Proto.Open || !(raw is_asked(s, loc, CALLED))) { pass NIL; }
+    bool:fine = raw is_void(s, b.elem) || raw passed_alike(s, a.elem, b.elem);
+    int64:many = is (a.count < b.count) : a.count : b.count;
+    for (int64:i in 0i64...many) { fine = fine && raw passed_alike(s, s.params[a.first + i], s.params[b.first + i]); }
+    fine = fine && (a.count == b.count && a.proto == b.proto || a.proto == Proto.Variadic && a.count <= b.count || b.proto == Proto.Variadic && b.count <= a.count);
+    if (!fine) { drop warn_as(s, loc, CALLED, TYP + 297i64, `this makes a "&{raw type_text(s, raw pointer_to(s, q))}" of a function that's a "&{raw type_text(s, p)}"`); }
+    pass NIL;
+};
+
+func:passed_alike = bool(Session->:s, QT:a, QT:b) never fails {
+    if (raw compatible(s, raw unqual(a), raw unqual(b)) || raw is_pointer(s, a) && raw is_pointer(s, b)) { pass true; }
+    pass raw is_integer(s, a) && raw is_integer(s, b) && raw size_of(s, a) == raw size_of(s, b) && raw number_kind(s, a) != TKind.Bool && raw number_kind(s, b) != TKind.Bool;
+};
+
+// v[c] with a `char`: from 128 on that's below 0 where char has a sign.
+pub func:doubt_index = NIL(Session->:s, ExprId:by) never fails {
+    Expr:x = s.exprs[by.i];
+    if (raw kind_of(s, x.ty) != TKind.Char || x.op == EOp.Int || s.aside > 0i64 || !(raw is_asked(s, x.loc, " char-subscripts all "))) { pass NIL; }
+    pass raw warn_as(s, x.loc, " char-subscripts all ", TYP + 298i64, `this index is a "char", which can be below 0`);
+};
+
+pub func:number_text = string(uint128:v, bool:uns) never fails {
+    bool:below = !uns && (v =>! int128) < 0i128;
+    uint128:left = is (below) : 0u128 -% v : v;
+    string:t = `&{(left % 1000000000000000000u128) =>! uint64}`;
+    while (left >= 1000000000000000000u128) unbounded {             // it gets smaller each time
+        left = left / 1000000000000000000u128;
+        while (t.len % 18i64 != 0i64) decreases 18i64 - t.len % 18i64 { t = "0" + t; }
+        t = `&{(left % 1000000000000000000u128) =>! uint64}` + t;
+    }
+    pass is (below) : "-" + t : t + "";
+};
+
+fixed string:TOO_LARGE = " overflow constant-conversion ";
+
+// The number `e` goes to a `to` with `width` bits, or all that the type has if that's 0. As with GCC nothing is said of 200 for a `signed char`, or of -1
+// for an `unsigned`: those have the bits that somebody wanted.
+pub func:doubt_number = NIL(Session->:s, ExprId:e, QT:to, int64:width) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Comma) { pass raw doubt_number(s, x.b, to, width); }
+    if (x.op == EOp.Cond) {
+        drop doubt_number(s, x.b, to, width);
+        pass raw doubt_number(s, x.c, to, width);
+    }
+    if (s.aside > 0i64 || x.op != EOp.Int || !(raw is_integer(s, to)) || !(raw is_integer(s, x.ty)) || raw number_kind(s, to) == TKind.Bool) { pass NIL; }
+    int64:bits = is (width > 0i64) : width : raw bits_of(s, to);
+    bool:uns = raw is_unsigned(s, to);
+    uint128:v = raw extended(x.v, bits, uns);
+    if (v == x.v || raw extended(x.v, bits, !uns) == x.v) { pass NIL; }
+    string:room = is (width > 0i64) : `&{width} bits` : `"&{raw type_text(s, raw unqual(to))}"`;
+    pass raw warn_as(s, x.loc, TOO_LARGE, TYP + 225i64, `&{raw number_text(x.v, raw is_unsigned(s, x.ty))} doesn't fit in &{room}, and becomes &{raw number_text(v, uns)}`);
+};

@@ -142,7 +142,7 @@ void places(const char *f, struct two *p, struct end *e, struct old *o, struct f
 
 void formats(const char *f, int k, double x, va_list ap)
 {
-    sprintf(d, "1234567"), sprintf(d, "%s", f), sprintf(d, "%d", k), sprintf(d, "%7d", k), sprintf(d, "%s", "1234567"), sprintf(d, f), sprintf(d, "%d", 1234567), sprintf(d, "%.7s", name), sprintf(d, "%.1e", x), vsprintf(d, "%7d", ap);
+    sprintf(d, "1234567"), sprintf(d, "%s", f), sprintf(d, "%d", k), sprintf(d, "%7d", k), sprintf(d, "%s", "1234567"), sprintf(d, f), sprintf(d, "%d", 1234567), sprintf(d, "%.7s", name), sprintf(d, "%.1e", x), vsprintf(d, "%7d", ap); //~ warning TYP-263
     sprintf(d, "12345678");                                                             //~ warning TYP-196
     sprintf(d, "%8d", k);                                                               //~ warning TYP-196
     sprintf(d, "%08x", k);                                                              //~ warning TYP-196

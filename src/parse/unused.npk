@@ -1,0 +1,95 @@
+// Names that nobody uses, for -Wunused and what's in that: variables, parameters, labels, types and functions. Each is looked at when its scope ends.
+//
+// A variable that's only given values isn't used either. It's what's read that counts: see mark_read in sema/convert.npk.
+
+mod:unused;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+use "../source/warnings.npk".*;
+
+func:say_unused = NIL(Session->:s, Loc:loc, string:names, SymId:name, string:what) never fails {
+    if (!(raw is_asked(s, loc, names))) { pass NIL; }
+    pass raw warn_as(s, loc, names, TYP + 230i64, `"&{raw name_of(s, name)}" &{what}`);
+};
+
+func:is_spared = bool(Decl:d) never fails { pass d.unused || d.used && d.lasting || d.name.i == 0i64 || d.cleanup.i != 0i64; };
+
+func:tell_of = NIL(Session->:s, Decl:d) never fails {
+    if (raw is_spared(d) || raw is_bad(d.ty)) { pass NIL; }
+    if (d.kind == DKind.Typedef) {
+        if (!d.seen) { drop say_unused(s, d.loc, " unused-local-typedefs unused-local-typedef unused all ", d.name, "is a type that nobody uses here"); }
+        pass NIL;
+    }
+    if (d.kind != DKind.Var || d.read) { pass NIL; }
+    if (d.param) {
+        if (!d.seen) { pass raw say_unused(s, d.loc, " unused-parameter unused-extra ", d.name, "is a parameter that nobody uses"); }
+        pass raw say_unused(s, d.loc, " unused-but-set-parameter unused-extra ", d.name, "is a parameter that's given a value here, and nobody reads it");
+    }
+    if (!d.seen) { pass raw say_unused(s, d.loc, " unused-variable unused all ", d.name, "is a variable that nobody uses"); }
+    pass raw say_unused(s, d.loc, " unused-but-set-variable unused all ", d.name, "is a variable that's given a value, and nobody reads it");
+};
+
+func:nobody_asks = bool(Session->:s) never fails { pass s.opt.wishes.count == 0i64 && s.changes.count == 0i64 || !(raw is_sound(s)); };
+
+// The scope ends that has all that's bound from `mark` on.
+pub func:tell_unused = NIL(Session->:s, int64:mark) never fails {
+    if (raw nobody_asks(s)) { pass NIL; }
+    for (int64:i in mark...s.bindings.count) {
+        Binding:b = s.bindings[i];
+        if (b.is_tag || b.scope != s.scope) { continue; }
+        Decl:d = s.decls[s.syms[b.sym.i].decl.i];
+        if (d.is_extern && d.depth == 0i64 && d.kind == DKind.Var && !d.seen && !d.unused) { drop say_unused(s, d.loc, " unused-variable unused all ", d.name, "is a variable that nobody uses"); continue; }
+        if (d.depth != s.scope || d.param) { continue; }
+        drop tell_of(s, d);
+    }
+    pass NIL;
+};
+
+pub func:tell_unused_parameters = NIL(Session->:s) never fails {
+    if (raw nobody_asks(s) || s.decls[s.fun.i].naked) { pass NIL; }
+    for (int64:i in 0i64...s.param_count) { drop tell_of(s, s.decls[s.pdecls[s.first_param + i].i]); }
+    pass NIL;
+};
+
+pub func:tell_unused_labels = NIL(Session->:s) never fails {
+    if (raw nobody_asks(s)) { pass NIL; }
+    for (int64:i in 1i64...s.labels.count) {
+        Label:l = s.labels[i];
+        bool:wanted = l.taken || l.spared || l.name.i == 0i64 || !l.placed;
+        for (int64:k in 0i64...s.jumps.count) { if (s.jumps[k].label.i == i) { wanted = true; break; } }
+        if (!wanted) { drop say_unused(s, l.loc, " unused-label unused all ", l.name, "is a label that nothing jumps to"); }
+    }
+    pass NIL;
+};
+
+// The file ends, and with it what's `static` there.
+pub func:tell_unused_of_file = NIL(Session->:s) never fails {
+    if (raw nobody_asks(s)) { pass NIL; }
+    for (int64:i in 0i64...s.globals.count) {               // another name for one uses it
+        SymId:other = s.decls[s.globals[i].i].alias;
+        if (other.i != 0i64 && s.syms[other.i].shared.i != 0i64) { s.decls[s.syms[other.i].shared.i].seen = true; }
+    }
+    for (int64:i in 0i64...s.globals.count) {
+        Decl:d = s.decls[s.globals[i].i];
+        if (d.linkage != Linkage.Internal || d.depth != 0i64 || d.owner != 0i64 || d.seen || d.weakref || raw is_spared(d) || raw is_bad(d.ty) || d.ctor != 0i64 || d.dtor != 0i64) { continue; }
+        if (d.kind == DKind.Func) {
+            if (d.is_inline) { continue; }
+            drop say_unused(s, d.loc, " unused-function unused all ", d.name, is (d.defined) : "is a function that's only this file's, and nobody uses it" : "is a function that's only this file's, and it isn't written anywhere");
+            continue;
+        }
+        if (d.kind != DKind.Var || raw has_q(raw innermost(s, d.ty), Q_VOLATILE)) { continue; }
+        if (!(raw has_q(raw innermost(s, d.ty), Q_CONST))) { drop say_unused(s, d.loc, " unused-variable unused all ", d.name, "is a variable that's only this file's, and nobody uses it"); continue; }
+        // A header can have constants that not every file needs.
+        if ((raw place_of(s, d.loc)).file.i == s.main_file.i) { drop say_unused(s, d.loc, " unused-const-variable unused-variable unused all ", d.name, "is a constant that's only this file's, and nobody uses it"); }
+    }
+    pass NIL;
+};

@@ -2033,10 +2033,10 @@ sprintf(d, "%f", x);
 fread(d, 2, 5, stdin);
 }
 """}, NPKCEE, "$CC -O2 -U_FORTIFY_SOURCE -c m.c")
-WORDS = ['"memset" writes 9 bytes here, and there\'s room for 8 [NPKCEE-TYP-195]', '"memset" writes 2 bytes here, and there\'s room for 1 [NPKCEE-TYP-195]', '"memset" writes 1 byte here, and there\'s no room for it [NPKCEE-TYP-195]',
-         '"memset" writes 18446744073709551615 bytes here, and there\'s nothing that large [NPKCEE-TYP-195]', '"fgets" may write 80 bytes here, and there\'s room for 8 [NPKCEE-TYP-195]', '"strcpy" writes 14 bytes here, with the 0 at the end, and there\'s room for 8 [NPKCEE-TYP-195]',
-         '"strncat" may write 9 bytes here, with the 0 at the end, and there\'s room for 8 [NPKCEE-TYP-195]', '"sprintf" writes at least 9 bytes here, with the 0 at the end, and there\'s room for 8 [NPKCEE-TYP-196]',
-         '"sprintf" may write 9 bytes or more here, with the 0 at the end, and there\'s room for 8 [NPKCEE-TYP-196]', '"fread" may write 10 bytes here, and there\'s room for 8 [NPKCEE-TYP-195]']
+WORDS = ['"memset" writes 9 bytes here, and there\'s room for 8 [-Wstringop-overflow] [NPKCEE-TYP-195]', '"memset" writes 2 bytes here, and there\'s room for 1 [-Wstringop-overflow] [NPKCEE-TYP-195]', '"memset" writes 1 byte here, and there\'s no room for it [-Wstringop-overflow] [NPKCEE-TYP-195]',
+         '"memset" writes 18446744073709551615 bytes here, and there\'s nothing that large [-Wstringop-overflow] [NPKCEE-TYP-195]', '"fgets" may write 80 bytes here, and there\'s room for 8 [-Wstringop-overflow] [NPKCEE-TYP-195]', '"strcpy" writes 14 bytes here, with the 0 at the end, and there\'s room for 8 [-Wstringop-overflow] [NPKCEE-TYP-195]',
+         '"strncat" may write 9 bytes here, with the 0 at the end, and there\'s room for 8 [-Wstringop-overflow] [NPKCEE-TYP-195]', '"sprintf" writes at least 9 bytes here, with the 0 at the end, and there\'s room for 8 [-Wformat-overflow] [NPKCEE-TYP-196]',
+         '"sprintf" may write 9 bytes or more here, with the 0 at the end, and there\'s room for 8 [-Wformat-overflow] [NPKCEE-TYP-196]', '"fread" may write 10 bytes here, and there\'s room for 8 [-Wstringop-overflow] [NPKCEE-TYP-195]']
 check("what's said of an overflow", (told[0], re.findall(r"^m\.c:(\d+):\d+: warning: (.*)", told[2], re.M)) == (0, [(str(n), words) for n, words in enumerate(WORDS, 6)]), told[2])
 # Whose function it is. C's own are known by their names, whoever declares them, unless -fno-builtin says that they aren't, and the system's if its header has them. One that's "static" is the program's.
 WHOSE = {"hand.c": 'typedef unsigned long size_t;\nvoid *memcpy(void *, const void *, size_t);\nint sprintf(char *, const char *, ...);\nextern long read(int, void *, size_t);\nextern char d[8];\nvoid a(const char *f) { memcpy(d, f, 9); }\nvoid b(void) { sprintf(d, "12345678"); }\nvoid c(void) { read(0, d, 9); }\nvoid e(const char *f) { __builtin_memcpy(d, f, 9); }\n',
@@ -2376,6 +2376,36 @@ check("-###", code == 0 and not out and [os.path.basename(w[0]) for w in lines] 
 check("-### and -c", len([line for line in run(folder, NPKCEE, "-###", "-c", "both.c")[2].splitlines() if line.startswith(" ")]) == 3)
 check("-### of a program from standard input", run(folder, NPKCEE, "-###", "-xc", "-")[0] == 0 and files_in(folder) == before)
 check("-v says who it's like", "gcc version 4.2.1" in run(folder, NPKCEE, "-v")[2] and run(folder, NPKCEE, "-dumpversion")[1] == "4.2.1\n")
+# What the -W options ask for: a warning's own name counts for more than a group that it's in, and of a parameter that nobody uses it takes two groups.
+ASK = r"""#include <stdio.h>
+static int never(void) { return 1; }
+static int unread;
+int one(int p, int spare) { int v, w; w = 1; if (p = 1) return 1; return p == 1 & 1; }
+enum e { A, B };
+int two(unsigned u, int i, enum e e) { if (u < i) return 1; switch (e) { case A: i++; case 3: return i; } return 2; }
+int three(int n) { if (n) return 1; }
+void four(long l, char *s) { printf("%d", l); printf("%s\n", s, 1); int l2 = l; { int l2 = 1; l2++; } l2 + 1; s[0] = l; }
+struct pair { int a, b; } half = { 1 };
+#if NOWHERE
+#endif
+"""
+put("ask.c", ASK)
+SETS = ["", "-Wall", "-Wextra", "-W", "-Wall -Wextra", "-Wall -Wno-unused", "-Wno-unused -Wall", "-Wunused", "-Wunused -Wextra", "-Wextra -Wunused -Wno-unused-parameter", "-Wunused-parameter", "-Wall -Wno-parentheses", "-Wparentheses", "-Wsign-compare", "-Wextra -Wno-sign-compare",
+        "-Wswitch", "-Wswitch-enum", "-Wall -Wno-switch", "-Wimplicit-fallthrough", "-Wimplicit-fallthrough=0 -Wextra", "-Wextra -Wno-implicit-fallthrough", "-Wformat -Wno-format-extra-args", "-Wall -Wno-format", "-Wshadow", "-Wshadow=local", "-Wshadow=compatible-local", "-Wconversion",
+        "-Wsign-conversion", "-Wconversion -Wno-sign-conversion", "-Wundef", "-Wreturn-type", "-Wall -Wno-return-type", "-Wmissing-prototypes", "-Wunused-variable", "-Wmissing-field-initializers", "-w -Wall -Wextra", "-Wall -Wextra -Werror", "-Wall -Werror=unused-variable", "-Wall -Werror -Wno-error=unused-variable",
+        "-Werror=shadow", "-Wuninitialized"]
+
+
+def asked(text):
+    found = set()
+    for line, kind, name in re.findall(r"^ask\.c:(\d+):\d+: (warning|error): .*?\[-W(?:error=)?([a-z-]+)", text, re.M):
+        found.add((int(line), kind, name))
+    return found
+
+
+# GCC's own on this machine can have -Wformat and -Wformat-security from the start, and npkcee has them too.
+for line, mine, theirs in each({"ask.c": ASK}, [f"$CC -std=gnu17 {how} -c ask.c" for how in SETS], NPKCEE, "gcc"):
+    check(line, mine[0] == theirs[0] and asked(mine[2]) == asked(theirs[2]), f"{sorted(asked(mine[2]) - asked(theirs[2]))} are only npkcee's, and {sorted(asked(theirs[2]) - asked(mine[2]))} only GCC's")
 shutil.rmtree(folder)
 
 for b in bad:

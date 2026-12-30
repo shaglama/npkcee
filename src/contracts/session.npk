@@ -92,9 +92,10 @@ pub struct:Filler = {
     bool:own;                   // it's the C standard's, so the name means nothing else, whoever declares it
 };
 
-// A call of one, from this block of the function that's being lowered. `checked` is whether a check of the C library's goes by the member.
+// A call of one, from this block of the function that's being lowered. `checked` is whether a check of the C library's goes by the member, and `to` the
+// step that says where it writes.
 #[derive(Copy)]
-pub struct:Filling = { int64:filler; Expr:call; int64:block; bool:checked; };
+pub struct:Filling = { int64:filler; Expr:call; int64:block; bool:checked; int64:to; };
 
 // Paths that start with `was` start with `now` in what's made.
 pub struct:PathMap = { string:was; string:now; };
@@ -117,6 +118,9 @@ pub struct:Options = {
     bool:strict;                // a warning is an error
     bool:permissive;            // -fpermissive: old mistakes are warnings
     List<Wish>:wishes;          // what the -W options say, in their order
+    int64:comment_level;        // -Wimplicit-fallthrough=N: which comments say that a case goes on into the next, from 1, any, to 5, none
+    bool:const_strings;         // -Wwrite-strings: a string is an array of const char
+    bool:of_system;             // -Wsystem-headers: also of what's in the system's headers
     bool:keep_pragmas;          // -E passes them on
     int64:max_errors;
     int64:max_steps;            // how many macros may be expanded
@@ -262,6 +266,10 @@ pub struct:Session = {
     bool:parsing;               // no token is being read, so what's wrong is with one that it has had
     List<Loc>:had;              // and where those were since the first of `changes`
     int64:nest;                 // how deep the parser is
+    bool:no_string;             // the variable that's given a value now is only bytes: the attribute `nonstring`
+    bool:has_else;              // the last statement ends with an `if` that has an `else`, and no brace after that
+    bool:spares;                // the attribute `unused` stands before the label that comes now
+    int64:aside;                // more than 0: this is only looked at, as in a sizeof, or no way leads to it, as in `0 && x / 0`
     // types and declarations
     List<TypeDesc>:types;
     List<int64>:type_slots;     // the first type with each hash
@@ -285,6 +293,7 @@ pub struct:Session = {
     int64:switch_reach;         // and the one that the innermost switch is in
     List<Item>:items;
     List<ExprId>:elist;         // arguments
+    List<Sized>:sized;          // what each sizeof was about: an Int with the `n` -i is the one at i
     List<AsmStmt>:asms;
     List<AsmOperand>:asm_operands;
     List<SymId>:asm_clobbers;
@@ -317,6 +326,8 @@ pub struct:Session = {
     // functions that write where a pointer says
     List<Filler>:fillers;
     List<Filling>:fillings;     // calls of them in the function that's being lowered
+    List<Loc>:told_order;       // in this expression, for sema/sequence.npk
+    List<Loc>:told_there;       // where lower/followed.npk has said something
     List<Loc>:told;             // the ones in copies that something has been said of
     // things that stay
     List<uint8>:bytes;
@@ -338,7 +349,7 @@ pub struct:Session = {
 
 pub func:new_options = Options() never fails {
     pass Options{
-        std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, no_headers: false, nameless: false, cpu: 0i64, no_tables: false, exceptions: false, no_cfi: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), keep_pragmas: false,
+        std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, no_headers: false, nameless: false, cpu: 0i64, no_tables: false, exceptions: false, no_cfi: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), comment_level: 3i64, const_strings: false, of_system: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, small_pic: false, optimize: false,
         wrapv: false, trapv: false, c94: false, c89: false, gnu_inline: false, hides: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, null_is_place: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
     };
@@ -351,10 +362,10 @@ pub func:fresh_tree = NIL(Session->:s) never fails {
     drop list_clear(@s.exprs); drop list_push(@s.exprs, BLANK_EXPR);
     drop list_clear(@s.stmts); drop list_push(@s.stmts, BLANK_STMT);
     drop list_clear(@s.cases); drop list_push(@s.cases, Case{ low: 0u128, high: 0u128, label: NO_LABEL, next: 0i64, loc: NO_LOC });
-    drop list_clear(@s.labels); drop list_push(@s.labels, Label{ name: NO_SYM, placed: false, taken: false, own: 0i64, gone: false, block: 0i64, scope: 0i64, reach: 0i64, loc: NO_LOC });
+    drop list_clear(@s.labels); drop list_push(@s.labels, Label{ name: NO_SYM, placed: false, taken: false, spared: false, falls: false, own: 0i64, gone: false, block: 0i64, scope: 0i64, reach: 0i64, loc: NO_LOC });
     drop list_clear(@s.reaches); drop list_push(@s.reaches, Reach{ outer: 0i64, scope: 0i64, in_expression: false }); drop list_clear(@s.jumps); s.reach = 0i64; s.switch_reach = 0i64;
     drop list_clear(@s.items); drop list_push(@s.items, Item{ offset: 0i64, ty: NO_QT, bit: 0i64, width: 0i64, e: NO_EXPR, next: 0i64 });
-    drop list_clear(@s.elist); drop list_clear(@s.dops); drop list_clear(@s.pdecls); drop list_clear(@s.sizes); drop list_clear(@s.param_sizes);
+    drop list_clear(@s.elist); drop list_clear(@s.sized); drop list_push(@s.sized, Sized{ e: NO_EXPR, ty: NO_QT }); drop list_clear(@s.dops); drop list_clear(@s.pdecls); drop list_clear(@s.sizes); drop list_clear(@s.param_sizes);
     drop list_clear(@s.asms); drop list_clear(@s.asm_operands); drop list_clear(@s.asm_clobbers); drop list_clear(@s.asm_labels);
     pass NIL;
 };
@@ -385,17 +396,17 @@ pub func:new_session = Session(move Options:opt) never fails {
         outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64), blob_at: 0i64, blob_stop: 0i64, blob_comma: false, blob_loc: NO_LOC, digits: 0i64,
         pack: 0i64, pack_stack: raw list_init::<PushedPack>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64), rounds: false, rounds_somewhere: false,
         changes: raw list_init::<Change>(4i64), change_stack: raw list_init::<int64>(4i64), unheard: raw list_init::<SymId>(4i64),
-        tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), parsing: false, had: raw list_init::<Loc>(4i64), nest: 0i64,
+        tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), parsing: false, had: raw list_init::<Loc>(4i64), nest: 0i64, no_string: false, has_else: false, spares: false, aside: 0i64,
         types: raw list_init::<TypeDesc>(512i64), type_slots: raw list_init::<int64>(1024i64), params: raw list_init::<QT>(512i64),
         records: raw list_init::<Record>(64i64), members: raw list_init::<Member>(256i64), decls: raw list_init::<Decl>(1024i64),
         bindings: raw list_init::<Binding>(64i64), kept: raw list_init::<Binding>(4i64), foretold: raw list_init::<Foretold>(4i64), renamed: raw list_init::<Renamed>(4i64), scope: 0i64,
         exprs: raw list_init::<Expr>(1024i64), stmts: raw list_init::<Stmt>(256i64), cases: raw list_init::<Case>(32i64),
-        labels: raw list_init::<Label>(32i64), reaches: raw list_init::<Reach>(8i64), jumps: raw list_init::<Jump>(16i64), reach: 0i64, switch_reach: 0i64, items: raw list_init::<Item>(256i64), elist: raw list_init::<ExprId>(256i64),
+        labels: raw list_init::<Label>(32i64), reaches: raw list_init::<Reach>(8i64), jumps: raw list_init::<Jump>(16i64), reach: 0i64, switch_reach: 0i64, items: raw list_init::<Item>(256i64), sized: raw list_init::<Sized>(16i64), elist: raw list_init::<ExprId>(256i64),
         asms: raw list_init::<AsmStmt>(4i64), asm_operands: raw list_init::<AsmOperand>(4i64), asm_clobbers: raw list_init::<SymId>(4i64),
         asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, in_list: false, switches: 0i64, loops: 0i64, breaks: 0i64,
         dops: raw list_init::<DOp>(32i64), pdecls: raw list_init::<DeclId>(64i64), sizes: raw list_init::<StmtId>(4i64), param_sizes: raw list_init::<StmtId>(4i64),
         passes_on: false, packs: 0i64, pack_loc: NO_LOC, trees: raw list_init::<Tree>(16i64), copies: raw list_init::<TreeCopy>(16i64), known_args: raw list_init::<KnownArg>(16i64), copy_calls: raw list_init::<CopyCall>(8i64), copying: -1i64, asked_at: NO_LOC, markers: 0i64,
-        fillers: raw list_init::<Filler>(64i64), fillings: raw list_init::<Filling>(8i64), told: raw list_init::<Loc>(4i64),
+        fillers: raw list_init::<Filler>(64i64), fillings: raw list_init::<Filling>(8i64), told_order: raw list_init::<Loc>(4i64), told_there: raw list_init::<Loc>(4i64), told: raw list_init::<Loc>(4i64),
         bytes: raw list_init::<uint8>(4096i64), strs: raw list_init::<StrLit>(64i64), inits: raw list_init::<Init>(64i64),
         relocs: raw list_init::<Reloc>(64i64), globals: raw list_init::<DeclId>(256i64), unnamed: 0i64,
         file_asm: raw list_init::<SymId>(4i64), library: raw list_init::<Library>(64i64), va_tag: NO_TYPE,
@@ -411,14 +422,14 @@ pub func:new_session = Session(move Options:opt) never fails {
         guard: NO_SYM, once: false, times: 0i64, system: false, notes: raw list_init::<LineNote>(1i64), included_at: NO_LOC });
     drop list_push(@s.macros, Macro{
         name: NO_SYM, is_function: false, variadic: false, gnu_rest: false, params: 0i64, first_param: 0i64, first: 0i64, count: 0i64,
-        plain: true, active: false, special: Special.Ordinary, loc: NO_LOC });
+        plain: true, active: false, used: false, special: Special.Ordinary, loc: NO_LOC });
     drop list_push(@s.exps, Expansion{ which: NO_MACRO, loc: NO_LOC });
     drop list_push(@s.params, NO_QT);
     drop list_push(@s.records, Record{
         tag: NO_SYM, ty: NO_TYPE, is_union: false, is_enum: false, complete: false, packed: false, flexible: false, transparent: false,
-        first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC, known_as: NO_SYM });
+        first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM });
     drop list_push(@s.members, Member{
-        name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64 });
+        name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC });
     drop list_push(@s.decls, BLANK_DECL);
     drop list_push(@s.foretold, Foretold{ name: NO_SYM, weak: false, alias: NO_SYM, link_name: NO_SYM, loc: NO_LOC });
     drop list_push(@s.strs, StrLit{ at: 0i64, len: 0i64, width: 1i64, used: false });

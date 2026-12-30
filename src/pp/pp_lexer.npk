@@ -9,6 +9,8 @@ use "../contracts/session.npk".*;
 use "../contracts/source.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+use "../source/source_map.npk".*;
 
 pub func:is_digit = bool(uint8:c) pure never fails { pass c >= 48u8 && c <= 57u8; };
 
@@ -223,6 +225,8 @@ func:punctuator = Mark(uint8:c, uint8:d, uint8:e, uint8:f) pure never fails {
 #[derive(Copy)]
 struct:Blank = { int64:pos; int64:flags; };
 
+fixed string:IN_COMMENT = " comment comments all ";
+
 // Past the white space and comments. In a directive it stops at the end of the line.
 func:skip_blank = Blank(Session->:s, int64:from, int64:given) never fails {
     int64:p = from;
@@ -237,7 +241,10 @@ func:skip_blank = Blank(Session->:s, int64:from, int64:given) never fails {
         }
         else if (c == 47u8 && s.text[p + 1i64] == 42u8) {
             int64:q = p + 2i64;
-            while (q < s.now.stop && !(s.text[q] == 42u8 && s.text[q + 1i64] == 47u8)) decreases s.now.stop - q { q += 1i64; }
+            while (q < s.now.stop && !(s.text[q] == 42u8 && s.text[q + 1i64] == 47u8)) decreases s.now.stop - q {
+                if (s.text[q] == 47u8 && s.text[q + 1i64] == 42u8 && raw is_asked(s, raw here(s, q), IN_COMMENT)) { drop warn_as(s, raw here(s, q), IN_COMMENT, LEX + 60i64, `there's a "/*" in this comment, so one before it may not be closed`); }
+                q += 1i64;
+            }
             if (q >= s.now.stop) {
                 drop err(s, raw here(s, p), LEX + 2i64, "this comment is never closed");
                 p = s.now.stop;
@@ -246,7 +253,11 @@ func:skip_blank = Blank(Session->:s, int64:from, int64:given) never fails {
         }
         // `a //**/ b` divides in C90, which has only the other kind.
         else if (c == 47u8 && s.text[p + 1i64] == 47u8 && !(s.opt.c89 && !s.opt.gnu && s.text[p + 2i64] == 42u8)) {
+            int64:starts = p;
             while (s.text[p] != 10u8 && p < s.now.stop) decreases s.now.stop - p { p += 1i64; }
+            if ((s.opt.wishes.count > 0i64 || s.changes.count > 0i64) && s.now.file.i != 0i64 && raw is_asked(s, raw here(s, starts), IN_COMMENT) && (raw place_of(s, raw here(s, p))).physical != (raw place_of(s, raw here(s, starts))).physical) {
+                drop warn_as(s, raw here(s, starts), IN_COMMENT, LEX + 61i64, `a "\\" at the end of this comment makes the next line a part of it`);
+            }
             flags |= AFTER_WS;
         }
         else if (c == 0u8 && p < s.now.stop) { p += 1i64; flags |= AFTER_WS; }

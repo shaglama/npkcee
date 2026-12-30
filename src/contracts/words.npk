@@ -11,7 +11,7 @@ pub enum:Word = {
     Define; Undef; Include; IncludeNext; Import; Naked; Symver; If; Ifdef; Ifndef; Elif; Elifdef; Elifndef; Else; Endif;
     Line; Err; Warn; Pragma; Embed; Ident;
     // the preprocessor's own operators and macros
-    Defined; HasInclude; HasIncludeNext; HasEmbed; HasCAttribute; HasAttribute; HasBuiltin; HasFeature;
+    Defined; HasInclude; HasIncludeNext; HasEmbed; HasCAttribute; HasAttribute; HasBuiltin; HasFeature; HasExtension;
     VaArgs; VaOpt; PragmaOp; True; False;
     // #pragma
     Once; Pack; Push; Pop; Show; PushMacro; PopMacro; Gcc; SystemHeader; Poison; Weak; Message; RedefineExtname; Diagnostic; Dependency;
@@ -22,6 +22,7 @@ pub enum:Word = {
     ReturnsTwice; Cleanup; VectorSize; Mode; Common; NoCommon; AlwaysInline; NoInline; GnuInline;
     TransparentUnion; MayAlias; TlsModel; Const; Fallthrough; Unavailable; Deprecated; Nodiscard; MaybeUnused;
     Artificial; WeakImport; Ifunc; Unprotected; Guarded; Unwatched; Nothrow; AllocSize; LeftAlone; Clears;
+    Format; FormatArg; NonNull; Sentinel; MustUse; NonString; CountedBy;
     Beyond;             // one that changes what a program means, which npkcee can't do
     KnownAttribute;     // one that npkcee takes and does nothing with
     // clobbers of an asm

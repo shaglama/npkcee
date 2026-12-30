@@ -53,7 +53,7 @@ pub func:names_of = string(int64:code) never fails {
         (TYP + 120i64, TYP + 121i64) { pass " excess-initializers "; },
         (TYP + 122i64) { pass " overflow bitfield-constant-conversion "; },
         (TYP + 124i64) { pass " pedantic c23-extensions "; },
-        (TYP + 130i64) { pass " switch-outside-range overflow "; },
+        (TYP + 130i64) { pass " overflow constant-conversion "; },
         (TYP + 160i64) { pass " tentative-definition-array "; },
         (TYP + 170i64) { pass " vector-conversion "; },
         (TYP + 177i64) { pass " overflow constant-conversion literal-conversion "; },
@@ -80,6 +80,10 @@ func:is_everything = bool(string:name) never fails { pass raw name.eq("everythin
 
 // GCC has some in levels, as in -Wstringop-overflow=2. With 0 it says nothing, and npkcee has only one other.
 pub func:wish_of = Wish(Session->:s, Said:what, string:name) never fails {
+    // These two have words after the `=`, and each is another warning.
+    if (raw name.eq("shadow=local")) { pass Wish{ what: what, name: raw intern(s, "shadow-local") }; }
+    if (raw name.eq("shadow=compatible-local")) { pass Wish{ what: what, name: raw intern(s, "shadow-compatible-local") }; }
+    if (raw name.eq("cast-align=strict")) { pass Wish{ what: what, name: raw intern(s, "cast-align=strict") }; }
     int64:n = 0i64;
     while (n < name.len && name.ptr[n] != 61u8) decreases name.len - n { n += 1i64; }                // up to a `=`
     bool:none = n + 2i64 == name.len && name.ptr[n + 1i64] == 48u8;
@@ -112,7 +116,7 @@ func:token_at = int64(Session->:s, Loc:loc) never fails {
 // As with GCC,
 // - a name counts for more than a group that the warning is in, whichever comes last;
 // - -Wno-error=NAME doesn't bring back what -Wno-NAME takes away, and -Werror=NAME does.
-func:said_by_options = Said(Session->:s, string:names, Said:usual) never fails {
+pub func:said_by_options = Said(Session->:s, string:names, Said:usual) never fails {
     bool:off = usual == Said.Off;
     Said:how = is (!off) : usual : (is (s.opt.strict) : Said.Error : Said.Warning);
     int64:best = names.len;                     // where the name is that `off` is from
@@ -142,10 +146,32 @@ pub func:said_of = Said(Session->:s, Loc:loc, string:names, Said:usual) never fa
         string:name = raw name_of(s, c.wish.name);
         int64:at = is (raw is_everything(name)) : 0i64 : raw found_in(names, name);
         // As with GCC, to ignore a group does nothing to what's in it.
-        bool:group = raw name.eq("all") || raw name.eq("implicit") || raw name.eq("format");
+        bool:group = raw name.eq("all") || raw name.eq("extra") || raw name.eq("unused") || raw name.eq("implicit") || raw name.eq("format");
         if (at >= 0i64 && !(group && c.wish.what == Said.Off)) { pass c.wish.what; }
     }
     pass raw said_by_options(s, names, usual);
+};
+
+// Is this the system's? A macro of its headers counts, wherever that's used, but not what it's given.
+pub func:is_systems = bool(Session->:s, Loc:loc) never fails {
+    if (loc.v == 0i64) { pass false; }
+    if (raw is_expansion(loc)) {
+        Loc:its = s.macros[s.exps[raw loc_exp(loc)].which.i].loc;
+        if (its.v > 0i64 && (raw place_of(s, its)).system) { pass true; }
+    }
+    pass (raw place_of(s, loc)).system;
+};
+
+// Is a warning with these names to be said at `loc`, which nobody hears of unless an option or a #pragma asks for it?
+pub func:is_asked = bool(Session->:s, Loc:loc, string:names) never fails {
+    if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64 || s.stopped || s.opt.quiet) { pass false; }
+    pass raw said_of(s, loc, names, Said.Off) != Said.Off && (s.opt.of_system || !(raw is_systems(s, loc)));
+};
+
+// What GCC calls a warning with these names, and Clang if GCC has none: the first of them, for a message to show.
+pub func:first_name = string(string:names) never fails {
+    for (int64:i in 1i64...names.len) { if (names.ptr[i] == 32u8) { pass (string_slice(names, 1i64, i) ?| "") + ""; } }
+    pass "";
 };
 
 // --- attributes that npkcee doesn't know -------------------------------------------------------------------------

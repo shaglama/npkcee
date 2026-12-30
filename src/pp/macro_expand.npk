@@ -16,6 +16,7 @@ use "../contracts/words.npk".*;
 use "../source/clock.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "../source/source_map.npk".*;
 use "./directives.npk".*;
 use "./pp_lexer.npk".*;
@@ -383,6 +384,12 @@ func:stamp_of = string(Session->:s, FileId:f, Loc:loc) never fails {
     pass raw stamp_text(raw local_time(s.opt.zone, t.value));
 };
 
+// When it was compiled is another time each time, and so is what comes of that.
+func:doubt_time = NIL(Session->:s, SymId:name, Loc:loc) never fails {
+    if (raw is_asked(s, loc, " date-time ")) { drop warn_as(s, loc, " date-time ", PP + 64i64, `with "&{raw name_of(s, name)}" two programs made of the same files aren't the same`); }
+    pass NIL;
+};
+
 func:special_token = Token(Session->:s, Special:which, Token:name) never fails {
     // Inside a macro it's where the outermost call ends, but an argument has its own place.
     Loc:loc = is (raw is_expansion(name.loc)) : s.outer_end : name.loc;
@@ -406,9 +413,9 @@ func:special_token = Token(Session->:s, Special:which, Token:name) never fails {
             drop list_push(@s.text, 34u8);
         },
         (Special.BaseFile) { drop push_quoted(s, raw told_name(s, s.files[s.main_file.i].name)); },
-        (Special.Date)     { drop push_quoted(s, raw date_text(raw time_now(s, loc))); },
-        (Special.Time)     { drop push_quoted(s, raw time_text(raw time_now(s, loc))); },
-        (Special.Stamp)    { drop push_quoted(s, raw stamp_of(s, p.file, loc)); },
+        (Special.Date)     { drop doubt_time(s, name.sym, loc); drop push_quoted(s, raw date_text(raw time_now(s, loc))); },
+        (Special.Time)     { drop doubt_time(s, name.sym, loc); drop push_quoted(s, raw time_text(raw time_now(s, loc))); },
+        (Special.Stamp)    { drop doubt_time(s, name.sym, loc); drop push_quoted(s, raw stamp_of(s, p.file, loc)); },
         (Special.Ordinary) { }
     }
     pass raw text_token(s, Tok.Str, at, name);
@@ -445,6 +452,7 @@ func:enter = bool(Session->:s, MacroId:m, Token:name) never fails {
     }
     int64:exp = s.exps.count;
     drop list_push(@s.exps, Expansion{ which: m, loc: name.loc });
+    s.macros[m.i].used = true;
     int64:first = s.macros[m.i].first;
     int64:count = s.macros[m.i].count;
     bool:plain = s.macros[m.i].plain;

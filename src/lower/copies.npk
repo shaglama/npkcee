@@ -43,11 +43,13 @@ pub func:keep_tree = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     t.param_count = s.param_count;
     t.rounds = s.rounds_somewhere;
     s.decls[f.i].rooms = 0i64;
+    s.decls[f.i].counted = 0i64;
     for (int64:i in 0i64...s.param_count) {
         Decl:p = s.decls[s.pdecls[s.first_param + i].i];
-        if (i >= 62i64 || !p.asked && !p.measured || !(raw stays(s, s.pdecls[s.first_param + i].i))) { continue; }
+        if (i >= 62i64 || !p.asked && !p.measured && !p.counts || !(raw stays(s, s.pdecls[s.first_param + i].i))) { continue; }
         if (p.asked) { t.asked = t.asked | (1i64 << i); }
         if (p.measured) { s.decls[f.i].rooms = s.decls[f.i].rooms | (1i64 << i); }
+        if (p.counts) { s.decls[f.i].counted = s.decls[f.i].counted | (1i64 << i); }
     }
     drop put(@t.exprs, @s.exprs); drop put(@t.stmts, @s.stmts); drop put(@t.cases, @s.cases); drop put(@t.labels, @s.labels);
     drop put(@t.items, @s.items); drop put(@t.elist, @s.elist); drop put(@t.pdecls, @s.pdecls);
