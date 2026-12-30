@@ -4,12 +4,16 @@ mod:hints;
 
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./attributes.npk".*;
+use "./declarator.npk".*;
 use "./expression.npk".*;
 use "./strings.npk".*;
 use "./tokens.npk".*;
@@ -24,6 +28,17 @@ pub func:hint_of = int64(string:name) never fails {
     string:bare = is (name.len > 4i64 && name.ptr[0i64] == 95u8 && name.ptr[1i64] == 95u8) : string_slice(name, 2i64, name.len - 2i64) ?| "" : name + "";
     for (int64:i in 0i64...17i64) { if (raw bare.eq(NAMES[i])) { pass BITS[i]; } }
     pass 0i64;
+};
+
+// Something that an option can start with: O2, a number, a -f option that GCC could have. Which of those it has is its own affair.
+func:is_option = bool(string:t) never fails {
+    if (t.len == 0i64) { pass true; }
+    bool:dash = false;
+    for (int64:i in 0i64...t.len) { if (t.ptr[i] == 45u8 || t.ptr[i] == 61u8) { dash = true; } }
+    if (dash || t.ptr[0i64] == 79u8 || t.ptr[0i64] >= 48u8 && t.ptr[0i64] <= 57u8) { pass true; }
+    string[9]:alone = [ "inline", "gcse", "ivopts", "web", "wrapv", "trapv", "exceptions", "ftz", "fast" ];
+    for (int64:i in 0i64...9i64) { if (raw t.eq(alone[i])) { pass true; } }
+    pass false;
 };
 
 // optimize("O0", "no-stack-protector", 3): npkcee does what these two ask for. The rest is about GCC's own passes, or how much of them there is.
@@ -41,6 +56,7 @@ pub func:optimize_attribute = NIL(Session->:s, Attrs->:a) {
                 if (raw one.eq("O0") || raw one.eq("0")) { a.d.hints = a.d.hints | HINT_NO_OPT; }
                 else if (one.len > 0i64 && (one.ptr[0i64] == 79u8 || one.ptr[0i64] >= 48u8 && one.ptr[0i64] <= 57u8)) { a.d.hints = a.d.hints & ~HINT_NO_OPT; }
                 if (raw one.eq("no-stack-protector")) { a.d.unprotected = true; }
+                if (!(raw is_option(one))) { drop warn(s, s.tok.loc, TYP + 52i64, `"optimize" has no option "&{one}"`); }
             }
         }
         else {
@@ -77,15 +93,34 @@ pub func:tls_model = int64(string:t) never fails {
     pass 0i64;
 };
 
+// Is the attribute called `name` one of these?
+func:has_own = bool(Session->:s, int64:first, int64:others, string:name) never fails {
+    int64:which = s.syms[(raw intern(s, name)).i].attribute;
+    pass which > 0i64 && ((is (which > 63i64) : others >> (which - 64i64) : first >> (which - 1i64)) & 1i64) != 0i64;
+};
+
+// These aren't copied.
+func:forget = NIL(Session->:s, Attrs->:a) never fails {
+    string[7]:own = [ "weak", "visibility", "always_inline", "gnu_inline", "constructor", "destructor", "common" ];
+    for (int64:i in 0i64...7i64) {
+        int64:which = s.syms[(raw intern(s, own[i])).i].attribute;
+        if (which > 63i64) { a.d.attrs_too = a.d.attrs_too & ~(1i64 << (which - 64i64)); } else if (which > 0i64) { a.d.attrs = a.d.attrs & ~(1i64 << (which - 1i64)); }
+    }
+    pass NIL;
+};
+
 // copy(NAME): what was said of something else is said of this too. Not all of it, as with GCC: which one it is, whether others see it, and when it's inlined
 // are its own affair.
 pub func:copy_attribute = NIL(Session->:s, Attrs->:a, Loc:loc) {
-    relay expect(s, Tok.LParen, `"("`);
+    if (!(raw accept(s, Tok.LParen))) { pass raw warn(s, loc, TYP + 52i64, "\"copy\" needs to know what it copies from"); }
+    if (s.tok.kind == Tok.Ident && s.syms[s.tok.sym.i].decl.i == 0i64) { drop err(s, s.tok.loc, TYP + 101i64, `"&{raw spelling(s, s.tok)}" hasn't been declared`); }
     if (s.tok.kind == Tok.Ident && s.syms[s.tok.sym.i].decl.i != 0i64) {
         Decl:d = s.decls[s.syms[s.tok.sym.i].decl.i];
         if (d.kind == DKind.Func || d.kind == DKind.Var) {
             Attrs:from = raw no_attrs();
             from.d.hints = d.hints & ~(HINT_INTERRUPT | HINT_NO_OPT);
+            from.d.noreturn = d.noreturn; from.d.promises = d.promises; from.d.attrs = d.attrs; from.d.attrs_too = d.attrs_too;
+            drop forget(s, @from);
             from.d.nothrow = d.nothrow; from.d.must_use = d.must_use; from.d.deprecated = d.deprecated; from.d.advice = d.advice; from.d.unavailable = d.unavailable;
             from.d.format = d.format; from.d.format_arg = d.format_arg; from.d.nonnull = d.nonnull; from.d.sentinel = d.sentinel; from.d.gives_place = d.gives_place;
             from.d.gives_aligned = d.gives_aligned; from.d.room_by = d.room_by; from.d.room_times = d.room_times; from.d.returns_twice = d.returns_twice;
@@ -95,12 +130,17 @@ pub func:copy_attribute = NIL(Session->:s, Attrs->:a, Loc:loc) {
             drop merge_attrs(s, a, @from, loc);
         }
     }
-    // Of a type there's nothing to say yet, and anything else that isn't a name is skipped too.
-    int64:deep = 0i64;
-    while (!(raw at(s, Tok.Eof)) && (deep > 0i64 || !(raw at(s, Tok.RParen)))) unbounded {          // up to the bracket that ends it
-        if (raw at(s, Tok.LParen)) { deep += 1i64; }
-        if (raw at(s, Tok.RParen)) { deep -= 1i64; }
-        drop advance(s);
+    // Of a struct, or of what is one, how it's laid out is copied.
+    QT:ty = NO_QT;
+    bool:name_alone = raw at(s, Tok.Ident) && (raw peek(s)).kind == Tok.RParen && !(raw is_type_name(s, s.tok));
+    if (raw starts_type(s, s.tok)) { ty = relay type_name(s); }
+    else if (!name_alone) { s.aside += 1i64; ty = raw type_of(s, relay assignment(s)); s.aside -= 1i64; }
+    else { drop advance(s); }
+    if (raw is_pointer(s, ty)) { ty = raw elem_of(s, ty); }
+    if (raw is_record(s, ty)) {
+        Record:r = s.records[(raw desc(s, ty)).rec.i];
+        a.packed = a.packed || r.packed;
+        if (raw has_own(s, r.attrs, r.attrs_too, "aligned") && raw align_of(s, ty) > a.d.align) { a.d.align = raw align_of(s, ty); }
     }
     pass relay expect(s, Tok.RParen, `")"`);
 };

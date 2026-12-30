@@ -16,10 +16,12 @@ use "../sema/operators.npk".*;
 use "../sema/room.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/softfloat.npk".*;
+use "../sema/slips.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "../source/source_map.npk".*;
 use "./bit_builtins.npk".*;
 use "./declarator.npk".*;
@@ -349,6 +351,73 @@ func:declare_unseen = DeclId(Session->:s, Decl:d) never fails {
     pass f;
 };
 
+// The function's type that these letters stand for.
+func:type_by = QT(Session->:s, string:kinds) never fails {
+    List<QT>:params = raw list_init::<QT>(4i64);
+    Proto:proto = Proto.Fixed;
+    for (int64:k in 1i64...kinds.len) {
+        if (kinds.ptr[k] == 46u8) { proto = Proto.Variadic; } else { drop list_push(@params, raw type_for(s, kinds.ptr[k])); }
+    }
+    QT:ret = raw type_for(s, kinds.ptr[0i64]);
+    for (int64:k in 0i64...params.count) { drop list_push(@s.params, params[k]); }
+    pass raw function_of(s, ret, proto, params.count);
+};
+
+// Are these the same where it counts? With `files` a `void *` in the table stands for a `FILE *`.
+func:goes_for = bool(Session->:s, QT:have, QT:want, bool:files) never fails {
+    if (raw is_pointer(s, have) && raw is_pointer(s, want)) {
+        QT:a = raw unqual(raw elem_of(s, have));
+        QT:b = raw unqual(raw elem_of(s, want));
+        pass files && raw is_void(s, b) || raw compatible(s, a, b);
+    }
+    pass raw compatible(s, raw unqual(have), raw unqual(want)) || raw is_integer(s, have) && raw is_integer(s, want) && raw size_of(s, have) == raw size_of(s, want) && raw is_unsigned(s, have) == raw is_unsigned(s, want);
+};
+
+// In ISO C's modes a program can have functions of its own by the names of these.
+fixed string:GNUS = " exp10 pow10 gamma lgamma_r gamma_r significand drem j0 j1 jn y0 y1 yn scalb stpcpy stpncpy mempcpy strdup strndup strnlen strcasecmp strncasecmp index rindex bcmp bcopy bzero ffs ffsl ffsll alloca _exit isascii toascii fputs_unlocked fputc_unlocked fwrite_unlocked putchar_unlocked puts_unlocked printf_unlocked fprintf_unlocked sincos signbit isinf isnan finite dcgettext dgettext gettext execl execv fork imaxabs ";
+
+func:is_gnus = bool(string:name) never fails {
+    int64:len = name.len;
+    for (int64:i in 0i64...GNUS.len - len - 1i64) {
+        if (GNUS.ptr[i] != 32u8) { continue; }
+        bool:same_here = true;
+        for (int64:k in 0i64...len) { if (GNUS.ptr[i + 1i64 + k] != name.ptr[k]) { same_here = false; break; } }
+        uint8:after = GNUS.ptr[i + 1i64 + len];
+        if (same_here && after == 32u8) { pass true; }
+    }
+    // exp10f and exp10l
+    pass len > 2i64 && (name.ptr[len - 1i64] == 102u8 || name.ptr[len - 1i64] == 108u8) && raw is_gnus(string_slice(name, 0i64, len - 1i64) ?| "");
+};
+
+fixed string:MISTAKEN = " builtin-declaration-mismatch incompatible-library-redeclaration ";
+
+// The program declares a function of the C library, and not as that has it. What's compiled goes by the library's, or else by what's written, and so calls can go
+// wrong in both ways.
+pub func:doubt_library = NIL(Session->:s, Decl:v) never fails {
+    if (s.opt.no_builtin || v.linkage == Linkage.Internal || v.link_name.i != 0i64 || s.scope > 0i64 && v.kind != DKind.Func || raw is_systems(s, v.loc)) { pass NIL; }
+    string:name = raw name_of(s, v.name);
+    for (int64:i in 0i64...s.library.count) {
+        if (!(raw name.eq(s.library[i].name))) { continue; }
+        QT:want = raw type_by(s, s.library[i].kinds + "");
+        bool:alike = v.kind == DKind.Func;
+        if (alike) {
+            TypeDesc:a = raw desc(s, v.ty);
+            TypeDesc:b = raw desc(s, want);
+            bool:files = name.ptr[0i64] == 102u8 || name.ptr[0i64] == 118u8 && name.ptr[1i64] == 102u8 || raw name.eq("putc") || raw name.eq("ungetc");           // f... and vf...
+            files = files && !(raw name.eq("free")) || raw name.eq("strftime");
+            if (!s.opt.gnu && raw is_gnus(name)) { pass NIL; }
+            alike = raw goes_for(s, a.elem, b.elem, files);
+            if (a.proto != Proto.Open) {
+                alike = alike && a.count == b.count && a.proto == b.proto;
+                if (alike) { for (int64:k in 0i64...a.count) { if (!(raw goes_for(s, s.params[a.first + k], s.params[b.first + k], files))) { alike = false; } } }
+            }
+        }
+        if (!alike) { drop warn_as(s, v.loc, MISTAKEN, TYP + 371i64, `"&{name}" is a function of the C library, and there it's a "&{raw type_text(s, want)}"`); }
+        pass NIL;
+    }
+    pass NIL;
+};
+
 // The library's function `name`, if npkcee knows it.
 pub func:library_named = DeclId(Session->:s, SymId:name, Loc:loc) never fails {
     for (int64:i in 0i64...s.library.count) {
@@ -364,17 +433,12 @@ func:library_function = DeclId(Session->:s, SymId:builtin, Loc:loc) never fails 
         SymId:name = raw intern(s, s.library[i].name);
         DeclId:was = s.syms[name.i].shared;
         if (was.i != 0i64 && s.decls[was.i].kind == DKind.Func && (raw desc(s, s.decls[was.i].ty)).proto != Proto.Open) { pass was; }
-        List<QT>:params = raw list_init::<QT>(4i64);
-        Proto:proto = Proto.Fixed;
-        for (int64:k in 1i64...kinds.len) {
-            if (kinds.ptr[k] == 46u8) { proto = Proto.Variadic; } else { drop list_push(@params, raw type_for(s, kinds.ptr[k])); }
-        }
-        QT:ret = raw type_for(s, kinds.ptr[0i64]);
-        for (int64:k in 0i64...params.count) { drop list_push(@s.params, params[k]); }
+        QT:ty = raw type_by(s, kinds);
+        QT:ret = raw elem_of(s, ty);
         Decl:d = BLANK_DECL;
         d.kind = DKind.Func;
         d.name = name;
-        d.ty = raw function_of(s, ret, proto, params.count);
+        d.ty = ty;
         d.loc = loc;
         d.noreturn = raw sym_reads(s, name, "abort") || raw sym_reads(s, name, "exit") || raw sym_reads(s, name, "_exit") || raw sym_reads(s, name, "_Exit");
         if (was.i != 0i64 && s.decls[was.i].kind == DKind.Func && raw compatible(s, raw elem_of(s, s.decls[was.i].ty), ret)) { s.decls[was.i].ty = d.ty; pass was; }
@@ -554,6 +618,10 @@ func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:co
         }
     }
     QT:ty = raw type_of(s, (<-args)[first]);
+    if (count == 2i64 && !(raw is_float(s, ty)) && !(raw is_float(s, raw type_of(s, (<-args)[1i64])))) {
+        drop err(s, loc, TYP + 162i64, `this is about floating point, and here's a "&{raw type_text(s, ty)}" and a "&{raw type_text(s, raw type_of(s, (<-args)[1i64]))}"`);
+        fail BadArguments;
+    }
     if (count == 2i64) { ty = raw common_type(s, (<-args)[0i64], (<-args)[1i64]); }
     if (!(raw is_float(s, ty))) { ty = raw plain(T_DOUBLE); }
     for (int64:i in first...count) { drop converted(s, args, i, ty); }
@@ -644,6 +712,11 @@ func:with_overflow = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, Loc:loc
         drop err(s, loc, TYP + 163i64, "this takes two integers, and a pointer to one that can be written to");
         fail BadArguments;
     }
+    QT:into = raw elem_of(s, p);
+    if (raw number_kind(s, into) == TKind.Bool || raw kind_of(s, into) == TKind.Enum || raw has_q(into, Q_ATOMIC)) {
+        drop err(s, loc, TYP + 163i64, `the result of this goes into an integer, and not into a "&{raw type_text(s, into)}"`);
+        fail BadArguments;
+    }
     Builtin:which = b;
     if (b == Builtin.AddTyped || b == Builtin.SubTyped || b == Builtin.MulTyped) {
         // All of one type, which the pointer has too.
@@ -679,6 +752,10 @@ func:atomic_call = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:cou
     // Steps that change it can be on a _BitInt of any size. The others need one of the processor's.
     bool:wide = changes && raw is_pointer(s, to) && raw kind_of(s, raw elem_of(s, to)) == TKind.BitInt;
     QT:ty = relay atomic_target(s, args, wide, loc);
+    if (changes && raw number_kind(s, ty) == TKind.Bool) {
+        drop err(s, loc, TYP + 165i64, "a \"_Bool\" is only 0 or 1, so this can't change it in one step");
+        fail BadArguments;
+    }
     for (int64:i in 1i64..values) { drop converted(s, args, i, is (raw is_pointer(s, ty) && raw is_integer(s, raw type_of(s, (<-args)[i]))) : raw plain(T_LONG) : ty); }
     for (int64:i in values + 1i64...count) { if (raw is_integer(s, raw type_of(s, (<-args)[i]))) { drop converted(s, args, i, raw plain(T_INT)); } }
     pass raw call_builtin(s, b, args, is (ret.t.i == 0i64) : ty : ret, ty.t, loc);
@@ -911,6 +988,17 @@ func:meant = Builtin(Session->:s, Builtin:b) never fails {
     }
 };
 
+// The second argument of va_start is the last parameter that has a name.
+func:doubt_last = NIL(Session->:s, ExprId:e, Loc:loc) never fails {
+    Expr:x = s.exprs[e.i];
+    while (x.op == EOp.Cast || x.op == EOp.Load) unbounded { x = s.exprs[x.a.i]; }          // the tree ends
+    if (x.op != EOp.Var || s.param_count == 0i64) { pass NIL; }
+    int64:last = s.pdecls[s.first_param + s.param_count - 1i64].i;
+    if (x.n != last) { pass raw warn_as(s, loc, " varargs ", TYP + 384i64, `va_start wants the last parameter before the "...", and "&{raw name_of(s, s.decls[x.n].name)}" isn't that`); }
+    if (s.decls[last].is_register) { drop warn_as(s, loc, " varargs ", TYP + 384i64, `va_start wants a parameter that isn't "register", and "&{raw name_of(s, s.decls[last].name)}" is`); }
+    pass NIL;
+};
+
 func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args, Loc:loc) {
     Builtin:b = raw meant(s, asked);
     QT:none = raw plain(T_VOID);
@@ -920,6 +1008,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             relay count_args(s, args, 1i64, 2i64, loc);
             (<-args)[0i64] = raw check_va_list(s, (<-args)[0i64]);
             drop check_loose(s, false, loc);
+            if (args.count == 2i64) { drop doubt_last(s, (<-args)[1i64], loc); }
             drop list_truncate(args, 1i64);
             pass raw call_builtin(s, b, args, none, T_VOID, loc);
         },
@@ -1111,6 +1200,9 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             relay count_args(s, args, 1i64, 1i64, loc);
             if (!(raw is_int(s, (<-args)[0i64]))) { drop err(s, loc, CEV + 1i64, "how far up has to be an integer that's known now"); fail BadArguments; }
             drop converted(s, args, 0i64, raw plain(T_INT));
+            if (raw small_value(s, (<-args)[0i64]) > 0i64 && raw is_asked(s, loc, " frame-address all ")) {
+                drop warn_as(s, loc, " frame-address all ", TYP + 380i64, "only 0 is sure to be right here: a function further up may keep no pointer to its frame");
+            }
             pass raw call_builtin(s, b, args, p, T_VOID, loc);
         },
         (Builtin.ObjectSize, Builtin.DynamicObjectSize) {
@@ -1282,15 +1374,17 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         (Builtin.SyncBoolCas) { pass relay atomic_call(s, b, args, 3i64, 2i64, raw plain(T_BOOL), loc); },
         (Builtin.SyncValCas) { pass relay atomic_call(s, b, args, 3i64, 2i64, NO_QT, loc); },
         (Builtin.SyncLockRelease) { pass relay atomic_call(s, b, args, 1i64, 0i64, none, loc); },
-        (Builtin.AtomicLoadN) { pass relay atomic_call(s, b, args, 2i64, 0i64, NO_QT, loc); },
-        (Builtin.AtomicStoreN) { pass relay atomic_call(s, b, args, 3i64, 1i64, none, loc); },
+        (Builtin.AtomicLoadN) { drop doubt_orders(s, b, args, loc); pass relay atomic_call(s, b, args, 2i64, 0i64, NO_QT, loc); },
+        (Builtin.AtomicStoreN) { drop doubt_orders(s, b, args, loc); pass relay atomic_call(s, b, args, 3i64, 1i64, none, loc); },
         (Builtin.AtomicExchangeN, Builtin.AtomicFetchAdd, Builtin.AtomicFetchSub, Builtin.AtomicFetchAnd, Builtin.AtomicFetchOr, Builtin.AtomicFetchXor,
          Builtin.AtomicAddFetch, Builtin.AtomicSubFetch, Builtin.AtomicAndFetch, Builtin.AtomicOrFetch, Builtin.AtomicXorFetch, Builtin.AtomicFetchNand, Builtin.AtomicNandFetch) {
+            drop doubt_orders(s, b, args, loc);
             pass relay atomic_call(s, b, args, 3i64, 1i64, NO_QT, loc);
         },
         (Builtin.AtomicCasN) {
             // the target, what's expected, what's wanted, weak, and two orders
             relay count_args(s, args, 6i64, 6i64, loc);
+            drop doubt_orders(s, b, args, loc);
             QT:ty = relay atomic_target(s, args, false, loc);
             drop converted(s, args, 1i64, raw pointer_to(s, ty));
             drop converted(s, args, 2i64, ty);
@@ -1299,6 +1393,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         (Builtin.AtomicLoad, Builtin.AtomicStore, Builtin.AtomicExchange, Builtin.AtomicCas) {
             // the same with every value behind a pointer
             relay count_args(s, args, 3i64, 6i64, loc);
+            drop doubt_orders(s, b, args, loc);
             QT:ty = relay atomic_target(s, args, true, loc);
             int64:pointers = is (b == Builtin.AtomicLoad || b == Builtin.AtomicStore) : 1i64 : 2i64;
             for (int64:i in 1i64..pointers) { drop converted(s, args, i, raw pointer_to(s, is (b == Builtin.AtomicLoad) : ty : QT{ t: ty.t, q: Q_CONST })); }
@@ -1306,6 +1401,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         },
         (Builtin.AtomicTestSet, Builtin.AtomicClear) {
             relay count_args(s, args, 2i64, 2i64, loc);
+            drop doubt_orders(s, b, args, loc);
             drop converted(s, args, 0i64, raw pointer_to(s, QT{ t: T_VOID, q: Q_VOLATILE }));
             pass raw call_builtin(s, b, args, is (b == Builtin.AtomicClear) : none : raw plain(T_BOOL), T_UCHAR, loc);
         },

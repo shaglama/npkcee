@@ -120,6 +120,7 @@ pub struct:Record = {
     bool:is_enum;       // an enum's tag has a row here too
     bool:complete;
     bool:packed;
+    bool:squeezed;      // by #pragma pack
     bool:flexible;      // its last member is an array of no stated length
     bool:transparent;   // a transparent_union: passed as its first member is
     int64:first;        // in the session's `members`
@@ -131,6 +132,8 @@ pub struct:Record = {
     SymId:advice;
     bool:open;          // its members are being read
     int64:hints;        // HINT_NAMED_ONLY for a struct, and HINT_FLAGS for an enum
+    int64:attrs;        // which of the table's attributes it has, as for a declaration
+    int64:attrs_too;
     bool:modified;      // some member's type depends on a variable
     bool:varies;        // and with that its size, which
     DeclId:size_in;     // this variable has

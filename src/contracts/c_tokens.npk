@@ -63,11 +63,11 @@ pub enum:Tok = {
     KwElse; KwEnum; KwExtern; KwFloat; KwFor; KwGoto; KwIf; KwInline; KwInt; KwLong;
     KwRegister; KwSegFs; KwSegGs; KwRestrict; KwReturn; KwShort; KwSigned; KwSizeof; KwStatic; KwStruct;
     KwSwitch; KwTypedef; KwUnion; KwUnsigned; KwVoid; KwVolatile; KwWhile;
-    KwAlignas; KwAlignof; KwAtomic; KwBool; KwComplex; KwGeneric; KwImaginary;
+    KwCountof; KwAlignas; KwAlignof; KwAtomic; KwBool; KwComplex; KwGeneric; KwImaginary;
     KwNoreturn; KwStaticAssert; KwThreadLocal;
     KwConstexpr; KwFalse; KwNullptr; KwTrue; KwTypeof; KwTypeofUnqual; KwBitInt;
     KwAttribute; KwAsm; KwExtension; KwInt128; KwLabel; KwAutoType; KwFuncName;
-    KwFloat128; KwBuiltinVaArg; KwBuiltinOffsetof; KwBuiltinTypesCompatible; KwBuiltinChooseExpr; KwBuiltinConvertVector; KwReal; KwImag;
+    KwFloat128; KwBuiltinVaArg; KwBuiltinOffsetof; KwBuiltinHasAttribute; KwDefer; KwBuiltinTypesCompatible; KwBuiltinChooseExpr; KwBuiltinConvertVector; KwReal; KwImag;
 };
 
 // Flags. In the bits from 8 up a MacroArg has its parameter's number, and a VaOpt how far

@@ -10,6 +10,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
+use "../sema/exact.npk".*;
 use "../sema/counted.npk".*;
 use "../sema/layout.npk".*;
 use "../sema/operators.npk".*;
@@ -22,6 +23,7 @@ use "../source/warnings.npk".*;
 use "./attributes.npk".*;
 use "./declarator.npk".*;
 use "./expression.npk".*;
+use "./numbered.npk".*;
 use "./scope.npk".*;
 use "./tokens.npk".*;
 use "./varying.npk".*;
@@ -62,7 +64,17 @@ pub func:check_stated = NIL(Session->:s, Spec->:p, QT:ty, Loc:loc) never fails {
     pass raw err(s, loc, TYP + 54i64, `a "&{raw type_text(s, ty)}" is aligned to &{raw align_of(s, ty)} bytes, and _Alignas can't make that less`);
 };
 
+// Words that can be there once.
+func:again = NIL(Session->:s, bool:had) never fails {
+    if (had) { drop err(s, s.tok.loc, SYN + 104i64, `"&{raw spelling(s, s.tok)}" is here twice`); }
+    pass NIL;
+};
+
 func:set_storage = NIL(Session->:s, Spec->:p, Storage:which) never fails {
+    drop again(s, p.storage == which && which != Storage.Auto || which == Storage.Auto && (p.with_auto || p.storage == Storage.Auto));
+    if (p.tls && which != Storage.Static && which != Storage.Extern && !(which == Storage.Auto && s.opt.std >= 23i64)) {
+        drop err(s, s.tok.loc, SYN + 10i64, `"&{raw spelling(s, s.tok)}" doesn't go with "_Thread_local"`);
+    }
     if (s.opt.std >= 23i64 && (which == Storage.Auto || p.storage == Storage.Auto)) {       // there `auto` can come with another
         p.with_auto = true;
         if (p.storage == Storage.None || which != Storage.Auto) { p.storage = which; }
@@ -145,12 +157,13 @@ func:clashes = bool(Session->:s, List<Field>->:fields, QT:ty) never fails {
 };
 
 func:member_line = NIL(Session->:s, List<Field>->:fields) {
-    if (raw accept(s, Tok.Semi)) { pass NIL; }
+    if (raw at(s, Tok.Semi)) { drop tell_extension(s, s.tok.loc, SYN + 103i64, "this `;` belongs to no member"); drop advance(s); pass NIL; }
     if (raw at(s, Tok.KwStaticAssert)) { pass relay static_assertion(s); }
     Spec:p = relay specifiers(s, false);
     if (raw at(s, Tok.Semi) || raw at(s, Tok.RBrace)) {
         // A struct or union with no name: its members are this one's.
         if (raw is_record(s, p.ty) && (p.unnamed || s.opt.ms)) {
+            if (p.unnamed) { drop tell_newer(s, 11i64, p.loc, SYN + 102i64, "a struct or union in another one, without a name,"); }
             Field:f = Field{
                 m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL },
                 asked: p.at.d.align, packed: p.at.packed, loc: p.loc };
@@ -175,6 +188,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         relay attributes(s, @a);
         int64:lanes = a.vector;
         drop merge_attrs(s, @a, @p.at, d.loc);
+        drop check_places(s, @a, raw sort_for(s, d.ty, Sort.Member, Sort.MemberFuncPointer), d.loc);
         f.asked = a.d.align;
         f.m.format = a.d.format;
         f.m.shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
@@ -185,9 +199,10 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         drop check_stated(s, @p, d.ty, d.loc);
         f.packed = a.packed;
         drop check_member(s, @f, false);
-        if (a.mode != 0i64) { f.m.ty = raw of_mode(s, f.m.ty, a.mode); }
+        drop check_promises(s, @a, f.m.ty, d.name);
+        if (a.mode != 0i64) { drop check_mode(s, @a, f.m.ty, d.loc); f.m.ty = raw of_mode(s, f.m.ty, a.mode); }
         if (lanes != 0i64) { f.m.ty = raw vector_over(s, f.m.ty, lanes, d.loc); }
-        f.m.ty = raw with_calls(s, f.m.ty, a.calls, d.loc);
+        f.m.ty = raw with_calls(s, f.m.ty, a.calls);
         if (d.name.i != 0i64 && raw has_name_in(s, fields, d.name)) {
             drop err(s, d.loc, TYP + 68i64, `there's a member called "&{raw name_of(s, d.name)}" already`);
         }
@@ -199,19 +214,51 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
     pass relay expect(s, Tok.Semi, `";"`);
 };
 
+// What only GNU's structs can have in them, or not have.
+func:doubt_members = NIL(Session->:s, RecordId:r, List<Field>->:fields) never fails {
+    string:word = is (s.records[r.i].is_union) : "union" + "" : "struct";
+    int64:named = 0i64;
+    for (int64:i in 0i64...fields.count) {
+        Member:m = (<-fields)[i].m;
+        bool:grows = raw is_array(s, m.ty) && !(raw is_complete(s, m.ty));
+        if (m.name.i != 0i64 || raw is_record(s, m.ty)) { named += is (grows) : 0i64 : 1i64; }
+        if (raw is_flexible(s, m.ty)) { drop tell_extension(s, (<-fields)[i].loc, TYP + 358i64, "a struct that ends in an array of no stated length can only be in another one with GNU C"); }
+        if (m.is_bits && m.name.i != 0i64) {
+            TKind:k = raw kind_of(s, m.ty);
+            if (k != TKind.Int && k != TKind.UInt && k != TKind.Bool && k != TKind.BitInt) { drop tell_newer(s, 9i64, (<-fields)[i].loc, TYP + 358i64, "a bit-field that isn't an int"); }
+        }
+        if (!grows) { continue; }
+        drop tell_newer(s, 9i64, (<-fields)[i].loc, TYP + 358i64, "an array of no stated length in a struct");
+        if (s.records[r.i].is_union) { drop tell_extension(s, (<-fields)[i].loc, TYP + 358i64, "only GNU C has such an array in a union"); }
+        else if (named == 0i64) { drop tell_extension(s, (<-fields)[i].loc, TYP + 358i64, "only GNU C has a struct with nothing but such an array"); }
+    }
+    if (fields.count == 0i64) { drop tell_extension(s, s.records[r.i].loc, TYP + 358i64, `only GNU C has a &{word} with nothing in it`); }
+    else if (named == 0i64 && !(raw is_array(s, (<-fields)[fields.count - 1i64].m.ty) && !(raw is_complete(s, (<-fields)[fields.count - 1i64].m.ty)))) {
+        drop tell_extension(s, s.records[r.i].loc, TYP + 358i64, `nothing in this &{word} has a name, which only GNU C takes`);
+    }
+    pass NIL;
+};
+
+// Does it end in an array of no stated length?
+pub func:is_flexible = bool(Session->:s, QT:ty) never fails { pass raw is_record(s, ty) && s.records[(raw desc(s, ty)).rec.i].flexible; };
+
 func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     List<Field>:fields = raw list_init::<Field>(16i64);
     relay deeper(s);
     while (!(raw at(s, Tok.RBrace))) unbounded {            // each turn reads a line, and the file ends
         if (raw at(s, Tok.Eof)) { relay wrong(s, 1i64, `there should be "}" before the end of the file`); }
         int64:aside = s.aside;
+        int64:lenient = s.lenient;
         Result<NIL>:line = member_line(s, @fields);
+        s.lenient = lenient;
         if (line.is_error) { s.aside = aside; drop skip_statement(s); }
     }
     s.nest -= 1i64;
     int64:pack = s.pack;                // before the next token, which can be a #pragma's
     drop advance(s);
     relay attributes(s, a);
+    drop check_places(s, a, is (s.records[r.i].is_union) : Sort.Union : Sort.Struct, s.records[r.i].loc);
+    drop doubt_members(s, r, @fields);
     // An array of no length can only be at the end of a struct that has something else.
     for (int64:i in 0i64...fields.count) {
         QT:ty = fields[i].m.ty;
@@ -223,11 +270,14 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     if (raw some_vary(s, @fields)) { drop lay_out_varying(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack, s.records[r.i].loc); }
     else { drop lay_out(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack, a.layout == 2i64 || s.opt.ms_layout && a.layout != 1i64); }
     for (int64:i in 0i64...fields.count) { if (raw is_modified(s, fields[i].m.ty)) { s.records[r.i].modified = true; } }
+    s.records[r.i].squeezed = pack > 0i64;
     s.records[r.i].transparent = a.transparent;
     drop check_counts(s, r);
     s.records[r.i].shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
     s.records[r.i].advice = a.d.advice;
     s.records[r.i].hints = a.d.hints;
+    s.records[r.i].attrs = a.d.attrs;
+    s.records[r.i].attrs_too = a.d.attrs_too;
     pass NIL;
 };
 
@@ -316,7 +366,8 @@ func:enum_specifier = QT(Session->:s) {
         || r.i < had && has_body && stated.t.i == 0i64 && s.types[t].complete && !s.records[r.i].complete) {
         drop err(s, loc, TYP + 74i64, `"&{raw name_of(s, tag)}" was declared before, and what it's stored as wasn't the same`);
     }
-    if (stated.t.i != 0i64) { drop complete_enum(s, t, stated); }
+    if (stated.t.i != 0i64) { drop tell_newer(s, 23i64, loc, SYN + 102i64, "what an enum is stored as"); drop complete_enum(s, t, stated); }
+    if (!has_body && !(s.types[t].complete)) { drop tell_extension(s, loc, SYN + 103i64, "only GNU C lets an enum be named before its constants are"); }
     if (!has_body) { pass raw plain(TypeId{ i: t }); }          // GNU lets one be named before it's written out
     RecordId:was = r;
     bool:again = s.records[r.i].complete;
@@ -350,6 +401,7 @@ func:enum_specifier = QT(Session->:s) {
         SymId:name = relay expect_name(s, "the name of a constant");
         Attrs:mine = raw no_attrs();
         relay attributes(s, @mine);
+        drop check_places(s, @mine, Sort.EnumConst, at_name);
         uns = !below;                   // one more than what isn't below 0 isn't either
         if (raw accept(s, Tok.Eq)) {
             ExprId:e = relay constant(s, "an enum's value");
@@ -374,6 +426,7 @@ func:enum_specifier = QT(Session->:s) {
             last = ty;
         }
         else if (raw fitted(s, next, stated) != next || raw size_of(s, stated) == 16i64 && (raw is_unsigned(s, stated) && neg || !(raw is_unsigned(s, stated)) && uns && (next =>! int128) < 0i128)) { drop err(s, at_name, TYP + 73i64, `this value doesn't fit in "&{raw type_text(s, stated)}"`); }
+        if (stated.t.i == 0i64 && raw fitted(s, next, raw plain(T_INT)) != next) { drop tell_newer(s, 23i64, at_name, TYP + 358i64, "a constant of an enum that no int can have"); }
         if (neg) { negative_one = true; if (!negative_one || (next =>! int128) < (lowest =>! int128)) { lowest = next; } }
         else if (next > largest) { largest = next; }
         Decl:d = BLANK_DECL;
@@ -393,13 +446,17 @@ func:enum_specifier = QT(Session->:s) {
         if (known) { discard(raw add_decl(s, d)); } else { discard(raw declare_here(s, d)); }
         next = next +% 1u128;
         below = neg;
-        if (!(raw accept(s, Tok.Comma))) { break; }
+        if (!(raw at(s, Tok.Comma))) { break; }
+        Loc:comma = s.tok.loc;
+        drop advance(s);
+        if (raw at(s, Tok.RBrace)) { drop tell_newer(s, 9i64, comma, SYN + 102i64, "a comma after the last constant"); }
     }
     if (s.decls.count == s.records[r.i].first && raw at(s, Tok.RBrace)) { drop err(s, s.tok.loc, SYN + 2i64, "an enum has one constant at least"); }
     s.records[was.i].open = false;
     relay expect(s, Tok.RBrace, `"," or "}"`);
     s.records[r.i].count = s.decls.count - s.records[r.i].first;
     relay attributes(s, @a);
+    drop check_places(s, @a, Sort.Enum, loc);
     if (stated.t.i == 0i64) {
         bool:small = a.packed || s.opt.short_enums;
         QT:ty = raw plain(is (negative_one) : T_INT : T_UINT);
@@ -425,6 +482,8 @@ func:enum_specifier = QT(Session->:s) {
     s.records[r.i].shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
     s.records[r.i].advice = a.d.advice;
     s.records[r.i].hints = a.d.hints;
+    s.records[r.i].attrs = a.d.attrs;
+    s.records[r.i].attrs_too = a.d.attrs_too;
     if (again && s.opt.std >= 23i64) {
         if (raw same_records(s, was, r)) { pass raw plain(s.records[was.i].ty); }
         drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" has other constants already`);
@@ -479,6 +538,10 @@ func:from_words = QT(Session->:s, Words->:w, Loc:loc) never fails {
         drop err(s, loc, SYN + 11i64, "these words don't make a type together");
         pass raw plain(T_INT);
     }
+    if (w.bits > 0i64 && (b.i != 0i64 || w.short_one || w.longs > 0i64 || w.cplx)) {
+        drop err(s, loc, SYN + 11i64, "these words don't make a type together");
+        pass raw plain(T_INT);
+    }
     if (w.bits == 1i64 && !u) {
         drop err(s, loc, SYN + 12i64, "a _BitInt with a sign has at least 2 bits");
         w.bits = 2i64;
@@ -504,11 +567,19 @@ func:from_words = QT(Session->:s, Words->:w, Loc:loc) never fails {
     }
     else { fine = !u && !w.signed_one && !sized; }          // void, float, _Bool
     if (w.cplx) {
-        if (b.i == 0i64 && !u && !w.signed_one && !sized) { t = T_DOUBLE; }             // GNU's: `_Complex` alone
+        if (b.i == 0i64 && !u && !w.signed_one && !sized) { t = T_DOUBLE; drop tell_extension(s, loc, SYN + 103i64, "only GNU C takes _Complex alone for `_Complex double`"); }
+        else if (raw is_integer(s, raw plain(t))) { drop tell_extension(s, loc, SYN + 103i64, "only GNU C has complex numbers whose parts are whole"); }
         fine = fine && b.i != T_VOID.i && b.i != T_BOOL.i;
     }
     if (!fine) { drop err(s, loc, SYN + 11i64, "these words don't make a type together"); pass raw plain(is (w.cplx) : T_BAD : t); }
     pass is (w.cplx) : raw complex_of(s, raw plain(t)) : raw plain(t);
+};
+
+// How `ty` is aligned is only known when it has been written out.
+pub func:need_alignment = NIL(Session->:s, QT:ty, Loc:loc) never fails {
+    if (raw is_complete(s, ty) || raw is_void(s, ty) || raw is_function(s, ty) || raw is_bad(ty)) { pass NIL; }
+    if (s.opt.std >= 26i64 && raw is_array(s, ty) && raw is_complete(s, raw elem_of(s, ty))) { pass NIL; }              // C2y
+    pass raw err(s, loc, TYP + 112i64, `the alignment of a "&{raw type_text(s, ty)}" isn't known here`);
 };
 
 pub func:specifiers = Spec(Session->:s, bool:storage) { pass relay specifiers_after(s, raw no_spec(s.tok.loc), storage); };
@@ -517,6 +588,7 @@ fixed string:LATE_WORD = " old-style-declaration extra ";
 fixed string:TWO_WORDS = " duplicate-decl-specifier all ";
 
 pub func:doubt_twice = NIL(Session->:s, int64:had, int64:which, Token:t) never fails {
+    if ((had & which) != 0i64) { drop tell_newer(s, 9i64, t.loc, SYN + 102i64, "the same qualifier twice"); }
     if ((had & which) != 0i64 && !(raw is_expansion(t.loc)) && raw is_asked(s, t.loc, TWO_WORDS)) { drop warn_as(s, t.loc, TWO_WORDS, TYP + 283i64, `"&{raw spelling(s, t)}" is here twice`); }
     pass NIL;
 };
@@ -526,6 +598,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
     Spec:p = before;
     Words:w = Words{ base: NO_TYPE, longs: 0i64, short_one: false, signed_one: false, unsigned_one: false, cplx: false, bits: 0i64 };
     bool:worded = false;                // a word that's part of a type has come
+    int64:records = s.records.count;
     int64:q = 0i64;
     words: while (true) unbounded {             // each turn reads a word
         Token:t = s.tok;
@@ -535,11 +608,15 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 if ((worded || q != 0i64 || p.ty.t.i != 0i64) && raw is_asked(s, t.loc, LATE_WORD)) { drop warn_as(s, t.loc, LATE_WORD, TYP + 282i64, `"&{raw spelling(s, t)}" comes first in a declaration, by custom`); }
                 drop set_storage(s, @p, is (t.kind == Tok.KwTypedef) : Storage.Typedef : (is (t.kind == Tok.KwExtern) : Storage.Extern : (is (t.kind == Tok.KwStatic) : Storage.Static : (is (t.kind == Tok.KwAuto) : Storage.Auto : Storage.Register))));
             },
-            (Tok.KwThreadLocal) { p.tls = true; },
+            (Tok.KwThreadLocal) {
+                drop again(s, p.tls);
+                if (p.storage != Storage.None && p.storage != Storage.Static && p.storage != Storage.Extern && !(p.with_auto && p.storage == Storage.Auto)) { drop err(s, t.loc, SYN + 10i64, `only "static" and "extern" go with "&{raw spelling(s, t)}"`); }
+                p.tls = true;
+                if (!(raw starts_low(s, t))) { drop tell_newer(s, 11i64, t.loc, SYN + 102i64, "_Thread_local"); } },
             (Tok.KwInline) { p.is_inline = true; },
-            (Tok.KwNoreturn) { p.at.d.noreturn = true; p.is_noreturn = true; },
-            (Tok.KwConstexpr) { p.is_constexpr = true; },
-            (Tok.KwExtension) { },
+            (Tok.KwNoreturn) { p.at.d.noreturn = true; p.is_noreturn = true; drop tell_newer(s, 11i64, t.loc, SYN + 102i64, "_Noreturn"); },
+            (Tok.KwConstexpr) { drop again(s, p.is_constexpr); p.is_constexpr = true; },
+            (Tok.KwExtension) { s.lenient += 1i64; },
             (Tok.KwConst) { drop doubt_twice(s, q, Q_CONST, t); q = q | Q_CONST; },
             (Tok.KwVolatile) { drop doubt_twice(s, q, Q_VOLATILE, t); q = q | Q_VOLATILE; },
             (Tok.KwRestrict) { drop doubt_twice(s, q, Q_RESTRICT, t); q = q | Q_RESTRICT; },
@@ -548,15 +625,23 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
             (Tok.KwAttribute) { relay attributes(s, @p.at); continue; },
             (Tok.LBracket) {
                 if ((raw peek(s)).kind != Tok.LBracket) { break words; }
+                // After a type these are the type's, and not of what's declared.
+                int64:promises = p.at.d.promises;
                 relay attributes(s, @p.at);
+                if (worded || p.ty.t.i != 0i64) { p.at.d.promises = promises; }
                 continue;
             },
             (Tok.KwAlignas) {
+                drop tell_newer(s, 11i64, t.loc, SYN + 102i64, "_Alignas");
                 drop advance(s);
                 relay expect(s, Tok.LParen, `"("`);
                 Loc:loc = s.tok.loc;
                 int64:v = 0i64;
-                if (raw starts_type(s, s.tok)) { v = raw align_of(s, relay type_name(s)); }
+                if (raw starts_type(s, s.tok)) {
+                    QT:like = relay type_name(s);
+                    drop need_alignment(s, like, loc);
+                    v = raw align_of(s, like);
+                }
                 else { v = relay constant_value(s, "an alignment"); }
                 v = raw check_align(s, v, loc);
                 if (v > p.at.d.align) { p.at.d.align = v; }
@@ -565,6 +650,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 continue;
             },
             (Tok.KwAtomic) {
+                drop tell_newer(s, 11i64, t.loc, SYN + 102i64, "_Atomic");
                 drop advance(s);
                 if (raw accept(s, Tok.LParen)) {
                     if (worded || p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
@@ -577,18 +663,24 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 q = q | Q_ATOMIC;
                 continue;
             },
-            (Tok.KwSigned) { p.at.d.says_signed = true; w.signed_one = true; worded = true; },
-            (Tok.KwUnsigned) { w.unsigned_one = true; worded = true; },
-            (Tok.KwShort) { w.short_one = true; worded = true; },
-            (Tok.KwLong) { w.longs += 1i64; worded = true; },
+            (Tok.KwSigned) { p.at.d.says_signed = true; drop again(s, w.signed_one); w.signed_one = true; worded = true; },
+            (Tok.KwUnsigned) { drop again(s, w.unsigned_one); w.unsigned_one = true; worded = true; },
+            (Tok.KwShort) { drop again(s, w.short_one); w.short_one = true; worded = true; },
+            (Tok.KwLong) {
+                w.longs += 1i64;
+                worded = true;
+                if (w.longs == 2i64) { drop tell_newer_as(s, 9i64, t.loc, SYN + 102i64, "`long long`", "long-long"); }
+            },
             (Tok.KwVoid) { base = T_VOID; },
             (Tok.KwChar) { base = T_CHAR; },
             (Tok.KwInt) { base = T_INT; },
             (Tok.KwFloat) { base = T_FLOAT; },
             (Tok.KwDouble) { base = T_DOUBLE; },
-            (Tok.KwBool) { base = T_BOOL; },
-            (Tok.KwInt128) { base = T_INT128; },
+            (Tok.KwBool) { base = T_BOOL; drop tell_newer(s, 9i64, t.loc, SYN + 102i64, "_Bool"); },
+            (Tok.KwInt128) { base = T_INT128; drop tell_extension(s, t.loc, SYN + 103i64, "only GNU C has __int128"); },
             (Tok.KwBitInt) {
+                drop tell_newer(s, 23i64, t.loc, SYN + 102i64, "_BitInt");
+                if (w.bits > 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
                 drop advance(s);
                 relay expect(s, Tok.LParen, `"("`);
                 Loc:loc = s.tok.loc;
@@ -601,7 +693,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 worded = true;
                 continue;
             },
-            (Tok.KwComplex) { w.cplx = true; worded = true; },
+            (Tok.KwComplex) { drop again(s, w.cplx); w.cplx = true; worded = true; if (!(raw starts_low(s, t))) { drop tell_newer(s, 9i64, t.loc, SYN + 102i64, "_Complex"); } },
             (Tok.KwImaginary) { relay wrong(s, 13i64, "npkcee has no imaginary types: a _Complex has both parts"); },
             (Tok.KwFloat128) { base = T_QUAD; },
             (Tok.KwStruct, Tok.KwUnion, Tok.KwEnum, Tok.KwTypeof, Tok.KwTypeofUnqual, Tok.KwAutoType) {
@@ -620,7 +712,11 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 // _Float32 and its like are words as `float` is one: there's a `_Complex _Float32`.
                 bool:is_word = d.kind == DKind.Typedef && d.implied && w.base.i == 0i64;
                 if (worded && !(is_word && w.cplx) || p.ty.t.i != 0i64 || p.infer || !(raw is_type_name(s, t))) { break words; }
-                if (is_word) { w.base = d.ty.t; worded = true; drop advance(s); continue; }
+                if (is_word) {
+                    if (!(raw starts_low(s, t))) { drop tell_newer(s, 23i64, t.loc, SYN + 102i64, `"&{raw spelling(s, t)}"`); }
+                    w.base = d.ty.t; worded = true; drop advance(s);
+                    continue;
+                }
                 s.decls[s.syms[t.sym.i].decl.i].seen = true;
                 if (d.deprecated || d.unavailable) { p.shunned = s.syms[t.sym.i].decl; p.shunned_at = t.loc; }
                 // What a function's type says of its parameters goes with the typedef.
@@ -640,7 +736,23 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
         if (worded && p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
         drop advance(s);
     }
-    if (p.infer) { p.ty = QT{ t: NO_TYPE, q: q }; pass p; }
+    if (p.with_auto && (p.storage == Storage.Typedef || p.storage != Storage.None && p.storage != Storage.Auto && (worded || p.ty.t.i != 0i64))) {
+        drop err(s, p.loc, SYN + 10i64, "with \"auto\" for its type a declaration has no other type, and it's no typedef");
+    }
+    if (p.is_constexpr) {
+        bool:clashes = p.tls || p.storage == Storage.Typedef || p.storage == Storage.Extern || (p.with_auto || p.storage == Storage.Auto) && (worded || p.ty.t.i != 0i64);
+        if (clashes) { drop err(s, p.loc, SYN + 10i64, "a constexpr can be static or register, and nothing else of that sort"); }
+        drop no_new_types(s, records);
+    }
+    if (p.infer) {
+        if (w.base.i != 0i64 || w.bits > 0i64 || w.longs > 0i64 || w.short_one || w.signed_one || w.unsigned_one || w.cplx) {
+            drop err(s, p.loc, SYN + 11i64, "these words don't make a type together");
+        }
+        p.ty = QT{ t: NO_TYPE, q: q };
+        pass p;
+    }
+    if ((q & p.ty.q & (Q_CONST | Q_VOLATILE)) != 0i64) { drop tell_newer(s, 9i64, p.loc, SYN + 102i64, "the same qualifier twice"); }
+    if (p.with_auto && p.ty.t.i == 0i64 && !worded) { drop tell_newer(s, 23i64, p.loc, SYN + 102i64, "`auto` for a type that comes from the value"); }
     if (worded) { p.ty = raw from_words(s, @w, p.loc); }
     if (p.ty.t.i == 0i64) {
         if (raw at(s, Tok.Semi) && storage && q == 0i64 && p.storage == Storage.None && !p.tls && !p.is_inline && !p.is_constexpr) {
@@ -658,7 +770,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
         else { drop once_fine(s, p.loc, OLD_INT, SYN + 15i64, `there's no type here, so it's "int"`); }
         p.ty = raw plain(T_INT);
     }
-    if (p.at.mode != 0i64) { p.ty = raw of_mode(s, p.ty, p.at.mode); }
+    if (p.at.mode != 0i64) { drop check_mode(s, @p.at, p.ty, p.loc); p.ty = raw of_mode(s, p.ty, p.at.mode); }
     if (p.at.vector != 0i64) { p.ty = raw vector_over(s, p.ty, p.at.vector, p.at.loc); }
     if (!storage && (p.storage != Storage.None || p.is_inline || p.is_noreturn || p.tls)) {
         drop err(s, p.loc, SYN + 17i64, "only a type belongs here");
@@ -668,7 +780,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
         q = q & ~Q_RESTRICT;
     }
     p.ty = raw qualified(s, p.ty, q);
-    if ((q & Q_ATOMIC) != 0i64 && !(raw is_scalar(s, p.ty)) && !(raw is_bad(p.ty)) && !(raw is_record(s, p.ty)) && !(raw is_complex(s, p.ty)) && !(raw is_vector(s, p.ty))) {
+    if ((q & Q_ATOMIC) != 0i64 && !(raw is_scalar(s, p.ty)) && !(raw is_bad(p.ty)) && !(raw is_record(s, p.ty)) && !(raw is_complex(s, p.ty)) && !(raw is_vector(s, p.ty)) && !(raw is_void(s, p.ty))) {
         drop err(s, p.loc, SYN + 16i64, `npkcee's _Atomic is for numbers, vectors, pointers and structs. This is a "&{raw type_text(s, raw unqual(p.ty))}"`);
     }
     pass p;
@@ -700,7 +812,12 @@ pub func:nameless = NIL(Session->:s, Spec->:p) never fails {
     if (p.is_inline || p.is_noreturn) { pass raw err(s, p.loc, SYN + 63i64, `only a function can be "&{is (p.is_inline) : "inline" : "_Noreturn"}", and there's none here`); }
     if (p.is_constexpr) { pass raw err(s, p.loc, CEV + 4i64, "a constexpr has to have a value, and there's nothing here that has one"); }
     if (!p.whole) { pass raw warn(s, p.loc, SYN + 66i64, "this declares nothing"); }
-    if (p.storage != Storage.None || p.tls || p.ty.q != 0i64 || p.stated > 0i64) { pass raw warn(s, p.loc, SYN + 66i64, "some of this is about a variable, and there's none here"); }
+    if (p.storage != Storage.None || p.tls || p.ty.q != 0i64 || p.stated > 0i64) {
+        // With `const` it isn't even another declaration of a struct that's there already.
+        Loc:first = s.records[(raw desc(s, p.ty)).rec.i].loc;
+        bool:known = first.v > 0i64 && p.loc.v > 0i64 && first.v < p.loc.v;
+        pass raw warn_as(s, p.loc, is (known) : " missing-declarations pedantic " : " missing-declarations ", SYN + 66i64, "some of this is about a variable, and there's none here");
+    }
     pass NIL;
 };
 

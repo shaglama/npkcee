@@ -18,13 +18,13 @@ TESTS = ROOT + "/build/suites/gcc-tests/gcc/testsuite/gcc.dg"
 NPKCEE = ROOT + "/build/npkcee"
 HERE = re.compile(r"x86_64|i\?86|\*-\*-\*|linux|lp64|int32|native|\|\|")
 NOT_HERE = re.compile(r"dg-require-effective-target\s+(\{?\s*)(dfp|lto|ilp32|offload|size20|tls_run|powerpc|arm|mips|sparc|label_values_x)")
-KEPT = re.compile(r"-(std=|ansi|D|O|U|funsigned|fsigned|include|trigraphs|fwrapv|fno-common|fcommon|fgnu89|fms-ext|fplan9|ffree|fno-built|lm|w$|pedantic|f(no-)?strict-flex|fhosted|undef|pg$|static$|msse|mcx16"
+KEPT = re.compile(r"-(std=|ansi|D|O|U|funsigned|fsigned|include|trigraphs|fwrapv|fno-common|fcommon|fgnu89|fms-ext|fplan9|ffree|fno-built|lm|w$|pedantic|finput-charset|Wno-(c\d+-c\w+-compat|vla|long-long|pedantic)$|f(no-)?strict-flex|fhosted|undef|pg$|static$|msse|mcx16"
                   r"|f(no-)?(non-call-)?exceptions|f(no-)?short-|fpack-struct|f(no-)?asm$|ftrapv|ftrivial-auto-var-init|f(no-)?omit-frame|f(no-)?async|fsingle-prec|frounding-math|fstack-protector|fcf-prot|fvisib|f(no-)?(pic|pie|PIC|PIE)$)")
 
 
 def options(text):
-    m = re.search(r'dg-options\s+(?:"([^"]*)"|\{([^}]*)\})', text)
-    words = (m.group(1) or m.group(2) or "").replace('"', "").split() if m else ["-pedantic-errors"]
+    m = re.search(r'dg-options\s+(?:"([^"]*)"|\{([^}]*)\}|([^\s"{}]+) \})', text)
+    words = (m.group(1) or m.group(2) or m.group(3) or "").replace('"', "").split() if m else ["-pedantic-errors"]
     m = re.search(r'dg-additional-options\s+"([^"]*)"\s*\}', text)
     words = [w for w in words + (m.group(1).split() if m else []) if KEPT.match(w)]
     return words if any(w.startswith("-std") or w == "-ansi" for w in words) else words + ["-std=gnu17"]
@@ -40,10 +40,10 @@ def one(name, folder):
     if target and not HERE.search(target.group(1)) or NOT_HERE.search(text) or 'dg-skip-if "" { *-*-* }' in text:
         return None
     # one for other machines alone says so: `dg-error "..." "..." { target hppa*-*-hpux* }`
-    others = [re.search(r"\{ target (?!!)([^}{]*)\}", e) for e in re.findall(r"dg-error[^\n]*", text)]
+    others = [re.search(r"\{ target (?!!)([^}{]*)\}", e) for e in re.findall(r"dg-error[^\n]*", text) if "target default_packed" not in e]
     wrong = any(not m or HERE.search(m.group(1)) or "-*" not in m.group(1) for m in others)
     exe = f"{folder}/{name}"
-    words = [NPKCEE, "-w", "-fpermissive", *options(text), path, "-o", exe] + (["-lm"] if runs else ["-c"])
+    words = [NPKCEE, "-w", "-fpermissive", *options(text), path, "-o", exe] + (["-lm"] if runs else ["-E" if m and m.group(1) == "preprocess" else "-c"])
     try:
         r = subprocess.run(words, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=60)
     except subprocess.TimeoutExpired:

@@ -15,6 +15,7 @@ use "../source/warnings.npk".*;
 use "./convert.npk".*;
 use "./doubts.npk".*;
 use "./formats.npk".*;
+use "./library.npk".*;
 use "./settled.npk".*;
 use "./types.npk".*;
 
@@ -26,8 +27,7 @@ func:nulls = NIL(Session->:s, Decl:d, Expr:call) never fails {
     for (int64:i in 0i64...many) {
         ExprId:e = s.elist[call.n + i];
         if ((d.nonnull & (1i64 << i)) == 0i64 || !(raw is_pointer(s, raw type_of(s, e)))) { continue; }
-        ExprId:v = raw settled(s, e, true);
-        if (!(raw is_int(s, v)) || s.exprs[v.i].v != 0u128) { continue; }
+        if (!(raw is_null_here(s, e))) { continue; }
         drop warn_as(s, call.loc, NOT_NULL, TYP + 267i64, `argument &{i + 1i64} is a null pointer, and "&{raw name_of(s, d.name)}" says that it can't have one there`);
     }
     pass NIL;
@@ -52,12 +52,6 @@ fixed string:MEASURED = " sizeof-pointer-memaccess all ";
 func:sized_by = Sized(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     pass is (x.op == EOp.Int && x.n < 0i64) : s.sized[0i64 - x.n] : Sized{ e: NO_EXPR, ty: NO_QT };
-};
-
-func:bare_pointer = ExprId(Session->:s, ExprId:e) never fails {
-    ExprId:p = e;
-    while (s.exprs[p.i].op == EOp.Cast && raw is_pointer(s, s.exprs[p.i].ty) && raw is_pointer(s, raw type_of(s, s.exprs[p.i].a))) unbounded { p = s.exprs[p.i].a; }            // the tree ends
-    pass p;
 };
 
 // Is `e`, which a sizeof is about, just what this argument is?
@@ -105,14 +99,6 @@ func:set_memory = NIL(Session->:s, Expr:call) never fails {
     pass raw warn_as(s, call.loc, " memset-elt-size all ", TYP + 301i64, `this sets &{many} bytes, and that's how many elements the array has: it's larger`);
 };
 
-// Two places that are one: what these copy may not overlap.
-func:onto_itself = NIL(Session->:s, string:name, Expr:call) never fails {
-    if (call.count < 2i64 || call.count > 2i64 && raw is_zero(s, s.elist[call.n + 2i64]) || !(raw is_asked(s, call.loc, " restrict all "))) { pass NIL; }
-    ExprId:a = raw bare_pointer(s, s.elist[call.n]);
-    if (s.exprs[a.i].op == EOp.Int || !(raw same_expression(s, a, raw bare_pointer(s, s.elist[call.n + 1i64])))) { pass NIL; }
-    pass raw warn_as(s, call.loc, " restrict all ", TYP + 302i64, `"&{name}" copies from one place to another, and here that's the same one`);
-};
-
 fixed string:SIZES = " absolute-value extra ";
 
 func:absolute = NIL(Session->:s, string:name, Expr:call) never fails {
@@ -154,13 +140,10 @@ func:doubt_memory = NIL(Session->:s, Decl:d, Expr:call) never fails {
     if (raw name.eq("memchr")) { pass raw measured(s, name, call, 0i64, 2i64, -1i64, false); }
     if (raw name.eq("snprintf") || raw name.eq("vsnprintf")) { pass raw measured(s, name, call, 0i64, 1i64, -1i64, false); }
     if (raw name.eq("memcpy") || raw name.eq("memmove") || raw name.eq("memcmp") || raw name.eq("bcmp")) {
-        drop measured(s, name, call, 0i64, 2i64, 1i64, false);
-        if (raw name.eq("memcpy")) { drop onto_itself(s, name, call); }
-        pass NIL;
+        pass raw measured(s, name, call, 0i64, 2i64, 1i64, false);
     }
-    if (raw name.eq("strncpy") || raw name.eq("strncat") || raw name.eq("stpncpy")) { drop measured(s, name, call, 0i64, 2i64, 1i64, true); pass raw onto_itself(s, name, call); }
+    if (raw name.eq("strncpy") || raw name.eq("strncat") || raw name.eq("stpncpy")) { pass raw measured(s, name, call, 0i64, 2i64, 1i64, true); }
     if (raw name.eq("strncmp") || raw name.eq("strndup")) { pass raw measured(s, name, call, 0i64, call.count - 1i64, is (call.count == 3i64) : 1i64 : -1i64, false); }
-    if (raw name.eq("strcpy") || raw name.eq("strcat") || raw name.eq("stpcpy")) { pass raw onto_itself(s, name, call); }
     if (raw name.eq("free") && call.count == 1i64) { pass raw not_from_heap(s, call); }
     if (raw name.eq("calloc") && call.count == 2i64) {
         bool:turned = (raw sized_by(s, s.elist[call.n])).ty.t.i != 0i64 && (raw sized_by(s, s.elist[call.n + 1i64])).ty.t.i == 0i64;
@@ -202,11 +185,13 @@ pub func:doubt_returned = NIL(Session->:s, ExprId:e, Loc:loc, bool:maybe) never 
     if (x.op == EOp.Cond) { drop doubt_returned(s, x.b, loc, true); pass raw doubt_returned(s, x.c, loc, true); }
     if (x.op == EOp.Comma) { pass raw doubt_returned(s, x.b, loc, maybe); }
     while (s.exprs[p.i].op == EOp.PtrAdd || s.exprs[p.i].op == EOp.Cast && raw is_pointer(s, s.exprs[p.i].ty)) unbounded { p = s.exprs[p.i].a; }          // the tree ends
+    if (s.exprs[p.i].op == EOp.LabelAddr) { pass raw warn_as(s, loc, " return-local-addr return-stack-address ", TYP + 307i64, `this &{is (maybe) : "can return" : "returns"} where a label is, and there's no going there from outside of the function`); }
     if (s.exprs[p.i].op != EOp.AddrOf) { pass NIL; }
     ExprId:at = s.exprs[p.i].a;
     while (s.exprs[at.i].op == EOp.Member || s.exprs[at.i].op == EOp.Part) unbounded { at = s.exprs[at.i].a; }
     Expr:t = s.exprs[at.i];
     if (t.op != EOp.Var && t.op != EOp.Compound || s.decls[t.n].lasting) { pass NIL; }
+    drop list_push(@s.told_there, loc);              // so that what's found by the way there doesn't say it again
     string:name = is (s.decls[t.n].name.i == 0i64) : "something" + "" : `"&{raw name_of(s, s.decls[t.n].name)}"`;
     pass raw warn_as(s, loc, " return-local-addr return-stack-address ", TYP + 307i64, `this &{is (maybe) : "can return" : "returns"} the address of &{name}, which is gone when the function ends`);
 };
@@ -217,8 +202,9 @@ pub func:doubt_call = NIL(Session->:s, ExprId:c) never fails {
     if (f.i != 0i64) {
         Decl:d = s.decls[f.i];
         drop doubt_format(s, call, raw format_for(s, d));
-        drop nulls(s, d, call);
+        if (!(raw check_library(s, d, call))) { drop nulls(s, d, call); drop check_alone(s, d, call); drop check_asked(s, d, call); }
         drop doubt_memory(s, d, call);
+        drop check_room_asked(s, d, call);
         pass raw end_mark(s, d, call);
     }
     // By a pointer that says it of itself.

@@ -9,9 +9,11 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
+use "../sema/exact.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/static_data.npk".*;
+use "../sema/slips.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
@@ -20,11 +22,14 @@ use "../source/warnings.npk".*;
 use "../lower/asm.npk".register_called;
 use "../lower/copies.npk".*;
 use "../lower/functions.npk".*;
+use "./asm_checks.npk".is_register;
 use "./attributes.npk".*;
+use "./builtins.npk".*;
 use "./declarator.npk".*;
 use "./expression.npk".*;
 use "./file_asm.npk".*;
 use "./initializer.npk".*;
+use "./numbered.npk".*;
 use "./scope.npk".*;
 use "./specifiers.npk".*;
 use "./statement.npk".*;
@@ -64,6 +69,20 @@ func:stand_alone = NIL(Session->:s, Decl->:v, string:why) never fails {
     pass NIL;
 };
 
+// The function that `cleanup` names is given the variable's address.
+func:check_cleanup = NIL(Session->:s, DeclId:d) never fails {
+    Decl:v = s.decls[d.i];
+    TypeDesc:f = raw desc(s, s.decls[v.cleanup.i].ty);
+    if (f.proto == Proto.Open) { pass NIL; }
+    if (f.count != 1i64) { pass raw err(s, v.loc, TYP + 146i64, `"&{raw name_of(s, s.decls[v.cleanup.i].name)}" gets the address of the variable that it cleans up, so it has one parameter, and not &{f.count}`); }
+    Expr:it = raw node(EOp.Var, v.ty, NO_EXPR, NO_EXPR, v.loc);
+    it.n = d.i;
+    it.lval = true;
+    ExprId:at_it = raw address_as(s, raw add_expr(s, it), raw pointer_to(s, v.ty), v.loc);
+    discard(raw assign_to(s, at_it, raw unqual(s.params[f.first]), "the address of what's cleaned up"));
+    pass NIL;
+};
+
 // A declaration, as far as its words and its declarator say.
 func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     int64:lanes = a.vector;
@@ -74,11 +93,35 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     v.written = d.written;
     v.loc = d.loc;
     drop tell_shunned(s, p, v);
-    if (p.at.mode == 0i64 && a.mode != 0i64) { v.ty = raw of_mode(s, d.ty, a.mode); }
+    if (p.at.mode == 0i64 && a.mode != 0i64) { drop check_mode(s, a, d.ty, d.loc); v.ty = raw of_mode(s, d.ty, a.mode); }
     if (lanes != 0i64) { v.ty = raw vector_over(s, v.ty, lanes, d.loc); }
-    v.ty = raw with_calls(s, v.ty, a.calls, d.loc);
+    v.ty = raw with_calls(s, v.ty, a.calls);
     v.kind = is (raw is_function(s, v.ty)) : DKind.Func : DKind.Var;
     if (p.storage == Storage.Typedef) { v.kind = DKind.Typedef; }
+    Sort:sort = raw sort_for(s, v.ty, Sort.Global, Sort.FuncPointer);
+    if (v.kind == DKind.Func) { sort = Sort.Func; }
+    else if (v.kind == DKind.Typedef) { sort = is (raw is_function(s, v.ty)) : Sort.FuncType : raw sort_for(s, v.ty, Sort.Typedef, Sort.FuncPointerType); }
+    else if (s.scope > 0i64 && p.storage != Storage.Extern) {
+        sort = is (p.storage == Storage.Static) : raw sort_for(s, v.ty, Sort.LocalStatic, Sort.FuncPointer) : raw sort_for(s, v.ty, Sort.Local, Sort.LocalFuncPointer);
+    }
+    drop check_places(s, a, sort, v.loc);
+    if (v.kind == DKind.Func && d.op_count > 0i64 && s.dops[d.first_op].kind == DOpKind.Function && !s.dops[d.first_op].names_only) {
+        DOp:op = s.dops[d.first_op];
+        for (int64:i in 0i64...op.count) {
+            QT:p = s.decls[s.pdecls[op.first + i].i].ty;
+            if (i < 62i64 && raw has_q(p, Q_RESTRICT) && !(raw has_q(raw elem_of(s, p), Q_CONST))) { v.alone = v.alone | (1i64 << i); }
+            Decl:one = s.decls[s.pdecls[op.first + i].i];
+            if (one.asks > 0i64) { drop remember(s, a, is (one.asks_for_all) : Promise.FullRoom : Promise.Room, i + 1i64, one.asks, one.loc); v.promises = a.d.promises; }
+            if (one.asks_by != 0i64) {
+                int64:which = is (one.asks_by == -1i64) : STARRED : UNNAMED;
+                for (int64:k in 0i64...op.count) { if (s.pdecls[op.first + k].i == one.asks_by) { which = k + 1i64; } }
+                QT:elem = raw elem_of(s, one.ty);
+                drop remember(s, a, Promise.RoomBy, i + 1i64 + which * BY_PARAMETER, is (raw is_complete(s, elem) && !(raw is_variable(s, elem))) : raw size_of(s, elem) : 0i64, one.loc);
+                v.promises = a.d.promises;
+            }
+        }
+    }
+    drop check_promises(s, a, v.ty, v.name);
     if (v.kind != DKind.Func) { drop no_function(s, p, v.loc); }
     drop check_stated(s, p, v.ty, v.loc);
     v.tls = p.tls;
@@ -87,6 +130,11 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     v.only_inline = p.is_inline && p.storage != Storage.Extern;
     v.inline_alone = v.only_inline;
     v.is_register = p.storage == Storage.Register;
+    drop check_conflicts(s, a, @v);
+    if (v.is_register && s.scope > 0i64 && v.link_name.i != 0i64 && !(raw is_register(raw register_called(s, v.link_name)))) {
+        drop err(s, v.loc, TYP + 351i64, `there's no register "&{raw name_of(s, v.link_name)}" for "&{raw name_of(s, v.name)}"`);
+        v.link_name = NO_SYM;
+    }
     if (v.visibility == Visibility.Unsaid && s.scope == 0i64) { v.visibility = s.shown; }
     v.transparent = a.transparent;
     drop check_room(s, @v);
@@ -157,6 +205,54 @@ func:doubt_main = NIL(Session->:s, Spec->:p, Decl:v, DOp:op) never fails {
 
 fixed string:AGAIN = " redundant-decls ";
 
+// What a declaration says of how much there is where parameter `n` points: the promise about that, or -1.
+func:length_of = int64(Session->:s, Decl:d, int64:n) never fails {
+    int64:i = d.promises;
+    while (i >= 0i64) unbounded {                       // the chain ends
+        Promised:p = s.promises[i];
+        if ((p.says == Promise.Room || p.says == Promise.FullRoom) && p.n == n || p.says == Promise.RoomBy && p.n % BY_PARAMETER == n) { pass i; }
+        i = p.next;
+    }
+    pass -1i64;
+};
+
+fixed string:LENGTHS = " array-parameter all ";
+fixed string:VARYING = " vla-parameter all ";
+
+// `void f(int a[2]);` and then `void f(int a[3]) { ... }`: to C both are pointers, and somebody means something else than the other.
+func:doubt_lengths = NIL(Session->:s, Decl:was, Decl:now) never fails {
+    if (was.implied || was.kind != DKind.Func || !(raw is_function(s, was.ty)) || !(raw is_function(s, now.ty)) || was.promises < 0i64 && now.promises < 0i64) { pass NIL; }
+    TypeDesc:a = raw desc(s, was.ty);
+    TypeDesc:b = raw desc(s, now.ty);
+    if (a.proto == Proto.Open || b.proto == Proto.Open || a.count != b.count) { pass NIL; }
+    for (int64:i in 1i64..a.count) {
+        int64:x = raw length_of(s, was, i);
+        int64:y = raw length_of(s, now, i);
+        if (x < 0i64 && y < 0i64) { continue; }
+        bool:varies = x >= 0i64 && s.promises[x].says == Promise.RoomBy || y >= 0i64 && s.promises[y].says == Promise.RoomBy;
+        string:names = is (varies) : VARYING + "" : LENGTHS + "";
+        if (!(raw is_asked(s, now.loc, names))) { continue; }
+        string:first = raw length_text(s, a, x);
+        string:second = raw length_text(s, b, y);
+        if (x >= 0i64 && s.promises[x].n / BY_PARAMETER == STARRED && varies && y >= 0i64 && s.promises[y].says == Promise.RoomBy) { continue; }
+        if (raw first.eq(second)) { continue; }
+        drop warn_as(s, now.loc, names, TYP + 369i64, `parameter &{i} of "&{raw name_of(s, now.name)}" has &{second} here, and before it had &{first}`);
+        if (s.said) { drop note(s, was.loc, "that was here"); }
+    }
+    pass NIL;
+};
+
+func:length_text = string(Session->:s, TypeDesc:f, int64:promise) never fails {
+    if (promise < 0i64) { pass "no length"; }
+    Promised:p = s.promises[promise];
+    if (p.says != Promise.RoomBy) {
+        int64:each = raw size_of(s, raw elem_of(s, s.params[f.first + p.n - 1i64]));
+        pass `the length &{is (each > 0i64) : p.m / each : 0i64}`;
+    }
+    int64:by = p.n / BY_PARAMETER;
+    pass is (by == STARRED) : "the length *" + "" : (is (by == UNNAMED) : "a length that's worked out" + "" : `the value of parameter &{by} for its length`);
+};
+
 // It's declared once more, and nothing new is said.
 func:doubt_again = NIL(Session->:s, Decl:v, Decl:o, bool:existed) never fails {
     if (!existed || o.implied || o.kind != v.kind || !(raw is_asked(s, v.loc, AGAIN))) { pass NIL; }
@@ -206,7 +302,7 @@ func:static_initializer = NIL(Session->:s, DeclId:d, bool:is_constexpr, ExprId:r
     QT:ty = s.decls[d.i].ty;
     bool:rounds = s.rounds;
     s.rounds = false;                   // it's worked out before the program starts
-    int64:first = relay values(s, @ty, ready);
+    int64:first = relay values_for(s, @ty, ready, is_constexpr);
     s.rounds = rounds;
     s.decls[d.i].ty = ty;
     drop fill_static(s, d, first);
@@ -232,6 +328,18 @@ func:values = int64(Session->:s, QT->:ty, ExprId:ready) {
     pass s.items.count - 1i64;
 };
 
+// The same for one that can be a constexpr.
+func:values_for = int64(Session->:s, QT->:ty, ExprId:ready, bool:is_constexpr) {
+    bool:exact = s.exact;
+    s.exact = is_constexpr;
+    int64:records = s.records.count;
+    ExprId:e = is (is_constexpr) : raw exactly(s, ready, <-ty, 0i64) : ready;
+    int64:first = relay values(s, ty, e);
+    if (is_constexpr) { drop no_new_types(s, records); }
+    s.exact = exact;
+    pass first;
+};
+
 // `__auto_type x = e;`, or C23's `auto x = e;`: a name, and nothing else that makes a type.
 func:bare_name = Declared(Session->:s, Attrs->:a) {
     int64:deep = 0i64;
@@ -243,13 +351,24 @@ func:bare_name = Declared(Session->:s, Attrs->:a) {
     pass d;
 };
 
+// `auto a = 1, b = 2;`: there's one type for a declaration, and it can't come from two values.
+func:one_only = NIL(Session->:s, Spec->:p) never fails {
+    if (p.is_constexpr) { pass raw err(s, s.tok.loc, SYN + 105i64, "a constexpr is declared alone, so there can't be another here"); }
+    if (p.infer) { drop err(s, s.tok.loc, SYN + 105i64, "a type that comes from the value is for one variable, so there can't be another here"); }
+    pass NIL;
+};
+
 // Its value, which has the type.
 func:value_for = ExprId(Session->:s, Spec->:p, Declared->:d) {
     if (p.storage == Storage.Typedef) { relay wrong(s, 15i64, "there's no type here"); }
     relay expect(s, Tok.Eq, `"="`);
     bool:rounds = s.rounds;
-    if (s.scope == 0i64 || p.storage == Storage.Static || p.tls) { s.rounds = false; }      // as in static_initializer
-    ExprId:e = raw value_of(s, relay assignment(s));
+    if (s.scope == 0i64 || p.storage == Storage.Static || p.tls || p.is_constexpr) { s.rounds = false; }      // as in static_initializer
+    int64:records = s.records.count;
+    ExprId:e = relay assignment(s);
+    if (p.with_auto || p.is_constexpr) { drop no_new_types(s, records); }
+    if (raw is_bit_field(s, e) && !p.with_auto) { drop err(s, s.exprs[e.i].loc, SYN + 105i64, "a bit-field's type isn't one that a variable can have"); }
+    e = raw value_of(s, e);
     s.rounds = rounds;
     if (raw is_void(s, raw type_of(s, e))) {
         drop err(s, d.loc, TYP + 141i64, `"&{raw name_of(s, d.name)}" can't be "void": there's nothing in one`);
@@ -292,8 +411,10 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
         pass NIL;
     }
     v.ty = raw sound_type(s, v, true);
+    if (p.is_constexpr) { drop check_constexpr(s, v.ty, v.loc); }
     v.defined = true;
     drop doubt_shadow(s, v.name, s.syms[v.name.i].decl, v.ty, v.loc);
+    if (raw is_variable(s, v.ty) && !(raw is_asked(s, v.loc, " vla "))) { drop tell_newer_as(s, 9i64, v.loc, TYP + 280i64, "an array whose length isn't constant", "vla"); }
     if (raw is_variable(s, v.ty) && raw is_asked(s, v.loc, " vla ")) { drop warn_as(s, v.loc, " vla ", TYP + 280i64, `the length of "&{raw name_of(s, v.name)}" is only known when the program runs`); }
     s.no_string = v.no_string;
     v.is_constexpr = p.is_constexpr;
@@ -322,13 +443,14 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     }
     else {
         if (raw segment_of(s, v.ty) != 0i64) { drop err(s, v.loc, TYP + 355i64, `"&{raw name_of(s, v.name)}" is on the stack, and so in no segment`); }
-        if (v.section.i != 0i64) { drop warn(s, v.loc, TYP + 145i64, "a variable on the stack is in no section"); v.section = NO_SYM; }
+        v.section = NO_SYM;
         if (a.cleanup.i != 0i64) {
             v.cleanup = s.syms[a.cleanup.i].decl;
             s.decls[v.cleanup.i].seen = true;
             if (s.decls[v.cleanup.i].kind != DKind.Func) { drop err(s, v.loc, TYP + 146i64, `there's no function "&{raw name_of(s, a.cleanup)}" to clean up with`); v.cleanup = NO_DECL; }
         }
         DeclId:d = raw declare_here(s, v);
+        if (v.cleanup.i != 0i64) { drop check_cleanup(s, d); }
         Stmt:st = BLANK_STMT;
         st.op = SOp.Local;
         st.n = d.i;
@@ -341,7 +463,10 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
                 v.ty = is (raw is_array(s, v.ty)) : raw array_of(s, raw elem_of(s, v.ty), UNKNOWN_LEN) : raw plain(T_BAD);       // as many as there are
             }
             QT:ty = v.ty;
-            st.item = relay values(s, @ty, ready);
+            bool:rounds = s.rounds;
+            s.rounds = rounds && !p.is_constexpr;
+            st.item = relay values_for(s, @ty, ready, p.is_constexpr);
+            s.rounds = rounds;
             drop fits_the_stack(s, ty, loc);
             s.decls[d.i].ty = ty;
             if (st.item == 0i64) { st.item = -1i64; }           // `{}`: nothing but zeros
@@ -392,6 +517,60 @@ func:inner_function = NIL(Session->:s, Spec->:p, Decl:v, DOp:op, int64:decls) {
     pass NIL;
 };
 
+// `_Defer STATEMENT`, from TS 25755, which C2y may get: it's done when the block ends, however that is, and the last one first. It's a function inside this
+// one that a variable of the block is cleaned up with.
+pub func:defer_statement = StmtId(Session->:s, bool:in_list) {
+    Loc:loc = s.tok.loc;
+    drop tell_extension(s, loc, SYN + 103i64, "`_Defer` is from a proposal, and in no C so far");
+    drop advance(s);
+    int64:decls = s.decls.count;
+    Decl:given = BLANK_DECL;                        // the variable's address
+    given.kind = DKind.Var;
+    given.loc = loc;
+    given.param = true;
+    given.defined = true;
+    given.unused = true;
+    given.ty = raw pointer_to(s, raw plain(T_VOID));
+    DOp:op = DOp{
+        kind: DOpKind.Function, q: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: s.pdecls.count, count: 1i64, names_only: false, at_least: false, starred: false,
+        sizes: 0i64, size_count: 0i64, kept: 0i64, kept_count: 0i64, loc: loc };
+    drop list_push(@s.pdecls, raw add_decl(s, given));
+    drop list_push(@s.params, given.ty);
+    Decl:v = BLANK_DECL;
+    v.kind = DKind.Func;
+    v.name = raw unique_name(s, NO_SYM, "defer.");
+    v.ty = raw function_of(s, raw plain(T_VOID), Proto.Fixed, 1i64);
+    v.loc = loc;
+    v.deferred = true;
+    v.unused = true;
+    Spec:p = raw no_spec(loc);
+    p.ty = raw plain(T_VOID);
+    int64:lenient = s.lenient;
+    s.lenient += 1i64;                              // it's no function that somebody wrote here
+    Result<NIL>:r = inner_function(s, @p, v, op, decls);
+    s.lenient = lenient;
+    if (r.is_error) { fail Syntax; }
+    DeclId:f = raw inner_here(s, v.name);
+    DeclId:d = raw hidden_variable(s, raw plain(T_CHAR), loc);
+    s.decls[d.i].cleanup = f;
+    s.decls[f.i].seen = true;
+    Stmt:st = BLANK_STMT;
+    st.op = SOp.Local;
+    st.n = d.i;
+    st.loc = loc;
+    StmtId:it = raw add_stmt(s, st);
+    if (in_list) {
+        drop open_reach(s, s.scope, false);
+        s.reaches[s.reach].by_defer = true;
+        pass it;
+    }
+    Stmt:block = BLANK_STMT;                        // `if (x) _Defer f();` does it at once
+    block.op = SOp.Block;
+    block.s1 = it;
+    block.loc = loc;
+    pass raw add_stmt(s, block);
+};
+
 // `head` is 1 in the head of a `for`, and 2 in that of an `if` or a switch, where the value of what's declared can be the condition.
 pub func:local_declaration = NIL(Session->:s, Chain->:c, int64:head, Spec:before) {
     if (raw at(s, Tok.KwStaticAssert)) { pass relay static_assertion(s); }
@@ -419,6 +598,7 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c, int64:head, Spec:before
         if (raw is_modified(s, v.ty)) { drop open_reach(s, s.scope, false); }
         if (v.kind == DKind.Typedef) { drop declare_typedef(s, v); }
         else if (v.kind == DKind.Func) {
+            if (p.is_constexpr) { drop err(s, v.loc, CEV + 4i64, "only a variable can be a constexpr, and this is a function"); }
             if (head == 0i64 && alone && d.op_count > 0i64 && s.dops[d.first_op].kind == DOpKind.Function) {
                 DOp:op = s.dops[d.first_op];
                 if (raw at(s, Tok.LBrace) || op.names_only && raw starts_declaration(s, s.tok)) { pass relay inner_function(s, @p, v, op, decls); }
@@ -426,6 +606,7 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c, int64:head, Spec:before
             if (p.storage == Storage.Auto) { drop announce_inner(s, v); alone = false; if (raw accept(s, Tok.Comma)) { continue; } break; }
             if (head == 1i64 && raw is_asked(s, v.loc, " pedantic ")) { drop warn_as(s, v.loc, " pedantic ", SYN + 56i64, "a loop has variables of its own, but no functions"); }
             if (raw is_asked(s, v.loc, " nested-externs ")) { drop warn_as(s, v.loc, " nested-externs ", TYP + 279i64, `"&{raw name_of(s, v.name)}" isn't this function's, and is declared in here`); }
+            drop doubt_library(s, v);
             discard(raw declare_function(s, @p, v));
             if (raw at(s, Tok.LBrace)) { relay wrong(s, 61i64, "a function can't be written here"); }
         }
@@ -441,6 +622,7 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c, int64:head, Spec:before
         }
         alone = false;
         if (!(raw accept(s, Tok.Comma))) { break; }
+        drop one_only(s, @p);
     }
     pass relay expect(s, Tok.Semi, `"," or ";"`);
 };
@@ -481,6 +663,7 @@ func:file_variable = NIL(Session->:s, Spec->:p, Decl:given, ExprId:ready) {
     if (p.is_constexpr) { v.ty = raw qualified(s, v.ty, Q_CONST); }
     bool:defines = has_value || p.storage != Storage.Extern && !v.weakref;
     v.ty = raw sound_type(s, v, has_value);
+    if (p.is_constexpr) { drop check_constexpr(s, v.ty, v.loc); }
     v.lasting = true;
     s.no_string = v.no_string;
     v.is_constexpr = p.is_constexpr;
@@ -492,12 +675,14 @@ func:file_variable = NIL(Session->:s, Spec->:p, Decl:given, ExprId:ready) {
     if (p.storage == Storage.Register) { pass relay register_variable(s, v, has_value); }
     if (p.storage == Storage.Auto && !p.infer) { drop err(s, v.loc, SYN + 62i64, "only a function has variables like this"); }
     v.tentative = defines && !has_value;
+    drop doubt_library(s, v);
     if (has_value && p.storage == Storage.Extern) {
         drop warn(s, v.loc, TYP + 197i64, `"&{raw name_of(s, v.name)}" has a value here, so it isn't only declared: "extern" says nothing`);
         v.is_extern = false;
     }
-    if (p.infer && (raw here_already(s, v.name)).i != 0i64) {
-        pass raw err(s, v.loc, TYP + 41i64, `"&{raw name_of(s, v.name)}" is declared already, and what has its type from its value has to be new`);
+    if ((p.infer || p.is_constexpr) && (raw here_already(s, v.name)).i != 0i64) {
+        drop err(s, v.loc, TYP + 41i64, `"&{raw name_of(s, v.name)}" is declared already, and &{is (p.infer) : "what has its type from its value" : "a constexpr"} has to be new`);
+        if (p.infer) { pass NIL; }
     }
     DeclId:was = s.syms[v.name.i].shared;
     Decl:o = s.decls[was.i];
@@ -532,6 +717,7 @@ func:old_ones = NIL(Session->:s, DOp:op) {
     while (!(raw at(s, Tok.LBrace))) unbounded {            // each turn reads a declaration
         Spec:p = relay specifiers(s, true);
         drop of_parameter(s, @p);
+        if (raw at(s, Tok.Semi)) { drop warn_as(s, p.loc, " missing-declarations pedantic ", SYN + 66i64, "this declares nothing"); drop advance(s); continue; }
         while (true) unbounded {
             int64:first = s.dops.count;
             Attrs:a = raw no_attrs();
@@ -596,7 +782,7 @@ func:as_promised = bool(Session->:s, QT:was, QT:new, DOp:op) never fails {
     TypeDesc:d = raw desc(s, was);
     if (d.proto == Proto.Open || d.count != op.count || !(raw compatible(s, d.elem, raw elem_of(s, new)))) { pass false; }
     for (int64:i in 0i64...op.count) {
-        if (!(raw compatible(s, raw unqual(s.params[d.first + i]), raw unqual(s.decls[s.pdecls[op.first + i].i].ty)))) { pass false; }
+        if (!(raw compatible(s, raw as_parameter(s.params[d.first + i]), raw as_parameter(s.decls[s.pdecls[op.first + i].i].ty)))) { pass false; }
     }
     pass true;
 };
@@ -604,9 +790,11 @@ func:as_promised = bool(Session->:s, QT:was, QT:new, DOp:op) never fails {
 // Is one of the parameters of `op`, written the old way, neither what the prototype `d` said nor what's passed for that?
 func:not_as_said = bool(Session->:s, TypeDesc:d, DOp:op) never fails {
     for (int64:i in 0i64...op.count) {
-        QT:said = raw unqual(s.params[d.first + i]);
-        QT:here = raw unqual(s.decls[s.pdecls[op.first + i].i].ty);
-        if (!(raw compatible(s, said, here)) && !(raw compatible(s, said, raw default_promoted(s, here)))) { pass true; }
+        QT:said = raw as_parameter(s.params[d.first + i]);
+        QT:here = raw as_parameter(s.decls[s.pdecls[op.first + i].i].ty);
+        QT:passed = raw default_promoted(s, raw unqual(here));
+        bool:widens = passed.t.i != here.t.i && raw compatible(s, raw unqual(said), passed);
+        if (!(raw compatible(s, said, here)) && !widens) { pass true; }
     }
     pass false;
 };
@@ -627,6 +815,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     if (v.alias.i != 0i64 || v.weakref) { drop stand_alone(s, @v, "which has a body"); }
     int64:sizes = s.sizes.count;
     if (op.names_only) { relay old_parameters(s, op); }
+    if (op.starred) { drop err(s, op.loc, SYN + 23i64, `the length of a parameter can only be "*" where the function has no body`); }
     // GNU's `extern inline` gives way to one that's written out later for everybody.
     bool:inside = s.fun.i != 0i64;
     DeclId:was = is (inside) : raw inner_here(s, v.name) : s.syms[v.name.i].shared;
@@ -645,8 +834,9 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     // An old way of writing it that agrees with a prototype is as good as that prototype.
     bool:open = op.names_only && !(was.i != 0i64 && raw as_promised(s, s.decls[was.i].ty, v.ty, op));
     if (op.names_only && !open) { v.ty = s.decls[was.i].ty; }
-    if (!inside) { drop doubt_unknown(s, p, v, was); drop doubt_main(s, p, v, op); }
+    if (!inside) { drop doubt_unknown(s, p, v, was); drop doubt_main(s, p, v, op); if (p.storage != Storage.Static) { drop doubt_library(s, v); } }
     if (op.names_only && op.count > 0i64 && raw is_asked(s, v.loc, " old-style-definition ")) { drop warn_as(s, v.loc, " old-style-definition ", TYP + 278i64, `the parameters of "&{raw name_of(s, v.name)}" are written the old way, so nothing is checked where it's called`); }
+    if (was.i != 0i64) { drop doubt_lengths(s, s.decls[was.i], v); }
     DeclId:f = is (inside) : raw declare_inner(s, v) : raw declare_function(s, p, v);
     if (gives_way) { s.decls[f.i].is_extern = false; s.decls[f.i].gnu_inline = false; s.decls[f.i].only_inline = false; s.decls[f.i].is_inline = false; }
     if (s.decls[f.i].defined && !gives_way) {
@@ -676,6 +866,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
         Decl:x = s.decls[d.i];
         s.decls[d.i].depth = s.scope;
         s.decls[d.i].home = f.i;
+        if (x.name.i == 0i64 && !op.names_only) { drop tell_newer(s, 23i64, x.loc, SYN + 102i64, "a function that has no name for a parameter"); }
         if (!(raw is_complete(s, x.ty)) && !(raw is_bad(x.ty))) {
             drop err(s, x.loc, TYP + 142i64, `"&{raw name_of(s, x.name)}" is a "&{raw type_text(s, x.ty)}", whose size isn't known`);
             s.decls[d.i].ty = raw plain(T_BAD);
@@ -703,12 +894,13 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     s.passes_on = false;
     s.packs = 0i64;
     s.decls[f.i].tree = 0i64;
-    drop advance(s);
-    Result<StmtId>:r = block_items(s);
+    bool:bare = !(raw at(s, Tok.LBrace));           // only a `defer` can have a statement without braces
+    if (!bare) { drop advance(s); }
+    Result<StmtId>:r = is (bare) : statement(s) : block_items(s);
     s.rounds = rounds;
     s.no_fusing = no_fusing;
     drop close_scope(s, mark);
-    if (!r.is_error) { drop tell_unused_parameters(s); drop tell_unused_labels(s); }
+    if (!r.is_error) { drop tell_unused_parameters(s); drop tell_unused_labels(s); drop tell_never_null(s); }
     if (!r.is_error) {
         drop link(s, @c, r ?! Syntax);
         drop check_labels(s);
@@ -720,12 +912,12 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     s.fun = NO_DECL;
     s.nest = nest;
     if (r.is_error) { fail Syntax; }
-    drop advance(s);
+    if (!bare) { drop advance(s); }
     pass NIL;
 };
 
 func:external_declaration = NIL(Session->:s) {
-    if (raw accept(s, Tok.Semi)) { pass NIL; }
+    if (raw at(s, Tok.Semi)) { drop tell_extension(s, s.tok.loc, SYN + 103i64, "this `;` belongs to no declaration"); drop advance(s); pass NIL; }
     if (raw at(s, Tok.KwStaticAssert)) { pass relay static_assertion(s); }
     if (raw at(s, Tok.KwAsm)) {
         drop advance(s);
@@ -745,18 +937,22 @@ func:external_declaration = NIL(Session->:s) {
         Decl:v = raw draft(s, @p, d, @a);
         if (v.kind == DKind.Typedef) { drop declare_typedef(s, v); }
         else if (v.kind == DKind.Func) {
+            if (p.is_constexpr) { drop err(s, v.loc, CEV + 4i64, "only a variable can be a constexpr, and this is a function"); }
             bool:written_out = d.op_count > 0i64 && s.dops[d.first_op].kind == DOpKind.Function;
             if (first && written_out && (raw at(s, Tok.LBrace) || s.dops[d.first_op].names_only && raw starts_declaration(s, s.tok))) {
                 pass relay function_body(s, @p, v, s.dops[d.first_op], decls);
             }
             DeclId:was = s.syms[v.name.i].shared;
             Decl:o = s.decls[was.i];
+            drop doubt_library(s, v);
             discard(raw declare_function(s, @p, v));
             drop doubt_again(s, v, o, was.i != 0i64);
+            if (was.i != 0i64) { drop doubt_lengths(s, o, v); }
         }
         else { relay file_variable(s, @p, v, ready); }
         first = false;
         if (!(raw accept(s, Tok.Comma))) { break; }
+        drop one_only(s, @p);
     }
     pass relay expect(s, Tok.Semi, `"," or ";"`);
 };
@@ -764,8 +960,10 @@ func:external_declaration = NIL(Session->:s) {
 // A whole file.
 pub func:translation_unit = NIL(Session->:s) never fails {
     drop advance(s);
+    if (raw at(s, Tok.Eof) && !s.has_pragma) { drop tell_extension(s, s.tok.loc, SYN + 103i64, "there's nothing in this file, and C wants something in one"); }
     while (!(raw at(s, Tok.Eof))) unbounded {               // each turn reads a declaration
-        while (raw accept(s, Tok.KwExtension)) unbounded { }
+        s.lenient = 0i64;
+        while (raw accept(s, Tok.KwExtension)) unbounded { s.lenient = 1i64; }
         Result<NIL>:r = external_declaration(s);
         if (r.is_error) {
             s.nest = 0i64;

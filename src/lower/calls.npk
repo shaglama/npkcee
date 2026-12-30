@@ -174,6 +174,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     drop check_registers(s, back, x.loc);
     if (n != 0i64 && s.decls[n].inline_always && s.decls[n].cpu != 0i64 && ((s.decls[n].cpu - 1i64) & ~s.cpu_here) != 0i64) { drop not_here(s, x.loc, `"&{raw name_of(s, s.decls[n].name)}"`); }
     int64:f = is (to != n || s.decls[n].home != 0i64) : raw global_address(s, to) : raw value(s, x.a);
+    if (n == 0i64 && raw wants(s, SAN_FUNCTION)) { drop check_called(s, f, fty, x.loc); }
     List<Pass>:args = raw list_init::<Pass>(x.count + 2i64);
     int64:room = 0i64;
     if (back.way == Way.Memory) {
@@ -189,9 +190,8 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     Left:left = raw all_registers(back.way == Way.Memory);
     Ins:c = raw step(IOp.Call, back.t1, f, 0i64);
     c.sig.fixed_count = 0i64;
-    int64:filler = raw filler_of(s, x);
-    int64:writes_to = is (filler >= 0i64) : s.fillers[filler].to : -1i64;
-    int64:where_to = 0i64;
+    int64:filler = raw filler_of(s, x, 0i64);
+    int64[8]:steps = [ 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64 ];          // what the first arguments are
     for (int64:i in 0i64...x.count) {
         ExprId:e = s.elist[x.n + i];
         if (i == d.count) { c.sig.fixed_count = args.count; }
@@ -201,7 +201,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
             drop copy_varying(s, copy_of_it, v, s.exprs[e.i].ty, false);
             v = copy_of_it;
         }
-        if (i == writes_to) { where_to = v; }
+        if (i < 8i64) { steps[i] = v; }
         if (i < 62i64 && ((s.decls[n].nonnull >> i) & 1i64) == 1i64 && raw is_pointer(s, s.exprs[e.i].ty) && raw wants(s, SAN_NONNULL_ARG)) { drop check_argument(s, n, i, v, s.exprs[e.i].loc); }
         How:h = raw take(@left, raw how_for(s, fty, s.exprs[e.i].ty, false));
         drop check_registers(s, h, s.exprs[e.i].loc);
@@ -211,9 +211,10 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     int64:whom = is (s.cir.ins[f].op == IOp.Global && !c.sig.real && s.cir.ins[f].n != s.fun.i) : s.cir.ins[f].n : 0i64;
     bool:has_own = whom != 0i64 && (s.decls[whom].beside == 1i64 || copy >= 0i64);         // it goes to a body that this file has for it
     if (has_own) { drop push_rooms(s, @args, x, whom); }
-    if (filler >= 0i64 && s.cir.now != 0i64) {
+    while (filler >= 0i64 && s.cir.now != 0i64) unbounded {            // the list ends
         bool:checked = has_own && ((s.decls[whom].rooms >> s.fillers[filler].to) & 1i64) == 1i64;
-        drop list_push(@s.fillings, Filling{ filler: filler, call: x, block: s.cir.now, checked: checked, to: where_to });
+        drop list_push(@s.fillings, Filling{ filler: filler, call: x, block: s.cir.now, checked: checked, to: steps[s.fillers[filler].to & 7i64], step: s.cir.ins.count });
+        filler = raw filler_of(s, x, filler + 1i64);
     }
     if (x.count <= d.count) { c.sig.fixed_count = args.count; }
     if (d.proto == Proto.Open) { c.sig.fixed_count = before; }

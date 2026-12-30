@@ -1,0 +1,243 @@
+// What the C library's functions on memory and text ask for, whatever a header says of it: pointers that aren't null, places that don't overlap, text
+// that ends, and a length that something could have. How much they write and read is looked at in lower/overflows.npk.
+
+mod:library;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+use "./convert.npk".*;
+use "./doubts.npk".*;
+use "./room.npk".*;
+use "./settled.npk".*;
+use "./types.npk".*;
+
+// A name, and then a letter for each argument: what's there is written (w) or read (r), as many bytes as the argument n says; it's text (s), or text of n
+// bytes at most (u); text is put there (t), or added to what's there (a). And ~ is for the ones whose places can't overlap.
+fixed string[38]:LIBRARY = [
+    "memcpy wrn~", "mempcpy wrn~", "memmove wrn", "memset w.n", "memcmp rrn", "bcmp rrn", "memchr r.n", "bcopy rwn", "bzero wn", "strcpy ts~", "stpcpy ts~",
+    "strcat as~", "strncpy wun~", "stpncpy wun~", "strncat aun~", "strlen s", "strnlen un", "strcmp ss", "strncmp uun", "strcasecmp ss", "strncasecmp uun",
+    "strchr s.", "strrchr s.", "strstr ss", "strspn ss", "strcspn ss", "strpbrk ss", "strdup s", "strndup un", "puts s", "fputs s.", "sprintf ts", "vsprintf ts",
+    "snprintf .ns", "vsnprintf .ns", "printf s", "fprintf .s", "index s." ];
+
+pub func:bare_pointer = ExprId(Session->:s, ExprId:e) never fails {
+    ExprId:p = e;
+    while (s.exprs[p.i].op == EOp.Cast && raw is_pointer(s, s.exprs[p.i].ty) && raw is_pointer(s, raw type_of(s, s.exprs[p.i].a))) unbounded { p = s.exprs[p.i].a; }            // the tree ends
+    pass p;
+};
+
+fixed string:NULLS = " nonnull format all ";
+fixed string:OVERLAPS = " restrict all ";
+fixed string:READS = " stringop-overread fortify-source ";
+
+// The letters for this function, or "".
+func:letters_for = string(string:name) never fails {
+    for (int64:i in 0i64...38i64) {
+        int64:n = name.len;
+        if (LIBRARY[i].len <= n || LIBRARY[i].ptr[n] != 32u8) { continue; }
+        bool:it = true;
+        for (int64:k in 0i64...n) { if (LIBRARY[i].ptr[k] != name.ptr[k]) { it = false; break; } }
+        if (it) { pass (string_slice(LIBRARY[i], n + 1i64, LIBRARY[i].len) ?| "") + ""; }
+    }
+    pass "";
+};
+
+// Where a pointer points, as far from something as the text says.
+struct:Spot = { ExprId:from; bool:is_place; int64:offset; };
+
+func:spot_of = Spot(Session->:s, ExprId:e) never fails {
+    Spot:r = Spot{ from: e, is_place: false, offset: 0i64 };
+    while (true) unbounded {                    // the tree ends
+        Expr:x = s.exprs[r.from.i];
+        if (x.op == EOp.Cast && raw is_pointer(s, x.ty) && raw is_pointer(s, raw type_of(s, x.a))) { r.from = x.a; continue; }
+        if (x.op == EOp.PtrAdd && x.c.i == 0i64 && raw is_int(s, x.b)) { r.offset = r.offset +% (s.exprs[x.b.i].v =>! int64) *% x.n; r.from = x.a; continue; }
+        if (x.op != EOp.AddrOf) { pass r; }
+        ExprId:at = x.a;
+        while (s.exprs[at.i].op == EOp.Member && !s.members[s.exprs[at.i].n].is_bits) unbounded { r.offset += s.members[s.exprs[at.i].n].offset; at = s.exprs[at.i].a; }
+        if (s.exprs[at.i].op == EOp.Deref) { r.from = s.exprs[at.i].a; continue; }
+        r.from = at;
+        r.is_place = true;
+        pass r;
+    }
+    pass r;
+};
+
+// A number that's known now, or -1.
+func:known = int128(Session->:s, ExprId:e) never fails {
+    ExprId:v = raw settled(s, e, true);
+    pass is (raw is_int(s, v)) : s.exprs[v.i].v =>! int128 : -1i128;
+};
+
+func:check_overlap = NIL(Session->:s, string:name, Expr:call, string:letters) never fails {
+    ExprId:to = s.elist[call.n];
+    ExprId:from = s.elist[call.n + 1i64];
+    Spot:a = raw spot_of(s, to);
+    Spot:b = raw spot_of(s, from);
+    if (a.is_place != b.is_place || s.exprs[a.from.i].op == EOp.Int || !(raw same_expression(s, a.from, b.from)) || !(raw is_asked(s, call.loc, OVERLAPS))) { pass NIL; }
+    int64:apart = is (a.offset > b.offset) : a.offset - b.offset : b.offset - a.offset;
+    int128:n = -1i128;
+    if (letters.ptr[2i64] == 110u8) { n = raw known(s, s.elist[call.n + 2i64]); }
+    int64:len = is (letters.ptr[1i64] != 114u8) : raw text_length(s, from) : -1i64;
+    if (len >= 0i64 && (n < 0i128 || n > (len => int128))) { n = (len => int128) + 1i128; }
+    if (apart == 0i64) {
+        if (n == 0i128) { pass NIL; }
+        pass raw warn_as(s, call.loc, OVERLAPS, TYP + 302i64, `"&{name}" copies from one place to another, and here that's the same one`);
+    }
+    if (n <= (apart => int128)) { pass NIL; }
+    pass raw warn_as(s, call.loc, OVERLAPS, TYP + 302i64, `"&{name}" is for places that don't overlap, and with &{n =>! int64} bytes these do: one starts &{apart} byte&{is (apart == 1i64) : "" : "s"} after the other`);
+};
+
+// Something the program calls `nonstring`: it needn't have a 0 at its end.
+pub func:is_no_text = bool(Session->:s, ExprId:e) never fails {
+    Spot:p = raw spot_of(s, e);
+    if (!p.is_place) {
+        Expr:x = s.exprs[p.from.i];
+        pass x.op == EOp.Load && s.exprs[x.a.i].op == EOp.Var && s.decls[s.exprs[x.a.i].n].no_string;
+    }
+    pass s.exprs[p.from.i].op == EOp.Var && s.decls[s.exprs[p.from.i].n].no_string;
+};
+
+// Is what `e` points at known up to where it stops, with no 0 in it? The answer is how much there is, or -1.
+func:endless = int64(Session->:s, ExprId:e) never fails {
+    Fixed:at = raw fixed_value(s, e);
+    if (!at.fine || at.base != Base.Decl || at.minus != 0i64 || !(raw is_complete(s, s.decls[at.n].ty))) { pass -1i64; }
+    int64:left = raw size_of(s, s.decls[at.n].ty) - at.add;
+    if (left <= 0i64 || left > 1048576i64) { pass -1i64; }
+    for (int64:i in 0i64...left) { if ((raw letter(s, at, i)) <= 0i64) { pass -1i64; } }
+    pass left;
+};
+
+fixed int128:MOST = 9223372036854775807i128;            // nothing has more bytes than that
+
+// A parameter that's `restrict` is the only way to what it points at, so nothing else that's passed can point there. Where it's only read, that does no harm.
+pub func:check_alone = NIL(Session->:s, Decl:d, Expr:call) never fails {
+    if (d.alone == 0i64 || !(raw is_asked(s, call.loc, OVERLAPS))) { pass NIL; }
+    for (int64:i in 0i64...call.count) {
+        if (i >= 62i64 || (d.alone & (1i64 << i)) == 0i64) { continue; }
+        ExprId:e = raw bare_pointer(s, s.elist[call.n + i]);
+        if (s.exprs[e.i].op == EOp.Int) { continue; }
+        for (int64:k in 0i64...call.count) {
+            if (k == i || !(raw is_pointer(s, raw type_of(s, s.elist[call.n + k]))) || !(raw same_expression(s, e, raw bare_pointer(s, s.elist[call.n + k])))) { continue; }
+            pass raw warn_as(s, call.loc, OVERLAPS, TYP + 302i64, `argument &{i + 1i64} is "restrict" for "&{raw name_of(s, d.name)}", so nothing else points there, and here argument &{k + 1i64} is the same`);
+        }
+    }
+    pass NIL;
+};
+
+fixed string:SMALL = " stringop-overflow all ";
+
+// What a function says of how much there is where its parameters point: `int a[4]`, `int a[static 4]`, and access(read_only, 1, 2).
+pub func:check_asked = NIL(Session->:s, Decl:d, Expr:call) never fails {
+    int64:i = d.promises;
+    while (i >= 0i64) unbounded {                       // the chain ends
+        Promised:p = s.promises[i];
+        i = p.next;
+        bool:by_array = p.says == Promise.Room || p.says == Promise.FullRoom;
+        bool:by_length = p.says == Promise.RoomBy && p.n / BY_PARAMETER < STARRED;
+        if (by_length) { p.m = p.n / BY_PARAMETER; p.n = p.n % BY_PARAMETER; }
+        bool:by_number = by_length || p.says == Promise.Reads || p.says == Promise.Writes || p.says == Promise.Changes;
+        if (!by_array && !by_number || p.n < 1i64 || p.n > call.count) { continue; }
+        ExprId:e = s.elist[call.n + p.n - 1i64];
+        if (!(raw is_pointer(s, raw type_of(s, e)))) { continue; }
+        int64:want = p.m;
+        if (by_number) {
+            QT:ty = raw elem_of(s, raw type_of(s, e));
+            int128:count = is (p.m > 0i64 && p.m <= call.count) : raw known(s, s.elist[call.n + p.m - 1i64]) : (is (p.m == 0i64) : 1i128 : -1i128);
+            if (count <= 0i128 || count > 1099511627776i128) { continue; }
+            want = (count =>! int64) * (is (raw is_void(s, ty) || !(raw is_complete(s, ty)) || raw is_variable(s, ty)) : 1i64 : raw size_of(s, ty));
+        }
+        if (raw is_null_here(s, e)) {
+            if (p.says != Promise.FullRoom && !(by_number && !by_length && p.m > 0i64)) { continue; }
+            drop warn_as(s, call.loc, NULLS, TYP + 267i64, `argument &{p.n} is a null pointer, and "&{raw name_of(s, d.name)}" wants &{want} byte&{is (want == 1i64) : "" : "s"} there`);
+            continue;
+        }
+        Room:r = raw room_for(s, e, true);
+        if (r.all < 0i64 || r.all >= want) { continue; }
+        string:names = is (p.says == Promise.Reads) : READS + "" : SMALL + "";
+        string:left = is (r.all == 0i64) : "nothing" + "" : `only &{r.all}`;
+        drop warn_as(s, call.loc, names, TYP + 367i64, `"&{raw name_of(s, d.name)}" wants &{want} byte&{is (want == 1i64) : "" : "s"} where argument &{p.n} points, and there's &{left}`);
+    }
+    pass NIL;
+};
+
+// Is it a function whose arguments have had a look here?
+pub func:check_library = bool(Session->:s, Decl:d, Expr:call) never fails {
+    if (s.opt.no_builtin || d.linkage != Linkage.External) { pass false; }
+    string:name = raw name_of(s, d.name);
+    if (name.len < 4i64 || name.len > 11i64) { pass false; }
+    string:letters = raw letters_for(name);
+    int64:count = letters.len;
+    if (count > 0i64 && letters.ptr[count - 1i64] == 126u8) { count -= 1i64; }
+    if (count == 0i64 || call.count < count) { pass false; }
+    int128:n = -1i128;
+    bool:has_length = false;
+    for (int64:i in 0i64...count) { if (letters.ptr[i] == 110u8) { has_length = true; n = raw known(s, s.elist[call.n + i]); } }
+    // What's written with a length has its own message.
+    bool:huge = has_length && n > MOST && letters.ptr[0i64] != 119u8 && letters.ptr[0i64] != 97u8 && letters.ptr[0i64] != 46u8;
+    if (huge && raw is_asked(s, call.loc, READS)) { drop warn_as(s, call.loc, READS, TYP + 365i64, `"&{name}" is asked for &{n =>! uint64} bytes here, and nothing is that long`); }
+    for (int64:i in 0i64...count) {
+        uint8:c = letters.ptr[i];
+        ExprId:e = s.elist[call.n + i];
+        if (c == 46u8 || c == 110u8 || !(raw is_pointer(s, raw type_of(s, e)))) { continue; }
+        bool:always = c == 115u8 || c == 116u8 || c == 97u8;
+        if ((always || n > 0i128) && raw is_null_here(s, e)) {
+            drop warn_as(s, call.loc, NULLS, TYP + 267i64, `argument &{i + 1i64} is a null pointer, and "&{name}" needs something there`);
+            continue;
+        }
+        if (c != 115u8 && c != 117u8 && c != 97u8) { continue; }
+        int64:room = raw endless(s, e);
+        if (room >= 0i64 && (c == 115u8 || c == 117u8 && n > (room => int128))) {
+            drop warn_as(s, call.loc, READS, TYP + 365i64, `argument &{i + 1i64} has no 0 at its end, so "&{name}" reads on past it`);
+        }
+        else if (c != 117u8 && raw is_no_text(s, e)) {
+            drop warn_as(s, call.loc, READS, TYP + 365i64, `argument &{i + 1i64} has the attribute "nonstring", so there needn't be a 0 at its end, and "&{name}" looks for one`);
+        }
+    }
+    if (letters.ptr[letters.len - 1i64] == 126u8) { drop check_overlap(s, name, call, letters); }
+    pass true;
+};
+
+// The arguments that say how much room a function makes: an attribute of its own does, or it's malloc or one like it. 0 is for none.
+func:room_numbers = Promised(Session->:s, Decl:d) never fails {
+    Promised:r = Promised{ says: Promise.Room, n: d.room_by, m: d.room_times, loc: d.loc, next: 0i64 };
+    if (r.n != 0i64 || s.opt.no_builtin || d.linkage != Linkage.External) { pass r; }
+    if (raw sym_reads(s, d.name, "malloc")) { r.n = 1i64; }
+    if (raw sym_reads(s, d.name, "calloc")) { r.n = 1i64; r.m = 2i64; }
+    if (raw sym_reads(s, d.name, "realloc") || raw sym_reads(s, d.name, "aligned_alloc")) { r.n = 2i64; }
+    pass r;
+};
+
+fixed string:MUCH = " alloc-size-larger-than ";
+fixed string:NOTHING = " alloc-zero ";
+
+pub func:check_room_asked = NIL(Session->:s, Decl:d, Expr:call) never fails {
+    Promised:by = raw room_numbers(s, d);
+    if (by.n == 0i64 || by.n > call.count || by.m > call.count) { pass NIL; }
+    int128:a = raw known(s, s.elist[call.n + by.n - 1i64]);
+    int128:b = is (by.m > 0i64) : raw known(s, s.elist[call.n + by.m - 1i64]) : 1i128;
+    if ((a == 0i128 || b == 0i128) && !(raw sym_reads(s, d.name, "realloc")) && raw is_asked(s, call.loc, NOTHING)) {
+        pass raw warn_as(s, call.loc, NOTHING, TYP + 383i64, `"&{raw name_of(s, d.name)}" is asked for nothing here`);
+    }
+    // A number that isn't known is -1. So is what (size_t) -1 would be with a sign.
+    int128:most = is (s.opt.most_room >= 0i64) : s.opt.most_room => int128 : MOST;
+    bool:signed_one = !(raw is_unsigned(s, raw type_of(s, s.elist[call.n + by.n - 1i64])));
+    if (signed_one && a < -1i128) { a = MOST + MOST; }
+    if (a < 0i128 || b < 0i128 || a <= most && (b == 0i128 || a <= most / b) || a == 0i128) { pass NIL; }
+    pass raw warn_as(s, call.loc, MUCH, TYP + 382i64, `"&{raw name_of(s, d.name)}" is asked for more than &{is (s.opt.most_room >= 0i64) : `&{s.opt.most_room} bytes` : "there can be"} here`);
+};
+
+// Is it a null pointer, or can `c ? p : 0` be one?
+pub func:is_null_here = bool(Session->:s, ExprId:e) never fails {
+    ExprId:v = raw settled(s, e, true);
+    Expr:x = s.exprs[v.i];
+    if (x.op == EOp.Cast && raw is_pointer(s, x.ty)) { pass raw is_null_here(s, x.a); }
+    if (x.op == EOp.Cond) { pass raw is_null_here(s, x.b) || raw is_null_here(s, x.c); }
+    if (x.op == EOp.Comma) { pass raw is_null_here(s, x.b); }
+    pass raw is_int(s, v) && x.v == 0u128;
+};

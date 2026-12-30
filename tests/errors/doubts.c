@@ -32,7 +32,7 @@ struct S g16 = { 1 }; //~ warning TYP-271
 int f17() { return 1; }
 void f18(void) { lab: ; } //~ warning TYP-230
 int f19(int x) { return x == 1 ? x = 2 : 3, x; }
-void f20(char *p) { if (p == "abc") puts(p); memset(p, 0, sizeof(p)); strncpy(p, "abc", 3); } //~ warning TYP-218 TYP-300
+void f20(char *p) { if (p == "abc") puts(p); memset(p, 0, sizeof(p)); strncpy(p, "abc", 3); } //~ warning TYP-218 TYP-300 TYP-390
 int f21(int x) { if (x) //~ warning TYP-236
     return 1;
     x++;

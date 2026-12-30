@@ -1,0 +1,152 @@
+// What GNU's asm asks of its operands. Whoever wrote one with a mistake in it gets no other help: LLVM takes the constraints as they come.
+
+mod:asm_checks;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../lower/asm.npk".register_called;
+use "../sema/convert.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+
+func:has = bool(Session->:s, AsmOperand:o, uint8:c) never fails {
+    for (int64:i in 0i64...o.len) { if (s.text[o.at + i] == c) { pass true; } }
+    pass false;
+};
+
+fixed string:NAMED = " rax eax ax al ah rbx ebx bx bl bh rcx ecx cx cl ch rdx edx dx dl dh rsi esi si sil rdi edi di dil rbp ebp bp bpl rsp esp sp spl ";
+// Letters that stand for one register each, and where that is in NAMED.
+fixed string:ALONE = "abcdSD";
+
+// Which of a, b, c, d, si and di `name` is a part of: 0 to 5. Otherwise -1.
+func:family = int64(string:name) never fails {
+    string:it = " " + name + " ";
+    int64[6]:ends = [ 17i64, 34i64, 51i64, 68i64, 83i64, 98i64 ];
+    for (int64:i in 0i64..NAMED.len - it.len) {
+        bool:same_here = true;
+        for (int64:k in 0i64...it.len) { if (NAMED.ptr[i + k] != it.ptr[k]) { same_here = false; break; } }
+        if (!same_here) { continue; }
+        for (int64:f in 0i64...6i64) { if (i < ends[f]) { pass f; } }
+        pass 6i64;                                  // rbp and rsp
+    }
+    pass -1i64;
+};
+
+// `name` starts with `first`, and what's left of it is a number below `most`.
+func:is_numbered = bool(string:name, string:first, int64:most, bool:sized) never fails {
+    int64:stop = name.len;
+    if (sized && stop > 0i64) { uint8:c = name.ptr[stop - 1i64]; if (c == 100u8 || c == 119u8 || c == 98u8) { stop -= 1i64; } }     // r8d, r8w, r8b
+    if (stop <= first.len || stop > first.len + 2i64) { pass false; }
+    for (int64:i in 0i64...first.len) { if (name.ptr[i] != first.ptr[i]) { pass false; } }
+    int64:n = 0i64;
+    for (int64:i in first.len...stop) { uint8:c = name.ptr[i]; if (c < 48u8 || c > 57u8) { pass false; } n = n * 10i64 + ((c - 48u8) => int64); }
+    pass n < most;
+};
+
+// Is it a register, or one of the words that can stand among those that an asm changes? GCC takes its own numbers for them too.
+pub func:is_register = bool(string:name) never fails {
+    if (raw family(name) >= 0i64) { pass true; }
+    if (raw is_numbered(name, "r", 32i64, true) || raw is_numbered(name, "", 77i64, false)) { pass true; }
+    if (raw is_numbered(name, "xmm", 32i64, false) || raw is_numbered(name, "ymm", 32i64, false) || raw is_numbered(name, "zmm", 32i64, false)) { pass true; }
+    if (raw is_numbered(name, "mm", 8i64, false) || raw is_numbered(name, "k", 8i64, false)) { pass true; }
+    string[17]:words = [ "cc", "memory", "redzone", "flags", "fpsr", "fpcr", "dirflag", "frame", "argp", "st", "st(0)", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)" ];
+    for (int64:i in 0i64...17i64) { if (raw name.eq(words[i])) { pass true; } }
+    pass raw name.eq("st(7)");
+};
+
+// The one register that this constraint leaves for the operand, or -1.
+func:only_one = int64(Session->:s, AsmOperand:o) never fails {
+    int64:which = -1i64;
+    for (int64:i in 0i64...o.len) {
+        uint8:c = s.text[o.at + i];
+        if (c == 61u8 || c == 43u8 || c == 38u8 || c == 37u8) { continue; }                        // = + & %
+        int64:k = -1i64;
+        for (int64:f in 0i64...6i64) { if (ALONE.ptr[f] == c) { k = f; } }
+        if (k < 0i64 || which >= 0i64) { pass -1i64; }
+        which = k;
+    }
+    pass which;
+};
+
+fixed string:FULL = "there's no register left for this one: the only one that it can be in is taken";
+
+// Two outputs can't be in one register, nor two inputs, and none that's changed besides can have either.
+func:check_room = NIL(Session->:s, AsmStmt:x) never fails {
+    int64[6]:out = [ 0i64, 0i64, 0i64, 0i64, 0i64, 0i64 ];
+    int64[6]:ins = [ 0i64, 0i64, 0i64, 0i64, 0i64, 0i64 ];
+    for (int64:i in 0i64...x.clobber_count) {
+        int64:f = raw family(raw register_called(s, s.asm_clobbers[x.clobbers + i]));
+        if (f >= 0i64 && f < 6i64) { out[f] = 1i64; ins[f] = 1i64; }
+    }
+    for (int64:i in 0i64...x.outs + x.ins) {
+        AsmOperand:o = s.asm_operands[x.first + i];
+        int64:f = raw only_one(s, o);
+        if (f < 0i64) { continue; }
+        bool:is_out = i < x.outs;
+        if (is (is_out) : out[f] != 0i64 : ins[f] != 0i64) { pass raw err(s, s.exprs[o.e.i].loc, SYN + 106i64, FULL); }
+        if (is_out) { out[f] = 1i64; if (raw has(s, o, 43u8) || raw has(s, o, 38u8)) { ins[f] = 1i64; } } else { ins[f] = 1i64; }
+    }
+    pass NIL;
+};
+
+func:check_names = NIL(Session->:s, AsmStmt:x) never fails {
+    int64:operands = x.outs + x.ins;
+    for (int64:i in 1i64...operands + x.label_count) {
+        SymId:name = is (i < operands) : s.asm_operands[x.first + i].name : s.labels[s.asm_labels[x.labels + i - operands].i].name;
+        if (name.i == 0i64) { continue; }
+        for (int64:k in 0i64...i) {
+            SymId:other = is (k < operands) : s.asm_operands[x.first + k].name : s.labels[s.asm_labels[x.labels + k - operands].i].name;
+            if (other.i == name.i) { pass raw err(s, x.loc, SYN + 107i64, `two of the operands and labels of this asm are called "&{raw name_of(s, name)}"`); }
+        }
+    }
+    pass NIL;
+};
+
+func:check_operand = NIL(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out) never fails {
+    Loc:loc = s.exprs[o.e.i].loc;
+    if (is_out && !(raw has(s, o, 61u8)) && !(raw has(s, o, 43u8))) { drop err(s, loc, SYN + 106i64, "an asm writes to this, so its constraint starts with = or +"); }
+    if (!is_out && (raw has(s, o, 61u8) || raw has(s, o, 43u8) || raw has(s, o, 38u8))) { drop err(s, loc, SYN + 106i64, "an asm only reads this, so its constraint has no =, + or &"); }
+    if (raw is_bad_expr(s, o.e)) { pass NIL; }
+    if (raw is_void(s, raw type_of(s, o.e))) { drop err(s, loc, SYN + 106i64, "there's nothing in a \"void\" for an asm to use"); }
+    // in memory, and nowhere else
+    bool:memory = false;
+    for (int64:i in 0i64...o.len) {
+        uint8:c = s.text[o.at + i];
+        if (c == 109u8) { memory = true; continue; }
+        if (c != 61u8 && c != 43u8 && c != 37u8 && c != 42u8 && c != 38u8) { memory = false; break; }
+    }
+    if (memory && raw is_bit_field(s, o.e)) { drop err(s, loc, SYN + 51i64, "an asm wants this in memory, and a bit-field has no address of its own"); }
+    if (memory && s.exprs[o.e.i].op == EOp.Var && s.decls[s.exprs[o.e.i].n].is_register) {
+        drop err(s, loc, SYN + 51i64, `an asm wants this in memory, and "&{raw name_of(s, s.decls[s.exprs[o.e.i].n].name)}" was declared "register"`);
+    }
+    pass NIL;
+};
+
+func:alternatives = int64(Session->:s, AsmOperand:o) never fails {
+    int64:n = 1i64;
+    for (int64:i in 0i64...o.len) { if (s.text[o.at + i] == 44u8) { n += 1i64; } }
+    pass n;
+};
+
+pub func:check_asm = NIL(Session->:s, AsmStmt:x) never fails {
+    if (x.basic) { pass NIL; }
+    int64:operands = x.outs + x.ins;
+    for (int64:i in 0i64...operands) {
+        AsmOperand:o = s.asm_operands[x.first + i];
+        drop check_operand(s, x, o, i < x.outs);
+        if (raw alternatives(s, o) != raw alternatives(s, s.asm_operands[x.first])) {
+            drop err(s, s.exprs[o.e.i].loc, SYN + 106i64, "the constraints of an asm all have as many commas, for as many ways to choose");
+        }
+    }
+    if (operands + x.label_count > 30i64) { drop err(s, x.loc, SYN + 106i64, "an asm can have 30 operands, and this one has more"); }
+    for (int64:i in 0i64...x.clobber_count) {
+        SymId:c = s.asm_clobbers[x.clobbers + i];
+        if (!(raw is_register(raw register_called(s, c)))) { drop err(s, x.loc, SYN + 108i64, `"&{raw name_of(s, c)}" is no register that this asm could change`); }
+    }
+    drop check_names(s, x);
+    pass raw check_room(s, x);
+};

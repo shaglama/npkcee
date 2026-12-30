@@ -37,7 +37,7 @@ void f13(void) { __asm__("" : "+r"(a)); __asm__("" : "+m"(a)); __asm__("" : : "g
 constexpr _BitInt(200) k = 0x7fffffffffffffffffffffffffffffffffffffffffwb;
 static_assert(k == 0x7fffffffffffffffffffffffffffffffffffffffffwb);
 static_assert(k + 1 == k); //~ error CEV-002
-constexpr _BitInt(200) k2 = a; //~ error CEV-003 CEV-004
+constexpr _BitInt(200) k2 = a; //~ error CEV-007
 int array[0x7fffffffffffffffffffffffffffffffffffffffffwb]; //~ error TYP-084
 _BitInt(0) z0; //~ error SYN-012
 _BitInt(1) z1; //~ error SYN-012

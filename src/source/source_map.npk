@@ -57,15 +57,21 @@ func:take_in = NIL(Session->:s, string:from) never fails {
         if (c == BACKSLASH) {
             int64:next = raw joined(from, i + used - 1i64);
             if (next > 0i64) {
+                if (used == 3i64) { drop list_push(@s.trigraphs, Trigraph{ at: s.text.count, last: 47u8, line: s.lines.count }); }
                 drop list_push(@s.lines, s.text.count - start);
                 i = next;
                 continue;
             }
         }
+        if (used == 3i64) { drop list_push(@s.trigraphs, Trigraph{ at: s.text.count, last: from.ptr[i + 2i64], line: -1i64 }); }
         i += used;
         if (c == RETURN) {
             if (i < from.len && from.ptr[i] == NEWLINE) { i += 1i64; }
             c = NEWLINE;
+        }
+        if (c == 226u8 && i + 1i64 < from.len && (from.ptr[i] == 128u8 || from.ptr[i] == 129u8)) {
+            uint8:last = from.ptr[i + 1i64];        // U+200E, U+202A to E or U+2066 to 9
+            if (last == 142u8 || last == 143u8 || last >= 170u8 && last <= 174u8 || last >= 166u8 && last <= 169u8) { s.turned = true; }
         }
         if (c >= 128u8 && s.opt.files_in != Charset.Utf8) {
             int64:which = raw character_of(s.opt.files_in, c => int64);

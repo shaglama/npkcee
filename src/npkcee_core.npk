@@ -140,6 +140,31 @@ func:plain_path = string(string:path, string:here) never fails {
 };
 
 // An option that starts with -W, but for -Werror and -Wno-error. Nothing comes of the name of a warning that npkcee doesn't have.
+// Is `word` in `list`, which has a comma after each?
+func:has_word = bool(string:list, string:word) never fails {
+    int64:from = 0i64;
+    for (int64:i in 0i64...list.len) {
+        if (list.ptr[i] != 44u8) { continue; }
+        if (raw (raw part(list, from, i)).eq(word)) { pass true; }
+        from = i + 1i64;
+    }
+    pass false;
+};
+
+// A number of bytes, with a word for how many of them each is, such as 64KiB.
+func:bytes_in = int64(string:t) never fails {
+    int64:n = 0i64;
+    int64:i = 0i64;
+    while (i < t.len && t.ptr[i] >= 48u8 && t.ptr[i] <= 57u8) decreases t.len - i { if (n < 1152921504606846976i64) { n = n *% 10i64 +% ((t.ptr[i] - 48u8) => int64); } i += 1i64; }
+    string:letters = "kMGTPE";
+    for (int64:k in 0i64...letters.len) {
+        if (i >= t.len || t.ptr[i] != letters.ptr[k] && !(k == 0i64 && t.ptr[i] == 75u8)) { continue; }
+        int64:each = is (i + 1i64 < t.len && t.ptr[i + 1i64] == 105u8) : 1024i64 : 1000i64;
+        for (int64:j in 0i64..k) { n = is (n > 9007199254740992i64) : 9223372036854775807i64 : n * each; }
+    }
+    pass is (t.len == 0i64) : -1i64 : n;
+};
+
 func:read_wish = NIL(Session->:s, string:a) never fails {
     if (raw starts(a, "-Wno-attributes=")) {
         if (!(raw hush_attributes(s, raw part(a, 16i64, a.len)))) { drop complain(s, `"&{a}" needs VENDOR::NAME or VENDOR:: after the =, or some of them with commas between them`); }
@@ -156,6 +181,13 @@ func:read_wish = NIL(Session->:s, string:a) never fails {
     drop list_push(@s.opt.wishes, w);
     if (raw a.eq("-Wformat=2")) { drop list_push(@s.opt.wishes, Wish{ what: Said.On, name: raw intern(s, "format-2") }); }
     if (raw starts(a, "-Wimplicit-fallthrough=") && a.len == 24i64) { s.opt.comment_level = (a.ptr[23i64] => int64) - 48i64; }
+    if (raw starts(a, "-Walloc-size-larger-than=")) { s.opt.most_room = raw bytes_in(raw part(a, 25i64, a.len)); }
+    if (raw starts(a, "-Wbidi-chars")) {
+        string:list = is (a.len > 13i64) : raw part(a, 13i64, a.len) + "," : "any,";
+        s.opt.bidi_off = raw has_word(list, "none");
+        s.opt.bidi_any = raw has_word(list, "any");
+        s.opt.bidi_numbers = raw has_word(list, "ucn");
+    }
     if (what == Said.On && raw a.eq("-Wsystem-headers")) { s.opt.of_system = true; }
     pass NIL;
 };

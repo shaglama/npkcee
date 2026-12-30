@@ -2068,7 +2068,7 @@ void l(void) { d[memset(d, 0, 9) != 0]++; d[memset(d, 0, 9) != 0] += 2; }
 void m(void) { static int once = 1; if (once) memset(d, 0, 9); _Static_assert(sizeof(memset(d, 0, 9)) == 8, ""); int v[k + (memset(d, 0, 9) != 0)]; (void)sizeof v; }
 """
 for line, told in each({"once.c": ONCE}, [f"$CC {how} -c once.c" for how in ("-O0", "-O2 -U_FORTIFY_SOURCE", "-O2 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3", "-g", "-fPIC -O1 -U_FORTIFY_SOURCE")], NPKCEE):
-    check(line, {n: len(k) for n, k in kinds("once.c", told[2]).items()} == {4: 1, 5: 3, 6: 1, 7: 3, 8: 2, 9: 1, 10: 2, 11: 1, 13: 2, 14: 2}, told[2])
+    check(line, {n: len(k) for n, k in kinds("once.c", told[2]).items()} == {4: 1, 5: 4, 6: 1, 7: 3, 8: 3, 9: 1, 10: 2, 11: 1, 13: 2, 14: 2}, told[2])
 # What an initializer gives a member `char a[];` is beyond the variable's type, and the initializer can be in another file, or further on. Then nobody knows how much room there is, and a
 # program that keeps to it goes on. One that has no initializer has only what its type says.
 MORE = {"f.h": "#include <stdio.h>\n#include <string.h>\nstruct f { int n; char a[]; };\nstruct o { int m; struct f in; };\nextern struct f there;\n#define SIZES(e) printf(\"%zd %zd %zd %zd\\n\", __builtin_object_size(e, 0), __builtin_object_size(e, 1), __builtin_object_size(e, 2), __builtin_object_size(e, 3))\n",

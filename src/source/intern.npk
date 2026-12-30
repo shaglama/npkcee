@@ -2,6 +2,7 @@
 
 mod:intern;
 
+use "../contracts/attribute_table.npk".*;
 use "../contracts/builtin_list.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/handles.npk".*;
@@ -46,7 +47,7 @@ pub func:intern_hashed = SymId(Session->:s, int64:at, int64:len, uint64:hash) ne
     int64:n = s.syms.count;
     s.sym_slots[slot =>! int64] = n =>! int32;
     drop list_push(@s.syms, Symbol{
-        at: at, len: len, hash: hash, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL, bound: 0i64, poisoned: NO_LOC, math: 0i64, foretold: 0i64 });
+        at: at, len: len, hash: hash, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL, bound: 0i64, poisoned: NO_LOC, math: 0i64, attribute: 0i64, foretold: 0i64 });
     if (n * 4i64 > s.sym_slots.count * 3i64) { drop grow(s); }
     pass SymId{ i: n };
 };
@@ -143,7 +144,7 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop word(s, "pragma", Word.Pragma); drop word(s, "embed", Word.Embed); drop word(s, "ident", Word.Ident);
     drop word(s, "defined", Word.Defined); drop word(s, "__has_include", Word.HasInclude);
     drop word(s, "__has_include_next", Word.HasIncludeNext); drop word(s, "__has_embed", Word.HasEmbed);
-    drop word(s, "__has_c_attribute", Word.HasCAttribute); drop word(s, "__has_attribute", Word.HasAttribute);
+    drop word(s, "__has_c_attribute", Word.HasCAttribute); drop word(s, "__has_cpp_attribute", Word.HasCAttribute); drop word(s, "__has_attribute", Word.HasAttribute);
     drop word(s, "__has_builtin", Word.HasBuiltin); drop word(s, "__has_feature", Word.HasFeature);
     drop word(s, "__has_extension", Word.HasExtension);
     drop word(s, "__VA_ARGS__", Word.VaArgs); drop word(s, "__VA_OPT__", Word.VaOpt); drop word(s, "_Pragma", Word.PragmaOp);
@@ -174,13 +175,15 @@ pub func:fill_words = NIL(Session->:s) never fails {
         "designated_init", "flag_enum", "interrupt", "noinit", "persistent" ];
     for (int64:i in 0i64...16i64) { drop word_both(s, hints[i], Word.Hint); }
     // What these say is for GCC's own passes and analyser, or for another language.
-    string[25]:said = [ "noclone", "no_icf", "no_split_stack", "no_stack_limit", "null_terminated_string_arg", "tainted_args", "expected_throw", "fd_arg", "fd_arg_read", "fd_arg_write",
-        "nodirect_extern_access", "objc_nullability", "objc_root_class", "warn_if_not_aligned", "warn_unused", "access", "simd", "target_clones", "cf_check", "indirect_return",
+    string[20]:said = [ "noclone", "no_icf", "no_split_stack", "no_stack_limit", "tainted_args", "expected_throw",
+        "nodirect_extern_access", "objc_nullability", "objc_root_class", "warn_if_not_aligned", "warn_unused", "simd", "target_clones", "cf_check", "indirect_return",
         "function_return", "indirect_branch", "leaf", "uncounted", "ms_hook_prologue" ];
-    for (int64:i in 0i64...25i64) { drop known(s, said[i]); }
+    for (int64:i in 0i64...20i64) { drop known(s, said[i]); }
     drop word_both(s, "optimize", Word.Optimize); drop word_both(s, "assume_aligned", Word.AlignedPlace); drop word_both(s, "copy", Word.CopyFrom); drop word_both(s, "assume", Word.Assume);
     drop word_both(s, "nothrow", Word.Nothrow);
-    drop word_both(s, "alloc_size", Word.AllocSize); drop known(s, "alloc_align");
+    drop word_both(s, "alloc_size", Word.AllocSize); drop word_both(s, "alloc_align", Word.AllocAlign); drop word_both(s, "access", Word.Access);
+    drop word_both(s, "null_terminated_string_arg", Word.EndsInZero); drop word_both(s, "fd_arg", Word.Descriptor); drop word_both(s, "fd_arg_read", Word.Descriptor);
+    drop word_both(s, "fd_arg_write", Word.Descriptor);
     drop word_both(s, "returns_nonnull", Word.GivesPlace); drop word_both(s, "no_instrument_function", Word.Unwatched); drop word_both(s, "stack_protect", Word.Guarded);
     drop word_both(s, "unavailable", Word.Unavailable);
     drop known(s, "bounded"); drop word_both(s, "nonstring", Word.NonString);
@@ -193,6 +196,12 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop known(s, "externally_visible");
     drop known(s, "unsequenced"); drop known(s, "reproducible"); drop known(s, "no_reorder"); drop word_both(s, "target", Word.Target);
     drop word(s, "memory", Word.Memory); drop word(s, "cc", Word.Cc);
+    for (int64:i in 0i64...ATTRIBUTES) {
+        SymId:plain_one = raw intern(s, CALLED[i]);
+        s.syms[plain_one.i].attribute = i + 1i64;
+        SymId:low_one = raw intern(s, `__&{CALLED[i]}__`);
+        s.syms[low_one.i].attribute = i + 1i64;
+    }
     pass NIL;
 };
 
@@ -207,7 +216,7 @@ pub func:fill_keywords = NIL(Session->:s) never fails {
     drop key(s, "static", Tok.KwStatic); drop key(s, "struct", Tok.KwStruct); drop key(s, "switch", Tok.KwSwitch);
     drop key(s, "typedef", Tok.KwTypedef); drop key(s, "union", Tok.KwUnion); drop key(s, "unsigned", Tok.KwUnsigned);
     drop key(s, "void", Tok.KwVoid); drop key(s, "volatile", Tok.KwVolatile); drop key(s, "while", Tok.KwWhile);
-    drop key(s, "_Alignas", Tok.KwAlignas); drop key(s, "_Alignof", Tok.KwAlignof); drop key(s, "_Atomic", Tok.KwAtomic);
+    drop key(s, "_Alignas", Tok.KwAlignas); drop key(s, "_Alignof", Tok.KwAlignof); drop key(s, "_Countof", Tok.KwCountof); drop key(s, "_Atomic", Tok.KwAtomic);
     drop key(s, "_Bool", Tok.KwBool); drop key(s, "_Complex", Tok.KwComplex); drop key(s, "_Generic", Tok.KwGeneric);
     drop key(s, "_Imaginary", Tok.KwImaginary); drop key(s, "_Noreturn", Tok.KwNoreturn);
     drop key(s, "_Static_assert", Tok.KwStaticAssert); drop key(s, "_Thread_local", Tok.KwThreadLocal); drop key(s, "_BitInt", Tok.KwBitInt);
@@ -231,7 +240,7 @@ pub func:fill_keywords = NIL(Session->:s) never fails {
     drop key(s, "__func__", Tok.KwFuncName); drop key(s, "__FUNCTION__", Tok.KwFuncName); drop key(s, "__PRETTY_FUNCTION__", Tok.KwFuncName);
     drop key(s, "__complex__", Tok.KwComplex); drop key(s, "__complex", Tok.KwComplex);
     drop key(s, "__builtin_convertvector", Tok.KwBuiltinConvertVector); drop key(s, "__real__", Tok.KwReal); drop key(s, "__real", Tok.KwReal); drop key(s, "__imag__", Tok.KwImag); drop key(s, "__imag", Tok.KwImag); drop key(s, "__builtin_va_arg", Tok.KwBuiltinVaArg);
-    drop key(s, "__builtin_offsetof", Tok.KwBuiltinOffsetof); drop key(s, "__builtin_types_compatible_p", Tok.KwBuiltinTypesCompatible);
+    drop key(s, "__builtin_offsetof", Tok.KwBuiltinOffsetof); drop key(s, "__builtin_has_attribute", Tok.KwBuiltinHasAttribute); drop key(s, "_Defer", Tok.KwDefer); drop key(s, "__builtin_types_compatible_p", Tok.KwBuiltinTypesCompatible);
     drop key(s, "__builtin_choose_expr", Tok.KwBuiltinChooseExpr);
     if (more || s.opt.std >= 23i64) { drop key(s, "typeof", Tok.KwTypeof); }
     if (more) { drop key(s, "asm", Tok.KwAsm); }

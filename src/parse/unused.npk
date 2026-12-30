@@ -74,6 +74,11 @@ pub func:tell_unused_labels = NIL(Session->:s) never fails {
 
 // The file ends, and with it what's `static` there.
 pub func:tell_unused_of_file = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...s.globals.count) {
+        Decl:d = s.decls[s.globals[i].i];
+        if (d.kind != DKind.Func || d.linkage != Linkage.Internal || d.defined || !d.read || d.depth != 0i64 || d.owner != 0i64 || d.alias.i != 0i64 || d.weakref || raw is_bad(d.ty)) { continue; }
+        drop warn_as(s, d.loc, " undefined-internal ", TYP + 363i64, `"&{raw name_of(s, d.name)}" is used, and it's only this file's, which doesn't have it`);
+    }
     if (raw nobody_asks(s)) { pass NIL; }
     for (int64:i in 0i64...s.globals.count) {               // another name for one uses it
         SymId:other = s.decls[s.globals[i].i].alias;

@@ -28,6 +28,7 @@ use "../source/warnings.npk".*;
 use "./attributes.npk".*;
 use "./builtins.npk".*;
 use "./expression.npk".*;
+use "./numbered.npk".*;
 use "./scope.npk".*;
 use "./specifiers.npk".*;
 use "./tokens.npk".*;
@@ -51,7 +52,15 @@ func:pointer_words = int64(Session->:s, Attrs->:a) {
         else if (raw at(s, Tok.KwAtomic)) { q = q | Q_ATOMIC; }
         else if (raw at(s, Tok.KwSegFs)) { q = q | Q_FS; }
         else if (raw at(s, Tok.KwSegGs)) { q = q | Q_GS; }
-        else if (raw at(s, Tok.KwAttribute) || raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) { relay attributes(s, a); continue; }
+        else if (raw at(s, Tok.KwAttribute) || raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) {
+            // What's after a `*` is the pointer's. If that's no place for it, nobody minds: GCC gives most of them to what's declared.
+            int64:attrs = a.d.attrs;
+            int64:attrs_too = a.d.attrs_too;
+            relay attributes(s, a);
+            a.d.attrs = attrs;
+            a.d.attrs_too = attrs_too;
+            continue;
+        }
         else { break; }
         drop advance(s);
     }
@@ -60,7 +69,7 @@ func:pointer_words = int64(Session->:s, Attrs->:a) {
 
 func:new_op = DOp(DOpKind:k, Loc:loc) never fails {
     pass DOp{
-        kind: k, q: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: 0i64, count: 0i64, names_only: false, sizes: 0i64,
+        kind: k, q: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: 0i64, count: 0i64, names_only: false, at_least: false, starred: false, sizes: 0i64,
         size_count: 0i64, kept: 0i64, kept_count: 0i64, loc: loc };
 };
 
@@ -78,8 +87,13 @@ func:array_suffix = NIL(Session->:s) {
         op.q = op.q | q;
     }
     op.worded = at_least || op.q != 0i64;
+    op.at_least = at_least;
+    if (op.worded) { drop tell_newer(s, 9i64, op.loc, SYN + 102i64, "`static` or `const` between a parameter's brackets"); }
+    else if (raw at(s, Tok.Star) && (raw peek(s)).kind == Tok.RBracket) { drop tell_newer(s, 9i64, op.loc, SYN + 102i64, "`[*]`"); }
     if (raw at(s, Tok.Star) && (raw peek(s)).kind == Tok.RBracket) {
         // [*], in a prototype: its length depends on something, and nobody asks on what
+        s.stars += 1i64;
+        if (at_least) { drop err(s, op.loc, SYN + 23i64, `"static" needs a length after it here, and "*" is none`); }
         op.len = VLA_LEN;
         op.e = raw int_of(s, 1i64, T_INT, s.tok.loc);
         drop advance(s);
@@ -157,13 +171,15 @@ func:parameter = DeclId(Session->:s) {
     int64:q = 0i64;
     if (d.op_count > 0i64) { drop no_bare_names(s, first); }
     if (d.op_count > 1i64) { drop no_words(s, first + 1i64, d.op_count - 1i64); }
+    ExprId:by = is (d.op_count > 0i64 && s.dops[first].kind == DOpKind.Array) : s.dops[first].e : NO_EXPR;
+    bool:full = d.op_count > 0i64 && s.dops[first].kind == DOpKind.Array && s.dops[first].at_least;
     if (d.op_count > 0i64 && s.dops[first].kind == DOpKind.Array) { q = s.dops[first].q; }
     drop list_truncate(@s.dops, first);
     Decl:v = BLANK_DECL;
     v.kind = DKind.Var;
     v.name = d.name;
     if (a.calls == 0i64) { a.calls = p.at.calls; }
-    v.ty = raw with_calls(s, raw adjusted(s, d.ty, q), a.calls, d.loc);
+    v.ty = raw with_calls(s, raw adjusted(s, d.ty, q), a.calls);
     v.written = d.written;
     v.loc = d.loc;
     v.param = true;
@@ -171,8 +187,20 @@ func:parameter = DeclId(Session->:s) {
     v.is_register = p.storage == Storage.Register;
     v.unused = a.d.unused || p.at.d.unused;
     v.was_array = raw is_array(s, d.ty);
+    if (v.was_array && raw is_complete(s, d.ty) && !(raw is_variable(s, d.ty))) { v.asks = raw size_of(s, d.ty); v.asks_for_all = full; }
+    if (v.was_array && (raw desc(s, d.ty)).len == VLA_LEN && by.i != 0i64) {
+        Expr:x = s.exprs[by.i];
+        while (x.op == EOp.Cast) unbounded { x = s.exprs[x.a.i]; }          // the tree ends
+        v.asks_by = is (x.op == EOp.Int) : -1i64 : (is (x.op == EOp.Load && s.exprs[x.a.i].op == EOp.Var) : s.exprs[x.a.i].n : -2i64);
+    }
+    if (raw is_variable(s, d.ty) && !(raw is_asked(s, d.loc, " vla "))) { drop tell_newer_as(s, 9i64, d.loc, TYP + 280i64, "an array whose length isn't constant", "vla"); }
     if (raw is_variable(s, d.ty) && raw is_asked(s, d.loc, " vla ")) { drop warn_as(s, d.loc, " vla ", TYP + 280i64, "the length of this array is only known when the program runs"); }
     v.format = is (a.d.format != 0i64) : a.d.format : p.at.d.format;
+    a.d.attrs = a.d.attrs | p.at.d.attrs;
+    a.d.attrs_too = a.d.attrs_too | p.at.d.attrs_too;
+    drop check_places(s, @a, raw sort_for(s, v.ty, Sort.Param, Sort.ParamFuncPointer), d.loc);
+    drop check_promises(s, @a, v.ty, v.name);
+    drop check_promises(s, @p.at, v.ty, v.name);
     v.deprecated = a.d.deprecated;
     v.unavailable = a.d.unavailable;
     v.advice = a.d.advice;
@@ -225,7 +253,11 @@ func:function_suffix = NIL(Session->:s) {
     int64:sizes = s.sizes.count;
     int64:mark = raw open_scope(s);
     int64:records = s.records.count;
+    int64:stars = s.stars;
+    s.stars = 0i64;
     Result<NIL>:r = parameter_list(s, @op, @mine);
+    op.starred = s.stars > 0i64;
+    s.stars = stars;
     if (!r.is_error) { drop tell_hidden_tags(s, mark, records); }
     // After the ones of any function in there.
     op.kept = s.kept.count;
@@ -277,7 +309,7 @@ func:parameter_list = NIL(Session->:s, DOp->:op, List<DeclId>->:mine) {
     List<DeclId>:told = raw list_init::<DeclId>(1i64);
     while (true) unbounded {                    // each turn reads a parameter
         if (raw at(s, Tok.Ellipsis)) {
-            if (mine.count == 0i64 && s.opt.std < 23i64 && raw is_asked(s, s.tok.loc, " pedantic ")) { drop warn_as(s, s.tok.loc, " pedantic ", SYN + 44i64, `C17 wants a parameter before "..."`); }
+            if (mine.count == 0i64) { drop tell_newer(s, 23i64, s.tok.loc, SYN + 44i64, "`...` with no parameter before it"); }
             drop advance(s);
             op.proto = Proto.Variadic;
             break;
@@ -299,7 +331,7 @@ func:parameter_list = NIL(Session->:s, DOp->:op, List<DeclId>->:mine) {
         s.decls[told[i].i].ahead = false;
     }
     // One `void` without a name means that there are none, even when a typedef says it.
-    if (mine.count == 1i64 && op.proto == Proto.Fixed && raw is_void(s, s.decls[(<-mine)[0i64].i].ty) && s.decls[(<-mine)[0i64].i].ty.q == 0i64) { drop list_truncate(mine, 0i64); }
+    if (mine.count == 1i64 && op.proto == Proto.Fixed && raw is_void(s, s.decls[(<-mine)[0i64].i].ty) && s.decls[(<-mine)[0i64].i].ty.q == 0i64 && !s.decls[(<-mine)[0i64].i].is_register) { drop list_truncate(mine, 0i64); }
     for (int64:i in 0i64...mine.count) {
         Decl:v = s.decls[(<-mine)[i].i];
         if (raw is_void(s, v.ty)) {
@@ -404,6 +436,7 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
                 ty = QT{ t: p.t, q: op.q };
             },
             (DOpKind.Array) {
+                if (raw is_flexible(s, ty)) { drop tell_extension(s, op.loc, TYP + 358i64, "only GNU C has an array of structs that end in an array of no stated length"); }
                 if (raw is_function(s, ty) || raw is_void(s, ty)) {
                     drop err(s, op.loc, TYP + 85i64, `there's no array of "&{raw type_text(s, ty)}"`);
                     ty = raw plain(T_INT);
@@ -433,7 +466,7 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
                 if ((ty.q & (Q_CONST | Q_VOLATILE | Q_RESTRICT)) != 0i64 && raw is_asked(s, op.loc, NOTHING)) { drop warn_as(s, op.loc, NOTHING, TYP + 284i64, `what a function returns is a value, so "const" and the like say nothing of it`); }
                 if (op.names_only) { ty = raw function_of(s, raw unqual(ty), Proto.Open, 0i64); }
                 else {
-                    for (int64:k in 0i64...op.count) { drop list_push(@s.params, raw unqual(s.decls[s.pdecls[op.first + k].i].ty)); }
+                    for (int64:k in 0i64...op.count) { drop list_push(@s.params, raw as_parameter(s.decls[s.pdecls[op.first + k].i].ty)); }
                     ty = raw function_of(s, raw unqual(ty), op.proto, op.count);
                 }
             }
@@ -496,7 +529,10 @@ pub func:type_with = QT(Session->:s, Spec->:with_it) {
     drop no_words(s, d.first_op, d.op_count);
     drop list_truncate(@s.dops, d.first_op);
     if (a.vector != 0i64) { d.ty = raw vector_over(s, d.ty, a.vector, d.loc); }
-    d.ty = raw with_calls(s, d.ty, is (a.calls != 0i64) : a.calls : p.at.calls, d.loc);
+    // `int __attribute__((aligned(16)))` is another type than `int`. With a `*` after it GCC says nothing of what that points at.
+    int64:align = is (a.d.align > p.at.d.align) : a.d.align : p.at.d.align;
+    if (d.op_count == 0i64 && align > 0i64 && p.stated == 0i64 && raw is_complete(s, d.ty)) { d.ty = raw aligned_as(s, d.ty, align); }
+    d.ty = raw with_calls(s, d.ty, is (a.calls != 0i64) : a.calls : p.at.calls);
     if (d.name.i != 0i64) { drop err(s, d.loc, SYN + 22i64, "a type alone has no name in it"); }
     pass d.ty;
 };

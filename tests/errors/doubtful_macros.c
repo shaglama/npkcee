@@ -32,7 +32,7 @@ char *tri = "??=";
 #else FOO //~ warning PP-001
 #endif FOO //~ warning PP-001
 #ident "x"
-#include_next <stdio.h>
+#include_next <stdio.h> //~ warning PP-068
 #define UM5 1
 #define UM5 1
 #if 0

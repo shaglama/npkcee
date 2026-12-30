@@ -1,0 +1,253 @@
+// Slips that a program can compile with: two branches that do the same, a case that can't be, 2^16 for a power, a macro of two statements after an `if`.
+
+mod:slips;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+use "../source/warnings.npk".*;
+use "./convert.npk".*;
+use "./doubts.npk".*;
+use "./room.npk".*;
+use "./settled.npk".*;
+use "./types.npk".*;
+
+// --- branches that are the same ---------------------------------------------------------------------------------
+
+// Would these do the same, calls and all?
+func:same_work = bool(Session->:s, ExprId:a, ExprId:b) never fails {
+    if (a.i == b.i) { pass true; }
+    if (a.i == 0i64 || b.i == 0i64) { pass false; }
+    Expr:x = s.exprs[a.i];
+    Expr:y = s.exprs[b.i];
+    if (x.op != y.op || !(raw same(x.ty, y.ty)) || x.op2 != y.op2 || x.bi != y.bi || x.count != y.count) { pass false; }
+    pick (x.op) {
+        (EOp.Bad, EOp.StmtExpr, EOp.Compound, EOp.VaArg, EOp.Held) { pass false; },
+        (EOp.Int, EOp.Flt) { pass x.v == y.v; },
+        (EOp.Big) { pass false; },
+        (EOp.Str) {
+            StrLit:p = s.strs[x.n];
+            StrLit:q = s.strs[y.n];
+            if (p.len != q.len || p.width != q.width) { pass false; }
+            for (int64:i in 0i64...p.len) { if (s.bytes[p.at + i] != s.bytes[q.at + i]) { pass false; } }
+            pass true;
+        },
+        (EOp.Call, EOp.BuiltinCall) {
+            for (int64:i in 0i64...x.count) { if (!(raw same_work(s, s.elist[x.n + i], s.elist[y.n + i]))) { pass false; } }
+            pass raw same_work(s, x.a, y.a);
+        },
+        (*) { pass x.n == y.n && x.v == y.v && raw same_work(s, x.a, y.a) && raw same_work(s, x.b, y.b) && raw same_work(s, x.c, y.c); }
+    }
+};
+
+// A block of one statement is that one, and an empty one is nothing.
+func:bare_statement = StmtId(Session->:s, StmtId:st) never fails {
+    StmtId:p = st;
+    while (s.stmts[p.i].op == SOp.Block) unbounded {                // the tree ends
+        StmtId:in_it = s.stmts[p.i].s1;
+        if (in_it.i == 0i64) { pass NO_STMT; }
+        if (s.stmts[in_it.i].next.i != 0i64) { pass p; }
+        p = in_it;
+    }
+    pass is (s.stmts[p.i].op == SOp.Empty) : NO_STMT : p;
+};
+
+func:same_statements = bool(Session->:s, StmtId:a, StmtId:b, int64:deep) never fails {
+    StmtId:p = raw bare_statement(s, a);
+    StmtId:q = raw bare_statement(s, b);
+    if (p.i == 0i64 || q.i == 0i64) { pass p.i == q.i; }
+    Stmt:x = s.stmts[p.i];
+    Stmt:y = s.stmts[q.i];
+    if (x.op != y.op || deep > 50i64) { pass false; }
+    pick (x.op) {
+        (SOp.Expr, SOp.Return) { pass raw same_work(s, x.a, y.a); },
+        (SOp.Block) {
+            StmtId:i = x.s1;
+            StmtId:k = y.s1;
+            while (i.i != 0i64 && k.i != 0i64) unbounded {          // the chain ends
+                if (!(raw same_statements(s, i, k, deep + 1i64))) { pass false; }
+                i = s.stmts[i.i].next;
+                k = s.stmts[k.i].next;
+            }
+            pass i.i == k.i;
+        },
+        (SOp.If) { pass raw same_work(s, x.a, y.a) && raw same_statements(s, x.s1, y.s1, deep + 1i64) && raw same_statements(s, x.s2, y.s2, deep + 1i64); },
+        (*) { pass false; }
+    }
+};
+
+fixed string:ALIKE = " duplicated-branches ";
+
+pub func:doubt_branches = NIL(Session->:s, Stmt:st) never fails {
+    if (st.s2.i == 0i64 || !(raw is_asked(s, st.loc, ALIKE)) || (raw bare_statement(s, st.s1)).i == 0i64 || !(raw same_statements(s, st.s1, st.s2, 0i64))) { pass NIL; }
+    pass raw warn_as(s, st.loc, ALIKE, TYP + 372i64, "what's done is the same, whether this is so or not");
+};
+
+pub func:doubt_choice = NIL(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
+    if (!(raw is_asked(s, loc, ALIKE)) || raw is_expansion(loc) || a.i == b.i || !(raw same_work(s, a, b))) { pass NIL; }
+    pass raw warn_as(s, loc, ALIKE, TYP + 372i64, "what comes of this is the same, whether the condition is so or not");
+};
+
+// --- switches -----------------------------------------------------------------------------------------------------
+
+// `value` is what a case says for a switch about `e`, which was made an int or more before that.
+pub func:doubt_case = NIL(Session->:s, Stmt:st, ExprId:value) never fails {
+    ExprId:e = st.a;
+    ExprId:was = raw before_widening(s, e);
+    QT:ty = raw type_of(s, was);
+    bool:truth = raw number_kind(s, ty) == TKind.Bool || raw is_truth(s, was) && !(raw is_constant(s, was));
+    if (truth && raw is_int(s, value) && s.exprs[value.i].v > 1u128) {
+        pass raw warn_as(s, st.loc, " switch-bool ", TYP + 373i64, `what this switch is about is only true or false, so nothing comes to the case for &{raw number_text(s.exprs[value.i].v, raw is_unsigned(s, raw type_of(s, value)))}`);
+    }
+    if (was.i == e.i || !(raw is_integer(s, ty)) || raw bits_of(s, ty) > 32i64 || !(raw is_int(s, value))) { pass NIL; }
+    int128:v = s.exprs[value.i].v =>! int128;
+    if (v >= raw lowest_of(s, ty) && v <= raw highest_of(s, ty)) { pass NIL; }
+    pass raw warn_as(s, s.exprs[value.i].loc, " switch-outside-range switch ", TYP + 374i64, `a "&{raw type_text(s, raw unqual(ty))}" is never &{raw number_text(s.exprs[value.i].v, raw is_unsigned(s, raw type_of(s, value)))}, so nothing comes here`);
+};
+
+// --- numbers --------------------------------------------------------------------------------------------------------
+
+// `2^16`, and both are written like that. `at` is where the numbers are in the text.
+pub func:doubt_power = NIL(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
+    if (!(raw is_int(s, a)) || !(raw is_int(s, b)) || raw is_expansion(loc) || raw is_expansion(s.exprs[a.i].loc) || raw is_expansion(s.exprs[b.i].loc)) { pass NIL; }
+    int64:base = raw small_value(s, a);
+    int64:n = raw small_value(s, b);
+    if (base != 2i64 && base != 10i64 || n < 0i64 || base == 2i64 && n > 64i64 || base == 10i64 && n > 38i64) { pass NIL; }
+    string:meant = is (base == 10i64) : `1e&{n}` : (is (n < 64i64) : `1&{is (n > 30i64) : "LL" : ""} << &{n}` : "a power of 2" + "");
+    pass raw warn_as(s, loc, " xor-used-as-pow ", TYP + 375i64, `"^" isn't for powers: this is &{base ^ n}, and not &{meant}`);
+};
+
+// x < 0 && x > 10, or x >= 0 || x < 5: no number does, or each does.
+#[derive(Copy)]
+struct:Stretch = { ExprId:e; int128:low; int128:high; bool:fine; };
+
+func:reach_of = Stretch(Session->:s, ExprId:c) never fails {
+    Expr:x = s.exprs[c.i];
+    Stretch:r = Stretch{ e: NO_EXPR, low: 0i128, high: 0i128, fine: false };
+    bool:turned_round = raw is_int(s, x.a);
+    if (x.op != EOp.Lt && x.op != EOp.Le && x.op != EOp.Gt && x.op != EOp.Ge && x.op != EOp.Eq || raw is_int(s, x.a) == raw is_int(s, x.b)) { pass r; }
+    ExprId:e = is (turned_round) : x.b : x.a;
+    ExprId:k = is (turned_round) : x.a : x.b;
+    QT:ty = raw type_of(s, e);
+    if (!(raw is_integer(s, ty)) || raw bits_of(s, ty) > 64i64) { pass r; }
+    int128:v = s.exprs[k.i].v =>! int128;
+    r.e = e;
+    r.low = raw lowest_of(s, ty);
+    r.high = raw highest_of(s, ty);
+    r.fine = true;
+    bool:below = is (turned_round) : x.op == EOp.Gt || x.op == EOp.Ge : x.op == EOp.Lt || x.op == EOp.Le;
+    bool:strict = x.op == EOp.Lt || x.op == EOp.Gt;
+    if (x.op == EOp.Eq) { r.low = v; r.high = v; }
+    else if (below) { int128:top = is (strict) : v - 1i128 : v; if (top < r.high) { r.high = top; } }
+    else { int128:floor = is (strict) : v + 1i128 : v; if (floor > r.low) { r.low = floor; } }
+    pass r;
+};
+
+pub func:doubt_reaches = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
+    Stretch:p = raw reach_of(s, a);
+    Stretch:q = raw reach_of(s, b);
+    if (!p.fine || !q.fine || p.low > p.high || q.low > q.high || !(raw same_expression(s, p.e, q.e))) { pass NIL; }
+    if (s.exprs[a.i].op == EOp.Eq && s.exprs[b.i].op == EOp.Eq) { pass NIL; }                     // which has been said
+    if (op == EOp.LogAnd) {
+        if (p.high >= q.low && q.high >= p.low) { pass NIL; }
+        pass raw warn_as(s, loc, " logical-op ", TYP + 322i64, "nothing can be both, so this is always false");
+    }
+    QT:ty = raw type_of(s, p.e);
+    bool:first_low = p.low <= q.low;
+    int128:low = is (first_low) : p.low : q.low;
+    int128:reaches = is (first_low) : p.high : q.high;
+    int128:goes_on = is (first_low) : q.low : p.low;
+    int128:high = is (p.high > q.high) : p.high : q.high;
+    if (low > raw lowest_of(s, ty) || high < raw highest_of(s, ty) || goes_on > reaches + 1i128) { pass NIL; }
+    pass raw warn_as(s, loc, " logical-op ", TYP + 322i64, "every number is one or the other, so this is always true");
+};
+
+// --- pointers -------------------------------------------------------------------------------------------------------
+
+// A parameter that's never null, says the function, is looked at for that.
+pub func:doubt_never_null = NIL(Session->:s, ExprId:a, Loc:loc) never fails {
+    Expr:x = s.exprs[a.i];
+    if (x.op != EOp.Load || s.exprs[x.a.i].op != EOp.Var || s.fun.i == 0i64 || s.decls[s.fun.i].nonnull == 0i64) { pass NIL; }
+    int64:d = s.exprs[x.a.i].n;
+    if (!s.decls[d].param || s.aside > 0i64 || !(raw is_asked(s, loc, NEVER_NULL))) { pass NIL; }
+    for (int64:i in 0i64...s.param_count) {
+        if (s.pdecls[s.first_param + i].i != d || i >= 62i64 || (s.decls[s.fun.i].nonnull & (1i64 << i)) == 0i64) { continue; }
+        drop list_push(@s.null_asked, NullAsked{ decl: d, loc: loc });          // it could be another pointer by then
+    }
+    pass NIL;
+};
+
+fixed string:NEVER_NULL = " nonnull-compare all ";
+
+// The function ends: these parameters had nothing else put in them.
+pub func:tell_never_null = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...s.null_asked.count) {
+        NullAsked:q = s.null_asked[i];
+        if (s.decls[q.decl].changed) { continue; }
+        drop warn_as(s, q.loc, NEVER_NULL, TYP + 376i64, `"&{raw name_of(s, s.decls[q.decl].name)}" is never null here: the function has the attribute "nonnull"`);
+    }
+    pass raw list_clear(@s.null_asked);
+};
+
+// strcmp(a, "hello") == 0, where `a` has no room for that.
+pub func:doubt_text_equal = NIL(Session->:s, ExprId:e, Loc:loc) never fails {
+    Expr:x = s.exprs[e.i];
+    DeclId:f = raw called_by(s, e);
+    if (f.i == 0i64 || s.opt.no_builtin || x.count < 2i64 || s.decls[f.i].linkage != Linkage.External) { pass NIL; }
+    bool:partly = raw sym_reads(s, s.decls[f.i].name, "strncmp");
+    if (!partly && !(raw sym_reads(s, s.decls[f.i].name, "strcmp")) || !(raw is_asked(s, loc, " string-compare extra "))) { pass NIL; }
+    int64:most = 1048576i64;
+    if (partly) {
+        ExprId:n = raw settled(s, s.elist[x.n + 2i64], true);
+        if (x.count < 3i64 || !(raw is_int(s, n))) { pass NIL; }
+        most = raw small_value(s, n);
+    }
+    for (int64:i in 0i64...2i64) {
+        int64:len = raw text_length(s, s.elist[x.n + i]);
+        ExprId:other = s.elist[x.n + 1i64 - i];
+        while (s.exprs[other.i].op == EOp.Cast) unbounded { other = s.exprs[other.i].a; }          // the tree ends
+        Expr:p = s.exprs[other.i];
+        if (len < 0i64 || p.op != EOp.AddrOf || s.exprs[p.a.i].op == EOp.Str || !(raw is_array(s, raw type_of(s, p.a))) || !(raw is_complete(s, raw type_of(s, p.a)))) { continue; }
+        int64:room = (raw room_for(s, other, true)).all;
+        if (room <= 0i64 || room > len || most <= room) { continue; }
+        pass raw warn_as(s, loc, " string-compare extra ", TYP + 377i64, `these are never the same: one has &{len} characters, and the other has no room for that many and a 0`);
+    }
+    pass NIL;
+};
+
+// --- orders of atomic work -----------------------------------------------------------------------------------------
+
+func:order_text = string(int64:n) never fails {
+    string[6]:names = [ "relaxed", "consume", "acquire", "release", "acq_rel", "seq_cst" ];
+    pass is (n >= 0i64 && n < 6i64) : names[n] + "" : `&{n}`;
+};
+
+fixed string:ORDERS = " invalid-memory-model atomic-memory-ordering ";
+
+pub func:doubt_orders = NIL(Session->:s, Builtin:b, List<ExprId>->:args, Loc:loc) never fails {
+    int64:at = args.count - 1i64;
+    if (at < 0i64) { pass NIL; }
+    bool:both = b == Builtin.AtomicCasN || b == Builtin.AtomicCas;
+    ExprId:e = raw settled(s, (<-args)[is (both) : at - 1i64 : at], true);
+    ExprId:f = is (both) : raw settled(s, (<-args)[at], true) : NO_EXPR;
+    int64:order = is (raw is_int(s, e)) : raw small_value(s, e) & 65535i64 : -1i64;             // above those are GCC's marks for how to do it
+    int64:other = is (f.i != 0i64 && raw is_int(s, f)) : raw small_value(s, f) & 65535i64 : -1i64;
+    if (order > 5i64 || other > 5i64) { pass raw warn_as(s, loc, ORDERS, TYP + 378i64, `there's no order &{is (order > 5i64) : order : other} for atomic work`); }
+    bool:reads = b == Builtin.AtomicLoadN || b == Builtin.AtomicLoad;
+    bool:writes = b == Builtin.AtomicStoreN || b == Builtin.AtomicStore || b == Builtin.AtomicClear;
+    if (reads && (order == 3i64 || order == 4i64) || writes && (order == 1i64 || order == 2i64 || order == 4i64)) {
+        pass raw warn_as(s, loc, ORDERS, TYP + 378i64, `this only &{is (reads) : "reads" : "writes"}, so its order can't be "&{raw order_text(order)}"`);
+    }
+    if (both && (other == 3i64 || other == 4i64)) { pass raw warn_as(s, loc, ORDERS, TYP + 378i64, `where the values differ nothing is written, so the order for that can't be "&{raw order_text(other)}"`); }
+    if (both && order >= 0i64 && other > order && order < 3i64) {
+        pass raw warn_as(s, loc, ORDERS, TYP + 378i64, `the order for values that differ, "&{raw order_text(other)}", asks for more than the one for those that don't, "&{raw order_text(order)}"`);
+    }
+    pass NIL;
+};

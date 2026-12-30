@@ -53,6 +53,9 @@ func:operand_text = string(Session->:s, AsmOperand:o, string:how, Loc:loc) never
 // After `asm` and what goes with it, up to its end.
 pub func:file_assembly = NIL(Session->:s) {
     Loc:loc = s.tok.loc;
+    if (raw at(s, Tok.KwVolatile) || raw at(s, Tok.KwInline) || raw at(s, Tok.KwGoto)) {
+        drop err(s, loc, SYN + 54i64, `"&{raw spelling(s, s.tok)}" is for an asm in a function`);
+    }
     discard(relay asm_statement(s, loc));
     AsmStmt:x = s.asms[s.asms.count - 1i64];
     if (x.basic) { drop list_push(@s.file_asm, raw intern(s, raw template_of(s, x))); pass NIL; }

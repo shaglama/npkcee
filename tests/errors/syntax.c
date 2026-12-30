@@ -6,7 +6,7 @@ int f4(void) { int 3x; }        //~ error SYN-*
 int f5(void) { do ; while (1) } //~ error SYN-*
 int f6(void) { a[1; }           //~ error SYN-* error TYP-*
 int f7(void) { return 1 +; }    //~ error SYN-*
-int f8(void) { return @; }      //~ error SYN-*
+int f8(void) { return @; }      //~ error LEX-069 TYP-135
 int f9(int a b);                //~ error SYN-*
 int f10(void) { for (;;; ) ; }  //~ error SYN-* SYN-*
 struct { int a } s1;            //~ warning SYN-001

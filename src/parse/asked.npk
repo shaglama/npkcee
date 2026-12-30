@@ -1,0 +1,97 @@
+// `__builtin_has_attribute(WHAT, ATTRIBUTE)`: does a thing or a type have this attribute? With an argument, it has to be the same one.
+
+mod:asked;
+
+use "../contracts/attribute_table.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/words.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./attributes.npk".*;
+use "./declarator.npk".*;
+use "./expression.npk".*;
+use "./specifiers.npk".*;
+use "./tokens.npk".*;
+
+func:has_promise = bool(Session->:s, int64:from, Promised:wanted) never fails {
+    int64:i = from;
+    while (i >= 0i64) unbounded {               // the chain ends
+        Promised:p = s.promises[i];
+        if (p.says == wanted.says && p.n == wanted.n && p.m == wanted.m) { pass true; }
+        i = p.next;
+    }
+    pass false;
+};
+
+func:is_given = bool(int64:which, int64:first, int64:others) never fails {
+    pass which > 0i64 && ((is (which > 63i64) : others >> (which - 64i64) : first >> (which - 1i64)) & 1i64) != 0i64;
+};
+
+// What `d` was given, or `ty`, which is its type, against the attribute that `a` has read. `alone` is whether it had nothing in brackets.
+func:has_it = bool(Session->:s, Decl:d, QT:ty, Attrs->:a, Token:name, bool:alone) never fails {
+    Word:w = s.syms[name.sym.i].word;
+    QT:in_it = raw innermost(s, ty);
+    Record:r = s.records[(raw desc(s, in_it)).rec.i];
+    int64:which = s.syms[name.sym.i].attribute;
+    pick (w) {
+        (Word.Aligned) {
+            int64:align = is (d.align > 0i64) : d.align : (is ((ty.q & Q_ALIGN) != 0i64) : raw align_of(s, ty) : (is (raw is_given(which, r.attrs, r.attrs_too)) : raw align_of(s, in_it) : 0i64));
+            pass align > 0i64 && (alone || align == a.d.align);
+        },
+        (Word.Packed) { pass raw is_given(which, d.attrs, d.attrs_too) || raw is_record(s, in_it) && r.packed; },
+        (Word.VectorSize) { pass raw is_vector(s, ty) && (alone || raw size_of(s, ty) == a.vector); },
+        (Word.Deprecated) { pass d.deprecated || r.shunned == 1i64; },
+        (Word.Unavailable) { pass d.unavailable || r.shunned == 2i64; },
+        (Word.Alias, Word.Weakref, Word.Ifunc) { pass d.alias.i != 0i64 && (alone || d.alias.i == a.d.alias.i); },
+        (Word.TransparentUnion) { pass r.transparent; },
+        (Word.Section) { pass d.section.i != 0i64 && (alone || d.section.i == a.d.section.i); },
+        (Word.Visibility) { pass raw is_given(which, d.attrs, d.attrs_too) && (alone || d.visibility == a.d.visibility); },
+        (Word.AllocSize) { pass d.room_by != 0i64 && (alone || d.room_by == a.d.room_by && d.room_times == a.d.room_times); },
+        (Word.TlsModel) { pass d.tls_model != 0i64 && (alone || d.tls_model == a.d.tls_model); },
+        (Word.Constructor) { pass d.ctor != 0i64 && (alone || d.ctor == a.d.ctor); },
+        (Word.Destructor) { pass d.dtor != 0i64 && (alone || d.dtor == a.d.dtor); },
+        (Word.Const) { pass (d.hints & HINT_CONST) != 0i64; },
+        (Word.Noreturn) { pass d.noreturn; },
+        (*) {
+            if (name.kind == Tok.KwConst) { pass (d.hints & HINT_CONST) != 0i64; }
+            if (!(raw is_given(which, d.attrs, d.attrs_too)) && !(raw is_given(which, r.attrs, r.attrs_too) && raw is_record(s, in_it))) { pass false; }
+            pass alone || a.d.promises < 0i64 || raw has_promise(s, d.promises, s.promises[a.d.promises]);
+        }
+    }
+};
+
+pub func:has_attribute = ExprId(Session->:s, Loc:loc) {
+    relay expect(s, Tok.LParen, `"("`);
+    Decl:d = BLANK_DECL;
+    QT:ty = NO_QT;
+    if (raw starts_type(s, s.tok)) { ty = relay type_name(s); }
+    else {
+        s.aside += 1i64;
+        ExprId:e = relay assignment(s);
+        s.aside -= 1i64;
+        ty = raw type_of(s, e);
+        Expr:x = s.exprs[e.i];
+        if (x.op == EOp.Var || x.op == EOp.Fun) { d = s.decls[x.n]; }
+        if (x.op == EOp.Member) { d.align = is (s.members[x.n].align > raw align_of(s, ty)) : s.members[x.n].align : 0i64; }
+    }
+    relay expect(s, Tok.Comma, `","`);
+    while (raw accept(s, Tok.LBracket)) unbounded { }           // GCC doesn't take `[[ ]]` here, and neither is it any harm
+    Token:name = s.tok;
+    if (name.sym.i == 0i64) { relay wrong(s, 3i64, `"&{raw spelling(s, name)}" is no attribute`); }
+    drop advance(s);
+    bool:alone = !(raw at(s, Tok.LParen));
+    Attrs:a = raw no_attrs();
+    bool:quiet = s.opt.quiet;
+    if (!alone && (s.syms[name.sym.i].word == Word.Format || s.syms[name.sym.i].word == Word.Cleanup)) { drop advance(s); drop skip_brackets(s); }
+    else if (!alone) { relay one_attribute(s, @a, name, false, NO_SYM); }
+    s.opt.quiet = quiet;
+    relay expect(s, Tok.RParen, `")"`);
+    pass raw int_of(s, is (raw has_it(s, d, ty, @a, name, alone)) : 1i64 : 0i64, T_BOOL, loc);
+};

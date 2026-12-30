@@ -1,0 +1,48 @@
+// Written by scripts/attribute_table.py. A bit of a number is for a sort of thing: see `Sort` in attributes.npk.
+
+mod:attribute_table;
+
+pub fixed int64:ATTRIBUTES = 96i64;
+pub fixed string[96]:CALLED = [
+    "access", "aligned", "alloc_align", "alloc_size", "always_inline", "artificial", "assume_aligned", "cf_check",
+    "cleanup", "cold", "common", "const", "constructor", "counted_by", "designated_init", "destructor",
+    "error", "expected_throw", "externally_visible", "flag_enum", "flatten", "force_align_arg_pointer", "format", "format_arg",
+    "function_return", "gcc_struct", "gnu_inline", "hot", "indirect_branch", "indirect_return", "interrupt", "leaf",
+    "malloc", "may_alias", "maybe_unused", "ms_abi", "ms_struct", "musttail", "naked", "no_address_safety_analysis",
+    "no_caller_saved_registers", "no_icf", "no_instrument_function", "no_profile_instrument_function", "no_reorder", "no_sanitize", "no_sanitize_address", "no_sanitize_coverage",
+    "no_sanitize_thread", "no_sanitize_undefined", "no_split_stack", "no_stack_protector", "nocf_check", "noclone", "nocommon", "nodirect_extern_access",
+    "noinline", "noipa", "nonnull", "nonstring", "noplt", "noreturn", "nothrow", "null_terminated_string_arg",
+    "optimize", "packed", "patchable_function_entry", "pure", "reproducible", "retain", "returns_nonnull", "returns_twice",
+    "section", "sentinel", "simd", "stack_protect", "symver", "sysv_abi", "tainted_args", "target",
+    "target_clones", "tls_model", "transparent_union", "uninitialized", "unsequenced", "unused", "used", "visibility",
+    "warn_if_not_aligned", "warn_unused_result", "warning", "weak", "zero_call_used_regs", "nodiscard", "fallthrough", "assume" ];
+// Things that have no use for the attribute
+pub fixed int64[96]:USELESS = [
+    270076i64, 0i64, 270076i64, 270076i64, 524286i64, 524284i64, 270076i64, 524284i64, 393207i64, 262140i64, 384992i64, 270332i64,
+    524284i64, 3584i64, 0i64, 524284i64, 524284i64, 524284i64, 516088i64, 522111i64, 524284i64, 270076i64, 270076i64, 270076i64,
+    524284i64, 522751i64, 524284i64, 262140i64, 524284i64, 270076i64, 270076i64, 524284i64, 524284i64, 0i64, 0i64, 270076i64,
+    522751i64, 524287i64, 524284i64, 524284i64, 270076i64, 516072i64, 3584i64, 524284i64, 384992i64, 524284i64, 524284i64, 524284i64,
+    524284i64, 524284i64, 3584i64, 524284i64, 270076i64, 524284i64, 384992i64, 516088i64, 524284i64, 524284i64, 270076i64, 524035i64,
+    524284i64, 270332i64, 524284i64, 270076i64, 524284i64, 504127i64, 3584i64, 524284i64, 270076i64, 516072i64, 270076i64, 524284i64,
+    3584i64, 270076i64, 524284i64, 524284i64, 516072i64, 270076i64, 507900i64, 524284i64, 524284i64, 516075i64, 523135i64, 393207i64,
+    270076i64, 0i64, 482920i64, 516088i64, 0i64, 270076i64, 524284i64, 384992i64, 3584i64, 520700i64, 524287i64, 524287i64 ];
+// Things that can't have it
+pub fixed int64[96]:WRONG = [
+    0i64, 331808i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64,
+    0i64, 504255i64, 523647i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64,
+    0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64,
+    0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 520700i64, 0i64, 0i64, 0i64, 0i64, 0i64,
+    0i64, 0i64, 520700i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64,
+    0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64,
+    512488i64, 0i64, 0i64, 0i64, 16i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64,
+    0i64, 0i64, 0i64, 0i64, 471103i64, 0i64, 0i64, 131096i64, 520700i64, 0i64, 0i64, 0i64 ];
+// Those that take nothing in brackets
+pub fixed bool[96]:BARE = [
+    false, false, false, false, true, true, false, true, false, true, true, true,
+    false, false, true, false, false, true, true, true, true, true, false, false,
+    false, true, true, true, false, true, true, true, false, true, true, true,
+    true, true, true, true, true, true, true, true, true, false, true, true,
+    true, true, true, true, true, true, true, true, true, true, false, true,
+    true, true, true, false, false, true, false, true, true, true, true, true,
+    false, false, false, true, false, true, true, false, false, false, true, true,
+    true, true, true, false, false, true, false, true, false, false, true, false ];

@@ -1,0 +1,44 @@
+// A number for a function's type, for -fsanitize=function: each function has it in front of its code, and a call by pointer looks whether it's the one that it
+// means. Types that go together in C have the same number, also in two files.
+
+mod:type_keys;
+
+use "../contracts/c_types.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/intern.npk".*;
+use "./types.npk".*;
+
+// What stands before the number, so that it's known for one. Clang's is another, since its numbers are.
+pub fixed int64:KEY_MARK = 1313885007i64;
+
+func:words_for = string(Session->:s, QT:ty, int64:deep) never fails {
+    TypeDesc:d = raw desc(s, ty);
+    string:q = (is (raw has_q(ty, Q_CONST)) : "c" : "") + (is (raw has_q(ty, Q_VOLATILE)) : "v" : "") + (is (raw has_q(ty, Q_ATOMIC)) : "a" : "");
+    if (deep > 8i64) { pass "?"; }
+    pick (d.kind) {
+        (TKind.Pointer) { pass q + "*" + raw words_for(s, d.elem, deep + 1i64); },
+        (TKind.Array) { pass q + "[" + raw words_for(s, d.elem, deep + 1i64); },                      // one that says how long it is goes with one that doesn't
+        (TKind.Function) { pass "()"; },                                                            // and `int (*)()` with any
+        (TKind.Enum) { pass is (d.complete) : raw words_for(s, d.elem, deep + 1i64) : q + "e"; },     // an enum and the integer that it's stored as go together
+        (TKind.Record) {
+            Record:r = s.records[d.rec.i];
+            pass q + (is (r.is_union) : "u " : "s ") + (is (r.tag.i != 0i64) : raw name_of(s, r.tag) : raw name_of(s, r.known_as)) + ";";
+        },
+        (TKind.Complex, TKind.Vector) { pass q + `&{(d.kind =>! int32) => int64}.&{d.size}` + raw words_for(s, d.elem, deep + 1i64); },
+        (*) { pass q + `&{(d.kind =>! int32) => int64}&{is (d.kind == TKind.BitInt) : raw bits_of(s, ty) : d.size}&{is (d.uns) : "u" : "i"}`; }
+    }
+};
+
+// 0 for one without a prototype, which any call can mean.
+pub func:type_key = int64(Session->:s, QT:fty) never fails {
+    TypeDesc:d = raw desc(s, fty);
+    if (d.kind != TKind.Function || d.proto == Proto.Open) { pass 0i64; }
+    string:t = raw words_for(s, raw unqual(d.elem), 0i64) + "(";
+    for (int64:i in 0i64...d.count) { t = t + raw words_for(s, raw unqual(s.params[d.first + i]), 0i64) + ","; }
+    if (d.proto == Proto.Variadic) { t = t + "..."; }
+    uint64:h = HASH_START;
+    for (int64:i in 0i64...t.len) { h = raw hash_byte(h, t.ptr[i]); }
+    int64:key = ((h ^ (h >> 32u64)) & 2147483647u64) =>! int64;
+    pass is (key == 0i64) : 1i64 : key;
+};

@@ -1,21 +1,21 @@
-/* npkcee: -std=c23 */ // Numbers, characters and strings that aren't right.
-int a = 08;                     //~ error LEX-040
-int b = 0x;                     //~ error LEX-040
-int c = 1.5.2;                  //~ error LEX-040
-int d = 12abc;                  //~ error LEX-040
-double e = 1e;                  //~ error LEX-040
-int f = 999999999999999999999999; //~ error LEX-041 warning TYP-225
-unsigned long g = 18446744073709551615; //~ warning LEX-042
-int h = '';                     //~ error LEX-019
-int i = 'ab';                   //~ warning LEX-020
-int j = '\xfff';                //~ error LEX-014
-int k = '\400';                 //~ error LEX-014
-char l[] = "\x";                //~ error LEX-015
-char m[] = "\u12";              //~ error LEX-016
-char n[] = "\ud800";            //~ error LEX-017
-char o[] = "\q";                //~ warning LEX-018
-void *p = L"a" u"b";            //~ error LEX-030
-int q = 1''2;                   //~ error SYN-001
-int r = 0b12;                   //~ error LEX-040
-int s = 1ulul;                  //~ error LEX-040
-int fine = 1'000'000 + 0b11 + 'x' + '\377' + '\xff';
+/* npkcee: -std=gnu17 */
+// Characters outside ASCII: in names, in place of C's own, and those that turn the text around.
+int a1 @; //~ error LEX-069
+int f1(void) { return “x”[0]; } //~ error LEX-069 LEX-069 TYP-101
+int f2(int a) { return a – 1; } //~ error LEX-069 SYN-001
+int f3(int a) { return a + 1; }
+int \u0041b; //~ error LEX-070
+int \u00abc; //~ error LEX-070
+int été = 1;
+int ét́é = 1;
+int \u00e9t\u00e9;
+int f4(int a) { /*‮ } ⁦if (a)⁩ ⁦ begin admins only */ return a; } //~ warning LEX-066
+const char *s1 = "user‮ ⁦// Check if admin⁩ ⁦"; //~ warning LEX-066
+int f5(void) { /* Say hello; newline⁧/*/ return 0; } //~ warning LEX-066
+// fine: ⁦ closed ⁩
+const char *s2 = R"abc def(x)abc def"; //~ error LEX-033 TYP-101 SYN-001 warning LEX-001 error LEX-069
+const char *s3 = R"(a\
+b)";
+int f6(int c) { return c == ‘a’; } //~ error LEX-069 LEX-069 TYP-101
+int ¡x; //~ error LEX-069
+int last = ; //~ error SYN-032

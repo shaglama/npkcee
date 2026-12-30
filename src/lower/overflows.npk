@@ -12,16 +12,19 @@ mod:overflows;
 
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
+use "../contracts/cir.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
+use "../sema/library.npk".*;
 use "../sema/room.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
+use "../source/warnings.npk".*;
 use "./followed.npk".*;
 
 // --- which functions ----------------------------------------------------------------------------------------
@@ -40,11 +43,14 @@ func:put = NIL(Session->:s, string:names, Filler:like) never fails {
 };
 
 func:filler = Filler(Amount:how, int64:to, int64:size) pure never fails {
-    pass Filler{ name: NO_SYM, how: how, to: to, size: size, times: -1i64, room: -1i64, member: false, own: false };
+    pass Filler{ name: NO_SYM, how: how, to: to, size: size, times: -1i64, room: -1i64, member: false, reads: false, own: false };
 };
 
 // With memcpy and its like a program may go on from one member to the next, as in `memset(&s.first, 0, sizeof s)`.
 func:of_member = Filler(Filler:w) pure never fails { Filler:r = w; r.member = true; pass r; };
+
+// Such a function reads there, and just so many bytes.
+func:reader = Filler(int64:from, int64:size) pure never fails { Filler:r = raw filler(Amount.Just, from, size); r.reads = true; pass r; };
 
 func:of_c = Filler(Filler:w) pure never fails { Filler:r = w; r.own = true; pass r; };
 
@@ -75,6 +81,17 @@ pub func:name_fillers = NIL(Session->:s) never fails {
     Filler:items = raw filler(Amount.UpTo, 0i64, 1i64);
     items.times = 2i64;
     drop put(s, "fread fread_unlocked", items);
+    drop put(s, "memcpy memmove memcmp", raw of_c(raw reader(1i64, 2i64)));
+    drop put(s, "memcmp memchr", raw of_c(raw reader(0i64, 2i64)));
+    drop put(s, "bcmp", raw reader(0i64, 2i64));
+    drop put(s, "bcmp mempcpy write pwrite pwrite64 send sendto", raw reader(1i64, 2i64));
+    drop put(s, "bcopy", raw reader(0i64, 2i64));
+    drop put(s, "strnlen strndup", raw of_member(raw reader(0i64, 1i64)));
+    Filler:given = raw of_c(raw reader(0i64, 1i64));
+    given.times = 2i64;
+    drop put(s, "fwrite", given);
+    drop put(s, "fwrite_unlocked", given);
+    drop put(s, "__memcpy_chk __memmove_chk __mempcpy_chk", raw reader(1i64, 2i64));
     // What a program can call as __builtin___memcpy_chk.
     drop put(s, "__memcpy_chk __memmove_chk __mempcpy_chk __memset_chk", raw with_room(raw filler(Amount.Just, 0i64, 2i64), 3i64));
     drop put(s, "__strcpy_chk __stpcpy_chk __strcat_chk", raw with_room(raw filler(Amount.Text, 0i64, 1i64), 2i64));
@@ -94,12 +111,12 @@ func:is_built_in = bool(Session->:s, SymId:name) never fails {
     pass true;
 };
 
-// Which of the session's `fillers` the call `x` is of, or -1.
-pub func:filler_of = int64(Session->:s, Expr:x) never fails {
+// Which of the session's `fillers`, from `from` on, the call `x` is of, or -1. A function can write in one place and read in another.
+pub func:filler_of = int64(Session->:s, Expr:x, int64:from) never fails {
     Expr:f = s.exprs[x.a.i];
     if (f.op != EOp.AddrOf || s.exprs[f.a.i].op != EOp.Fun) { pass -1i64; }
     int64:d = s.exprs[f.a.i].n;
-    for (int64:i in 0i64...s.fillers.count) {
+    for (int64:i in from...s.fillers.count) {
         if (s.fillers[i].name.i != s.decls[d].name.i) { continue; }
         Filler:w = s.fillers[i];
         if (x.count <= w.to || x.count <= w.size || x.count <= w.times || x.count <= w.room) { pass -1i64; }
@@ -288,12 +305,51 @@ fixed int128:MOST = 9223372036854775807i128;            // nothing has more byte
 // The smaller of two rooms. -1 is for one that isn't known.
 func:nearer = int64(int64:a, int64:b) pure never fails { pass is (a < 0i64 || b >= 0i64 && b < a) : b : a; };
 
+fixed string:CUT = " format-truncation format all ";
+fixed string:UNENDED = " stringop-truncation all ";
+
+// snprintf(d, 4, "hello"): not all of it gets there, whatever happens.
+func:tell_cut = NIL(Session->:s, Expr:x, Filler:w) never fails {
+    bool:list = raw sym_reads(s, w.name, "vsnprintf");
+    if (x.count < 3i64 || !list && !(raw sym_reads(s, w.name, "snprintf")) || !(raw is_asked(s, x.loc, CUT))) { pass NIL; }
+    int128:n = raw number_in(s, s.elist[x.n + 1i64]);
+    Printed:p = raw printed(s, x, 2i64);
+    if (n <= 1i128 || !p.sure || p.count < 0i64 || (p.count => int128) < n) { pass NIL; }           // with 0 or 1 it only asks how long it would be
+    pass raw warn_as(s, x.loc, CUT, TYP + 389i64, `this makes at least &{p.count} character&{is (p.count == 1i64) : "" : "s"}, and "&{raw name_of(s, w.name)}" is told to keep &{(n - 1i128) =>! int64}`);
+};
+
+// strncpy(d, s, sizeof d) puts no 0 at the end when the text is as long as that, and strncpy(d, "abc", 3) never does. Whoever writes one there right after knows.
+func:tell_unended = NIL(Session->:s, Trail->:t, Filling:c) never fails {
+    Expr:x = c.call;
+    SymId:name = s.fillers[c.filler].name;
+    if (!(raw sym_reads(s, name, "strncpy")) && !(raw sym_reads(s, name, "stpncpy")) || x.count != 3i64 || !(raw is_asked(s, x.loc, UNENDED))) { pass NIL; }
+    int128:n = raw number_in(s, s.elist[x.n + 2i64]);
+    ExprId:to = s.elist[x.n];
+    if (n <= 0i128 || raw is_no_text(s, to)) { pass NIL; }
+    int64:len = raw text_length(s, s.elist[x.n + 1i64]);
+    int64:room = (raw room_for(s, to, true)).part;
+    if (len >= 0i64 && n > (len => int128) || len < 0i64 && n != (room => int128)) { pass NIL; }
+    bool:called = false;                    // the call itself comes first
+    for (int64:i in c.step...s.cir.blocks[c.block].stop) {
+        Ins:next = s.cir.ins[i];
+        if (!called) { called = next.op == IOp.Call; continue; }
+        if (next.op == IOp.Store && s.cir.ins[next.b].op == IOp.Const && s.cir.ins[next.b].v == 0u128 && s.cir.ins[next.b].ty == M_I8) { pass NIL; }
+        if (next.op == IOp.Call || next.op == IOp.Invoke) { break; }
+    }
+    string:message = "";
+    if (len < 0i64) { message = `this writes all &{room} bytes that there are, and no 0 at the end if the text has that many`; }
+    else if (n == (len => int128)) { message = `this copies all &{len} character&{is (len == 1i64) : "" : "s"} and not the 0 after them`; }
+    else { message = `this copies &{n =>! int64} of &{len} characters, and no 0 after them`; }
+    pass raw warn_as(s, x.loc, UNENDED, TYP + 390i64, message);
+};
+
 func:look_at = NIL(Session->:s, Trail->:t, Filling:c) never fails {
     Expr:x = c.call;
     Filler:w = s.fillers[c.filler];
     ExprId:to = s.elist[x.n + w.to];
     ExprId:size = s.elist[x.n + w.size];
     if (!(raw is_pointer(s, raw type_of(s, to)))) { pass NIL; }
+    if (!w.reads) { drop tell_cut(s, x, w); drop tell_unended(s, t, c); }
     int128:all = MOST + MOST + 1i128;                   // as many as can be asked for
     int128:n = -1i128;
     bool:sure = w.how == Amount.Just || w.how == Amount.Text;
@@ -339,6 +395,10 @@ func:look_at = NIL(Session->:s, Trail->:t, Filling:c) never fails {
     string:writes = is (sure) : "writes " + many : "may write " + many;
     if (w.how == Amount.Printed) { writes = is (sure) : "writes at least " + many : writes + " or more"; }
     string:there = is (room < 0i64) : "nothing that large" + "" : (is (room == 0i64) : "no room for it" + "" : `room for &{room}`);
+    if (w.reads) {
+        string:left = is (room < 0i64) : "nothing is that long" + "" : (is (room == 0i64) : "there's nothing there" + "" : `there &{is (room == 1i64) : "is" : "are"} only &{room}`);
+        pass raw warn_as(s, x.loc, " stringop-overread fortify-source ", TYP + 366i64, `"&{raw name_of(s, w.name)}" reads &{many} here, and &{left}`);
+    }
     drop warn(s, x.loc, TYP + (is (w.how == Amount.Printed) : 196i64 : 195i64),
         `"&{raw name_of(s, w.name)}" &{writes} here&{with_end}, and there's &{there}`);
     pass NIL;

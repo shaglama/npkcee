@@ -139,15 +139,53 @@ pub func:utf8_at = Unit(Session->:s, int64:p) never fails {
     pass Unit{ next: p + n + 1i64, code_point: n > 0i64 || c < 128i64, value: v };
 };
 
+// C2y's escapes with as many digits as one likes: `\x{41}`, `\o{101}` and `\u{41}`. The digits are from `p` on. `fine` is whether they end with a }.
+pub struct:Braced = { int64:next; int64:value; bool:large; bool:fine; };
+
+pub func:braced_at = Braced(Session->:s, int64:p, int64:base) never fails {
+    Braced:b = Braced{ next: p, value: 0i64, large: false, fine: false };
+    while (raw hex_digit(s.text[b.next]) < base) unbounded {            // a quote ends it, or the line does
+        b.value = b.value * base + raw hex_digit(s.text[b.next]);
+        if (b.value > 4294967295i64) { b.large = true; b.value = b.value & 4294967295i64; }
+        b.next += 1i64;
+    }
+    b.fine = b.next > p && s.text[b.next] == 125u8;
+    if (s.text[b.next] == 125u8) { b.next += 1i64; }
+    pass b;
+};
+
+// How large a number an element of so many bytes can have.
+func:most_in = int64(int64:width) pure never fails { pass is (width == 1i64) : 255i64 : (is (width == 2i64) : 65535i64 : 4294967295i64); };
+
+func:in_braces = Unit(Session->:s, int64:p, uint8:c, int64:width, Loc:loc) never fails {
+    Braced:b = raw braced_at(s, p, is (c == 111u8) : 8i64 : 16i64);
+    string:word = is (c == 111u8) : "o" + "" : (is (c == 120u8) : "x" + "" : "u" + "");
+    if (!b.fine) {
+        drop err(s, loc, is (c == 117u8) : LEX + 16i64 : LEX + 15i64, `\\&{word}&{"{"} needs &{is (c == 111u8) : "octal" : "hexadecimal"} digits after it, and then a &{"}"}`);
+        pass Unit{ next: b.next, code_point: true, value: 63i64 };
+    }
+    drop tell_newer(s, 26i64, loc, LEX + 62i64, "escapes with braces");
+    if (c == 117u8) { pass raw as_character(s, b.next, is (b.large) : -1i64 : b.value, loc); }
+    if (b.large || b.value > raw most_in(width)) { drop warn(s, loc, LEX + 14i64, "this escape is too large for a character"); }
+    pass Unit{ next: b.next, code_point: false, value: b.value & raw most_in(width) };
+};
+
+func:as_character = Unit(Session->:s, int64:next, int64:v, Loc:loc) never fails {
+    if (v >= 0i64 && v <= 1114111i64 && !(v >= 55296i64 && v <= 57343i64)) { pass Unit{ next: next, code_point: true, value: v }; }
+    drop err(s, loc, LEX + 17i64, "this is no character: it's one of UTF-16's halves, or too large");
+    pass Unit{ next: next, code_point: true, value: 63i64 };
+};
+
 // The character or escape at `p`, inside quotes. `width` is an element's, in bytes.
 pub func:unit_at = Unit(Session->:s, int64:p, int64:width, Loc:loc) never fails {
     if (s.text[p] != 92u8) { pass raw utf8_at(s, p); }
     uint8:c = s.text[p + 1i64];
     int64:v = 0i64;
+    if (s.text[p + 2i64] == 123u8 && (c == 111u8 || c == 117u8 || c == 120u8)) { pass raw in_braces(s, p + 3i64, c, width, loc); }
     pick (c) {
         (97u8)  { v = 7i64; },      // \a
         (98u8)  { v = 8i64; },      // \b
-        (101u8, 69u8) { v = 27i64; },       // \e, which is GNU's
+        (101u8, 69u8) { v = 27i64; drop tell_extension(s, loc, LEX + 18i64, `only GNU C has the escape "\\&{is (c == 101u8) : "e" : "E"}"`); },
         (102u8) { v = 12i64; },     // \f
         (110u8) { v = 10i64; },     // \n
         (114u8) { v = 13i64; },     // \r
@@ -157,20 +195,20 @@ pub func:unit_at = Unit(Session->:s, int64:p, int64:width, Loc:loc) never fails 
         (48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8) {
             int64:q = p + 1i64;
             while (q < p + 4i64 && s.text[q] >= 48u8 && s.text[q] <= 55u8) decreases p + 4i64 - q { v = v * 8i64 + ((s.text[q] - 48u8) => int64); q += 1i64; }
-            if (width == 1i64 && v > 255i64) { drop err(s, loc, LEX + 14i64, "this escape is too large for a character"); }
+            if (width == 1i64 && v > 255i64) { drop warn(s, loc, LEX + 14i64, "this escape is too large for a character"); }
             pass Unit{ next: q, code_point: false, value: v };
         },
         (120u8) {
             int64:q = p + 2i64;
             bool:large = false;
-            int64:most = is (width == 1i64) : 255i64 : (is (width == 2i64) : 65535i64 : 4294967295i64);
+            int64:most = raw most_in(width);
             while (raw hex_digit(s.text[q]) < 16i64) unbounded {        // a quote ends it
                 v = v * 16i64 + raw hex_digit(s.text[q]);
                 if (v > most) { large = true; v = v & most; }
                 q += 1i64;
             }
             if (q == p + 2i64) { drop err(s, loc, LEX + 15i64, "\\x needs hexadecimal digits after it"); }
-            if (large) { drop err(s, loc, LEX + 14i64, "this escape is too large for a character"); }
+            if (large) { drop warn(s, loc, LEX + 14i64, "this escape is too large for a character"); }
             pass Unit{ next: q, code_point: false, value: v };
         },
         (117u8, 85u8) {
@@ -183,11 +221,8 @@ pub func:unit_at = Unit(Session->:s, int64:p, int64:width, Loc:loc) never fails 
                 }
                 v = v * 16i64 + d;
             }
-            if (v >= 55296i64 && v <= 57343i64 || v > 1114111i64) {
-                drop err(s, loc, LEX + 17i64, "this is no character: it's one of UTF-16's halves, or too large");
-                v = 63i64;
-            }
-            pass Unit{ next: p + 2i64 + n, code_point: true, value: v };
+            if (v < 160i64 && v != 36i64 && v != 64i64 && v != 96i64) { drop tell_newer(s, 23i64, loc, LEX + 73i64, "a number for a character that C has a sign for"); }
+            pass raw as_character(s, p + 2i64 + n, v, loc);
         },
         (*) {
             drop warn(s, loc, LEX + 18i64, "C knows no escape like this one, so it stands for the character after the \\");
@@ -221,7 +256,7 @@ pub func:read_char = CharText(Session->:s, Token:t) never fails {
     }
     if (n == 0i64) { drop err(s, t.loc, LEX + 19i64, "there's no character between these quotes"); }
     if (n > 1i64) {
-        if (prefix == Prefix.None) { drop warn(s, t.loc, LEX + 20i64, "there's more than one character between these quotes"); }
+        if (prefix == Prefix.None || prefix == Prefix.Wide || s.opt.std < 23i64) { drop warn(s, t.loc, LEX + 20i64, "there's more than one character between these quotes"); }
         else { drop err(s, t.loc, LEX + 20i64, "there's more than one character between these quotes"); }
     }
     if (prefix == Prefix.None) {

@@ -1,0 +1,89 @@
+// What C23 asks of a constexpr: C23 6.7.2. Its value has to be known now, and to be the same number in its type; a pointer can only be null. Nothing
+// about it can change on its own, so it's not volatile, atomic or restrict. And a type can't be made on the way.
+
+mod:exact;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "./convert.npk".*;
+use "./settled.npk".*;
+use "./types.npk".*;
+
+// Has `ty`, or something in it, one of the words that a constexpr can't have?
+func:has_word_in = bool(Session->:s, QT:ty, int64:deep) never fails {
+    QT:t = raw innermost(s, ty);
+    if ((t.q & (Q_VOLATILE | Q_RESTRICT | Q_ATOMIC)) != 0i64 || (ty.q & (Q_VOLATILE | Q_RESTRICT | Q_ATOMIC)) != 0i64) { pass true; }
+    if (!(raw is_record(s, t)) || deep > 64i64) { pass false; }
+    Record:r = s.records[(raw desc(s, t)).rec.i];
+    for (int64:i in r.first...r.first + r.count) { if (raw has_word_in(s, s.members[i].ty, deep + 1i64)) { pass true; } }
+    pass false;
+};
+
+pub func:check_constexpr = NIL(Session->:s, QT:ty, Loc:loc) never fails {
+    if (raw is_modified(s, ty)) { pass raw err(s, loc, CEV + 5i64, "a constexpr can't have a type that depends on a length that isn't constant"); }
+    if (raw has_word_in(s, ty, 0i64)) { drop err(s, loc, CEV + 5i64, `a constexpr can't be "volatile", "restrict" or "_Atomic", and nothing in it can. This is a "&{raw type_text(s, ty)}"`); }
+    pass NIL;
+};
+
+// The records from `had` on are new. They were made where the type or the value of a constexpr was written, or of what has its type from its value.
+pub func:no_new_types = NIL(Session->:s, int64:had) never fails {
+    if (s.records.count == had) { pass NIL; }
+    Record:r = s.records[had];
+    pass raw err(s, r.loc, CEV + 6i64, `"&{raw type_text(s, raw plain(r.ty))}" is new here, and neither a constexpr nor an "auto" is a place to make it`);
+};
+
+func:inexact = ExprId(Session->:s, ExprId:e, string:what) never fails {
+    drop err(s, s.exprs[e.i].loc, CEV + 7i64, `in a constexpr &{what}`);
+    pass raw bad_expr(s, s.exprs[e.i].loc);
+};
+
+// `e` is to be the value of a constexpr that's a `ty`, or of something in one, with `width` bits if that isn't 0.
+pub func:exactly = ExprId(Session->:s, ExprId:e, QT:want, int64:width) never fails {
+    if (!s.exact) { pass e; }
+    QT:ty = raw unqual(want);
+    ExprId:v = raw settled(s, e, false);
+    QT:from = raw type_of(s, v);
+    if (raw is_bad_expr(s, v) || raw is_bad(ty) || !(raw is_scalar(s, ty) || raw is_complex(s, ty)) || !(raw is_scalar(s, from) || raw is_complex(s, from))) { pass e; }
+    if (raw is_pointer(s, ty)) {
+        if (raw is_int(s, v) && s.exprs[v.i].v == 0u128) { pass e; }
+        pass raw inexact(s, e, "a pointer can only be null");
+    }
+    if (raw is_complex(s, from) && !(raw is_complex(s, ty))) { pass raw inexact(s, e, `a "&{raw type_text(s, from)}" can't be the value of a "&{raw type_text(s, ty)}"`); }
+    if (raw is_integer(s, ty) && (raw is_float(s, from) || raw is_loose(s, v) && s.exprs[v.i].op != EOp.Big)) {
+        pass raw inexact(s, e, "an integer has to come from integers that are constant");
+    }
+    if (!(raw is_known_number(s, v))) { pass e; }
+    bool:fits = true;
+    if (raw is_complex(s, ty)) {
+        QT:part = raw elem_of(s, ty);
+        fits = is (s.exprs[v.i].op == EOp.Pair) : raw survives(s, s.exprs[v.i].a, part) && raw survives(s, s.exprs[v.i].b, part) : raw survives(s, v, part);
+    }
+    else if (raw is_int(s, v) && raw is_integer(s, ty)) {
+        uint128:n = s.exprs[v.i].v;
+        int64:bits = is (width > 0i64) : width : raw bits_of(s, ty);
+        bool:uns = raw is_unsigned(s, ty);
+        bool:below = !(raw is_unsigned(s, from)) && (n >> 127u128) != 0u128;
+        if (raw number_kind(s, ty) == TKind.Bool) { fits = n <= 1u128; }
+        else if (bits <= 128i64) { fits = raw extended(n, bits, uns) == n && !(uns && below) && (uns || below || (n >> 127u128) == 0u128); }
+    }
+    else if (raw is_float(s, ty)) { fits = raw survives(s, v, ty); }
+    if (!fits) { pass raw inexact(s, e, `the value has to be one that a "&{raw type_text(s, ty)}" can have, and this isn't`); }
+    pass e;
+};
+
+// The same for a string that fills an array of characters. Only what's past 127 is another number with a sign than without.
+pub func:exact_string = NIL(Session->:s, ExprId:e, QT:elem) never fails {
+    if (!s.exact || raw is_unsigned(s, elem) == raw is_unsigned(s, raw elem_of(s, raw type_of(s, e)))) { pass NIL; }
+    StrLit:t = s.strs[s.exprs[e.i].n];
+    int64:i = t.at + t.width - 1i64;                // the highest byte of each comes last
+    while (i < t.at + t.len) decreases t.at + t.len - i {
+        if (s.bytes[i] >= 128u8) { discard(raw inexact(s, e, `each character has to be one that a "&{raw type_text(s, elem)}" can have, and these aren't`)); pass NIL; }
+        i += t.width;
+    }
+    pass NIL;
+};

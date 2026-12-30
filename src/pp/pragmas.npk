@@ -28,11 +28,14 @@ func:named_in_string = SymId(Session->:s) never fails {
     Token:open = raw lex(s);
     Token:name = raw lex(s);
     Token:close = raw lex(s);
-    if (open.kind != Tok.LParen || name.kind != Tok.Str || close.kind != Tok.RParen || name.len < 3i64) {
-        drop warn(s, open.loc, PP + 30i64, "this #pragma needs a macro's name as a string, in brackets");
+    if (open.kind != Tok.LParen || name.kind != Tok.Str || close.kind != Tok.RParen) {
+        drop err(s, open.loc, PP + 30i64, "this #pragma needs a macro's name as a string, in brackets");
         pass NO_SYM;
     }
-    pass raw intern_at(s, name.at + 1i64, name.len - 2i64);
+    Token:t = raw lex(s);
+    if (t.kind != Tok.Newline && t.kind != Tok.Eof) { drop warn_as(s, t.loc, PRAGMAS, PP + 1i64, "nothing belongs after the )"); }
+    if (name.len < 3i64) { pass NO_SYM; }
+    pass raw intern(s, raw with_letters(s, name.at + 1i64, name.at + name.len - 1i64));
 };
 
 func:pop_macro = NIL(Session->:s, SymId:name) never fails {
@@ -354,6 +357,7 @@ func:one_of_gnus = bool(string:t) never fails {
 
 // A #pragma, after that word. What isn't known is ignored, as C17 6.10.6 has it.
 func:pragma = NIL(Session->:s) never fails {
+    s.has_pragma = true;
     Token:t = raw lex(s);
     pick (raw word_of(s, t)) {
         (Word.Once) {

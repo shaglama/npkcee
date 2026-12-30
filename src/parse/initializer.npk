@@ -15,6 +15,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
+use "../sema/exact.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/sequence.npk".*;
 use "../sema/static_data.npk".*;
@@ -218,7 +219,7 @@ func:put_item = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
 func:string_for = bool(Session->:s, QT:ty, ExprId:e) never fails {
     if (!(raw is_array(s, ty)) || s.exprs[e.i].op != EOp.Str) { pass false; }
     QT:elem = raw elem_of(s, ty);
-    if (!(raw is_integer(s, elem))) { pass false; }
+    if (!(raw is_integer(s, elem)) || raw has_q(elem, Q_ATOMIC)) { pass false; }
     pass raw size_of(s, elem) == s.strs[s.exprs[e.i].n].width;
 };
 
@@ -230,6 +231,7 @@ func:put_string = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
         drop warn_as(s, s.exprs[e.i].loc, UNENDED, TYP + 270i64, `there's no room for the 0 at the end of this string, and nothing says that it needs none: the attribute "nonstring" does`);
     }
     if (d.len >= 0i64 && len - 1i64 > d.len) { drop warn(s, s.exprs[e.i].loc, TYP + 120i64, `this string is longer than the &{d.len} elements it's for`); }
+    drop exact_string(s, e, raw elem_of(s, at.ty));
     pass raw put_item(s, f, at, e);
 };
 
@@ -254,7 +256,7 @@ func:put_value = NIL(Session->:s, Fill->:f, List<Step>->:steps, Spot:first, Expr
         drop list_push(steps, into);
         at = raw spot_of(s, into);
     }
-    v = raw assign_to(s, raw value_of(s, e), at.ty, "a value");
+    v = raw assign_to(s, raw exactly(s, raw value_of(s, e), at.ty, at.width), at.ty, "a value");
     if (at.width > 0i64 && raw is_int(s, v)) {
         bool:uns = raw is_unsigned(s, at.ty);
         if (raw number_kind(s, at.ty) != TKind.Bool && raw extended(s.exprs[v.i].v, at.width, uns) != s.exprs[v.i].v) {
@@ -307,12 +309,14 @@ func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, List<Range>->:m
         int64:top = steps.count - 1i64;
         QT:ty = (<-steps)[top].ty;
         Loc:loc = s.tok.loc;
+        bool:old_way = raw at(s, Tok.Ident);
+        if (top == 0i64 && !old_way) { drop tell_newer(s, 9i64, loc, SYN + 102i64, "saying which part a value is for"); }
         if (raw at(s, Tok.LBracket)) {
             drop advance(s);
             if (!(raw is_array(s, ty))) { relay wrong(s, 41i64, `"[ ]" is for an array, and this is a "&{raw type_text(s, ty)}"`); }
             int64:low = relay constant_value(s, "an index");
             int64:high = low;
-            if (raw accept(s, Tok.Ellipsis)) { high = relay constant_value(s, "an index"); }
+            if (raw accept(s, Tok.Ellipsis)) { drop tell_extension(s, loc, SYN + 103i64, "only GNU C gives a range of elements one value"); high = relay constant_value(s, "an index"); }
             relay expect(s, Tok.RBracket, `"]"`);
             int64:count = (<-steps)[top].count;
             if (low < 0i64 || high < low || high >= count || high > 1073741824i64) {
@@ -333,10 +337,11 @@ func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, List<Range>->:m
                 drop err(s, loc, TYP + 30i64, `a "&{raw type_text(s, ty)}" has no member called "&{raw name_of(s, name)}"`);
                 fail Syntax;
             }
-            if (colon) { pass relay expect(s, Tok.Colon, `":"`); }
+            if (colon) { drop tell_extension(s, loc, SYN + 103i64, "`name:` is GNU's old way to write `.name =`"); pass relay expect(s, Tok.Colon, `":"`); }
             named += 2i64;
         }
     }
+    if (named == 1i64 && !(raw at(s, Tok.Eq))) { drop tell_extension(s, s.tok.loc, SYN + 103i64, "only GNU C lets the `=` be left out here"); }
     if (!(raw accept(s, Tok.Eq)) && named != 1i64) { relay wrong(s, 1i64, `there should be "=" before "&{raw spelling(s, s.tok)}"`); }      // GNU lets it be left out after one [ ]
     pass NIL;
 };
@@ -409,6 +414,9 @@ func:takes_bytes = bool(Session->:s, Step:p) never fails {
     pass raw is_integer(s, elem) && raw size_of(s, elem) == 1i64 && raw number_kind(s, elem) != TKind.Bool;
 };
 
+// A number has no use for braces of its own: most often something is missing, as in `int a[2][2] = { { { 1, 2 }, { 3, 4 } } }`.
+func:tell_braces = NIL(Session->:s) never fails { pass raw warn_as(s, s.tok.loc, " braced-scalar-init ", TYP + 361i64, "these braces are around a single value"); };
+
 // `{ ... }`, for a `ty` at `offset`. The answer is how many elements an array turned out to have.
 func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
     relay deeper(s);
@@ -417,13 +425,13 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
     int64:largest = 0i64;
     if (!(raw is_aggregate(s, ty))) {
         if (raw at(s, Tok.RBrace)) {
-            if (s.opt.std < 23i64) { drop warn(s, loc, TYP + 124i64, "there's nothing in these braces"); }
+            drop tell_newer(s, 23i64, loc, TYP + 124i64, "nothing in the braces of a value");
             if (raw is_scalar(s, ty) || raw is_complex(s, ty)) { drop put_item(s, f, whole, raw cast_to(s, raw int_of(s, 0i64, T_INT, loc), ty)); }
         }
-        else if (raw at(s, Tok.LBrace)) { discard(relay braced(s, f, ty, whole)); }
+        else if (raw at(s, Tok.LBrace)) { drop tell_braces(s); discard(relay braced(s, f, ty, whole)); }
         else {
             ExprId:e = raw value_of(s, relay assignment(s));
-            drop put_item(s, f, whole, raw assign_to(s, e, ty, "a value"));
+            drop put_item(s, f, whole, raw assign_to(s, raw exactly(s, e, ty, whole.width), ty, "a value"));
         }
         if (raw accept(s, Tok.Comma) && !(raw at(s, Tok.RBrace))) {
             drop warn(s, s.tok.loc, TYP + 121i64, "there's no place for this value");
@@ -473,6 +481,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
             if (raw at(s, Tok.LBrace)) {
                 drop clear_spot(s, f, @spot);
                 drop tell_covered(s, f, its);
+                if (!(raw is_aggregate(s, spot.ty))) { drop tell_braces(s); }
                 int64:n = relay braced(s, f, spot.ty, @spot);
                 if ((raw desc(s, spot.ty)).len == UNKNOWN_LEN && raw is_array(s, spot.ty)) {
                     int64:stop = spot.offset + n * raw size_of(s, raw elem_of(s, spot.ty));
@@ -489,9 +498,11 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
                 drop advance(s);
             }
             else {
+                bool:bracketed = raw at(s, Tok.LParen);
                 ExprId:e = relay assignment(s);
                 // { "abc" } for a string alone
                 if (first && !named && s.exprs[e.i].op == EOp.Str && raw string_for(s, ty, e) && (raw at(s, Tok.RBrace) || raw at(s, Tok.Comma) && (raw peek(s)).kind == Tok.RBrace)) {
+                    if (bracketed) { drop tell_extension(s, its, SYN + 103i64, "only GNU C fills an array from a string in brackets"); }
                     drop put_string(s, f, whole, e);
                     discard(raw accept(s, Tok.Comma));
                     relay expect(s, Tok.RBrace, `"}"`);
@@ -521,6 +532,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
         first = false;
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
+    if (first && (s.opt.std >= 23i64 || s.opt.gnu)) { drop tell_newer(s, 23i64, loc, TYP + 124i64, "nothing in the braces of a value"); }
     if (first && s.opt.std < 23i64 && !s.opt.gnu) { drop warn(s, loc, TYP + 124i64, "there's nothing in these braces"); }
     if (raw asks(s)) {
         bool:zeros = values == 1i64 && zero;
@@ -572,7 +584,10 @@ pub func:initializer = int64(Session->:s, QT->:ty) {
     int64:count = 0i64;
     if (raw at(s, Tok.LBrace)) { count = relay braced(s, @f, whole.ty, @whole); }
     else {
+        bool:bracketed = raw at(s, Tok.LParen);
+        Loc:its = s.tok.loc;
         ExprId:e = relay assignment(s);
+        if (bracketed && s.exprs[e.i].op == EOp.Str && d.kind == TKind.Array) { drop tell_extension(s, its, SYN + 103i64, "only GNU C fills an array from a string in brackets"); }
         if (raw is_bad_expr(s, e)) { count = 1i64; }
         else if (d.kind == TKind.Array) {
             if (raw string_for(s, whole.ty, e)) {
@@ -589,12 +604,13 @@ pub func:initializer = int64(Session->:s, QT->:ty) {
             }
         }
         else {
-            ExprId:v = raw assign_to(s, raw value_of(s, e), whole.ty, "the first value");
+            ExprId:v = raw assign_to(s, raw exactly(s, raw value_of(s, e), whole.ty, 0i64), whole.ty, "the first value");
             drop put_item(s, @f, @whole, v);
         }
     }
     if (d.kind == TKind.Array && d.len == UNKNOWN_LEN) { <-ty = raw array_of(s, d.elem, count); }
     s.extent = f.extent;
+    if (raw is_record(s, whole.ty) && raw is_complete(s, whole.ty) && s.extent > raw size_of(s, whole.ty)) { drop tell_extension(s, s.tok.loc, SYN + 103i64, "only GNU C gives values to an array of no stated length in a struct"); }
     pass raw keep_items(s, @f);
 };
 
@@ -617,12 +633,21 @@ pub func:compound_literal = ExprId(Session->:s, QT:given, Spec->:p, Loc:loc) {
     }
     bool:lasts = s.scope == 0i64 || p.storage == Storage.Static || p.tls;
     bool:rounds = s.rounds;
-    s.rounds = rounds && !lasts;
+    s.rounds = rounds && !lasts && !p.is_constexpr;
+    if (p.is_constexpr) { drop check_constexpr(s, ty, loc); }
+    bool:exact = s.exact;
+    s.exact = p.is_constexpr;
+    int64:records = s.records.count;
     int64:first = relay initializer(s, @ty);
+    if (p.is_constexpr) { drop no_new_types(s, records); }
+    s.exact = exact;
     s.rounds = rounds;
     if (!lasts) { drop fits_the_stack(s, ty, loc); }
     DeclId:v = raw hidden_variable(s, ty, loc);
-    if (p.storage == Storage.Register && s.scope > 0i64) { s.decls[v.i].is_register = true; }
+    if (p.storage == Storage.Register) {
+        s.decls[v.i].is_register = true;
+        if (s.scope == 0i64) { drop err(s, loc, SYN + 62i64, "only a function has anything in a register"); }
+    }
     if (p.tls && p.storage != Storage.Static && s.scope > 0i64) { drop err(s, loc, SYN + 62i64, "a thread's own literal in a function has to be static"); }
     s.decls[v.i].tls = p.tls;
     drop check_stated(s, p, ty, loc);

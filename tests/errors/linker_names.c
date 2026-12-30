@@ -41,7 +41,7 @@ int a_chosen_variable __attribute__((ifunc("real")));   //~ warning TYP-052
 extern int no_function __attribute__((alias("real")));  //~ error TYP-183
 #pragma weak a_function = value
 int a_function(void);                                   //~ error TYP-183
-int round(void) __attribute__((alias("and_round")));    //~ error TYP-184
+int round(void) __attribute__((alias("and_round")));    //~ error TYP-184 warning TYP-371
 int and_round(void) __attribute__((alias("round")));    //~ error TYP-184
 int itself(void) __attribute__((alias("itself")));      //~ error TYP-184
 int loses_it = 5;                                       //~ warning TYP-185

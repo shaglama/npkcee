@@ -27,7 +27,7 @@ void tests(int n, register int r)
     n = d % 2;                  //~ error TYP-020
     n = cp * 2;                 //~ error TYP-020
     n = *n;                     //~ error TYP-016
-    n = *vp;                    //~ error TYP-*
+    n = *vp;                    //~ error TYP-* warning TYP-362
     n = n[n];                   //~ error TYP-*
     ip = &3;                    //~ error TYP-017
     ip = &n++;                  //~ error TYP-017
@@ -87,7 +87,7 @@ void tests(int n, register int r)
     __auto_type z = missing3;   //~ error TYP-101
     n = __builtin_va_arg(n, int); //~ error TYP-161
     __builtin_va_list ap;
-    __builtin_va_start(ap, n);  //~ error TYP-166
+    __builtin_va_start(ap, n);  //~ error TYP-166 warning TYP-384
     n = __builtin_isnan(n);     //~ error TYP-162
     n = __builtin_add_overflow(1, 2, 3); //~ error TYP-163
     n = __builtin_object_size(ip, 4); //~ error TYP-186

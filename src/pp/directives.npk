@@ -336,6 +336,7 @@ func:read_params = bool(Session->:s, Macro->:m) never fails {
     if (t.kind == Tok.RParen) { pass true; }
     while (true) unbounded {                    // to the end of the line at most
         if (t.kind == Tok.Ellipsis) {
+            drop tell_newer_as(s, 9i64, t.loc, PP + 66i64, "a macro with `...`", "variadic-macros");
             m.variadic = true;
             drop list_push(@s.macro_params, raw intern(s, "__VA_ARGS__"));
             m.params += 1i64;
@@ -352,7 +353,7 @@ func:read_params = bool(Session->:s, Macro->:m) never fails {
         }
         else { break; }
         Token:after = raw lex(s);
-        if (after.kind == Tok.Ellipsis && t.kind == Tok.Ident) { m.variadic = true; m.gnu_rest = true; after = raw lex(s); }
+        if (after.kind == Tok.Ellipsis && t.kind == Tok.Ident) { drop tell_extension(s, t.loc, PP + 66i64, "only GNU C has a name for what `...` stands for"); m.variadic = true; m.gnu_rest = true; after = raw lex(s); }
         if (after.kind == Tok.RParen) { pass true; }
         t = after;
         if (after.kind != Tok.Comma || m.variadic) { break; }
@@ -529,10 +530,11 @@ func:line = NIL(Session->:s, Token:first, bool:marker) never fails {
     Token:t = first;
     if (t.kind == Tok.Ident) { s.unread = t; s.has_unread = true; t = raw pp_next(s); }
     IntText:n = raw read_decimal(s, t.at, t.len);
-    if (t.kind != Tok.Number || !n.fine || n.value > 2147483647u64) {
+    if (t.kind != Tok.Number || !n.fine || n.value > 4294967295u64) {
         drop err(s, t.loc, PP + 9i64, `#line needs a line number, not "&{raw spelling(s, t)}"`);
         pass raw finish_line(s);
     }
+    if (n.value > 2147483647u64 && !marker) { drop tell_extension(s, t.loc, PP + 9i64, "a line's number goes up to 2147483647"); }
     Token:name = raw pp_next(s);
     SymId:file = NO_SYM;
     if (name.kind == Tok.Str) { file = raw name_in_quotes(s, name); }
@@ -688,7 +690,11 @@ func:directive = Token(Session->:s, Token:hash) never fails {
         },
         (Word.Include) { drop include(s, hash, false, false); },
         (Word.Import) { drop include(s, hash, false, true); },
-        (Word.IncludeNext) { drop include(s, hash, true, false); },
+        (Word.IncludeNext) {
+            if (s.now.file.i == s.main_file.i) { drop warn(s, hash.loc, PP + 68i64, "#include_next in the program's own file looks where #include does"); }
+            drop tell_extension(s, hash.loc, PP + 67i64, "only GNU C has #include_next");
+            drop include(s, hash, true, false);
+        },
         (Word.If, Word.Ifdef, Word.Ifndef) {
             SymId:guard_name = NO_SYM;
             if (guard == Fence.Start) { guard_name = raw guarded_by(s, w); }
@@ -729,12 +735,13 @@ func:directive = Token(Session->:s, Token:hash) never fails {
             }
         },
         (Word.Embed) {
+            drop tell_newer(s, 23i64, hash.loc, PP + 67i64, "#embed");
             Token:made = raw embed(s, hash);
             s.in_directive = false;
             s.now.bol = true;
             pass made;
         },
-        (Word.Ident) { drop finish_line(s); },
+        (Word.Ident) { drop tell_extension(s, hash.loc, PP + 67i64, "only GNU C has #ident"); drop finish_line(s); },
         (*) {
             if (s.opt.assembly) { drop finish_line(s); }
             else if (t.kind == Tok.Number) { drop line(s, t, true); }

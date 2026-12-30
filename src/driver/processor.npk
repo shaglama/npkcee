@@ -26,6 +26,7 @@ fixed int64:CRC32  = 64i64;
 fixed int64:LZCNT  = 128i64;
 fixed int64:ABM    = 256i64;
 pub fixed int64:CPU_AVX = 16i64;
+pub fixed int64:CPU_AVX2 = 524288i64;
 fixed int64:AVX_ON = 3670016i64;          // the last three each need AVX
 
 // These have AVX, whatever else they have, and the second ones AVX2 as well. So do those that start with avx512 or avx10.

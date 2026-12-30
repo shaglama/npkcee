@@ -166,7 +166,7 @@ _BitInt(5) a = 15; unsigned _BitInt(33) b = -1; long v[] = { sizeof(_BitInt(5)),
 long v = true + false + sizeof(true); bool w = 5;
 int v = 0b1010'1010, w = 0x1'2'3;
 [[maybe_unused]] static int a; [[gnu::aligned(16)]] int v = 1; long w = _Alignof(v);
-int f([[maybe_unused]] int a) { [[fallthrough]]; return 1; } int v = 1;  //! npkcee doesn't look where it stands
+int f([[maybe_unused]] int a) { [[fallthrough]]; return 1; } int v = 1;
 int x(void) { return 1; } int v[] = { sizeof(x()), sizeof x };
 struct { int a; } v = { .a = sizeof(struct { char q[3]; }) };
 int v = (char)0xff == '\xff', w = (unsigned char)'\xff', x = '\xff' < 0;

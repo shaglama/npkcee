@@ -80,7 +80,7 @@ pub func:is_pack = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].o
 func:type_with = QT(Session->:s, QT:was, Expr:x) never fails {
     TypeDesc:d = raw desc(s, was);
     for (int64:i in 0i64...x.count) {
-        QT:t = is (i < d.count) : s.params[d.first + i] : raw unqual(raw type_of(s, s.elist[x.n + i]));
+        QT:t = is (i < d.count) : raw unqual(s.params[d.first + i]) : raw unqual(raw type_of(s, s.elist[x.n + i]));
         drop list_push(@s.params, t);
     }
     pass raw called_as(s, raw function_of(s, d.elem, Proto.Fixed, x.count), d.len);
@@ -229,7 +229,7 @@ func:make_copy = NIL(Session->:s, CopyCall:call) never fails {
     for (int64:i in own...d.count) {
         Decl:p = BLANK_DECL;
         p.kind = DKind.Var;
-        p.ty = s.params[d.first + i];
+        p.ty = raw unqual(s.params[d.first + i]);
         p.loc = s.decls[c.decl].loc;
         p.depth = 1i64;
         p.param = true;
