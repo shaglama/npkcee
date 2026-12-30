@@ -5,7 +5,7 @@ mod:builtin_list;
 #[derive(Copy)]
 pub enum:Builtin = {
     None;
-    VaStart; VaEnd; VaCopy; VaArgPack; VaArgPackLen;
+    VaStart; VaEnd; VaCopy; MsVaStart; MsVaEnd; MsVaCopy; UnixVaStart; UnixVaEnd; UnixVaCopy; Tgmath; VaArgPack; VaArgPackLen;
     Expect; ExpectWithProbability; ConstantP; InFile; InFunction; OnLine; CpuInit; CpuSupports; Unreachable; Trap; DebugTrap; Pause; LoadFence; StoreFence; FullFence; TimeStamp;
     Bswap16; Bswap32; Bswap64;
     Clz; Clzl; Clzll; Ctz; Ctzl; Ctzll; Popcount; Popcountl; Popcountll; Ffs; Ffsl; Ffsll; Parity; Parityl; Parityll;

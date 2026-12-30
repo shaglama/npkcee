@@ -142,7 +142,7 @@ pub func:declare_floats = NIL(Session->:s) never fails {
         Decl:d = BLANK_DECL;
         d.kind = DKind.Typedef;
         d.name = raw intern(s, names[i]);
-        d.ty = raw plain(types[i]);
+        d.ty = raw plain(raw as_told(s, types[i], i == 5i64));
         d.implied = true;
         DeclId:id = raw add_decl(s, d);
         s.syms[d.name.i].decl = id;

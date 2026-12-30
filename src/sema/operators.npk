@@ -497,6 +497,10 @@ func:pointer_choice = QT(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
     if (pa && pb) {
         QT:u = raw elem_of(s, p);
         QT:v = raw elem_of(s, q);
+        if (raw segment_of(s, u) != raw segment_of(s, v)) {
+            drop err(s, loc, TYP + 354i64, `one of these points into a segment, and the other one doesn't: "&{raw type_text(s, p)}" and "&{raw type_text(s, q)}"`);
+            pass raw plain(T_BAD);
+        }
         int64:quals = (raw qualifiers(s, u) | raw qualifiers(s, v)) & ~Q_ALIGN;
         int64:all = (raw qualifiers_of(s, u) | raw qualifiers_of(s, v)) & ~Q_ALIGN;
         if (raw is_void(s, u) || raw is_void(s, v)) {
@@ -789,6 +793,9 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
     if (!numbers && (!(raw is_scalar(s, ty)) || !(raw is_scalar(s, from))) || raw is_pointer(s, ty) && raw is_float(s, from) || raw is_pointer(s, from) && raw is_float(s, ty)) {
         drop err(s, loc, TYP + 31i64, `there's no cast &{raw both(s, from, ty)}`);
         pass raw bad_expr(s, loc);
+    }
+    if (raw is_pointer(s, ty) && raw is_pointer(s, from) && !(raw is_null(s, a)) && raw segment_of(s, raw elem_of(s, ty)) != raw segment_of(s, raw elem_of(s, from))) {
+        drop warn(s, loc, TYP + 354i64, `this cast goes &{raw both(s, from, ty)}, and what's at the same number in a segment is something else`);
     }
     drop doubt_cast(s, a, ty, loc);
     s.aside += 1i64;                    // whoever writes a cast knows that a number changes

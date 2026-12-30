@@ -126,11 +126,11 @@ func:sized_library = NIL(Session->:s) never fails {
 };
 
 // The type that the end of such a name says.
-func:type_at_end = TypeId(string:name) never fails {
+func:type_at_end = TypeId(Session->:s, string:name) never fails {
     string[7]:ends = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q" ];
     TypeId[7]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_QUAD ];
     for (int64:i in 0i64...7i64) {
-        if (name.len > ends[i].len && raw (string_slice(name, name.len - ends[i].len, name.len) ?| "").eq(ends[i])) { pass types[i]; }
+        if (name.len > ends[i].len && raw (string_slice(name, name.len - ends[i].len, name.len) ?| "").eq(ends[i])) { pass raw as_told(s, types[i], i == 5i64); }
     }
     pass T_DOUBLE;
 };
@@ -139,6 +139,9 @@ func:first_letter = string(string:t) never fails { pass (string_slice(t, 0i64, 1
 
 pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "va_start", Builtin.VaStart); drop name_it(s, "c23_va_start", Builtin.VaStart); drop name_it(s, "va_end", Builtin.VaEnd); drop name_it(s, "va_copy", Builtin.VaCopy);
+    drop name_it(s, "tgmath", Builtin.Tgmath);
+    drop name_it(s, "ms_va_start", Builtin.MsVaStart); drop name_it(s, "ms_va_end", Builtin.MsVaEnd); drop name_it(s, "ms_va_copy", Builtin.MsVaCopy);
+    drop name_it(s, "sysv_va_start", Builtin.UnixVaStart); drop name_it(s, "sysv_va_end", Builtin.UnixVaEnd); drop name_it(s, "sysv_va_copy", Builtin.UnixVaCopy);
     drop name_it(s, "va_arg_pack", Builtin.VaArgPack); drop name_it(s, "va_arg_pack_len", Builtin.VaArgPackLen);
     drop name_it(s, "expect", Builtin.Expect); drop name_it(s, "expect_with_probability", Builtin.ExpectWithProbability);
     drop name_it(s, "constant_p", Builtin.ConstantP); drop name_it(s, "FILE", Builtin.InFile); drop name_it(s, "cpu_init", Builtin.CpuInit); drop name_it(s, "cpu_supports", Builtin.CpuSupports); drop name_it(s, "FUNCTION", Builtin.InFunction); drop name_it(s, "LINE", Builtin.OnLine); drop name_it(s, "unreachable", Builtin.Unreachable); drop name_it(s, "trap", Builtin.Trap); drop name_it(s, "debugtrap", Builtin.DebugTrap);
@@ -298,7 +301,9 @@ pub func:fill_named_types = NIL(Session->:s) never fails {
     s.types[s.va_tag.i].size = 24i64;
     s.types[s.va_tag.i].align = 8i64;
     s.types[s.va_tag.i].complete = true;
-    drop typedef(s, "__builtin_va_list", raw array_of(s, raw plain(s.va_tag), 1i64));
+    drop typedef(s, "__builtin_va_list", is (s.opt.ms_calls) : raw pointer_to(s, raw plain(T_CHAR)) : raw array_of(s, raw plain(s.va_tag), 1i64));
+    drop typedef(s, "__builtin_sysv_va_list", raw array_of(s, raw plain(s.va_tag), 1i64));
+    drop typedef(s, "__builtin_ms_va_list", raw pointer_to(s, raw plain(T_CHAR)));
     drop typedef(s, "__int128_t", raw plain(T_INT128));
     drop typedef(s, "__uint128_t", raw plain(T_UINT128));
     pass NIL;
@@ -419,9 +424,29 @@ func:check_va_list = ExprId(Session->:s, ExprId:e) never fails {
     pass raw bad_expr(s, s.exprs[e.i].loc);
 };
 
+// Windows' kind of list, a pointer that goes along the arguments: the variable that has it, of whose value `e` is.
+func:ms_list = ExprId(Session->:s, ExprId:e) never fails {
+    ExprId:v = is (s.exprs[e.i].op == EOp.Load) : s.exprs[e.i].a : e;
+    QT:ty = raw type_of(s, v);
+    if (raw is_bad_expr(s, v) || s.exprs[v.i].lval && raw is_pointer(s, ty) && (raw elem_of(s, ty)).t.i == T_CHAR.i) { pass v; }
+    drop err(s, s.exprs[e.i].loc, TYP + 161i64, `there should be a __builtin_ms_va_list here, and this is a "&{raw type_text(s, ty)}"`);
+    pass raw bad_expr(s, s.exprs[e.i].loc);
+};
+
+// A function's loose arguments are looked at in the way that it's called.
+func:check_loose = NIL(Session->:s, bool:ms, Loc:loc) never fails {
+    QT:fty = s.decls[s.fun.i].ty;
+    if (s.fun.i == 0i64 || (raw desc(s, fty)).proto != Proto.Variadic) { pass raw err(s, loc, TYP + 166i64, `this function has no "..."`); }
+    if (raw is_ms(s, fty) == ms) { pass NIL; }
+    pass raw err(s, loc, TYP + 353i64, is (ms) : "only a function with the attribute \"ms_abi\" is called with arguments that __builtin_ms_va_start looks at" : "in a function with the attribute \"ms_abi\" it takes __builtin_ms_va_start");
+};
+
+// What `va_arg` goes along. For Windows' kind it's the address of the pointer.
 pub func:va_list_argument = ExprId(Session->:s) {
-    ExprId:e = raw value_of(s, relay assignment(s));
-    pass raw check_va_list(s, e);
+    ExprId:e = relay assignment(s);
+    QT:ty = raw type_of(s, e);
+    if (s.exprs[e.i].lval && raw is_pointer(s, ty) && (raw elem_of(s, ty)).t.i == T_CHAR.i) { pass raw address(s, e, s.exprs[e.i].loc); }
+    pass raw check_va_list(s, raw value_of(s, e));
 };
 
 func:converted = NIL(Session->:s, List<ExprId>->:args, int64:i, QT:to) never fails {
@@ -630,6 +655,10 @@ func:with_overflow = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, Loc:loc
 
 // The atomic ones: the first argument is a pointer to what they're about.
 func:atomic_target = QT(Session->:s, List<ExprId>->:args, bool:any_type, Loc:loc) {
+    if (args.count > 0i64 && raw is_pointer(s, raw type_of(s, (<-args)[0i64])) && raw segment_of(s, raw elem_of(s, raw type_of(s, (<-args)[0i64]))) != 0i64) {
+        drop err(s, loc, TYP + 354i64, "these functions don't work on what's in a segment");
+        fail BadArguments;
+    }
     QT:p = raw type_of(s, (<-args)[0i64]);
     if (!(raw is_pointer(s, p))) { drop err(s, loc, TYP + 164i64, "the first argument has to be a pointer"); fail BadArguments; }
     QT:ty = raw unqual(raw elem_of(s, p));
@@ -815,27 +844,111 @@ func:cpu_supports = ExprId(Session->:s, SymId:what, Loc:loc) never fails {
     pass is (found % 32i64 == 31i64) : raw binary(s, EOp.Ne, one, raw int_of(s, 0i64, T_INT, loc), loc) : one;
 };
 
-func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc:loc) {
+// How the function `f` takes its argument `i`.
+func:parameter_of = QT(Session->:s, ExprId:f, int64:i) never fails {
+    TypeDesc:d = raw desc(s, raw elem_of(s, raw type_of(s, f)));
+    pass is (i < d.count) : raw unqual(s.params[d.first + i]) : NO_QT;
+};
+
+// `__builtin_tgmath(sqrtf, sqrt, sqrtl, csqrtf, csqrt, csqrtl, x)`: a call of the function whose parameters go with the arguments. GNU's <tgmath.h> is
+// made of these. The parameters that aren't the same in all functions are what it goes by, and a whole number counts as a double.
+func:by_type = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
+    for (int64:i in 0i64...args.count) { if (raw is_bad_expr(s, (<-args)[i])) { fail Syntax; } }
+    QT:first = is (args.count > 1i64) : raw type_of(s, (<-args)[0i64]) : NO_QT;
+    if (args.count < 2i64 || !(raw is_pointer(s, first)) || !(raw is_function(s, raw elem_of(s, first)))) { drop err(s, loc, TYP + 356i64, "this takes some functions, and what one of them is to be called with"); fail BadArguments; }
+    int64:n = (raw desc(s, raw elem_of(s, first))).count;
+    int64:functions = args.count - n;
+    if (n < 1i64 || functions < 1i64) { drop err(s, loc, TYP + 356i64, `the first function takes &{n} arguments, and there are &{args.count - 1i64} more here`); fail BadArguments; }
+    for (int64:k in 0i64...functions) {
+        QT:ty = raw type_of(s, (<-args)[k]);
+        if (!(raw is_pointer(s, ty)) || !(raw is_function(s, raw elem_of(s, ty))) || (raw desc(s, raw elem_of(s, ty))).count != n) {
+            drop err(s, s.exprs[(<-args)[k].i].loc, TYP + 356i64, `this should be a function that takes &{n} arguments, as the first one does, and it's a "&{raw type_text(s, ty)}"`);
+            fail BadArguments;
+        }
+    }
+    int64:rank = 0i64;
+    bool:cplx = false;
+    int64:goes_by = -1i64;
+    for (int64:i in 0i64...n) {
+        bool:differs = false;
+        for (int64:k in 1i64...functions) { if (!(raw same(raw parameter_of(s, (<-args)[k], i), raw parameter_of(s, (<-args)[0i64], i)))) { differs = true; } }
+        if (!differs) { continue; }
+        goes_by = i;
+        QT:ty = raw unqual(raw type_of(s, (<-args)[functions + i]));
+        if (raw is_complex(s, ty)) { cplx = true; ty = raw elem_of(s, ty); }
+        int64:one = is (raw is_float(s, ty)) : raw float_rank(raw kind_of(s, ty)) : raw float_rank(TKind.Double);
+        if (one > rank) { rank = one; }
+    }
+    // The one with the least that has all of it. Where there's only one for complex numbers, or only for real ones, that has to do.
+    int64:best = -1i64;
+    int64:best_rank = 0i64;
+    for (int64:turn in 0i64...2i64) {
+        for (int64:k in 0i64...functions) {
+            if (goes_by < 0i64) { best = 0i64; break; }
+            QT:ty = raw parameter_of(s, (<-args)[k], goes_by);
+            bool:both = raw is_complex(s, ty);
+            if (turn == 0i64 && both != cplx) { continue; }
+            int64:has = raw float_rank(raw kind_of(s, is (both) : raw elem_of(s, ty) : ty));
+            if (best < 0i64 || has >= rank && (best_rank < rank || has < best_rank)) { best = k; best_rank = has; }
+        }
+        if (best >= 0i64) { break; }
+    }
+    List<ExprId>:given = raw list_init::<ExprId>(n);
+    for (int64:i in 0i64...n) { drop list_push(@given, (<-args)[functions + i]); }
+    pass raw call_with(s, (<-args)[best], @given, loc);
+};
+
+// Those of <stdarg.h> are for the usual way to call functions, which -mabi=ms makes Windows'.
+func:meant = Builtin(Session->:s, Builtin:b) never fails {
+    pick (b) {
+        (Builtin.VaStart) { pass is (s.opt.ms_calls) : Builtin.MsVaStart : b; },
+        (Builtin.VaEnd) { pass is (s.opt.ms_calls) : Builtin.MsVaEnd : b; },
+        (Builtin.VaCopy) { pass is (s.opt.ms_calls) : Builtin.MsVaCopy : b; },
+        (Builtin.UnixVaStart) { pass Builtin.VaStart; },
+        (Builtin.UnixVaEnd) { pass Builtin.VaEnd; },
+        (Builtin.UnixVaCopy) { pass Builtin.VaCopy; },
+        (*) { pass b; }
+    }
+};
+
+func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args, Loc:loc) {
+    Builtin:b = raw meant(s, asked);
     QT:none = raw plain(T_VOID);
     QT:p = raw pointer_to(s, none);
     pick (b) {
-        (Builtin.VaStart) {
+        (Builtin.VaStart, Builtin.UnixVaStart) {
             relay count_args(s, args, 1i64, 2i64, loc);
             (<-args)[0i64] = raw check_va_list(s, (<-args)[0i64]);
-            if (s.fun.i == 0i64 || (raw desc(s, s.decls[s.fun.i].ty)).proto != Proto.Variadic) { drop err(s, loc, TYP + 166i64, `this function has no "..."`); }
+            drop check_loose(s, false, loc);
             drop list_truncate(args, 1i64);
             pass raw call_builtin(s, b, args, none, T_VOID, loc);
         },
-        (Builtin.VaEnd) {
+        (Builtin.VaEnd, Builtin.UnixVaEnd) {
             relay count_args(s, args, 1i64, 1i64, loc);
             (<-args)[0i64] = raw check_va_list(s, (<-args)[0i64]);
             pass raw call_builtin(s, b, args, none, T_VOID, loc);
         },
-        (Builtin.VaCopy) {
+        (Builtin.VaCopy, Builtin.UnixVaCopy) {
             relay count_args(s, args, 2i64, 2i64, loc);
             (<-args)[0i64] = raw check_va_list(s, (<-args)[0i64]);
             (<-args)[1i64] = raw check_va_list(s, (<-args)[1i64]);
             pass raw call_builtin(s, b, args, none, T_VOID, loc);
+        },
+        (Builtin.Tgmath) { pass relay by_type(s, args, loc); },
+        (Builtin.MsVaStart, Builtin.MsVaEnd) {
+            relay count_args(s, args, 1i64, is (b == Builtin.MsVaStart) : 2i64 : 1i64, loc);
+            ExprId:list = raw ms_list(s, (<-args)[0i64]);
+            if (raw is_bad_expr(s, list) || b == Builtin.MsVaEnd) { pass is (b == Builtin.MsVaEnd) : raw cast_to(s, list, none) : list; }
+            drop check_loose(s, true, loc);
+            (<-args)[0i64] = raw address(s, list, loc);
+            drop list_truncate(args, 1i64);
+            pass raw call_builtin(s, Builtin.VaStart, args, none, T_VOID, loc);
+        },
+        (Builtin.MsVaCopy) {
+            relay count_args(s, args, 2i64, 2i64, loc);
+            ExprId:to = raw ms_list(s, (<-args)[0i64]);
+            if (raw is_bad_expr(s, to)) { pass to; }
+            pass raw cast_to(s, raw assign(s, to, (<-args)[1i64], loc), none);
         },
         (Builtin.VaArgPack, Builtin.VaArgPackLen) {
             relay count_args(s, args, 0i64, 0i64, loc);
@@ -930,10 +1043,10 @@ func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc
         (Builtin.Ffsl, Builtin.Ffsll) { pass relay count_bits(s, Builtin.Ffs, args, T_ULONG, loc); },
         (Builtin.Parity) { pass relay count_bits(s, Builtin.Parity, args, T_UINT, loc); },
         (Builtin.Parityl, Builtin.Parityll) { pass relay count_bits(s, Builtin.Parity, args, T_ULONG, loc); },
-        (Builtin.InfOf) { pass raw infinite(s, raw type_at_end(raw name_of(s, name)), loc); },
-        (Builtin.NanOf, Builtin.NansOf) { pass relay not_a_number(s, args, raw type_at_end(raw name_of(s, name)), b == Builtin.NanOf, loc); },
-        (Builtin.FabsOf) { pass relay float_function(s, Builtin.Fabs, args, 1i64, raw type_at_end(raw name_of(s, name)), loc); },
-        (Builtin.CopysignOf) { pass relay float_function(s, Builtin.Copysign, args, 2i64, raw type_at_end(raw name_of(s, name)), loc); },
+        (Builtin.InfOf) { pass raw infinite(s, raw type_at_end(s, raw name_of(s, name)), loc); },
+        (Builtin.NanOf, Builtin.NansOf) { pass relay not_a_number(s, args, raw type_at_end(s, raw name_of(s, name)), b == Builtin.NanOf, loc); },
+        (Builtin.FabsOf) { pass relay float_function(s, Builtin.Fabs, args, 1i64, raw type_at_end(s, raw name_of(s, name)), loc); },
+        (Builtin.CopysignOf) { pass relay float_function(s, Builtin.Copysign, args, 2i64, raw type_at_end(s, raw name_of(s, name)), loc); },
         (Builtin.HugeVal, Builtin.Inf) { pass raw infinite(s, T_DOUBLE, loc); },
         (Builtin.HugeValf, Builtin.Inff) { pass raw infinite(s, T_FLOAT, loc); },
         (Builtin.HugeVall, Builtin.Infl) { pass raw infinite(s, T_LDOUBLE, loc); },

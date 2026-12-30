@@ -91,6 +91,7 @@ pub enum:IOp = {
     Offset;             // `a` and `n` bytes
     Index;              // `a` and `b` times `n` bytes
     Choose;             // `a` ? `b` : `c`
+    InSegment;          // the address `a`, as far from where %fs or %gs says: `n` is LLVM's number for that
     Call;               // `a`, with `count` arguments from `n` in `cir.args`
     Invoke;             // a Call that ends its block, since it may not come back: it goes on at the block `m`, or else at `v`
     Landing;            // what such a block `v` starts with: what's on its way to somebody goes in the 16 bytes at `a`
@@ -187,6 +188,7 @@ pub struct:Sig = {
     int64:ext;          // a narrow result: 1 when it was zero-extended, 2 when sign-extended
     bool:noreturn;
     bool:returns_twice;
+    bool:ms;            // it's called as Windows' functions are: see abi/windows.npk
     bool:nothrow;       // it always comes back, or ends the program: the attribute `nothrow`
     bool:math;          // it reads and writes no memory: a function of <math.h> where nobody asks for `errno`
     bool:merged;        // it's to become a part of its caller: the attribute `flatten` there
@@ -194,7 +196,7 @@ pub struct:Sig = {
     bool:real;          // the function that the name means, though this file has a body for calls of its own (emit/function_text.npk)
 };
 
-pub fixed Sig:NO_SIG = Sig{ variadic: false, fixed_count: 0i64, ext: 0i64, noreturn: false, returns_twice: false, nothrow: false, math: false, merged: false, tail: false, real: false };
+pub fixed Sig:NO_SIG = Sig{ ms: false, variadic: false, fixed_count: 0i64, ext: 0i64, noreturn: false, returns_twice: false, nothrow: false, math: false, merged: false, tail: false, real: false };
 
 pub fixed Ins:BLANK_INS = Ins{
     op: IOp.None, ty: 0i64, ty2: 0i64, a: 0i64, b: 0i64, c: 0i64, n: 0i64, m: 0i64, count: 0i64, v: 0u128, test: Test.None,

@@ -9,6 +9,8 @@ pub fixed int64:Q_CONST    = 1i64;
 pub fixed int64:Q_VOLATILE = 2i64;
 pub fixed int64:Q_RESTRICT = 4i64;
 pub fixed int64:Q_ATOMIC   = 8i64;
+pub fixed int64:Q_FS       = 16i64;         // GNU's __seg_fs and __seg_gs: it's as far from where that register says
+pub fixed int64:Q_GS       = 32i64;
 // A typedef can ask for an alignment that isn't its type's own. That goes with the type
 // wherever a qualifier does: here is one more than its power of two, or 0.
 pub fixed int64:Q_ALIGN    = 16128i64;
@@ -41,6 +43,7 @@ pub enum:TKind = {
 
 pub fixed int64:UNKNOWN_LEN = -1i64;
 pub fixed int64:VLA_LEN = -2i64;
+pub fixed int64:MS_CALLS = 1i64;            // the function is called as Windows' are: the attribute `ms_abi`
 
 #[derive(Copy)]
 pub enum:Proto = {
@@ -53,7 +56,7 @@ pub enum:Proto = {
 pub struct:TypeDesc = {
     TKind:kind;
     QT:elem;
-    int64:len;
+    int64:len;          // an array's or a vector's length, a _BitInt's width, and of a function MS_CALLS or 0
     RecordId:rec;
     int64:size;         // 0 until it's complete
     int64:align;
@@ -90,6 +93,7 @@ pub fixed TypeId:T_NULLPTR = TypeId{ i: 19i64 };
 pub fixed TypeId:T_HALF    = TypeId{ i: 20i64 };
 pub fixed TypeId:T_QUAD    = TypeId{ i: 21i64 };
 pub fixed TypeId:T_BAD     = TypeId{ i: 22i64 };
+pub fixed TypeId:T_X87     = TypeId{ i: 23i64 };           // __float80 where that isn't `long double`
 
 #[derive(Copy)]
 pub struct:Member = {

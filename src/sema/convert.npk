@@ -425,11 +425,18 @@ pub func:unsigned_of = TypeId(TKind:k) pure never fails {
     }
 };
 
+// Of two floating types, or one and a whole number's: is the first the one with more in it? A `long double` that's no larger than a `double` still wins.
+func:wins = bool(Session->:s, QT:p, QT:q) never fails {
+    int64:x = raw float_rank(raw kind_of(s, p));
+    int64:y = raw float_rank(raw kind_of(s, q));
+    pass x > y || x == y && q.t.i != T_LDOUBLE.i;
+};
+
 // The type that two numbers are brought to: C17 6.3.1.8.
 pub func:common_type = QT(Session->:s, ExprId:a, ExprId:b) never fails {
     TKind:x = raw kind_of(s, s.exprs[a.i].ty);
     TKind:y = raw kind_of(s, s.exprs[b.i].ty);
-    if (raw float_rank(x) > 0i64 || raw float_rank(y) > 0i64) { pass raw unqual(is (raw float_rank(x) >= raw float_rank(y)) : s.exprs[a.i].ty : s.exprs[b.i].ty); }
+    if (raw float_rank(x) > 0i64 || raw float_rank(y) > 0i64) { pass raw unqual(is (raw wins(s, s.exprs[a.i].ty, s.exprs[b.i].ty)) : s.exprs[a.i].ty : s.exprs[b.i].ty); }
     pass raw joined_type(s, raw promoted_type(s, a), raw promoted_type(s, b));
 };
 
@@ -439,7 +446,7 @@ pub func:joined_type = QT(Session->:s, QT:p, QT:q) never fails {
     if (raw is_float(s, p) || raw is_float(s, q)) {
         if (!(raw is_float(s, q))) { pass raw unqual(p); }
         if (!(raw is_float(s, p))) { pass raw unqual(q); }
-        pass raw unqual(is (raw float_rank(raw kind_of(s, p)) > raw float_rank(raw kind_of(s, q))) : p : q);
+        pass raw unqual(is (raw wins(s, p, q)) : p : q);
     }
     TypeDesc:d = raw desc(s, p);
     TypeDesc:e = raw desc(s, q);
@@ -498,6 +505,10 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
             drop doubt_room(s, e, to);
             QT:p = raw elem_of(s, to);
             QT:q = raw elem_of(s, x.ty);
+            if (raw segment_of(s, p) != raw segment_of(s, q)) {
+                drop err(s, x.loc, TYP + 354i64, `&{what} goes &{raw both(s, x.ty, to)}: only a cast makes a pointer into a segment one that isn't, or the other way round`);
+                pass raw bad_expr(s, x.loc);
+            }
             if ((raw qualifiers_of(s, q) & ~(raw qualifiers_of(s, p)) & ~Q_ALIGN) != 0i64 && !(raw is_function(s, q)) && !(raw is_array(s, q) && !(raw same_target(s, p, q)))) {
                 drop warn_as(s, x.loc, is (raw is_array(s, q)) : LOST_BY_ARRAY + "" : raw names_of(TYP + 3i64), TYP + 3i64, `&{what} goes &{raw both(s, x.ty, to)}, which loses a qualifier`);
             }

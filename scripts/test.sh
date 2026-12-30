@@ -43,6 +43,7 @@ step "c-testsuite" tests/programs.py build/suites/c-testsuite/tests/single-exec/
 step "floating constants, against Clang" tests/softfloat.py $(pick 20000 1000000)
 step "structs and calls, against Clang" tests/abi.py $(pick 200 10000)
 step "structs and calls, against GCC" tests/abi.py $(pick 50 1000) 5000 --other gcc
+step "structs and calls in Windows' way, against GCC" tests/abi.py $(pick 50 1500) 1 --other gcc --ms
 step "structs and calls with AVX, against Clang" tests/abi.py $(pick 100 3000) 1 --avx
 step "structs and calls with AVX, against GCC" tests/abi.py $(pick 50 1000) 5000 --avx --other gcc
 step "bit-fields without a name in calls" tests/unnamed.py
@@ -69,6 +70,7 @@ step "questions about the bits of numbers, against GCC" tests/bits.py $(pick 20 
 step "rounding in four ways, against Clang" tests/number_pairs.py $(pick 2 20) 1 rounds
 step "the values of bit-fields, against Clang" tests/bitfields.py
 step "structs that are packed and aligned, against Clang and GCC" tests/layouts.py $(pick 400 10000)
+step "structs with Windows' bit-fields, against GCC" tests/layouts.py $(pick 400 10000) 1 ms
 step "MMX, SSE and AES, against Clang" tests/sse.py $(pick 4 30)
 step "AVX, AVX2, FMA and F16C, against Clang" tests/avx.py $(pick 4 30)
 step "every way out of a block, against Clang and GCC" tests/leaving.py $(pick 150 1500)

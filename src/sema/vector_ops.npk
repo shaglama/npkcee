@@ -33,7 +33,7 @@ pub func:vector_over = QT(Session->:s, QT:ty, int64:bytes, Loc:loc) never fails 
         (TKind.Function) {
             QT:ret = raw vector_over(s, d.elem, bytes, loc);
             for (int64:i in 0i64...d.count) { QT:p = s.params[d.first + i]; drop list_push(@s.params, p); }
-            pass raw function_of(s, ret, d.proto, d.count);
+            pass raw called_as(s, raw function_of(s, ret, d.proto, d.count), d.len);
         },
         (*) { }
     }

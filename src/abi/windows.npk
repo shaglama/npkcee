@@ -1,0 +1,40 @@
+// How values are passed and returned with the attribute `ms_abi`: Microsoft's calling convention for x86-64, as GCC has it on Linux. UEFI's functions
+// are called this way, and Wine's.
+//
+// Each argument takes one place, whatever it is: the first four have a register each. What has 1, 2, 4 or 8 bytes goes as it is, and in a register for
+// whole numbers unless it's a `float` or a `double` alone. Of all else the caller makes a copy, and passes its address.
+
+mod:windows;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "./sysv.npk".*;
+
+pub func:how_ms = How(Session->:s, QT:ty, bool:returned) never fails {
+    int64:m = raw machine(s, ty);
+    int64:size = raw size_of(s, ty);
+    How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 8i64, at1: 0i64, whole: 0i64, sse: 0i64, size: size, align: raw align_of(s, ty), ext: 0i64 };
+    if (raw is_void(s, ty)) { h.way = Way.Nothing; h.size = 0i64; pass h; }
+    if (raw is_variable(s, ty)) { pass raw how(s, ty, returned); }
+    if (size != 1i64 && size != 2i64 && size != 4i64 && size != 8i64) {
+        // __int128, a _BitInt as large, and SSE's vectors come back in xmm0.
+        bool:in_sse = returned && size == 16i64 && (raw is_vector(s, ty) || raw is_integer(s, ty));
+        if (in_sse) { h.t1 = is (raw is_vector(s, ty)) : m : raw vector_m(2i64, M_I64); pass h; }
+        h.t1 = is (returned) : M_NONE : M_PTR;
+        h.way = is (!returned) : Way.Reference : (is (size == 0i64) : Way.Nothing : Way.Memory);
+        pass h;
+    }
+    if (m == M_F32 || m == M_F64) { pass h; }
+    // GCC takes a vector of one floating-point number for a struct when it's passed, and for a whole number when it comes back.
+    if (!returned && raw is_vector(s, ty) && raw is_float(s, raw elem_of(s, ty)) && (raw desc(s, ty)).len == 1i64) { h.way = Way.Reference; h.t1 = M_PTR; pass h; }
+    if (raw kind_of(s, ty) == TKind.Bool) { h.ext = 1i64; }
+    if (m == M_NONE) { h.way = Way.Pieces; h.t1 = size * 8i64; }
+    else if (raw lanes_m(m) > 0i64 || m == M_F16) { h.t1 = size * 8i64; }
+    pass h;
+};
+
+// The way that a function of type `fty` has for it.
+pub func:how_for = How(Session->:s, QT:fty, QT:ty, bool:returned) never fails { pass is (raw is_ms(s, fty)) : raw how_ms(s, ty, returned) : raw how(s, ty, returned); };

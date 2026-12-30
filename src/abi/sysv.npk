@@ -117,6 +117,7 @@ pub enum:Way = {
     Plain;              // a number or a pointer, as it is
     Pieces;             // a struct as `t1`, and `t2` if that isn't M_NONE
     Memory;             // a struct on the stack, or where the caller says
+    Reference;          // the address of a copy that the caller has made: see windows.npk
 };
 
 #[derive(Copy)]

@@ -58,10 +58,10 @@ pub func:is_for_others = bool(string:a) never fails {
 // These change what a program means, so doing nothing about them would be wrong.
 pub func:is_beyond = bool(string:a) never fails {
     if (raw a.eq("-fopenmp")) { pass true; }
-    string[21]:known = [
-        "-fopenacc", "-fnested-functions", "-m32", "-mx32", "-m16", "-mlong-double-64", "-mlong-double-128",
+    string[18]:known = [
+        "-fopenacc", "-fnested-functions", "-m32", "-mx32", "-m16",
         "-fprofile", "-fcoverage", "-fsplit-stack", "-fgnu-tm", "-fblocks", "-fleading-underscore", "-fsso-struct", "-fcheck-pointer-bounds",
-        "-fplugin", "-gbtf", "-gctf", "-fstack-limit", "-fwide-exec-charset", "-mabi=" ];
-    for (int64:i in 0i64...21i64) { if (raw starts(a, known[i])) { pass true; } }
+        "-fplugin", "-gbtf", "-gctf", "-fstack-limit", "-fwide-exec-charset" ];
+    for (int64:i in 0i64...18i64) { if (raw starts(a, known[i])) { pass true; } }
     pass false;
 };

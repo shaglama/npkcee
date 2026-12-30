@@ -44,11 +44,12 @@ pub func:fill_types = NIL(Session->:s) never fails {
     drop basic(s, TKind.UInt128, 16i64, true);
     drop basic(s, TKind.Float, 4i64, false);
     drop basic(s, TKind.Double, 8i64, false);
-    drop basic(s, TKind.LDouble, 16i64, false);
+    drop basic(s, is (s.opt.long_double == 64i64) : TKind.Double : (is (s.opt.long_double == 128i64) : TKind.Quad : TKind.LDouble), is (s.opt.long_double == 64i64) : 8i64 : 16i64, false);
     drop basic(s, TKind.Nullptr, 8i64, true);
     drop basic(s, TKind.Half, 2i64, false);
     drop basic(s, TKind.Quad, 16i64, false);
     drop basic(s, TKind.Bad, 4i64, false);
+    drop basic(s, TKind.LDouble, 16i64, false);
     pass NIL;
 };
 
@@ -199,6 +200,7 @@ pub func:bare_but_atomic = QT(Session->:s, QT:t) never fails decreases t.t.i {
 pub func:function_of = QT(Session->:s, QT:ret, Proto:proto, int64:count) never fails {
     TypeDesc:d = raw made_of(s, TKind.Function, ret);
     d.proto = proto;
+    d.len = is (s.opt.ms_calls) : MS_CALLS : 0i64;
     d.first = s.params.count - count;
     d.count = count;
     d.size = 1i64;                      // GNU's sizeof says so
@@ -208,6 +210,23 @@ pub func:function_of = QT(Session->:s, QT:ret, Proto:proto, int64:count) never f
     TypeId:t = raw find_type(s, d);
     if (t.i < before) { drop list_truncate(@s.params, d.first); }
     pass raw plain(t);
+};
+
+// `t` with another way to call the function that it is, or that it leads to.
+pub func:called_as = QT(Session->:s, QT:t, int64:len) never fails {
+    TypeDesc:d = s.types[t.t.i];
+    if (d.kind == TKind.Function && d.len != len) { d.len = len; pass QT{ t: raw find_type(s, d), q: t.q }; }
+    if (d.kind == TKind.Pointer) { QT:p = raw pointer_to(s, raw called_as(s, d.elem, len)); pass QT{ t: p.t, q: t.q }; }
+    if (d.kind == TKind.Array) { QT:a = raw make_array(s, raw called_as(s, d.elem, len), d.len, d.vla); pass QT{ t: a.t, q: t.q }; }
+    pass t;
+};
+
+pub func:is_ms = bool(Session->:s, QT:fty) never fails { pass s.types[fty.t.i].kind == TKind.Function && s.types[fty.t.i].len == MS_CALLS; };
+
+// Where -mlong-double-64 or -mlong-double-128 is in force, `long double` isn't what else has the 80 bits of the x87 by GNU's names. `_Float64x` has 128 then.
+pub func:as_told = TypeId(Session->:s, TypeId:t, bool:float64x) never fails {
+    if (t.i != T_LDOUBLE.i || s.opt.long_double == 80i64) { pass t; }
+    pass is (float64x) : T_QUAD : T_X87;
 };
 
 // A new struct, union or enum, of which nothing is known yet.
@@ -308,6 +327,9 @@ pub func:aligned_as = QT(Session->:s, QT:t, int64:align) never fails {
     pass raw qualified(s, t, n * Q_ALIGN_1);
 };
 
+// The segment that something of this type is in: Q_FS, Q_GS or 0.
+pub func:segment_of = int64(Session->:s, QT:t) never fails { pass raw qualifiers_of(s, t) & (Q_FS | Q_GS); };
+
 // How many bits an integer has.
 pub func:bits_of = int64(Session->:s, QT:t) never fails {
     TypeDesc:d = s.types[t.t.i];
@@ -405,6 +427,7 @@ pub func:compatible = bool(Session->:s, QT:a, QT:b) never fails {
         if (x.len >= 0i64 && y.len >= 0i64 && x.len != y.len) { pass false; }
         pass raw compatible(s, x.elem, y.elem);
     }
+    if (x.kind == TKind.Function && x.len != y.len) { pass false; }
     if (x.kind == TKind.Function) {
         if (!(raw compatible(s, x.elem, y.elem))) { pass false; }
         if (x.proto == Proto.Open || y.proto == Proto.Open) {
@@ -490,7 +513,7 @@ pub func:composite = QT(Session->:s, QT:a, QT:b) never fails {
         List<QT>:both = raw list_init::<QT>(x.count + 1i64);
         for (int64:i in 0i64...x.count) { drop list_push(@both, raw composite(s, s.params[x.first + i], s.params[y.first + i])); }
         for (int64:i in 0i64...x.count) { drop list_push(@s.params, both[i]); }
-        pass raw function_of(s, ret, x.proto, x.count);
+        pass raw called_as(s, raw function_of(s, ret, x.proto, x.count), x.len);
     }
     pass a;
 };
@@ -503,6 +526,8 @@ func:qualifier_text = string(int64:q) never fails {
     if ((q & Q_VOLATILE) != 0i64) { t = t + "volatile "; }
     if ((q & Q_RESTRICT) != 0i64) { t = t + "restrict "; }
     if ((q & Q_ATOMIC) != 0i64) { t = t + "_Atomic "; }
+    if ((q & Q_FS) != 0i64) { t = t + "__seg_fs "; }
+    if ((q & Q_GS) != 0i64) { t = t + "__seg_gs "; }
     pass t;
 };
 
@@ -537,7 +562,8 @@ func:text_around = string(Session->:s, QT:t, string:inner, int64:deep) never fai
             }
             if (d.proto == Proto.Variadic) { list = list + (is (d.count > 0i64) : ", ..." : "..."); }
             if (d.proto == Proto.Fixed && d.count == 0i64) { list = "void"; }
-            pass raw text_around(s, d.elem, `&{inner}(&{list})`, deep);
+            string:way = is ((d.len == MS_CALLS) == s.opt.ms_calls) : "" : (is (s.opt.ms_calls) : " __attribute__((sysv_abi))" : " __attribute__((ms_abi))");
+            pass raw text_around(s, d.elem, `&{inner}(&{list})&{way}`, deep);
         },
         (TKind.Record, TKind.Enum) {
             Record:r = s.records[d.rec.i];

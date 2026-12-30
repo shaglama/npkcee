@@ -49,6 +49,8 @@ func:pointer_words = int64(Session->:s, Attrs->:a) {
         else if (raw at(s, Tok.KwVolatile)) { drop doubt_twice(s, q, Q_VOLATILE, s.tok); q = q | Q_VOLATILE; }
         else if (raw at(s, Tok.KwRestrict)) { drop doubt_twice(s, q, Q_RESTRICT, s.tok); q = q | Q_RESTRICT; }
         else if (raw at(s, Tok.KwAtomic)) { q = q | Q_ATOMIC; }
+        else if (raw at(s, Tok.KwSegFs)) { q = q | Q_FS; }
+        else if (raw at(s, Tok.KwSegGs)) { q = q | Q_GS; }
         else if (raw at(s, Tok.KwAttribute) || raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) { relay attributes(s, a); continue; }
         else { break; }
         drop advance(s);
@@ -160,7 +162,8 @@ func:parameter = DeclId(Session->:s) {
     Decl:v = BLANK_DECL;
     v.kind = DKind.Var;
     v.name = d.name;
-    v.ty = raw adjusted(s, d.ty, q);
+    if (a.calls == 0i64) { a.calls = p.at.calls; }
+    v.ty = raw with_calls(s, raw adjusted(s, d.ty, q), a.calls, d.loc);
     v.written = d.written;
     v.loc = d.loc;
     v.param = true;
@@ -174,6 +177,7 @@ func:parameter = DeclId(Session->:s) {
     v.unavailable = a.d.unavailable;
     v.advice = a.d.advice;
     drop tell_shunned(s, @p, v);
+    if (raw segment_of(s, v.ty) != 0i64) { drop err(s, d.loc, TYP + 355i64, "a parameter is in no segment, though it can point into one"); }
     if (raw is_void(s, v.ty) && d.name.i != 0i64) {
         drop err(s, d.loc, TYP + 83i64, `a parameter can't be "void"`);
         v.ty = raw plain(T_INT);
@@ -492,6 +496,7 @@ pub func:type_with = QT(Session->:s, Spec->:with_it) {
     drop no_words(s, d.first_op, d.op_count);
     drop list_truncate(@s.dops, d.first_op);
     if (a.vector != 0i64) { d.ty = raw vector_over(s, d.ty, a.vector, d.loc); }
+    d.ty = raw with_calls(s, d.ty, is (a.calls != 0i64) : a.calls : p.at.calls, d.loc);
     if (d.name.i != 0i64) { drop err(s, d.loc, SYN + 22i64, "a type alone has no name in it"); }
     pass d.ty;
 };

@@ -61,7 +61,7 @@ pub enum:Tok = {
     // keywords
     KwAuto; KwBreak; KwCase; KwChar; KwConst; KwContinue; KwDefault; KwDo; KwDouble;
     KwElse; KwEnum; KwExtern; KwFloat; KwFor; KwGoto; KwIf; KwInline; KwInt; KwLong;
-    KwRegister; KwRestrict; KwReturn; KwShort; KwSigned; KwSizeof; KwStatic; KwStruct;
+    KwRegister; KwSegFs; KwSegGs; KwRestrict; KwReturn; KwShort; KwSigned; KwSizeof; KwStatic; KwStruct;
     KwSwitch; KwTypedef; KwUnion; KwUnsigned; KwVoid; KwVolatile; KwWhile;
     KwAlignas; KwAlignof; KwAtomic; KwBool; KwComplex; KwGeneric; KwImaginary;
     KwNoreturn; KwStaticAssert; KwThreadLocal;
