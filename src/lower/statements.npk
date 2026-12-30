@@ -12,6 +12,7 @@ use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/types.npk".*;
+use "../source/warnings.npk".*;
 use "../emit/debug.npk".*;
 use "./asm.npk".*;
 use "./build.npk".*;
@@ -210,6 +211,24 @@ pub func:prepare_labels = NIL(Session->:s, StmtId:body) never fails {
 
 // --- variables ------------------------------------------------------------------------------------------
 
+// Does the value `e` read the variable `d`?
+func:reads = bool(Session->:s, int64:d, ExprId:e) never fails {
+    if (e.i == 0i64) { pass false; }
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Load && s.exprs[x.a.i].op == EOp.Var) { pass s.exprs[x.a.i].n == d; }
+    if (x.op == EOp.Str || x.op == EOp.Int || x.op == EOp.Flt || x.op == EOp.StmtExpr || x.op == EOp.Compound || x.op == EOp.Var) { pass false; }
+    if (x.op == EOp.Call || x.op == EOp.BuiltinCall) { for (int64:i in 0i64...x.count) { if (raw reads(s, d, s.elist[x.n + i])) { pass true; } } }
+    pass raw reads(s, d, x.a) || raw reads(s, d, x.b) || raw reads(s, d, x.c);
+};
+
+// `int x = x + 1;`, or `int x = x;` where somebody asks for that: it's how others say that a variable needs no warning.
+func:starts_from_itself = bool(Session->:s, int64:d, ExprId:e, Loc:loc) never fails {
+    if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64 || !(raw reads(s, d, e))) { pass false; }
+    ExprId:p = e;
+    while (s.exprs[p.i].op == EOp.Cast) unbounded { p = s.exprs[p.i].a; }          // the tree ends
+    pass s.exprs[p.i].op != EOp.Load || raw is_asked(s, loc, " init-self ");
+};
+
 // The variable `d` has no value yet.
 pub func:fill_variable = NIL(Session->:s, int64:d) never fails {
     int64:slot = raw slot_for(s, d);
@@ -252,7 +271,9 @@ func:local = NIL(Session->:s, Stmt:st) never fails {
         drop list_push(@s.cir.open, st.n);
         if (st.item == 0i64) { drop fill_variable(s, st.n); }
     }
-    if (st.item == 0i64 && (raw is_scalar(s, d.ty) || raw is_bad(d.ty)) && d.cleanup.i == 0i64) { drop list_push(@s.cir.births, Birth{ before: s.cir.ins.count, slot: slot }); }
+    bool:is_new = st.item == 0i64 || st.item > 0i64 && raw starts_from_itself(s, st.n, s.items[st.item].e, d.loc);
+    bool:is_plain = raw is_scalar(s, d.ty) || raw is_bad(d.ty) || raw is_record(s, d.ty) || raw is_array(s, d.ty) || raw is_complex(s, d.ty);
+    if (is_new && is_plain && d.cleanup.i == 0i64) { drop list_push(@s.cir.births, Birth{ before: s.cir.ins.count, slot: slot }); }
     if (st.item != 0i64) {
         Place:p = Place{ at: raw slot_address(s, slot), ty: raw unqual(d.ty), align: s.cir.slots[slot].align, width: 0i64, bit: 0i64 };
         drop fill_place(s, p, st.item);

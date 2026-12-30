@@ -85,6 +85,7 @@ pub func:wish_of = Wish(Session->:s, Said:what, string:name) never fails {
     if (raw name.eq("shadow=compatible-local")) { pass Wish{ what: what, name: raw intern(s, "shadow-compatible-local") }; }
     if (raw name.eq("cast-align=strict")) { pass Wish{ what: what, name: raw intern(s, "cast-align=strict") }; }
     if (raw name.eq("c11-c2x-compat")) { pass Wish{ what: what, name: raw intern(s, "c11-c23-compat") }; }              // before C23 had its number
+    if (raw name.eq("suggest-attribute=format") || raw name.eq("suggest-attribute=noreturn")) { pass Wish{ what: what, name: raw intern(s, name) }; }
     if (raw name.eq("normalized=none")) { pass Wish{ what: Said.Off, name: raw intern(s, "normalized") }; }
     int64:n = 0i64;
     while (n < name.len && name.ptr[n] != 61u8) decreases name.len - n { n += 1i64; }                // up to a `=`

@@ -29,6 +29,8 @@ use "./pp/directives.npk".*;
 use "./pp/emit_e.npk".*;
 use "./pp/macro_expand.npk".*;
 use "./pp/pragmas.npk".show_cpu;
+use "./pp/signs.npk".doubt_text;
+use "./sema/beside_cpp.npk".CPP;
 use "./sema/types.npk".*;
 use "./source/charsets.npk".*;
 use "./source/diag.npk".*;
@@ -99,6 +101,21 @@ func:set_standard = NIL(Session->:s, string:name) never fails {
     // Older ones are read as C99 with GNU's additions: nothing they have is missing from it but `int` that isn't written.
     else if (raw name.eq("c89") || raw name.eq("c90") || raw name.eq("gnu89") || raw name.eq("gnu90") || raw name.eq("ansi") || raw name.eq("iso9899:1990") || raw name.eq("iso9899:199409")) { s.opt.std = 9i64; s.opt.c89 = true; s.opt.gnu_inline = true; }
     else { drop complain(s, `npkcee knows C89 to C23 and what's there of C2y, and not "-std=&{name}"`); }
+    pass NIL;
+};
+
+func:ends_so = bool(string:t, string:with_what) never fails { pass t.len >= with_what.len && raw with_what.eq(string_slice(t, t.len - with_what.len, t.len) ?| ""); };
+
+fixed string:NO_FOLDER = " missing-include-dirs ";
+
+// Is there such a folder for headers?
+func:doubt_folder = NIL(Session->:s, string:path) never fails {
+    if (s.opt.wishes.count == 0i64 || (raw said_by_options(s, NO_FOLDER, Said.Off)) == Said.Off) { pass NIL; }
+    Result<cstring>:c = to_cstring(path + "/.");
+    if (c.is_error) { pass NIL; }
+    Result<fd>:f = open(c.value, 0i64, 0i64);
+    if (f.is_error) { pass raw warn_as(s, NO_LOC, NO_FOLDER, DRV + 3i64, `there's no folder "&{path}" to look for headers in`); }
+    Result<NIL>:r = close(f.value);
     pass NIL;
 };
 
@@ -182,6 +199,9 @@ func:read_wish = NIL(Session->:s, string:a) never fails {
     if (raw a.eq("-Wformat=2")) { drop list_push(@s.opt.wishes, Wish{ what: Said.On, name: raw intern(s, "format-2") }); }
     if (raw starts(a, "-Wimplicit-fallthrough=") && a.len == 24i64) { s.opt.comment_level = (a.ptr[23i64] => int64) - 48i64; }
     if (raw starts(a, "-Walloc-size-larger-than=")) { s.opt.most_room = raw bytes_in(raw part(a, 25i64, a.len)); }
+    if (raw starts(a, "-Wtrailing-whitespace")) { s.opt.at_end = is (raw ends_so(a, "=any")) : 2i64 : (is (raw ends_so(a, "=none")) : 0i64 : 1i64); }
+    if (raw starts(a, "-Wleading-whitespace=")) { s.opt.at_start = is (raw ends_so(a, "=blanks")) : 1i64 : (is (raw ends_so(a, "=spaces")) : 2i64 : (is (raw ends_so(a, "=tabs")) : 3i64 : 0i64)); }
+    if (raw starts(a, "-Wlarger-than=")) { s.opt.most_size = raw bytes_in(raw part(a, 14i64, a.len)); }
     if (raw starts(a, "-Wbidi-chars")) {
         string:list = is (a.len > 13i64) : raw part(a, 13i64, a.len) + "," : "any,";
         s.opt.bidi_off = raw has_word(list, "none");
@@ -195,6 +215,7 @@ func:read_wish = NIL(Session->:s, string:a) never fails {
 // GCC has some warnings that need two options: of a parameter that nobody uses it speaks with -Wextra, if it does of variables, as with -Wall. That's
 // `unused-extra` here.
 func:join_wishes = NIL(Session->:s) never fails {
+    s.beside_cpp = raw said_by_options(s, CPP, Said.Off) != Said.Off;
     s.opt.const_strings = raw said_by_options(s, " write-strings writable-strings ", Said.Off) != Said.Off;
     if (raw said_by_options(s, " unused all ", Said.Off) == Said.Off || raw said_by_options(s, " extra ", Said.Off) == Said.Off) { pass NIL; }
     pass raw list_push(@s.opt.wishes, Wish{ what: Said.On, name: raw intern(s, "unused-extra") });
@@ -465,6 +486,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             s.swapped = s.opt.swapped;
             if (!s.opt.swapped && !(raw order.eq("little-endian")) && !(raw order.eq("native"))) { drop complain(s, `"&{a}" isn't -fsso-struct= with big-endian, little-endian or native after it`); }
         }
+        else if (raw starts(a, "-ftabstop=")) { s.opt.tab = raw number_after(s, a, 10i64); if (s.opt.tab < 1i64) { s.opt.tab = 8i64; } }
         else if (raw a.eq("-mstackrealign") || raw a.eq("-mno-stackrealign")) { s.opt.realigns = raw a.eq("-mstackrealign"); }
         // They're about how a 32-bit program calls a function. GCC says so too.
         else if (raw a.eq("-mrtd") || raw starts(a, "-mregparm=")) { drop warn(s, NO_LOC, 2i64, `"&{a}" changes nothing, since this is for x86-64`); }
@@ -624,7 +646,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
                     || roots[i].kind == RootKind.After && roots[j].kind == RootKind.Angle;
                 if (first && raw plain[i].eq(plain[j])) { again = true; }
             }
-            if (!again) { drop add_root(s, roots[j].path, roots[j].kind); }
+            if (!again) { drop doubt_folder(s, roots[j].path); drop add_root(s, roots[j].path, roots[j].kind); }
         }
     }
     pass NIL;
@@ -752,7 +774,9 @@ func:main = int32(cstring[]:argv) {
     if (job.called.len > 0i64) { s.opt.typed_in = job.input + ""; }
     s.opt.keep_pragmas = job.only_pp;
     s.opt.reads_all = job.deps.len > 0i64;
-    drop start_main(@s, raw add_file(@s, name, name, content, -1i64, false, NO_LOC));
+    FileId:main_one = raw add_file(@s, name, name, content, -1i64, false, NO_LOC);
+    drop doubt_text(@s, main_one, content);
+    drop start_main(@s, main_one);
     if (!job.only_pp) {
         drop translation_unit(@s);
         if (raw is_sound(@s)) { drop tell_unused_macros(@s); }

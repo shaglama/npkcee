@@ -22,6 +22,7 @@ use "./unseen.npk".*;
 use "./later.npk".*;
 use "./pp_lexer.npk".*;
 use "./pragmas.npk".*;
+use "./signs.npk".*;
 
 fixed int64:MAX_INCLUDES = 200i64;
 
@@ -96,7 +97,7 @@ func:leave_file = NIL(Session->:s) never fails {
         Cond:c = raw list_pop(@s.conds);
         drop err(s, c.loc, PP + 2i64, "there's no #endif for this");
     }
-    if (s.now.guard == Fence.Closed) { s.files[s.now.file.i].guard = s.now.guard_name; }
+    if (s.now.guard == Fence.Closed) { s.files[s.now.file.i].guard = s.now.guard_name; drop doubt_guard(s, s.now.file, s.now.guard_name); }
     bool:unseen = s.files[s.now.file.i].unseen;
     if (s.outer.count > 0i64) { s.now = raw list_pop(@s.outer); if (!unseen) { drop note_passage(s, 2i64); } }
     pass NIL;
@@ -271,6 +272,7 @@ func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
     if (id.i == 0i64) {
         if (s.text.count + f.content.len > MAX_TEXT) { pass raw unreadable(s, hash.loc, SRC + 1i64, "this is more source text than npkcee can hold: 1 GiB"); }
         id = raw add_file(s, path, path, f.content, f.root, f.system, hash.loc);
+        drop doubt_text(s, id, f.content);
         s.files[id.i].guard = s.files[twin.i].guard;
         s.files[id.i].unseen = unseen;
     }

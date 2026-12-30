@@ -9,10 +9,12 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../contracts/source.npk".Later;
+use "../sema/beside_cpp.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/exact.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/orders.npk".*;
+use "../sema/seldom.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/static_data.npk".*;
 use "../sema/slips.npk".*;
@@ -100,6 +102,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     if (p.at.mode == 0i64 && a.mode != 0i64) { drop check_mode(s, a, d.ty, d.loc); v.ty = raw of_mode(s, d.ty, a.mode); }
     if (lanes != 0i64) { v.ty = raw vector_over(s, v.ty, lanes, d.loc); }
     v.ty = raw with_calls(s, raw with_order(s, v.ty, a.order, d.loc), a.calls);
+    if (a.anywhere) { v.ty = raw qualified(s, v.ty, Q_ANYWHERE); }
     v.kind = is (raw is_function(s, v.ty)) : DKind.Func : DKind.Var;
     if (p.storage == Storage.Typedef) { v.kind = DKind.Typedef; }
     Sort:sort = raw sort_for(s, v.ty, Sort.Global, Sort.FuncPointer);
@@ -389,6 +392,7 @@ func:declare_typedef = NIL(Session->:s, Decl:v) never fails {
     if (v.align > 0i64) { d.ty = raw aligned_as(s, v.ty, v.align); }
     if (raw is_modified(s, v.ty) && s.scope == 0i64) { d.ty = raw plain(T_INT); }
     discard(raw declare_here(s, d));
+    drop doubt_both(s, v.name, v.loc);
     if (raw is_record(s, v.ty) || (raw desc(s, v.ty)).kind == TKind.Enum) {
         RecordId:r = (raw desc(s, v.ty)).rec;
         if (s.records[r.i].known_as.i == 0i64) { s.records[r.i].known_as = v.name; }
@@ -455,6 +459,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
             if (s.decls[v.cleanup.i].kind != DKind.Func) { drop err(s, v.loc, TYP + 146i64, `there's no function "&{raw name_of(s, a.cleanup)}" to clean up with`); v.cleanup = NO_DECL; }
         }
         DeclId:d = raw declare_here(s, v);
+        if (!has_value) { drop doubt_const(s, v); }
         if (v.cleanup.i != 0i64) { drop check_cleanup(s, d); }
         Stmt:st = BLANK_STMT;
         st.op = SOp.Local;
@@ -477,6 +482,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
             if (st.item == 0i64) { st.item = -1i64; }           // `{}`: nothing but zeros
             if (p.is_constexpr) { drop settle(s, d, st.item, loc); }
             else { drop count_on(s, d, st.item); }
+            if (raw is_asked(s, v.loc, MISSED)) { drop open_reach(s, s.scope, false); s.reaches[s.reach].by_value = true; }
         }
         if (!(raw is_complete(s, s.decls[d.i].ty)) && !(raw is_bad(s.decls[d.i].ty))) {
             drop err(s, v.loc, TYP + 142i64, `"&{raw name_of(s, v.name)}" is a "&{raw type_text(s, v.ty)}", whose size isn't known`);
@@ -543,7 +549,7 @@ pub func:read_later = NIL(Session->:s, SymId:name) never fails {
     Token:tok = s.tok;
     int64:ahead = s.ahead.count;
     int64:mark = s.bindings.count;
-    int64:scope = s.scope; int64:lenient = s.lenient; int64:pack = s.pack; bool:swapped = s.swapped; int64:cpu = s.opt.cpu; int64:omp_loops = s.omp_loops;
+    int64:braces = s.braces; int64:scope = s.scope; int64:lenient = s.lenient; int64:pack = s.pack; bool:swapped = s.swapped; int64:cpu = s.opt.cpu; int64:omp_loops = s.omp_loops;
     bool:rounds = s.rounds; bool:tens = s.tens; bool:no_fusing = s.no_fusing; bool:exact = s.exact; bool:no_string = s.no_string; bool:has_else = s.has_else;
     ExprId:literal = s.literal; ExprId:literal_before = s.literal_before; ExprId:letter = s.letter;
     Loc:falling = s.falling;
@@ -560,7 +566,7 @@ pub func:read_later = NIL(Session->:s, SymId:name) never fails {
     if (r.is_error) { drop back_to_scope(s, mark, 0i64); }              // which npkcee's tests see to
     drop goes_on(s, w);
     drop list_truncate(@s.ahead, ahead);
-    s.tok = tok;
+    s.tok = tok; s.braces = braces;
     s.scope = scope; s.lenient = lenient; s.pack = pack; s.swapped = swapped; s.opt.cpu = cpu; s.omp_loops = omp_loops;
     s.rounds = rounds; s.tens = tens; s.no_fusing = no_fusing; s.exact = exact; s.no_string = no_string; s.has_else = has_else; s.falling = falling;
     s.literal = literal; s.literal_before = literal_before; s.letter = letter;
@@ -789,6 +795,9 @@ func:file_variable = NIL(Session->:s, Spec->:p, Decl:given, ExprId:ready) {
     Decl:o = s.decls[was.i];
     DeclId:d = raw declare_shared(s, v);
     if (!has_value) { drop doubt_again(s, v, o, was.i != 0i64); }
+    if (!has_value && defines) { if (was.i != 0i64) { drop doubt_twice_there(s, v, o); } else { drop doubt_const(s, v); } }
+    if (defines && v.linkage == Linkage.External) { drop doubt_unknown_variable(s, v, was.i != 0i64); }
+    if (defines && !has_value) { drop doubt_size(s, v); }
     if (has_value) {
         if (s.decls[d.i].defined) {
             drop err(s, v.loc, TYP + 148i64, `"&{raw name_of(s, v.name)}" has a value already`);
@@ -798,6 +807,7 @@ func:file_variable = NIL(Session->:s, Spec->:p, Decl:given, ExprId:ready) {
         s.decls[d.i].defined = true;
         s.decls[d.i].loc = v.loc;
         relay static_initializer(s, d, p.is_constexpr, ready);
+        drop doubt_size(s, s.decls[d.i]);
     }
     pass NIL;
 };
@@ -936,6 +946,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     // An old way of writing it that agrees with a prototype is as good as that prototype.
     bool:open = op.names_only && !(was.i != 0i64 && raw as_promised(s, s.decls[was.i].ty, v.ty, op));
     if (op.names_only && !open) { v.ty = s.decls[was.i].ty; }
+    drop doubt_aggregate(s, raw elem_of(s, v.ty), v.loc, false);
     if (!inside) { drop doubt_unknown(s, p, v, was); drop doubt_main(s, p, v, op); if (p.storage != Storage.Static) { drop doubt_library(s, v); } }
     if (op.names_only && op.count > 0i64 && raw is_asked(s, v.loc, " old-style-definition ")) { drop warn_as(s, v.loc, " old-style-definition ", TYP + 278i64, `the parameters of "&{raw name_of(s, v.name)}" are written the old way, so nothing is checked where it's called`); }
     if (was.i != 0i64) { drop doubt_lengths(s, s.decls[was.i], v); }
@@ -968,7 +979,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
         Decl:x = s.decls[d.i];
         s.decls[d.i].depth = s.scope;
         s.decls[d.i].home = f.i;
-        if (x.name.i == 0i64 && !op.names_only) { drop tell_newer(s, 23i64, x.loc, SYN + 102i64, "a function that has no name for a parameter"); }
+        if (x.name.i == 0i64 && !op.names_only) { drop tell_newer_as(s, 23i64, x.loc, SYN + 102i64, "a function that has no name for a parameter", "missing-parameter-name"); }
         if (!(raw is_complete(s, x.ty)) && !(raw is_bad(x.ty))) {
             drop err(s, x.loc, TYP + 142i64, `"&{raw name_of(s, x.name)}" is a "&{raw type_text(s, x.ty)}", whose size isn't known`);
             s.decls[d.i].ty = raw plain(T_BAD);
@@ -1081,6 +1092,7 @@ pub func:translation_unit = NIL(Session->:s) never fails {
     while (!(raw at(s, Tok.Eof))) unbounded {               // each turn reads a declaration
         s.lenient = 0i64;
         while (raw accept(s, Tok.KwExtension)) unbounded { s.lenient = 1i64; }
+        int64:braces = s.braces;
         Result<NIL>:r = external_declaration(s);
         if (r.is_error) {
             s.nest = 0i64;
@@ -1094,7 +1106,7 @@ pub func:translation_unit = NIL(Session->:s) never fails {
             drop list_clear(@s.rounds_open);
             drop list_clear(@s.named);
             s.tags_here = 0i64;
-            drop skip_statement(s);
+            drop skip_statement(s, braces);
             if (raw at(s, Tok.RBrace)) { drop advance(s); }
         }
         drop fresh_tree(s);

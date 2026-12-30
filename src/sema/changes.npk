@@ -148,6 +148,19 @@ func:all_exact = bool(Span:a, int64:digits) pure never fails {
     pass a.low >= 0i128 - most && a.high <= most;
 };
 
+fixed string:SUMS = " arith-conversion ";
+
+// Can what's made of small numbers this way be larger than they are, as GCC has it? `a & b` can't, and `a / b` neither if both have the same type.
+func:is_a_sum = bool(Session->:s, Expr:x, QT:to) never fails {
+    int64:from = raw bits_of(s, x.ty);
+    pick (x.op) {
+        (EOp.Add, EOp.Sub, EOp.Mul, EOp.Shl, EOp.Shr) { pass from > raw bits_of(s, to); },
+        (EOp.Div, EOp.Rem) { pass from > raw bits_of(s, to) && !(raw same(raw type_of(s, raw before_widening(s, x.a)), raw type_of(s, raw before_widening(s, x.b)))); },
+        (EOp.Neg, EOp.BitNot) { pass from > raw bits_of(s, to) || from == raw bits_of(s, to) && raw is_unsigned(s, to) && !(raw is_unsigned(s, x.ty)); },
+        (*) { pass false; }
+    }
+};
+
 // A number `e` becomes a `to`, without anybody having written that.
 pub func:doubt_change = NIL(Session->:s, ExprId:e, QT:to, Loc:loc) never fails {
     if (s.aside > 0i64 || s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass NIL; }
@@ -166,7 +179,12 @@ pub func:doubt_change = NIL(Session->:s, ExprId:e, QT:to, Loc:loc) never fails {
         if (p == TKind.Enum && raw is_unsigned(s, from) || q == TKind.Enum || raw bits_of(s, from) > 64i64 || raw bits_of(s, to) > 64i64) { pass NIL; }
         if (!(raw is_asked(s, loc, SIGN)) && !(raw is_asked(s, loc, CHANGES))) { pass NIL; }
         Span:room = raw span_of_type(s, to);
-        if (raw goes_in(s, e, to, room)) { pass NIL; }
+        if (raw goes_in(s, e, to, room)) {
+            if (raw is_a_sum(s, x, to) && raw is_asked(s, loc, CHANGES) && raw is_asked(s, loc, SUMS)) {
+                drop warn_as(s, loc, SUMS, TYP + 311i64, `this goes &{raw both(s, from, to)}, and what comes of sums with small numbers can be too large for it`);
+            }
+            pass NIL;
+        }
         // With the other sign it may have as many bits as it needs.
         int64:bits = raw bits_of(s, to);
         Span:other = is (raw is_unsigned(s, to)) : Span{ low: 0i128 - (1i128 << ((bits - 1i64) =>! int128)), high: (1i128 << ((bits - 1i64) =>! int128)) - 1i128 } : Span{ low: 0i128, high: (1i128 << (bits =>! int128)) - 1i128 };

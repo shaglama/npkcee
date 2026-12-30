@@ -140,6 +140,8 @@ struct:Work = {
     bool:data_apart;                // and -fdata-sections
     string:frames;                  // what npkcee_core says of functions for that,
     string:usage_to;                // and the file that says it, of the file that's compiled now
+    Limits:limits;                  // what -Wframe-larger-than= and -Wstack-usage= say of it
+    bool:measures;                  // one of these is wanted of the file that's compiled now
     string:code_model;              // what -mcmodel= says, and -mlarge-data-threshold=
     string:large;
     bool:intel;                     // -masm=intel: assembly is written in Intel's way
@@ -633,6 +635,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else {
             if (raw starts(a, "-fno-pi") || raw starts(a, "-fno-PI")) { w.pic = false; w.pie = false; }
             if (raw a.eq("-w")) { w.quiet = true; w.hushed = true; }
+            if (raw starts(a, "-W")) { drop read_limit(@w.limits, a); }
             if (raw a.eq("-ffast-math") || raw a.eq("-funsafe-math-optimizations")) { w.fast = true; }
             if (raw a.eq("-fno-fast-math") || raw a.eq("-fno-unsafe-math-optimizations")) { w.fast = false; }
             if (raw a.eq("-pg") || raw a.eq("-p") || raw a.eq("-fprofile")) { w.counted = true; }
@@ -1032,7 +1035,7 @@ func:front = NIL(Work->:w, string:path, string:kind, string:from, string:to) {
         if (w.deps_added) { drop list_push(@words, "--deps-added"); }
         if (w.deps_rest) { drop list_push(@words, "--deps-rest"); }
     }
-    if (w.usage_to.len > 0i64) { w.frames = raw between(w, path, ".frames"); drop list_push(@words, "--frames=" + w.frames); }
+    if (w.measures) { w.frames = raw between(w, path, ".frames"); drop list_push(@words, "--frames=" + w.frames); }
     if ((w.profile.arcs || w.profile.notes) && w.stage != Stage.Preprocess && w.stage != Stage.Check && w.stage != Stage.Verify) { relay ask_to_count(w, path, @words); }
     if (w.stage == Stage.Verify) { drop list_push(@words, "-g"); }          // NIKOS has the types from there
     if (raw w.level.eq("0") && w.stage != Stage.Verify) { drop list_push(@words, "--direct"); }
@@ -1088,11 +1091,18 @@ func:translate = NIL(Work->:w, string:from, bool:careful, bool:text, bool:apart,
     drop list_push(@words, from + "");
     drop list_push(@words, "-o");
     drop list_push(@words, to + "");
-    string:notes = is (w.usage_to.len > 0i64 && makes.len > 0i64) : raw between(w, from, ".yaml") : "";
+    string:notes = is (w.measures && makes.len > 0i64) : raw between(w, from, ".yaml") : "";
     if (notes.len > 0i64) { drop list_push(@words, "--pass-remarks-output=" + notes); drop list_push(@words, "--pass-remarks-filter=prologepilog"); }
     if (text) { relay run(w, llc, @words, makes); } else { relay run_for_both(w, llc, @words, makes); }
     if (notes.len == 0i64 || w.only_told) { pass NIL; }
-    pass relay put_in(w.usage_to, raw usage_text(raw whole_file(notes), raw whole_file(w.frames)));
+    string:lines = raw usage_text(raw whole_file(notes), raw whole_file(w.frames));
+    if (w.usage_to.len > 0i64) { relay put_in(w.usage_to, lines); }
+    if (w.quiet || !(raw has_limits(@w.limits))) { pass NIL; }
+    int64:errors = 0i64;
+    string:over = raw over_limits(lines, @w.limits, @errors);
+    if (over.len > 0i64) { drop say(raw part(over, 0i64, over.len - 1i64)); }
+    if (errors > 0i64) { fail Failed; }
+    pass NIL;
 };
 
 // For -fprofile-use: one file with all that was counted, by LLVM's llvm-profdata unless somebody has made it already. As with GCC it's fine if there's none.
@@ -1290,7 +1300,9 @@ func:compile = string(Work->:w, int64:i) {
     // What npkcee runs has no standard input.
     string:from = is (raw path.eq("-")) : relay typed_in(w, "." + (is (by_core) : "c" : kind + "")) : path + "";
     w.now = raw seconds_now();
-    w.usage_to = is (w.stack_usage && is_c && !no_further && !w.llvm_text && w.stage != Stage.Verify) : raw saved_name(w, path, ".su") : "";
+    bool:has_code = is_c && !no_further && !w.llvm_text && w.stage != Stage.Verify;
+    w.usage_to = is (w.stack_usage && has_code) : raw saved_name(w, path, ".su") : "";
+    w.measures = has_code && (w.stack_usage || raw has_limits(@w.limits));
     if (w.usage_to.len > 0i64) { relay spare(w, "what the stack is used for", w.usage_to); }
     if (raw w.kinds[i].eq("c")) {
         string:text = relay to_save(w, path, ".i", outcome);
@@ -1777,7 +1789,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, openmp: false, no_start: false,
-        output: "", level: "0", intel: false, keep: "", counted: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, stack_usage: false, functions_apart: false, data_apart: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", intel: false, keep: "", counted: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, stack_usage: false, limits: raw no_limits(), measures: false, functions_apart: false, data_apart: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

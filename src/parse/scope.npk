@@ -65,9 +65,22 @@ pub func:back_to_scope = NIL(Session->:s, int64:mark, int64:depth) never fails {
     pass NIL;
 };
 
+// The same within a block, where what the wrong statement declared for the rest of it stays: there would only be more mistakes without that.
+pub func:back_to_block = NIL(Session->:s, int64:mark, int64:depth) never fails {
+    int64:kept = s.bindings.count;
+    while (kept > mark && s.bindings[kept - 1i64].scope > depth) decreases kept { kept -= 1i64; }
+    drop back_to_scope(s, kept, depth);
+    for (int64:i in mark...kept) {
+        Binding:b = s.bindings[i];
+        int64:d = s.syms[b.sym.i].decl.i;
+        if (!b.is_tag && s.decls[d].kind == DKind.Var && !(raw is_complete(s, s.decls[d].ty))) { s.decls[d].ty = raw plain(T_BAD); }
+    }
+    pass NIL;
+};
+
 // From here to the end of scope `scope` there's no jumping in from outside.
 pub func:open_reach = NIL(Session->:s, int64:scope, bool:in_expression) never fails {
-    drop list_push(@s.reaches, Reach{ outer: s.reach, scope: scope, in_expression: in_expression, by_defer: false, by_omp: false });
+    drop list_push(@s.reaches, Reach{ outer: s.reach, scope: scope, in_expression: in_expression, by_defer: false, by_omp: false, by_value: false });
     s.reach = s.reaches.count - 1i64;
     pass NIL;
 };
@@ -79,15 +92,23 @@ pub func:is_reached = bool(Session->:s, int64:from, int64:to) never fails {
     pass r == to;
 };
 
+pub fixed string:MISSED = " jump-misses-init ";
+
 pub func:check_jump = NIL(Session->:s, int64:from, int64:to, Loc:loc) never fails {
     if (raw is_reached(s, from, to)) {
         int64:r = from;
         while (r != to && r != 0i64) decreases r { if (s.reaches[r].by_omp) { pass raw err(s, loc, SYN + 115i64, "this jumps out of what a directive of OpenMP is about"); } r = s.reaches[r].outer; }
         pass NIL;
     }
-    if (s.reaches[to].by_omp) { pass raw err(s, loc, SYN + 115i64, "this jumps into what a directive of OpenMP is about"); }
-    if (s.reaches[to].in_expression) { pass raw err(s, loc, SYN + 55i64, "this jumps into a block that's in an expression"); }
-    if (s.reaches[to].by_defer) { pass raw err(s, loc, SYN + 55i64, "this jumps past a `defer`, to where that would have to be done"); }
+    int64:into = to;
+    while (s.reaches[into].by_value && !(raw is_reached(s, from, into))) decreases into { into = s.reaches[into].outer; }
+    if (raw is_reached(s, from, into)) {
+        if (raw is_asked(s, loc, MISSED)) { drop warn_as(s, loc, MISSED, SYN + 118i64, "this jumps past the declaration of a variable that would get a value there"); }
+        pass NIL;
+    }
+    if (s.reaches[into].by_omp) { pass raw err(s, loc, SYN + 115i64, "this jumps into what a directive of OpenMP is about"); }
+    if (s.reaches[into].in_expression) { pass raw err(s, loc, SYN + 55i64, "this jumps into a block that's in an expression"); }
+    if (s.reaches[into].by_defer) { pass raw err(s, loc, SYN + 55i64, "this jumps past a `defer`, to where that would have to be done"); }
     pass raw err(s, loc, SYN + 55i64, "this jumps past the declaration of something whose length depends on a variable");
 };
 

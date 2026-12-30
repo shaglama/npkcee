@@ -14,6 +14,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../pp/letters.npk".*;
 use "../pp/macro_expand.npk".*;
+use "../sema/beside_cpp.npk".doubt_word;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 
@@ -58,11 +59,15 @@ func:fetch = Token(Session->:s) never fails {
         s.blob_loc = t.loc;
         pass raw from_blob(s);
     }
-    if (t.kind == Tok.Ident) { t.kind = s.syms[t.sym.i].tok; }
+    if (t.kind == Tok.Ident) {
+        t.kind = s.syms[t.sym.i].tok;
+        if (s.beside_cpp && t.kind == Tok.Ident) { drop doubt_word(s, t.sym, t.loc); }
+    }
     pass t;
 };
 
 pub func:advance = NIL(Session->:s) never fails {
+    if (s.tok.kind == Tok.LBrace) { s.braces += 1i64; } else if (s.tok.kind == Tok.RBrace) { s.braces -= 1i64; }
     if (s.ahead.count > 0i64) { s.tok = raw list_pop(@s.ahead); }
     else { s.tok = raw fetch(s); }
     // The message can have come just now.
@@ -80,6 +85,13 @@ pub func:in_blob = int64(Session->:s) never fails {
 pub func:peek = Token(Session->:s) never fails {
     if (s.ahead.count == 0i64) { drop list_push(@s.ahead, raw fetch(s)); }
     pass s.ahead[s.ahead.count - 1i64];
+};
+
+// And the one after that.
+pub func:peek_further = Token(Session->:s) never fails {
+    discard(raw peek(s));
+    if (s.ahead.count == 1i64) { Token:t = raw fetch(s); drop list_insert(@s.ahead, 0i64, t); }
+    pass s.ahead[s.ahead.count - 2i64];
 };
 
 pub func:at = bool(Session->:s, Tok:k) never fails { pass s.tok.kind == k; };
@@ -153,9 +165,9 @@ pub func:starts_declaration = bool(Session->:s, Token:t) never fails {
     }
 };
 
-// After a mistake: past the next `;`, or up to a `}` that isn't one of those that open here.
-pub func:skip_statement = NIL(Session->:s) never fails {
-    int64:open = 0i64;
+// After a mistake: past the next `;`, or up to a `}` that isn't one of those that open here. `before` is how many were open where the statement began.
+pub func:skip_statement = NIL(Session->:s, int64:before) never fails {
+    int64:open = is (s.braces > before) : s.braces - before : 0i64;
     while (!(raw at(s, Tok.Eof))) unbounded {       // the file ends
         if (raw at(s, Tok.LBrace)) { open += 1i64; }
         if (raw at(s, Tok.RBrace)) {

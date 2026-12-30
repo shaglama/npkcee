@@ -60,3 +60,73 @@ pub func:usage_text = string(string:notes, string:functions) never fails {
     }
     pass t;
 };
+
+// --- too much of it -----------------------------------------------------------------------------------------------
+
+// What -Wframe-larger-than=N and -Wstack-usage=N ask for: N, or -1. A function that's over it is an error with -Werror, or with -Werror= and the name.
+pub struct:Limits = { int64:frame; int64:whole; bool:strict; int64:frame_strict; int64:whole_strict; };
+
+pub func:no_limits = Limits() never fails { pass Limits{ frame: -1i64, whole: -1i64, strict: false, frame_strict: 0i64, whole_strict: 0i64 }; };
+pub func:has_limits = bool(Limits->:l) never fails { pass l.frame >= 0i64 || l.whole >= 0i64; };
+
+// N, which can have a letter behind it: 16k is 16,000, and 16KiB 16,384.
+func:bytes_said = int64(string:t) never fails {
+    int64:stop = 0i64;
+    while (stop < t.len && t.ptr[stop] >= 48u8 && t.ptr[stop] <= 57u8) decreases t.len - stop { stop += 1i64; }
+    int64:n = raw number(raw part(t, 0i64, stop));
+    if (stop == t.len) { pass n; }
+    int64:each = is (stop + 1i64 < t.len && t.ptr[stop + 1i64] == 105u8) : 1024i64 : 1000i64;
+    uint8:c = t.ptr[stop] | 32u8;
+    if (c == 107u8) { pass n *% each; }
+    if (c == 109u8) { pass n *% each *% each; }
+    pass is (c == 103u8) : n *% each *% each *% each : n;
+};
+
+pub func:read_limit = NIL(Limits->:l, string:a) never fails {
+    if (raw a.eq("-Werror")) { l.strict = true; }
+    if (raw a.eq("-Wno-error")) { l.strict = false; }
+    string[2]:names = [ "frame-larger-than", "stack-usage" ];
+    for (int64:i in 0i64...2i64) {
+        int64:value = -2i64;
+        int64:strict = 0i64;
+        if (raw starts(a, "-W" + names[i] + "=")) { value = raw bytes_said(raw part(a, names[i].len + 3i64, a.len)); }
+        if (raw a.eq("-Wno-" + names[i])) { value = -1i64; }
+        if (raw starts(a, "-Werror=" + names[i])) { strict = 1i64; int64:from = names[i].len + 9i64; if (a.len > from) { value = raw bytes_said(raw part(a, from, a.len)); } }
+        if (raw starts(a, "-Wno-error=" + names[i])) { strict = -1i64; }
+        if (value >= -1i64) { if (i == 0i64) { l.frame = value; } else { l.whole = value; } }
+        if (strict != 0i64) { if (i == 0i64) { l.frame_strict = strict; } else { l.whole_strict = strict; } }
+    }
+    pass NIL;
+};
+
+// What's over the limits in `lines`, which usage_text made: a line for each. `errors` is how many of them count as errors.
+pub func:over_limits = string(string:lines, Limits->:l, int64->:errors) never fails {
+    string:t = "";
+    int64:at = 0i64;
+    while (at < lines.len) decreases lines.len - at {
+        int64:stop = raw line_end(lines, at);
+        string:line = raw part(lines, at, stop);
+        at = stop + 1i64;
+        int64[2]:tabs = [ -1i64, -1i64 ];
+        int64:n = 0i64;
+        int64:name = 0i64;                      // where the function's own name is: after the last `:`
+        for (int64:i in 0i64...line.len) {
+            if (line.ptr[i] == 9u8 && n < 2i64) { tabs[n] = i; n += 1i64; }
+            if (line.ptr[i] == 58u8 && n == 0i64) { name = i + 1i64; }
+        }
+        if (n < 2i64) { continue; }
+        int64:size = raw number(raw part(line, tabs[0i64], tabs[1i64]));
+        bool:grows = raw starts(raw part(line, tabs[1i64] + 1i64, line.len), "dynamic");
+        for (int64:i in 0i64...2i64) {
+            int64:most = is (i == 0i64) : l.frame : l.whole;
+            if (most < 0i64 || size <= most && !(grows && i == 1i64)) { continue; }
+            int64:own = is (i == 0i64) : l.frame_strict : l.whole_strict;
+            bool:strict = own == 1i64 || l.strict && own == 0i64;
+            if (strict) { <-errors = <-errors + 1i64; }
+            string:what = is (size > most) : `takes &{size} bytes of the stack` : "takes as much of the stack as it's told to when it runs" + "";
+            t = t + raw part(line, 0i64, name) + `&{is (strict) : " error" : " warning"}: "&{raw part(line, name, tabs[0i64])}" &{what}, and &{is (i == 0i64) : "-Wframe-larger-than=" : "-Wstack-usage="} says &{most}`
+                + (is (strict) : " [-Werror=" + "" : " [-W" + "") + (is (i == 0i64) : "frame-larger-than]" + "" : "stack-usage]" + "") + "\n";
+        }
+    }
+    pass t;
+};

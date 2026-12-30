@@ -45,3 +45,10 @@ What fitted well: `pick` over an enum that has to name every case, when a new ki
 ## About GCC
 
 **Numbers in the other storage order that GCC can't read back.** [findings/storage_order.c](findings/storage_order.c). In a struct with `scalar_storage_order("big-endian")`, GCC 15.2 writes some things before the program starts in one order and reads them in the other: a string of `wchar_t`, a `_Float16`, a `_BitInt` of more than 128 bits, and a pointer that's made of a number. `__builtin_clear_padding` clears bits of its bit-fields that are in use and leaves the others. Of the random programs that `tests/storage.py` makes, one in ten stops GCC with an "internal compiler error". Where GCC goes both ways npkcee does what the attribute says, and otherwise the same as GCC.
+
+## About programs
+
+npkcee's warnings on the programs that it's tested with were compared with GCC's and Clang's. These two are only npkcee's, and right:
+
+- **Tcl 9.2a0**, `Tcl_NotifyChannel` in `generic/tclIO.c`: when the channel belongs to another thread, `goto done` goes past the place where `nh` gets its values, and at `done` it says `tsdPtr->nestedHandlerPtr = nh.nestedHandlerPtr;`. What's in there then is whatever was on the stack.
+- **zlib**, `gzip_normalize` in `examples/gznorm.c`: `memb` is declared in the loop without a value, and `memb += got;` can come before `memb = 0;`.

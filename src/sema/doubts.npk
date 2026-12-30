@@ -336,8 +336,8 @@ pub func:doubt_pair = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, Exp
     if (raw is_pointer(s, p) || raw is_pointer(s, q)) { drop places_compared(s, op, x, y, a, b, loc); }
     QT:m = raw enum_of(s, a);
     QT:n = raw enum_of(s, b);
-    if (m.t.i != 0i64 && n.t.i != 0i64 && m.t.i != n.t.i && raw is_asked(s, loc, " enum-compare all ")) {
-        drop warn_as(s, loc, " enum-compare all ", TYP + 219i64, `this compares a "&{raw type_text(s, m)}" with a "&{raw type_text(s, n)}"`);
+    if (m.t.i != 0i64 && n.t.i != 0i64 && m.t.i != n.t.i && raw is_asked(s, loc, " enum-compare all c++-compat ")) {
+        drop warn_as(s, loc, " enum-compare all c++-compat ", TYP + 219i64, `this compares a "&{raw type_text(s, m)}" with a "&{raw type_text(s, n)}"`);
     }
     pass NIL;
 };

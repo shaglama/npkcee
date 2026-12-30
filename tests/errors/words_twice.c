@@ -78,8 +78,8 @@ typedef int T;
 T int a54; //~ error SYN-011
 unsigned T a55; //~ error TYP-041 SYN-001
 long T a56; //~ error TYP-043 SYN-001
-T T a57; //~ error SYN-015 TYP-043 SYN-001
-int T a58; //~ error SYN-001
+T T a57; //~ error SYN-015 SYN-001
+int T a58; //~ error TYP-043 SYN-001
 _Complex void a59; //~ error SYN-011
 _Complex _Bool a60; //~ error SYN-011
 restrict int a61; //~ error TYP-053

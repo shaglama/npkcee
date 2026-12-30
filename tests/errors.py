@@ -43,8 +43,9 @@ def main():
             line = int(m[2]) if os.path.abspath(m[1]) == os.path.abspath(path) else 0
             got.setdefault(line, []).append((m[3].replace("fatal ", ""), m[5], m[4]))
         wrong = []
-        if r.returncode != 1:
-            wrong.append("exit %d and not 1" % r.returncode)
+        code = 0 if wanted and all(kind == "warning" for asked in wanted.values() for kind, _ in asked) else 1
+        if r.returncode != code:
+            wrong.append("exit %d and not %d" % (r.returncode, code))
         for line in sorted(set(wanted) | set(got)):
             left = list(got.get(line, []))
             for kind, code in wanted.get(line, []):

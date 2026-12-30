@@ -64,9 +64,9 @@ void fu2(void) { int a[2] = { [2] = 1 }; } //~ error TYP-123
 void fu3(void) { int a[2] = { [1.0] = 1 }; } //~ error CEV-001
 void fu4(int n) { int a[2] = { [n] = 1 }; } //~ error CEV-001
 void fu5(void) { int a[4] = { [3 ... 1] = 1 }; } //~ error TYP-123
-void fu6(void) { struct { int x; } a = { .y = 1 }; } //~ error TYP-030 SYN-015 SYN-002
-void fu7(void) { int a = { .y = 1 }; } //~ error SYN-032 SYN-015 SYN-002
-void fu8(void) { int a = { [0] = 1 }; } //~ error SYN-032 SYN-015 SYN-002
+void fu6(void) { struct { int x; } a = { .y = 1 }; } //~ error TYP-030
+void fu7(void) { int a = { .y = 1 }; } //~ error SYN-032
+void fu8(void) { int a = { [0] = 1 }; } //~ error SYN-032
 int fv1(void) { return 08; } //~ error LEX-040
 int fv2(void) { return 0x; } //~ error LEX-040
 int fv3(void) { return 1.0ll; } //~ error LEX-040

@@ -1,0 +1,108 @@
+// -Wc++-compat: what C has room for and C++ hasn't, for headers and files that are to be compiled as both.
+
+mod:beside_cpp;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+use "./types.npk".*;
+
+pub fixed string:CPP = " c++-compat ";
+
+func:asked = bool(Session->:s, Loc:loc) never fails { pass s.beside_cpp && raw is_asked(s, loc, CPP); };
+
+fixed string:WORDS = " alignas alignof bool catch char16_t char32_t class const_cast constexpr decltype delete dynamic_cast explicit export false friend mutable namespace new noexcept nullptr operator private protected public reinterpret_cast static_assert static_cast template this thread_local throw true try typeid typename using virtual ";
+fixed string:SIGNS = " and and_eq bitand bitor compl not not_eq or or_eq xor xor_eq ";
+
+func:is_one_of = bool(string:all, string:name) never fails {
+    for (int64:i in 0i64...all.len - name.len) {
+        if (all.ptr[i] != 32u8 || i + 1i64 + name.len >= all.len || all.ptr[i + 1i64 + name.len] != 32u8) { continue; }
+        int64:k = 0i64;
+        while (k < name.len && all.ptr[i + 1i64 + k] == name.ptr[k]) decreases name.len - k { k += 1i64; }
+        if (k == name.len) { pass true; }
+    }
+    pass false;
+};
+
+// Each name that the parser takes.
+pub func:doubt_word = NIL(Session->:s, SymId:name, Loc:loc) never fails {
+    string:it = raw name_of(s, name);
+    if (it.len < 2i64 || it.len > 16i64 || !(raw is_one_of(WORDS, it)) && !(raw is_one_of(SIGNS, it)) || !(raw asked(s, loc))) { pass NIL; }
+    pass raw warn_as(s, loc, CPP, SYN + 119i64, `"&{it}" is a word of its own in C++`);
+};
+
+// `int *p = malloc(4);`
+pub func:doubt_void = NIL(Session->:s, QT:from, QT:to, Loc:loc) never fails {
+    if (!s.beside_cpp || !(raw is_void(s, raw elem_of(s, from))) || raw is_void(s, raw elem_of(s, to)) || !(raw asked(s, loc))) { pass NIL; }
+    pass raw warn_as(s, loc, CPP, TYP + 412i64, `in C++ it takes a cast to make a "&{raw type_text(s, to)}" of a "&{raw type_text(s, from)}"`);
+};
+
+// A number, or another enum's constant, becomes an enum. `from` is the enum that it's one of, if any.
+pub func:doubt_enum = NIL(Session->:s, QT:from, QT:to, Loc:loc) never fails {
+    if (!s.beside_cpp || raw kind_of(s, to) != TKind.Enum || from.t.i == to.t.i || !(raw asked(s, loc))) { pass NIL; }
+    pass raw warn_as(s, loc, CPP, TYP + 412i64, `in C++ it takes a cast to make a "&{raw type_text(s, raw unqual(to))}" of something else`);
+};
+
+// ++ and -- of an enum.
+pub func:doubt_enum_steps = NIL(Session->:s, QT:ty, Loc:loc) never fails {
+    if (!s.beside_cpp || raw kind_of(s, ty) != TKind.Enum || !(raw asked(s, loc))) { pass NIL; }
+    pass raw warn_as(s, loc, CPP, TYP + 412i64, "in C++ there's no ++ or -- for an enum");
+};
+
+pub func:doubt_two_enums = NIL(Session->:s, QT:a, QT:b, Loc:loc) never fails {
+    if (!s.beside_cpp || a.t.i == 0i64 || b.t.i == 0i64 || a.t.i == b.t.i || !(raw asked(s, loc))) { pass NIL; }
+    pass raw warn_as(s, loc, CPP, TYP + 412i64, `one side of this is a "&{raw type_text(s, a)}" and the other a "&{raw type_text(s, b)}", which C++ doesn't take`);
+};
+
+// `sizeof(struct s { int a; })`: `before` is how many records there were.
+pub func:doubt_new_type = NIL(Session->:s, int64:before, Loc:loc) never fails {
+    if (!s.beside_cpp) { pass NIL; }
+    for (int64:i in before...s.records.count) {
+        if (!s.records[i].complete || !(raw asked(s, loc))) { continue; }
+        pass raw warn_as(s, loc, CPP, TYP + 413i64, "in C++ no type can be made here");
+    }
+    pass NIL;
+};
+
+// What stands in another struct is only known there in C++.
+pub func:doubt_inner = NIL(Session->:s, RecordId:r, Loc:loc) never fails {
+    if (!s.beside_cpp || !s.records[r.i].inside || s.members_here != 0i64 || !(raw asked(s, loc))) { pass NIL; }
+    pass raw warn_as(s, loc, CPP, TYP + 413i64, "this belongs to a struct or union, and in C++ it isn't known outside of that");
+};
+
+// `typedef int t; struct t { ... };`
+pub func:doubt_both = NIL(Session->:s, SymId:name, Loc:loc) never fails {
+    if (!s.beside_cpp || name.i == 0i64) { pass NIL; }
+    int64:r = s.syms[name.i].tag.i;
+    int64:d = s.syms[name.i].decl.i;
+    if (r == 0i64 || d == 0i64 || s.decls[d].kind != DKind.Typedef || s.decls[d].ty.t.i == s.records[r].ty.i || !(raw asked(s, loc))) { pass NIL; }
+    pass raw warn_as(s, loc, CPP, TYP + 413i64, `"&{raw name_of(s, name)}" is a typedef and the tag of another type, and in C++ it can't be both`);
+};
+
+pub func:doubt_const = NIL(Session->:s, Decl:v) never fails {
+    if (!s.beside_cpp || !(raw has_q(v.ty, Q_CONST)) || !(raw asked(s, v.loc))) { pass NIL; }
+    pass raw warn_as(s, v.loc, CPP, TYP + 414i64, `"&{raw name_of(s, v.name)}" is "const" and has no value, which it needs in C++`);
+};
+
+pub func:doubt_sizeless = NIL(Session->:s, RecordId:r) never fails {
+    Record:x = s.records[r.i];
+    if (!s.beside_cpp || x.count > 0i64 || !(raw asked(s, x.loc))) { pass NIL; }
+    pass raw warn_as(s, x.loc, CPP, TYP + 414i64, `a &{is (x.is_union) : "union" : "struct"} with nothing in it has no size in C, and 1 byte in C++`);
+};
+
+// `int a; int a;`
+pub func:doubt_twice_there = NIL(Session->:s, Decl:v, Decl:was) never fails {
+    if (!s.beside_cpp || v.is_extern || !was.tentative && !was.defined || !v.tentative || !(raw asked(s, v.loc))) { pass NIL; }
+    pass raw warn_as(s, v.loc, CPP, TYP + 414i64, `"&{raw name_of(s, v.name)}" is here already, and in C++ that's once too often`);
+};
+
+pub func:doubt_no_end = NIL(Session->:s, Loc:loc) never fails {
+    if (!(raw asked(s, loc))) { pass NIL; }
+    pass raw warn_as(s, loc, CPP, TYP + 414i64, "there's no room for the 0 at the end of this string, which it has to have in C++");
+};

@@ -14,6 +14,7 @@ use "../sema/types.npk".*;
 use "../source/charsets.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "./tokens.npk".*;
 
 func:put = NIL(Session->:s, int64:v, int64:width) never fails {
@@ -93,10 +94,16 @@ pub func:string_expr = ExprId(Session->:s, StrLit:lit, QT:elem, Loc:loc) never f
     pass raw add_expr(s, e);
 };
 
+fixed string:LONG = " overlength-strings pedantic ";
+
 pub func:string_literal = ExprId(Session->:s) never fails {
     Loc:loc = s.tok.loc;
     Prefix:prefix = Prefix.None;
     StrLit:lit = raw read_strings(s, @prefix);
+    int64:most = is (s.opt.std < 9i64) : 509i64 : 4095i64;
+    if (lit.len / lit.width - 1i64 > most && raw is_asked(s, loc, LONG)) {
+        drop warn_as(s, loc, LONG, LEX + 76i64, `this string has &{lit.len / lit.width - 1i64} characters, and a compiler for this C only has to take &{most}`);
+    }
     TypeId:elem = T_CHAR;
     pick (prefix) {
         (Prefix.None) { },

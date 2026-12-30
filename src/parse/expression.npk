@@ -12,11 +12,14 @@ use "../contracts/session.npk".*;
 use "../lex/literals.npk".*;
 use "../lower/copies.npk".*;
 use "../sema/complex_ops.npk".*;
+use "../sema/beside_cpp.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/decimal.npk".*;
 use "../sema/called.npk".*;
+use "../sema/meant.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/orders.npk".*;
+use "../sema/seldom.npk".*;
 use "../sema/room.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/softfloat.npk".*;
@@ -248,7 +251,8 @@ func:named = ExprId(Session->:s, Token:t) {
             if (meant) { drop err(s, t.loc, TYP + 100i64, `npkcee has no "&{called}"`); pass NO_EXPR; }
             if (s.opt.std < 23i64) {
                 DeclId:f = raw implicit_function(s, t.sym, t.loc);
-                string:message = `the function "&{raw name_of(s, t.sym)}" hasn't been declared`;
+                bool:heard = raw warning_at(s, t.loc, OLD_CALL) != Said.Off;               // a program can have thousands of these
+                string:message = `the function "&{raw name_of(s, t.sym)}" hasn't been declared&{is (heard) : raw meant_name(s, t.sym, Meant.Function) : "" + ""}`;
                 drop once_fine(s, t.loc, OLD_CALL, TYP + 100i64, message);
                 // In C89 it's an `int f()` then, and not all of the library's are.
                 if (s.opt.c89 && !s.said && s.decls[f.i].implied && !(raw compatible(s, s.decls[f.i].ty, raw function_of(s, raw plain(T_INT), Proto.Open, 0i64)))) {
@@ -257,7 +261,9 @@ func:named = ExprId(Session->:s, Token:t) {
                 pass raw function_node(s, f, t.loc);
             }
         }
-        drop err(s, t.loc, TYP + 101i64, `"&{raw name_of(s, t.sym)}" hasn't been declared`);
+        string:idea = raw meant_name(s, t.sym, Meant.Thing);
+        if (idea.len == 0i64) { idea = raw meant_name(s, t.sym, Meant.Type); }
+        drop err(s, t.loc, TYP + 101i64, `"&{raw name_of(s, t.sym)}" hasn't been declared&{idea}`);
         // Once is enough.
         Decl:v = BLANK_DECL;
         v.kind = DKind.Var;
@@ -272,6 +278,7 @@ func:named = ExprId(Session->:s, Token:t) {
     if (x.unavailable || x.deprecated) { drop shun(s, d, t.loc); }
     pick (x.kind) {
         (DKind.EnumConst) {
+            if (s.beside_cpp) { drop doubt_inner(s, RecordId{ i: x.same }, t.loc); }
             ExprId:e = raw int_expr(s, x.v, x.ty, t.loc);
             s.exprs[e.i].n = d.i;
             pass e;
@@ -590,6 +597,8 @@ func:is_the_library = bool(Session->:s, Expr:f) never fails {
     pass false;
 };
 
+fixed string:OLD_WAY = " deprecated-non-prototype c11-c23-compat ";
+
 pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc:loc) never fails {
     ExprId:f = raw value_of(s, callee);
     if (raw is_bad_expr(s, f)) { pass f; }
@@ -609,6 +618,10 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
         string:wants = is (d.proto == Proto.Variadic) : `at least &{d.count}` : `&{d.count}`;
         drop err(s, loc, TYP + 108i64, `this function takes &{wants} arguments, and &{args.count} are given`);
         pass raw bad_expr(s, loc);
+    }
+    bool:implied = whom.op == EOp.AddrOf && s.exprs[whom.a.i].op == EOp.Fun && s.decls[s.exprs[whom.a.i].n].implied;
+    if (d.proto == Proto.Open && args.count > 0i64 && !implied && raw is_asked(s, loc, OLD_WAY)) {
+        drop warn_as(s, loc, OLD_WAY, TYP + 415i64, "this function's declaration doesn't say what it takes, and to C23 that means that it takes nothing");
     }
     for (int64:i in 0i64...args.count) {
         ExprId:a = (<-args)[i];
@@ -644,6 +657,7 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
     e.n = raw keep_arguments(s, args);
     int64:h = s.exprs[f.i].height;
     for (int64:i in 0i64...args.count) { if (s.exprs[(<-args)[i].i].height > h) { h = s.exprs[(<-args)[i].i].height; } }
+    drop doubt_aggregate(s, ret, loc, true);
     ExprId:c = raw add_expr(s, e);
     s.exprs[c.i].height = h + 1i64;
     if (h >= MAX_HEIGHT) { drop fatal(s, loc, SYN + 90i64, `an expression is more than &{MAX_HEIGHT} operators deep`); }
@@ -682,6 +696,7 @@ func:postfix = ExprId(Session->:s, ExprId:first) {
                 drop advance(s);
                 Loc:loc = s.tok.loc;
                 SymId:name = relay expect_name(s, "the name of a member");
+                if (t.kind == Tok.Arrow) { drop doubt_alias(s, e); }
                 e = raw member(s, e, name, t.kind == Tok.Arrow, loc);
             },
             (Tok.Inc, Tok.Dec) {
@@ -699,9 +714,11 @@ func:postfix = ExprId(Session->:s, ExprId:first) {
 // `(type)` and what comes after it: a cast or a literal. The parser is at the type.
 func:after_type = ExprId(Session->:s, Loc:loc) {
     int64:sizes = s.sizes.count;
+    int64:records = s.records.count;
     Spec:p = raw no_spec(loc);
     QT:ty = relay type_with(s, @p);
     relay expect(s, Tok.RParen, `")"`);
+    if (s.records.count > records) { drop doubt_new_type(s, records, loc); }
     if (raw at(s, Tok.LBrace)) {
         drop tell_newer(s, 9i64, loc, SYN + 102i64, "a literal of any type");
         if (p.storage != Storage.None || p.is_constexpr || p.tls) { drop tell_newer(s, 23i64, loc, SYN + 102i64, "a word such as `static` in it"); }
@@ -797,8 +814,10 @@ func:size_or_align = ExprId(Session->:s, bool:align, Loc:loc) {
     if (raw at(s, Tok.LParen) && raw starts_typed(s, raw peek(s))) {
         drop advance(s);
         Spec:p = raw no_spec(loc);
+        int64:records = s.records.count;
         ty = relay type_with(s, @p);
         relay expect(s, Tok.RParen, `")"`);
+        if (s.records.count > records) { drop doubt_new_type(s, records, loc); }
         if (raw at(s, Tok.LBrace)) { e = relay postfix(s, relay compound_literal(s, ty, @p, loc)); }
         else { drop only_a_type(s, @p); }
     }
@@ -859,7 +878,7 @@ pub func:unary = ExprId(Session->:s) {
                 (Tok.Minus) { ExprId:o = raw minus(s, e, t.loc); s.exprs[o.i].written = EOp.Neg; pass o; },
                 (Tok.Tilde) { ExprId:o = raw inverted(s, e, t.loc); s.exprs[o.i].written = EOp.BitNot; pass o; },
                 (Tok.Bang) { ExprId:o = raw opposite(s, e, t.loc); s.exprs[o.i].written = EOp.LogNot; pass o; },
-                (Tok.Star) { pass raw target(s, e, t.loc); },
+                (Tok.Star) { drop doubt_alias(s, e); pass raw target(s, e, t.loc); },
                 (Tok.Amp) { pass raw address(s, e, t.loc); },
                 (*) { pass e; }
             }

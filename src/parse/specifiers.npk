@@ -9,12 +9,15 @@ use "../contracts/c_types.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../sema/beside_cpp.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/exact.npk".*;
 use "../sema/counted.npk".*;
 use "../sema/layout.npk".*;
+use "../sema/meant.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/orders.npk".*;
+use "../sema/seldom.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
 use "../sema/written.npk".*;
@@ -259,10 +262,11 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
         if (raw at(s, Tok.Eof)) { relay wrong(s, 1i64, `there should be "}" before the end of the file`); }
         int64:aside = s.aside;
         int64:lenient = s.lenient;
+        int64:braces = s.braces;
         if (raw at(s, Tok.Omp)) { Token:t = s.tok; drop advance(s); if (raw is_declaring(s, t)) { relay declaring_directive(s, t); } else { drop err(s, t.loc, SYN + 110i64, "this directive belongs in a function"); } continue; }
         Result<NIL>:line = member_line(s, @fields);
         s.lenient = lenient;
-        if (line.is_error) { s.aside = aside; drop skip_statement(s); }
+        if (line.is_error) { s.aside = aside; drop skip_statement(s, braces); }
     }
     s.nest -= 1i64;
     s.members_here = around;
@@ -283,6 +287,15 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     if (raw some_vary(s, @fields)) { drop lay_out_varying(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack, s.records[r.i].loc); }
     else { drop lay_out(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack, a.layout == 2i64 || s.opt.ms_layout && a.layout != 1i64); }
     for (int64:i in 0i64...fields.count) { if (raw is_modified(s, fields[i].m.ty)) { s.records[r.i].modified = true; } }
+    s.records[r.i].anywhere = a.anywhere;
+    s.records[r.i].inside = s.members_here != 0i64;
+    drop doubt_sizeless(s, r);
+    drop doubt_both(s, s.records[r.i].tag, s.records[r.i].loc);
+    if (s.opt.wishes.count > 0i64 || s.changes.count > 0i64) {
+        List<Loc>:locs = raw list_init::<Loc>(fields.count + 1i64);
+        for (int64:i in 0i64...fields.count) { drop list_push(@locs, fields[i].loc); }
+        drop doubt_padding(s, r, @locs);
+    }
     s.records[r.i].swapped = is (a.order != 0i64) : a.order == 2i64 : swapped;
     drop turn_members(s, r);
     s.records[r.i].squeezed = pack > 0i64;
@@ -305,7 +318,7 @@ func:tagged = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_enum, bool
         RecordId:was = s.syms[tag.i].tag;
         if (was.i != 0i64 && (!new_here || s.records[was.i].depth == s.scope)) {
             Record:r = s.records[was.i];
-            if (r.is_union == is_union && r.is_enum == is_enum) { pass was; }
+            if (r.is_union == is_union && r.is_enum == is_enum) { drop doubt_inner(s, was, loc); pass was; }
             drop err(s, loc, TYP + 70i64, `"&{raw name_of(s, tag)}" is the tag of another kind of type`);
         }
     }
@@ -473,6 +486,7 @@ func:enum_specifier = QT(Session->:s) {
     s.records[was.i].open = false;
     relay expect(s, Tok.RBrace, `"," or "}"`);
     s.records[r.i].count = s.decls.count - s.records[r.i].first;
+    s.records[r.i].inside = s.members_here != 0i64;
     relay attributes(s, @a);
     drop check_places(s, @a, Sort.Enum, loc);
     if (stated.t.i == 0i64) {
@@ -789,6 +803,12 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
             pass p;
         }
         if (raw at(s, Tok.Semi) && (storage || q != 0i64)) { }                      // `const;`: what follows says that it declares nothing
+        else if (raw at(s, Tok.Ident) && ((raw peek(s)).kind == Tok.Ident || (raw peek(s)).kind == Tok.Star && (raw peek_further(s)).kind == Tok.Ident)) {
+            drop err(s, s.tok.loc, SYN + 15i64, `there's no type "&{raw name_of(s, s.tok.sym)}"&{raw meant_name(s, s.tok.sym, Meant.Type)}`);
+            drop advance(s);
+            p.ty = raw plain(T_BAD);
+            pass p;
+        }
         else if (s.opt.std >= 23i64 || !storage && q == 0i64) { drop err(s, p.loc, SYN + 15i64, "there's no type here"); }
         else { drop once_fine(s, p.loc, OLD_INT, SYN + 15i64, `there's no type here, so it's "int"`); }
         p.ty = raw plain(T_INT);

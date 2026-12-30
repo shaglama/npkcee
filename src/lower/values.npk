@@ -726,9 +726,27 @@ pub func:may_go_on = bool(Session->:s, ExprId:e) never fails {
     pass s.exprs[root.i].op != EOp.Var && s.opt.strict_ends < 3i64;
 };
 
-// The step `v` is what reads the variable `e`, if it's one: see lower/ways.npk.
+// The variable that `e` is, or is a part of: a member, or an element of an array. None for what a pointer leads to.
+func:variable_of = ExprId(Session->:s, ExprId:e) never fails {
+    ExprId:p = e;
+    while (true) unbounded {                    // the tree ends
+        Expr:x = s.exprs[p.i];
+        if (x.op == EOp.Var) { pass p; }
+        if (x.op == EOp.Member || x.op == EOp.Part) { p = x.a; continue; }
+        if (x.op != EOp.Deref) { pass NO_EXPR; }
+        p = x.a;
+        while (s.exprs[p.i].op == EOp.PtrAdd || raw is_row(s, p)) unbounded { p = s.exprs[p.i].a; }
+        if (s.exprs[p.i].op != EOp.AddrOf) { pass NO_EXPR; }
+        p = s.exprs[p.i].a;
+    }
+    pass NO_EXPR;
+};
+
+// The step `v` is what reads the variable `e`, or a part of it, if it's one: see lower/ways.npk.
 func:note_reading = NIL(Session->:s, ExprId:e, int64:v) never fails {
-    if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64 || s.exprs[e.i].op != EOp.Var || s.decls[s.exprs[e.i].n].lasting) { pass NIL; }
+    if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass NIL; }
+    ExprId:of = raw variable_of(s, e);
+    if (of.i == 0i64 || s.decls[s.exprs[of.i].n].lasting) { pass NIL; }
     int64:at = v;
     while (at > 0i64 && s.cir.ins[at].op != IOp.Load && s.cir.ins[at].op != IOp.SlotAddr && s.cir.ins[at].a > 0i64) unbounded { at = s.cir.ins[at].a; }       // each is after what it's made of
     if (s.cir.ins[at].op == IOp.Load) { drop list_push(@s.cir.reads, ReadStep{ at: at, loc: s.exprs[e.i].loc }); }

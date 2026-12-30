@@ -2,6 +2,7 @@
 
 mod:statement;
 
+use "../contracts/builtin_list.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
@@ -368,11 +369,27 @@ func:rest_of_for = StmtId(Session->:s, Loc:loc) {
 
 // --- return ----------------------------------------------------------------------------------------------------------
 
+// The function that's called gets the address of a variable, and that's gone when it begins.
+func:doubt_tail = NIL(Session->:s, Expr:call) never fails {
+    for (int64:i in 0i64...call.count) {
+        ExprId:a = s.elist[call.n + i];
+        while (s.exprs[a.i].op == EOp.Cast || s.exprs[a.i].op == EOp.PtrAdd || s.exprs[a.i].op == EOp.AddrOf || s.exprs[a.i].op == EOp.Member) unbounded {            // the tree ends
+            bool:here = s.exprs[a.i].op == EOp.AddrOf;
+            a = s.exprs[a.i].a;
+            Expr:x = s.exprs[a.i];
+            if (!here || x.op != EOp.Var || s.decls[x.n].lasting || s.decls[x.n].kind != DKind.Var) { continue; }
+            drop warn_as(s, s.exprs[(s.elist[call.n + i]).i].loc, " musttail-local-addr ", TYP + 409i64, `"&{raw name_of(s, s.decls[x.n].name)}" is gone when this call takes the function's place, so what it gets is no good address`);
+        }
+    }
+    pass NIL;
+};
+
 // The attribute `musttail`: the function that's called takes the place of this one on the stack. LLVM can promise that if both take the same and
 // return the same.
 func:check_tail = bool(Session->:s, ExprId:e, ExprId:returned, Loc:loc) never fails {
     if (raw is_bad_expr(s, e) || raw is_bad_expr(s, returned)) { pass false; }
     if (s.exprs[e.i].op != EOp.Call) { drop err(s, loc, TYP + 332i64, "musttail is for a return of what a call gives, and of nothing else"); pass false; }
+    drop doubt_tail(s, s.exprs[e.i]);
     TypeDesc:own = raw desc(s, s.decls[s.fun.i].ty);
     TypeDesc:other = raw desc(s, raw elem_of(s, raw type_of(s, s.exprs[e.i].a)));
     bool:fine = own.proto == Proto.Fixed && other.proto == Proto.Fixed && own.count == other.count && raw compatible(s, raw unqual(own.elem), raw unqual(other.elem));
@@ -543,6 +560,12 @@ func:after_code = bool(Session->:s, Chain->:c) never fails {
     pass op != SOp.Local && op != SOp.VlaSize;
 };
 
+// `unit32_t x;` or `unit32_t *x;`: a name that nobody declared, and another one after it. It's meant for a type.
+func:is_unknown_type = bool(Session->:s) never fails {
+    if (s.tok.kind != Tok.Ident || s.syms[s.tok.sym.i].decl.i != 0i64 || s.syms[s.tok.sym.i].builtin != Builtin.None || s.syms[s.tok.sym.i].later != 0i64) { pass false; }
+    pass (raw peek(s)).kind == Tok.Ident || (raw peek(s)).kind == Tok.Star && (raw peek_further(s)).kind == Tok.Ident;
+};
+
 func:block_item = NIL(Session->:s, Chain->:c) {
     if (raw at(s, Tok.KwLabel)) { pass relay local_labels(s); }
     Spec:before = raw no_spec(s.tok.loc);       // what comes first can belong to a declaration, and to a statement too
@@ -558,7 +581,7 @@ func:block_item = NIL(Session->:s, Chain->:c) {
     else if (late) {
         drop warn_as(s, s.tok.loc, LATE, TYP + 281i64, "this is declared after a statement, where C89 has no room for it");
     }
-    if (!is_label && raw starts_declaration(s, s.tok)) { s.tags_here = 0i64; pass relay local_declaration(s, c, 0i64, before); }
+    if (!is_label && (raw starts_declaration(s, s.tok) || raw is_unknown_type(s))) { s.tags_here = 0i64; pass relay local_declaration(s, c, 0i64, before); }
     s.spares = is_label && before.at.d.unused;
     if ((before.at.falls || before.at.assumed.i != 0i64) && raw at(s, Tok.Semi)) {
         Stmt:goes = raw new_stmt(is (before.at.assumed.i != 0i64) : SOp.Expr : SOp.Empty, s.tok.loc);
@@ -588,6 +611,7 @@ pub func:block_items = StmtId(Session->:s) {
         int64:depth = s.scope;
         int64:rounds = s.rounds_open.count;
         int64:lenient = s.lenient;
+        int64:braces = s.braces;
         Result<NIL>:r = block_item(s, @c);
         s.lenient = lenient;
         if (r.is_error) {
@@ -595,9 +619,9 @@ pub func:block_items = StmtId(Session->:s) {
             s.nest = nest;
             s.aside = aside;
             s.switches = switches;
-            drop back_to_scope(s, mark, depth);
+            drop back_to_block(s, mark, depth);
             drop list_clear(@s.sizes);
-            drop skip_statement(s);
+            drop skip_statement(s, braces);
         }
     }
     pass c.first;

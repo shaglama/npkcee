@@ -460,8 +460,25 @@ func:look_at = NIL(Session->:s, ExprId:e, Expr:call, int64:format) never fails {
     pass NIL;
 };
 
+fixed string:CAN_SAY = " missing-format-attribute suggest-attribute=format ";
+
+// `void say(const char *f, ...)` gives `f` to vprintf: its callers could be told of mistakes too.
+func:suggest_format = NIL(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    int64:f = s.fun.i;
+    if (x.op != EOp.Load || s.exprs[x.a.i].op != EOp.Var || f == 0i64 || s.decls[f].format != 0i64 || s.format_told == f || !(raw is_asked(s, s.decls[f].loc, CAN_SAY))) { pass NIL; }
+    Decl:p = s.decls[s.exprs[x.a.i].n];
+    if (!p.param || p.home != f) { pass NIL; }
+    TypeDesc:d = raw desc(s, s.decls[f].ty);
+    bool:passes = d.proto == Proto.Variadic || d.count > 0i64 && raw is_pointer(s, s.params[d.first + d.count - 1i64]) && raw is_record(s, raw elem_of(s, s.params[d.first + d.count - 1i64]));
+    if (!passes) { pass NIL; }
+    s.format_told = f;
+    pass raw warn_as(s, s.decls[f].loc, CAN_SAY, TYP + 410i64, `"&{raw name_of(s, s.decls[f].name)}" passes on the format that it's given. With the attribute "format" its callers would be told when that doesn't go with the rest`);
+};
+
 func:unknown_format = NIL(Session->:s, ExprId:e, Expr:call, int64:sort, int64:from) never fails {
     if (sort > 2i64) { pass NIL; }
+    if (from < 0i64) { drop suggest_format(s, e); }
     // A function can pass on a format that it's given itself.
     if (from >= 0i64 && from >= call.count) {
         drop warn_as(s, call.loc, " format-security format-2 format ", TYP + 263i64, `this format isn't known, and nothing comes after it: a "%" in it would show what isn't there`);

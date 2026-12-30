@@ -25,9 +25,9 @@ int after; //~@12 warning LEX-061
 #pragma once //~ warning PP-062
 const char *d = __DATE__, *t = __TIME__, *ts = __TIMESTAMP__; //~ warning PP-064 PP-064 PP-064
 #define HASDEF defined(Y)
-#if HASDEF
+#if HASDEF //~ warning PP-070
 #endif
-char *tri = "??=";
+char *tri = "??="; //~ warning LEX-074
 #ifdef FOO
 #else FOO //~ warning PP-001
 #endif FOO //~ warning PP-001

@@ -45,6 +45,21 @@ pub func:tell_of_end = NIL(Session->:s, DeclId:f, int64:off, Loc:stop) never fai
     pass raw warn_as(s, stop, NO_RETURN, TYP + 231i64, `"&{raw name_of(s, d.name)}" can end here, without the "&{raw type_text(s, raw elem_of(s, d.ty))}" that it returns`);
 };
 
+fixed string:NEVER_ENDS = " missing-noreturn suggest-attribute=noreturn ";
+
+// No way leads out of the function but by exit and the like, or by none at all.
+pub func:tell_of_no_return = NIL(Session->:s, DeclId:f) never fails {
+    Decl:d = s.decls[f.i];
+    if (d.noreturn || d.naked || d.region != 0i64 || d.deferred || raw sym_reads(s, d.name, "main") || !(raw is_asked(s, d.loc, NEVER_ENDS))) { pass NIL; }
+    for (int64:b in 1i64...s.cir.blocks.count) {
+        if (!s.cir.blocks[b].reached || s.cir.blocks[b].stop == s.cir.blocks[b].first) { continue; }
+        IOp:last = s.cir.ins[s.cir.blocks[b].stop - 1i64].op;
+        if (last == IOp.Ret || last == IOp.IndirectBr) { pass NIL; }
+    }
+    if (raw told_already(s, d.loc)) { pass NIL; }
+    pass raw warn_as(s, d.loc, NEVER_ENDS, TYP + 411i64, `"&{raw name_of(s, d.name)}" never returns, and the attribute "noreturn" would say so`);
+};
+
 pub func:tell_of_falls = NIL(Session->:s) never fails {
     for (int64:i in 0i64...s.cir.falls.count) {
         Fall:w = s.cir.falls[i];
@@ -134,7 +149,9 @@ func:study_block = NIL(Session->:s, Study->:w, int64:b, int64->:next_read, int64
             },
             (IOp.Load) {
                 while (<-next_read < s.cir.reads.count && s.cir.reads[<-next_read].at < i) unbounded { <-next_read = <-next_read + 1i64; }
-                if (<-next_read < s.cir.reads.count && s.cir.reads[<-next_read].at == i && s.cir.ins[x.a].op == IOp.SlotAddr) { drop put_event(w, What.Asked, s.cir.ins[x.a].n, s.cir.reads[<-next_read].loc); }
+                int64:at = x.a;
+                while (s.cir.ins[at].op == IOp.Offset || s.cir.ins[at].op == IOp.Index) unbounded { at = s.cir.ins[at].a; }
+                if (<-next_read < s.cir.reads.count && s.cir.reads[<-next_read].at == i && s.cir.ins[at].op == IOp.SlotAddr) { drop put_event(w, What.Asked, s.cir.ins[at].n, s.cir.reads[<-next_read].loc); }
             },
             (*) {
                 drop let_out(s, w, x.a);

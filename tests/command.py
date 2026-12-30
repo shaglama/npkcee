@@ -2406,6 +2406,39 @@ def asked(text):
 # GCC's own on this machine can have -Wformat and -Wformat-security from the start, and npkcee has them too.
 for line, mine, theirs in each({"ask.c": ASK}, [f"$CC -std=gnu17 {how} -c ask.c" for how in SETS], NPKCEE, "gcc"):
     check(line, mine[0] == theirs[0] and asked(mine[2]) == asked(theirs[2]), f"{sorted(asked(mine[2]) - asked(theirs[2]))} are only npkcee's, and {sorted(asked(theirs[2]) - asked(mine[2]))} only GCC's")
+
+# The name that somebody may have meant is mostly GCC's idea too. Where a header is missing npkcee says which, and GCC does so for some.
+MEANT = """#include <stdio.h>
+#include <string.h>
+#include <stdint.h>
+struct point { int length, width; struct { int inner_value; }; };
+enum colour { COLOUR_RED, COLOUR_GREEN };
+static int counter;
+#define MAX_SIZE 10
+struct point p;
+int a1(void) { return p.lenght; }
+int a2(void) { return p.widht; }
+int a3(void) { return p.iner_value; }
+int a4(void) { return COLOR_RED; }
+int a5(void) { return countre; }
+int a6(void) { return MAX_SZIE; }
+void a7(void) { printff("x"); }
+void a8(void) { srtlen("x"); }
+void a9(void) { unit32_t x; }
+void b1(void) { cahr *x; }
+void b2(void) { size_tt x; }
+void b3(void) { zork = 1; }
+void b4(void) { p.abc = 1; }
+"""
+with open(folder + "/meant.c", "w") as f: f.write(MEANT)
+mine = subprocess.run([NPKCEE, "-std=gnu17", "-c", "meant.c", "-o", "x.o"], cwd=folder, capture_output=True, text=True).stderr
+theirs = subprocess.run(["gcc", "-std=gnu17", "-c", "meant.c", "-o", "x.o"], cwd=folder, capture_output=True, text=True, env={**os.environ, "LC_ALL": "C"}).stderr
+mine = {int(n): (re.findall(r'Is it "(\w+)"\?', line) + [None])[0] for n, line in re.findall(r"^meant\.c:(\d+):\d+: error: (.*)", mine, re.M)}
+theirs = {int(n): (re.findall(r"did you mean '(\w+)'\?", line) + [None])[0] for n, line in re.findall(r"^meant\.c:(\d+):\d+: error: (.*)", theirs, re.M)}
+for n in range(9, 22): check(f"the name that's meant in line {n} of meant.c", mine.get(n, "no error") == theirs.get(n, "no error"), f"npkcee has {mine.get(n, 'no error')}, and GCC {theirs.get(n, 'no error')}")
+says = subprocess.run([NPKCEE, "-std=c99", "-fsyntax-only", "-xc", "-"], input="int f(void) { return INT_MAX; }\nint g(void) { return strlen(NULL); }\n", capture_output=True, text=True).stderr
+for words in ("it's in <limits.h>", "it's in <string.h>", "it's in <stddef.h>"): check("a header that's missing", words in says, says)
+
 shutil.rmtree(folder)
 
 for b in bad:
