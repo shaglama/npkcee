@@ -6,9 +6,12 @@
 #define __NPKCEE_XMMINTRIN_H
 #pragma npkcee later
 
+#ifndef __NPKCEE_BARE
 #include <mm_malloc.h>
+#endif
 
-typedef long long __m64 __attribute__((__vector_size__(8), __may_alias__));
+typedef int __m64 __attribute__((__vector_size__(8), __may_alias__));
+typedef __m64 __m64_u __attribute__((__aligned__(1)));
 typedef float __m128 __attribute__((__vector_size__(16), __may_alias__));
 typedef __m128 __m128_u __attribute__((__aligned__(1)));
 typedef float __v4sf __attribute__((__vector_size__(16)));
@@ -152,7 +155,12 @@ __NPKCEE_SSE int _mm_movemask_ps(__m128 __a) { int __r; __asm__("%vmovmskps %1, 
 #define _MM_HINT_T1 2
 #define _MM_HINT_T2 1
 #define _MM_HINT_NTA 0
-#define _mm_prefetch(__p, __n) __builtin_prefetch((__p), (__n) >> 2 & 1, (__n) & 3)
+#define _MM_HINT_IT0 19
+#define _MM_HINT_IT1 18
+#define _MM_HINT_RST2 9
+#define __npkcee_ahead(__what, __p) (__extension__({ __asm__ __volatile__(__what " %0" : : "m"(*(const char *)(__p))); (void)0; }))
+#define _mm_prefetch(__p, __n) \
+    ((__n) == 19 ? __npkcee_ahead("prefetchit0", __p) : (__n) == 18 ? __npkcee_ahead("prefetchit1", __p) : (__n) == 9 ? __npkcee_ahead("prefetchrst2", __p) : __builtin_prefetch((__p), (__n) >> 2 & 1, (__n) & 3))
 
 __NPKCEE_SSE void _mm_sfence(void) { __asm__ __volatile__("sfence" : : : "memory"); }
 __NPKCEE_SSE void _mm_pause(void) { __asm__ __volatile__("pause"); }
@@ -190,7 +198,5 @@ __NPKCEE_SSE void _mm_setcsr(unsigned int __a) { __asm__ __volatile__("%vldmxcsr
 #define _MM_GET_FLUSH_ZERO_MODE() (_mm_getcsr() & _MM_FLUSH_ZERO_MASK)
 #define _MM_SET_FLUSH_ZERO_MODE(__x) _mm_setcsr(_mm_getcsr() & ~_MM_FLUSH_ZERO_MASK | (__x))
 
-#ifdef __SSE2__
 #include <emmintrin.h>
-#endif
 #endif

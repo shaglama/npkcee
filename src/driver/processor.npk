@@ -15,6 +15,24 @@ pub struct:Cpu = {
 
 pub func:any_cpu = Cpu() never fails { pass Cpu{ model: "", tuned: "", asked: "" }; };
 
+// What GCC's macros call a processor, where that isn't what the option does: each word is followed by its names.
+fixed string[34]:NAMED = [ "nehalem", "corei7 nehalem", "corei7", "corei7 nehalem", "westmere", "corei7 nehalem", "sandybridge", "corei7_avx sandybridge", "corei7-avx", "corei7_avx sandybridge",
+    "ivybridge", "corei7_avx sandybridge", "core-avx-i", "corei7_avx sandybridge", "haswell", "core_avx2 haswell", "core-avx2", "core_avx2 haswell", "broadwell", "core_avx2 haswell", "emeraldrapids", "sapphirerapids",
+    "raptorlake", "alderlake", "meteorlake", "alderlake", "gracemont", "alderlake", "lunarlake", "arrowlake_s", "bonnell", "atom bonnell", "atom", "atom bonnell" ];
+fixed string:AS_K8 = " eden-x2 nano nano-1000 nano-2000 nano-3000 nano-x2 eden-x4 nano-x4 k8 k8-sse3 opteron opteron-sse3 athlon64 athlon64-sse3 athlon-fx ";
+
+// The words for `name`. None for those that aren't one processor, and for -march=native, which doesn't say which one it is.
+pub func:macro_names = string(string:name) never fails {
+    if (name.len == 0i64 || raw starts(name, "x86-64") || raw name.eq("native") || raw name.eq("generic") || raw name.eq("intel")) { pass ""; }
+    if ((raw find(AS_K8, " " + name + " ")) >= 0i64) { pass "k8"; }
+    if (raw name.eq("slm") || raw name.eq("silvermont")) { pass "silvermont slm"; }
+    if (raw name.eq("barcelona")) { pass "amdfam10"; }
+    for (int64:i in 0i64...17i64) { if (raw name.eq(NAMED[2i64 * i])) { pass NAMED[2i64 * i + 1i64] + ""; } }
+    string:t = "";
+    for (int64:i in 0i64...name.len) { t = t + (is (name.ptr[i] == 45u8) : "_" + "" : raw part(name, i, i + 1i64)); }
+    pass t;
+};
+
 // What GCC calls each of them after -m, and LLVM too, and after that what it can't be without. abm only stands for others.
 fixed string[120]:SETS = [
     "sse3", "", "ssse3", "sse3", "sse4.1", "ssse3", "sse4.2", "sse4.1", "avx", "sse4.2 xsave", "popcnt", "", "crc32", "", "lzcnt", "", "abm", "", "aes", "", "pclmul", "",
@@ -37,9 +55,8 @@ fixed int64:VL     = 1073741824i64;
 pub fixed int64:CPU_AVX = 16i64;
 pub fixed int64:CPU_AVX2 = 524288i64;
 pub fixed int64:CPU_AVX512 = 67108864i64;
+pub fixed int64:CPU_FP16 = 274877906944i64;
 
-// These have AVX, whatever else they have, and npkcee knows nothing more of them. What it doesn't know that starts with avx512 has AVX-512.
-fixed string:WITH_AVX = " fma4 xop sha512 sm3 sm4 ";
 fixed string:TENTH = "avx512cd avx512dq avx512vl avx512vbmi avx512vbmi2 avx512ifma avx512vnni avx512bitalg avx512vpopcntdq avx512bf16 avx512fp16";
 
 // GCC's names for processors, and then what each of them has: maybe all that an earlier one has, and more.
@@ -65,6 +82,30 @@ fixed string[94]:MODELS = [
 
 // What Linux calls them in /proc/cpuinfo, where that's something else.
 fixed string:AS_LINUX = " pni=sse3 sse4_1=sse4.1 sse4_2=sse4.2 pclmulqdq=pclmul bmi1=bmi lahf_lm=sahf rdrand=rdrnd 3dnowprefetch=prfchw sha_ni=sha avx512_vbmi2=avx512vbmi2 avx512_vnni=avx512vnni avx512_bitalg=avx512bitalg avx512_vpopcntdq=avx512vpopcntdq avx512_bf16=avx512bf16 avx512_fp16=avx512fp16 avx512_vp2intersect=avx512vp2intersect avx_vnni=avxvnni avx_ifma=avxifma avx_vnni_int8=avxvnniint8 avx_vnni_int16=avxvnniint16 avx_ne_convert=avxneconvert ";
+
+// What only a few processors have, or had once. The headers' functions for it are there for all of them, and LLVM needn't know of it: this only
+// says which macros there are. As above, each is followed by what it can't be without, here or there.
+fixed string[90]:RARER = [
+    "mmx", "", "fxsr", "", "3dnow", "mmx", "3dnowa", "3dnow", "sse4a", "sse3", "fma4", "sse4a avx", "xop", "fma4 avx", "tbm", "", "lwp", "", "clzero", "", "mwaitx", "",
+    "wbnoinvd", "", "pconfig", "", "prefetchi", "", "sgx", "", "uintr", "", "raoint", "", "cmpccxadd", "", "kl", "", "widekl", "kl", "usermsr", "", "movrs", "", "cldemote", "",
+    "enqcmd", "", "hreset", "", "ptwrite", "", "tsxldtrk", "", "shstk", "", "sha512", "avx", "sm3", "avx", "sm4", "avx", "apxf", "", "avx10.1-256", "",
+    "avx10.1", "avx10.1-256", "avx10.2", "avx10.1", "amx-tile", "xsave", "amx-int8", "amx-tile", "amx-bf16", "amx-tile", "amx-fp16", "amx-tile", "amx-complex", "amx-tile",
+    "amx-avx512", "amx-tile avx512f", "amx-fp8", "amx-tile", "amx-movrs", "amx-tile", "amx-tf32", "amx-tile", "amx-transpose", "amx-tile" ];
+fixed int64:RARER_COUNT = 45i64;
+
+fixed string[48]:RARER_MODELS = [
+    " k8 opteron athlon64 athlon-fx k8-sse3 opteron-sse3 athlon64-sse3 ", "3dnowa", " amdfam10 barcelona ", "3dnowa sse4a", " btver1 btver2 ", "sse4a", " bdver1 ", "xop lwp",
+    " bdver2 bdver3 ", "xop tbm lwp", " bdver4 ", "xop tbm lwp mwaitx", " znver1 ", "sse4a clzero mwaitx", " znver2 znver3 znver4 ", "sse4a clzero mwaitx wbnoinvd",
+    " znver5 ", "sse4a clzero mwaitx wbnoinvd prefetchi", " skylake skylake-avx512 cascadelake cannonlake cooperlake icelake-client ", "sgx", " goldmont-plus ", "sgx ptwrite",
+    " tremont ", "sgx ptwrite cldemote", " icelake-server ", "sgx pconfig wbnoinvd", " tigerlake ", "sgx widekl",
+    " alderlake raptorlake meteorlake gracemont ", "sgx pconfig widekl hreset ptwrite", " arrowlake ", "sgx pconfig widekl hreset ptwrite uintr cmpccxadd",
+    " sierraforest grandridge ", "sgx pconfig widekl hreset ptwrite uintr cmpccxadd cldemote enqcmd",
+    " arrowlake-s lunarlake ", "sgx pconfig widekl hreset ptwrite uintr cmpccxadd sha512 sm3 sm4", " pantherlake ", "sgx pconfig hreset ptwrite uintr cmpccxadd sha512 sm3 sm4",
+    " clearwaterforest ", "sgx pconfig hreset ptwrite uintr cmpccxadd sha512 sm3 sm4 prefetchi usermsr cldemote enqcmd",
+    " sapphirerapids emeraldrapids ", "sgx pconfig wbnoinvd uintr cldemote enqcmd ptwrite tsxldtrk amx-int8 amx-bf16",
+    " graniterapids ", "sgx pconfig wbnoinvd uintr cldemote enqcmd ptwrite tsxldtrk amx-int8 amx-bf16 prefetchi amx-fp16",
+    " graniterapids-d ", "sgx pconfig wbnoinvd uintr cldemote enqcmd ptwrite tsxldtrk amx-int8 amx-bf16 prefetchi amx-fp16 amx-complex",
+    " diamondrapids ", "sgx pconfig wbnoinvd uintr cldemote enqcmd ptwrite tsxldtrk amx-int8 amx-bf16 prefetchi amx-fp16 amx-complex cmpccxadd movrs sha512 sm3 sm4 apxf avx10.2 amx-avx512 amx-fp8 amx-movrs amx-tf32" ];
 
 func:starts = bool(string:t, string:with_what) never fails {
     if (t.len < with_what.len) { pass false; }
@@ -115,6 +156,7 @@ func:with_needing = int64(string:name) never fails {
 pub func:set_names = string(int64:sets, string:between, string:before) never fails {
     int64:needed = 0i64;
     for (int64:i in 0i64...SET_COUNT) { if ((sets >> i & 1i64) != 0i64) { needed = needed | raw closed(i, 16i64) & ~(1i64 << i); } }
+    if ((sets & SSE42) != 0i64) { needed = needed | POPCNT | CRC32; }                   // those come with it
     string:t = "";
     for (int64:i in 0i64...SET_COUNT) {
         if (((sets & ~needed) >> i & 1i64) != 0i64) { t = t + (is (t.len > 0i64) : between + "" : "") + before + SETS[2i64 * i]; }
@@ -141,16 +183,21 @@ func:all_in = int64(string:t) never fails {
     pass r;
 };
 
-// What this machine's processor has: -march=native.
-func:of_this_one = int64() never fails {
+// What Linux says that this machine's processor has, with `dash` for each _ in its words.
+func:flags_here = string(string:dash) never fails {
     Result<cstring>:c = to_cstring("/proc/cpuinfo");
-    if (c.is_error) { pass 0i64; }
+    if (c.is_error) { pass ""; }
     string:t = read_file(c.value) ?| "";
     int64:at = raw find(t, "\nflags");
-    if (at < 0i64) { pass 0i64; }
-    int64:stop = at + 1i64;
-    while (stop < t.len && t.ptr[stop] != 10u8) decreases t.len - stop { stop += 1i64; }
-    pass raw all_in(raw part(t, at + 1i64, stop));
+    if (at < 0i64) { pass ""; }
+    string:r = "";
+    int64:from = at + 1i64;
+    int64:stop = from;
+    while (stop < t.len && t.ptr[stop] != 10u8) decreases t.len - stop {
+        if (t.ptr[stop] == 95u8) { r = r + raw part(t, from, stop) + dash; from = stop + 1i64; }
+        stop += 1i64;
+    }
+    pass r + raw part(t, from, stop);
 };
 
 // What `model` has as the first `rows` rows of the table tell it, or -1. The first word can be a processor of one further up.
@@ -169,7 +216,7 @@ func:in_table = int64(string:model, int64:rows) never fails decreases rows {
 // What the processor `model` has, or -1 if it's none for x86-64 that GCC knows.
 pub func:of_model = int64(string:model) never fails {
     if (model.len == 0i64) { pass 0i64; }
-    if (raw model.eq("native")) { pass raw of_this_one(); }
+    if (raw model.eq("native")) { pass raw all_in(raw flags_here("_")); }
     pass raw in_table(model, 47i64);
 };
 
@@ -186,7 +233,8 @@ pub func:ask_cpu = bool(Cpu->:c, string:a) never fails {
     if (raw starts(a, "-mcpu=")) { c.tuned = raw part(a, 6i64, a.len); pass true; }
     bool:off = raw starts(a, "-mno-");
     string:name = raw part(a, is (off) : 5i64 : 2i64, a.len);
-    bool:known = (raw with_needed(name)) != 0i64 || raw name.eq("sse4") || raw name.eq("sse4a") || raw starts(name, "avx512") || raw starts(name, "avx10") || (raw find(WITH_AVX, " " + name + " ")) >= 0i64;
+    if (raw name.eq("avx10.1-512")) { name = "avx10.1"; }
+    bool:known = (raw with_needed(name)) != 0i64 || raw name.eq("sse4") || raw starts(name, "avx512") || (raw rarer_called(name)) >= 0i64;
     if (known) { c.asked = c.asked + (is (off) : "-" : "+") + name + " "; }
     pass known;
 };
@@ -210,11 +258,13 @@ func:cpu_with = int64(int64:base, Cpu->:c) never fails {
         int64:bits = 0i64;
         if (off) { bits = raw with_needing(is (apart) : "sse4.1" : name + ""); }
         else if (apart) { bits = raw with_needed("sse4.2"); }
-        else if (raw name.eq("sse4a")) { bits = raw with_needed("sse3"); }
         else if (raw name.eq("abm")) { bits = ABM | POPCNT; }
         else {
             bits = raw with_needed(name);
-            if (bits == 0i64) { bits = is (raw starts(name, "avx10")) : raw all_in(TENTH) : raw with_needed(is ((raw find(WITH_AVX, " " + name + " ")) >= 0i64) : "avx" : "avx512f"); }
+            int64:n = raw rarer_called(name);
+            if (raw starts(name, "avx10")) { bits = raw all_in(TENTH); }
+            else if (n >= 0i64) { bits = raw needs_of(n); }
+            else if (bits == 0i64) { bits = raw with_needed("avx512f"); }           // one of AVX-512 that isn't known here
         }
         wanted = is (off) : wanted & ~bits : wanted | bits;
         said = said | bits;
@@ -249,6 +299,77 @@ pub func:cpu_after = int64(int64:base, string:t, string->:unknown) never fails {
     pass raw cpu_with(now, @c);
 };
 
+func:rarer_called = int64(string:name) never fails {
+    for (int64:i in 0i64...RARER_COUNT) { if (raw name.eq(RARER[2i64 * i])) { pass i; } }
+    pass -1i64;
+};
+
+// The words of `t`, with all that they need here. No way of needing leads back to where it came from: they aren't as many as `left`.
+func:rarer_in = int64(string:t, int64:left) never fails decreases left {
+    if (left <= 0i64) { pass 0i64; }
+    int64:r = 0i64;
+    int64:from = 0i64;
+    for (int64:i in 0i64..t.len) {
+        if (i < t.len && t.ptr[i] != 32u8) { continue; }
+        int64:n = raw rarer_called(raw part(t, from, i));
+        from = i + 1i64;
+        if (n >= 0i64) { r = r | 1i64 << n | raw rarer_in(RARER[2i64 * n + 1i64] + "", left - 1i64); }
+    }
+    pass r;
+};
+
+// What the rarer set `n` needs of those that aren't. As with GCC amx-int8 brings amx-tile, but not the xsave that this needs.
+func:needs_of = int64(int64:n) never fails {
+    int64:r = 0i64;
+    string:t = RARER[2i64 * n + 1i64] + "";
+    int64:from = 0i64;
+    for (int64:k in 0i64..t.len) {
+        if (k < t.len && t.ptr[k] != 32u8) { continue; }
+        r = r | raw with_needed(raw part(t, from, k));
+        from = k + 1i64;
+    }
+    pass r;
+};
+
+// What the options come to of these, without what needs SSE if there's none.
+pub func:cpu_rarer = int64(Cpu->:c, bool:no_sse) never fails {
+    int64:r = 3i64;                                                                     // mmx and fxsr
+    string:model = " " + c.model + " ";
+    for (int64:i in 0i64...24i64) { if ((raw find(RARER_MODELS[2i64 * i], model)) >= 0i64) { r = r | raw rarer_in(RARER_MODELS[2i64 * i + 1i64] + "", 8i64); } }
+    if (raw c.model.eq("native")) { r = r | raw rarer_in(raw flags_here("-"), 8i64); }
+    int64:from = 0i64;
+    for (int64:i in 0i64...c.asked.len) {
+        if (c.asked.ptr[i] != 32u8) { continue; }
+        bool:off = c.asked.ptr[from] == 45u8;
+        string:name = raw part(c.asked, from + 1i64, i);
+        string:rest = raw part(c.asked, i, c.asked.len);
+        int64:n = raw rarer_called(name);
+        from = i + 1i64;
+        if (n >= 0i64 && ((raw find(rest, " +" + name + " ")) >= 0i64 || (raw find(rest, " -" + name + " ")) >= 0i64)) { continue; }
+        if (n >= 0i64 && !off) { r = r | raw rarer_in(RARER[2i64 * n] + "", 8i64); }
+        if (!off) { continue; }
+        // Without one of the others, such as sse3, it can be gone as well.
+        int64:others = is (n < 0i64) : raw with_needing(is (raw name.eq("sse4")) : "sse4.1" : name + "") : 0i64;
+        for (int64:k in 0i64...RARER_COUNT) {
+            if (n >= 0i64 && ((raw rarer_in(RARER[2i64 * k] + "", 8i64)) >> n & 1i64) != 0i64 || (raw needs_of(k) & others) != 0i64) { r = r & ~(1i64 << k); }
+        }
+    }
+    for (int64:k in 0i64...(is (no_sse) : RARER_COUNT : 0i64)) { if (raw needs_of(k) != 0i64) { r = r & ~(1i64 << k); } }
+    pass r;
+};
+
+// Their macros.
+pub func:rarer_macros = string(int64:has) never fails {
+    string:t = "";
+    for (int64:i in 0i64...RARER_COUNT) {
+        if ((has >> i & 1i64) == 0i64) { continue; }
+        string:name = RARER[2i64 * i] + "";
+        string:its = is (raw name.eq("3dnow")) : "__3dNOW__" : (is (raw name.eq("3dnowa")) : "__3dNOW_A__" : (is (raw name.eq("usermsr")) : "__USER_MSR__" : (is (raw name.eq("apxf")) : "__APX_F__" : raw as_macro(name))));
+        t = t + `#define &{its} 1` + "\n";
+    }
+    pass t;
+};
+
 // The macros, by their numbers here: first that of each set, and then those that come with one of them.
 fixed string:CAPITALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 fixed string[7]:MORE = [ "__EVEX512__", "__EVEX256__", "__FP_FAST_FMA", "__FP_FAST_FMAF", "__FP_FAST_FMAF32", "__FP_FAST_FMAF64", "__FP_FAST_FMAF32x" ];
@@ -258,11 +379,15 @@ pub func:cpu_macro = string(int64:i) never fails {
     string:name = SETS[2i64 * i] + "";
     if (raw name.eq("cx16")) { pass "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16"; }
     if (raw name.eq("sahf")) { pass "__LAHF_SAHF__"; }
+    pass raw as_macro(name);
+};
+
+func:as_macro = string(string:name) never fails {
     string:t = "__";
     for (int64:k in 0i64...name.len) {
         uint8:c = name.ptr[k];
         int64:letter = (c => int64) - 97i64;
-        t = t + (is (c == 46u8) : "_" + "" : (is (letter >= 0i64 && letter < 26i64) : raw part(CAPITALS, letter, letter + 1i64) : raw part(name, k, k + 1i64)));
+        t = t + (is (c == 46u8 || c == 45u8) : "_" + "" : (is (letter >= 0i64 && letter < 26i64) : raw part(CAPITALS, letter, letter + 1i64) : raw part(name, k, k + 1i64)));
     }
     pass t + "__";
 };

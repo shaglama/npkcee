@@ -447,6 +447,10 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     relay nio_put(out, `target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"` + "\n");
     relay nio_put(out, `target triple = "x86_64-unknown-linux-gnu"` + "\n\n");
     if (s.runs_stack) { relay nio_put(out, `module asm "&{raw quoted(".section .note.GNU-stack,\"x\",@progbits")}"` + "\n"); }
+    // What LLVM's functions go back by with -mfunction-return=: a processor that guesses where to waits in a loop. LLVM leaves it to somebody else.
+    string[12]:thunk = [ ".pushsection .text.__x86_return_thunk,\\22axG\\22,@progbits,__x86_return_thunk,comdat", ".globl __x86_return_thunk", ".hidden __x86_return_thunk", ".type __x86_return_thunk, @function",
+        "__x86_return_thunk: call 2f", "1: pause", "lfence", "jmp 1b", "2: lea 8(%rsp), %rsp", "ret", ".size __x86_return_thunk, . - __x86_return_thunk", ".popsection" ];
+    for (int64:i in 0i64...(is (s.opt.thunk) : 12i64 : 0i64)) { relay nio_put(out, `module asm "&{thunk[i]}"` + "\n"); }
     for (int64:i in 0i64...s.file_asm.count) {
         string:text = raw quoted(raw name_of(s, s.file_asm[i]));
         relay nio_put(out, is (s.opt.intel) : `module asm ".intel_syntax noprefix"` + "\n" + `module asm "&{text}"` + "\n" + `module asm ".att_syntax prefix"` + "\n" : `module asm "&{text}"` + "\n");

@@ -384,7 +384,9 @@ pub func:value_at = string(Directive->:d, int64:i, string:by) never fails {
 
 pub func:put_variable = NIL(Session->:s, Directive->:d, int64:i) never fails {
     Head:h = d.loops[i];
-    if (h.type_count > 0i64) { drop put_own(s, h.type_first, h.type_count); } else { drop put_around(s, "__typeof_unqual__(", h.name, ")"); }
+    if (h.type_count > 0i64) { drop put_own(s, h.type_first, h.type_count); }
+    else if (raw has_room_for(s, h.name)) { drop put_new(s, h.name); }
+    else { drop put_around(s, "__typeof_unqual__(", h.name, ")"); }
     pass raw put_name(s, h.name);
 };
 
@@ -429,7 +431,7 @@ pub func:put_linear = NIL(Session->:s, Directive->:d, int64:how) {
 pub func:put_last = NIL(Session->:s, Directive->:d, int64:how) {
     for (int64:i in 0i64...d.clauses.count) {
         Clause:c = d.clauses[i];
-        if (c.of != Of.Last) { continue; }
+        if (c.of != Of.Last || c.chosen && how == 2i64) { continue; }
         int64:k = c.first;
         while (k >= 0i64) unbounded {                           // the list ends
             Listed:x = relay listed_at(s, k, c.first + c.count);
@@ -446,7 +448,13 @@ pub func:put_last = NIL(Session->:s, Directive->:d, int64:how) {
                 drop put_around(s, "__typeof__(", x.name, `) *__omp_last_&{own} = &`);
                 drop put_around(s, "", x.name, ";");
             }
-            else if (how == 1i64) { if (!of_loop && !(raw is_listed(s, d, Of.First, x.name))) { drop put_new(s, x.name); } }
+            else if (how == 1i64) {
+                if (!of_loop && !(raw is_listed(s, d, Of.First, x.name))) { drop put_new(s, x.name); }
+                if (c.chosen) {
+                    drop put(s, `unsigned long long __omp_set_&{own} = 0;`);
+                    drop list_push(@s.omp_marks, OmpMark{ name: x.name, k: d.k });
+                }
+            }
             else if (raw is_array(s, (raw decl_of(s, x.name)).ty)) {
                 drop put_around(s, `__builtin_memcpy((void *) __omp_last_&{own}, (const void *) &`, x.name, ", sizeof ");
                 drop put_around(s, "", x.name, ");");
@@ -457,6 +465,43 @@ pub func:put_last = NIL(Session->:s, Directive->:d, int64:how) {
         }
     }
     pass NIL;
+};
+
+// `lastprivate(conditional: x)`: what x gets in the last turn that gives it anything. Each thread knows which turn of its own that was: see `marked`. Together
+// they have the largest of those, and nobody else's x counts. It's in memory that the first one to come gets, and the last one to leave gives back.
+pub func:has_chosen = bool(Directive->:d) never fails {
+    for (int64:i in 0i64...d.clauses.count) { if (d.clauses[i].of == Of.Last && d.clauses[i].chosen) { pass true; } }
+    pass false;
+};
+
+pub func:begin_chosen = NIL(Session->:s, Directive->:d) never fails {
+    if (!(raw has_chosen(d))) { pass NIL; }
+    string:p = `__omp_chosen_&{d.k}`;
+    drop put(s, "extern void *GOMP_single_copy_start(void); extern void GOMP_single_copy_end(void *); extern int omp_get_num_threads(void);");
+    drop put(s, `unsigned long long *&{p} = GOMP_single_copy_start(); if (!&{p}) { &{p} = __builtin_calloc(&{d.clauses.count + s.omp_marks.count + 1i64}, 8); &{p}[0] = omp_get_num_threads(); GOMP_single_copy_end(&{p}); }`);
+    pass NIL;
+};
+
+pub func:put_chosen = NIL(Session->:s, Directive->:d) {
+    if (!(raw has_chosen(d))) { pass NIL; }
+    string:p = `__omp_chosen_&{d.k}`;
+    drop put(s, "{ extern void GOMP_atomic_start(void); extern void GOMP_atomic_end(void); GOMP_atomic_start();");
+    int64:n = 1i64;
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        if (c.of != Of.Last || !c.chosen) { continue; }
+        int64:k = c.first;
+        while (k >= 0i64) unbounded {                           // the list ends
+            Listed:x = relay listed_at(s, k, c.first + c.count);
+            k = x.next;
+            string:own = `&{d.k}_&{raw name_of(s, x.name)}`;
+            drop put(s, `if (__omp_set_&{own} > &{p}[&{n}]) { &{p}[&{n}] = __omp_set_&{own}; *__omp_last_&{own} = `);
+            drop put_name(s, x.name);
+            drop put(s, "; }");
+            n += 1i64;
+        }
+    }
+    pass raw put(s, `_Bool __omp_free = --&{p}[0] == 0; GOMP_atomic_end(); if (__omp_free) __builtin_free(&{p}); }`);
 };
 
 // Has the variable of loop `j` to be right after the loop, where nothing says so but `simd`?
@@ -568,7 +613,7 @@ pub func:put_turns = NIL(Session->:s, Directive->:d) {
         drop put_onwards(s, d);
         drop put(s, "}");
     }
-    else if (n == 1i64 && !(raw has_clause(d, Of.Linear)) && !(raw has_clause(d, Of.Ordered))) {
+    else if (n == 1i64 && !(raw has_clause(d, Of.Linear)) && !(raw has_clause(d, Of.Ordered)) && !(raw has_chosen(d))) {
         // As the program wrote it, so that LLVM sees what it's about.
         Head:h = d.loops[0i64];
         drop put_variable(s, d, 0i64);

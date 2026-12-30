@@ -159,7 +159,7 @@ pub func:string_argument = SymId(Session->:s) {
 
 // `( number )`, if there's one. Otherwise `otherwise`.
 func:number_argument = int64(Session->:s, int64:otherwise) {
-    if (!(raw accept(s, Tok.LParen))) { pass otherwise; }
+    if (!(raw accept(s, Tok.LParen)) || raw accept(s, Tok.RParen)) { pass otherwise; }
     int64:v = relay constant_value(s, "an attribute's argument");
     relay expect(s, Tok.RParen, `")"`);
     pass v;
@@ -411,7 +411,7 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
             }
             relay expect(s, Tok.RParen, `")"`);
             string:unknown = "";
-            a.d.cpu = raw cpu_after(s.opt.cpu, all, @unknown) + 1i64;
+            a.d.cpu = raw cpu_after(is (a.d.cpu > 0i64) : a.d.cpu - 1i64 : s.opt.cpu, all, @unknown) + 1i64;         // a second one adds to the first
             if (unknown.len > 0i64) { drop warn_as(s, name.loc, " attributes ", TYP + 52i64, `npkcee doesn't know the "&{unknown}" in this "target"`); }
             pass NIL;
         },

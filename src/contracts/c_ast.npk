@@ -242,6 +242,18 @@ pub struct:OmpBody = { int64:first; int64:count; int64:own; int64:braces; bool:i
 pub struct:OmpHead = { SymId:name; bool:down; bool:points; };
 #[derive(Copy)]
 pub struct:OmpOpen = { int64:body; int64:fun; };
+// A variable of `allocate(allocator(h), align(64): x)`: where these two are in `omp_tokens`.
+#[derive(Copy)]
+pub struct:OmpRoom = { SymId:name; int64:first; int64:count; int64:align; int64:align_count; };
+// A variable of `lastprivate(conditional: x)`, and the number of its directive.
+#[derive(Copy)]
+pub struct:OmpMark = { SymId:name; int64:k; };
+
+// What `match(...)` and `when(...)` ask for: see parse/omp_variants.npk. `around` has the parts of directives, ten bits for each of them.
+#[derive(Copy)]
+pub struct:Selector = { bool:out; bool:kind; bool:arch; int64:cpu; int64:isas; int64:around; int64:count; int64:points; };
+#[derive(Copy)]
+pub struct:Variant = { SymId:of; DeclId:fun; Selector:asks; Loc:loc; };
 
 // `#pragma omp declare reduction`
 #[derive(Copy)]
@@ -508,6 +520,7 @@ pub struct:AsmStmt = {
     int64:label_count;
     bool:is_volatile;
     bool:basic;         // no colons: `%` means itself
+    bool:intel;         // it's written in Intel's way: -masm=intel, and none of npkcee's own
     Loc:loc;
 };
 

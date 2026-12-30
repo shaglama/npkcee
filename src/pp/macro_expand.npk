@@ -153,6 +153,8 @@ func:collect = bool(Session->:s, MacroId:m, Token:name) never fails {
     bool:variadic = s.macros[m.i].variadic;
     int64:first = out;
     int64:deep = 0i64;
+    // With GCC what npkcee's own macros are for are functions, and an argument can be `(__m128i){ 1, 2 }`.
+    bool:braces = raw is_ours(s, m);
     Token:t = NO_TOKEN;
     while (true) unbounded {                    // each turn reads a token
         t = raw next_plain(s);
@@ -164,11 +166,12 @@ func:collect = bool(Session->:s, MacroId:m, Token:name) never fails {
             pass false;
         }
         bool:rest = variadic && s.args.count - args == params - 1i64;
-        if (t.kind == Tok.LParen) { deep += 1i64; }
+        if (t.kind == Tok.LParen || braces && t.kind == Tok.LBrace) { deep += 1i64; }
         else if (t.kind == Tok.RParen) {
             if (deep == 0i64) { break; }
             deep -= 1i64;
         }
+        else if (braces && t.kind == Tok.RBrace && deep > 0i64) { deep -= 1i64; }
         else if (t.kind == Tok.Comma && deep == 0i64 && !rest) {
             drop list_push(@s.args, Arg{ first: first, count: s.out.count - first, absent: false, expanded: false, exp_first: 0i64, exp_count: 0i64 });
             first = s.out.count;
@@ -514,7 +517,7 @@ pub func:pp_next = Token(Session->:s) never fails {
         if (t.kind != Tok.Ident) { pass t; }
         MacroId:m = s.syms[t.sym.i].macro_id;
         // What's preprocessed has had them, and with -dD they're there all the same.
-        if (m.i == 0i64 || s.opt.preprocessed && !s.in_directive) {
+        if (m.i == 0i64 || s.opt.preprocessed && !s.in_directive && !(raw is_unseen(s, m)) || s.opt.keep_pragmas && s.alone < 0i64 && raw is_unseen(s, m)) {
             // In an argument it waits until the macro has been put together: `#x` can still want its text.
             if (s.syms[t.sym.i].word != Word.PragmaOp || s.in_directive || s.depth > 0i64) { pass t; }
             Token:line = raw pragma_operator(s, t);

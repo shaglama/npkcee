@@ -130,6 +130,7 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     drop start_block(s, raw new_block(s));
     QT:ret = raw unqual(raw elem_of(s, s.decls[f.i].ty));
     How:back = raw how_for(s, s.decls[f.i].ty, ret, true);
+    s.lent = s.decls[f.i].is_inline && s.decls[f.i].by_gnu && s.decls[f.i].copy_only;
     drop check_registers(s, back, s.decls[f.i].loc);
     if (back.way == Way.Memory) {
         int64:p = raw new_param(s, M_PTR);

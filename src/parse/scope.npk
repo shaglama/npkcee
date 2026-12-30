@@ -15,6 +15,7 @@ use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "./unused.npk".*;
+use "./omp_variants.npk".has_variants;
 
 // The answer is for close_scope.
 pub func:open_scope = int64(Session->:s) never fails {
@@ -317,6 +318,7 @@ func:enum_beside = bool(Session->:s, QT:a, QT:b) never fails {
 // thing, wherever it stands. `new.linkage` is what this one says, and None when it says
 // neither `static` nor anything that settles it.
 pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
+    if (s.omp_waiting > 0i64 && new.kind == DKind.Func) { drop has_variants(s, new.name); }
     string:name = raw name_of(s, new.name);
     DeclId:clash = raw here_already(s, new.name);
     DeclId:was = s.syms[new.name.i].shared;

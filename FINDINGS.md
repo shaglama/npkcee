@@ -34,6 +34,10 @@ What fitted well: `pick` over an enum that has to name every case, when a new ki
 
 **Whether bits are zero.** [findings/zero_of_bits.c](findings/zero_of_bits.c). LLVM 20.1.8's optimizer takes the bits of one 16-bit type for the other, asks if that's zero, and makes an `and` of a floating-point number, which its code generator can't do. npkcee shifts such a number's bits into those of a `float`.
 
+**Half of a union.** [findings/half_union.c](findings/half_union.c). A union of a `__float128` and a struct with a `double` and an `int` goes in one register for floating-point numbers and one for whole numbers, by the ABI's rules and with GCC. Clang 20.1.8 takes two for whole numbers, so code from the two compilers can't be put together. npkcee does as GCC.
+
+**`urdmsr` with its registers the wrong way round.** For `urdmsr %rdi, %rax`, LLVM 20.1.8's assembler writes what GNU's has for `urdmsr %rax, %rdi`. By Intel's description GNU's is right. npkcee's `_urdmsr` has the bytes.
+
 **A full disk kills LLVM's linker.** It writes to the program as a piece of memory, and when the disk has no more room, that's signal 7 or a request to report a bug, and a file such as `a.out.tmp73bd07e` stays. With `--no-mmap-output-file` it says "No space left on device". npkcee always asks for that. It costs nothing on a disk, and for a program of 120 MB in memory 0.06 seconds.
 
 **`opt` reads the `asm` outside of functions when it writes bitcode**, to find the names in it, and it can't be told of folders or symbols. So `asm(".incbin \"font.bin\"")` with `-I fonts` stops it, and so does `.if N == 1`, where `N` comes from `--defsym`. Clang 20 has the same with `-emit-llvm -c`, and so does npkcee. When npkcee makes an object file of such a program, it has `opt` write text, which `llc` or the assembler then reads with everything they've been told.

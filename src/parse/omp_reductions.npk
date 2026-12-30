@@ -165,14 +165,18 @@ pub func:begin_reduced = NIL(Session->:s, Reduced:r) never fails {
     if (!r.many) {
         drop put_around(s, "__typeof__(", r.name, ") *__omp_all_" + n + " = ");
         drop put_around(s, "&", r.name, ";");
-        drop put_around(s, "__typeof_unqual__(", r.name, ")");
+        if (raw has_room_for(s, r.name)) { drop put_new(s, r.name); } else { drop put_around(s, "__typeof_unqual__(", r.name, ")"); }
         if (r.reducer < 0i64) { pass raw put_around(s, "", r.name, " = " + raw neutral(s, r.op, r.called.i != 0i64 && raw (raw name_of(s, r.called)).eq("max"), r.called.i != 0i64, r.elem) + ";"); }
         drop put_name(s, r.name);
         pass raw begin_own(s, r, false);
     }
     drop put_place(s, r);
     if (r.points) {
-        drop put(s, `__typeof_unqual__(*__omp_all_&{n}) __omp_own_&{n}[__omp_many_&{n} > 0 ? __omp_many_&{n} : 1];`);
+        if (raw has_room_for(s, r.name)) {
+            drop put(s, `__typeof_unqual__(*__omp_all_&{n}) *__omp_own_&{n};`);
+            drop put_memory(s, r.name, "__omp_own_" + n, `sizeof *__omp_own_&{n} * (__omp_many_&{n} > 0 ? __omp_many_&{n} : 1)`);
+        }
+        else { drop put(s, `__typeof_unqual__(*__omp_all_&{n}) __omp_own_&{n}[__omp_many_&{n} > 0 ? __omp_many_&{n} : 1];`); }
         drop put_around(s, "__typeof_unqual__(", r.name, ")");
         drop put_around(s, "", r.name, ` = (void *) ((char *) __omp_own_&{n} - __omp_off_&{n});`);
     }
@@ -335,6 +339,7 @@ pub func:put_shared_loop = NIL(Session->:s, Directive->:d, bool:joined, bool:red
         }
     }
     relay put_last(s, d, 1i64);
+    drop begin_chosen(s, d);
     drop begin_all(s, @all);
     // Nobody may write the last value before everybody has the first one.
     if (both) { drop put_barrier(s); }
@@ -348,6 +353,7 @@ pub func:put_shared_loop = NIL(Session->:s, Directive->:d, bool:joined, bool:red
         drop put(s, "}");
         drop put_reduced(s, @all);
         drop put(s, ends);
+        relay put_chosen(s, d);
         if (waits) { drop put_barrier(s); }
         pass raw put(s, "}");
     }
@@ -358,6 +364,7 @@ pub func:put_shared_loop = NIL(Session->:s, Directive->:d, bool:joined, bool:red
         drop put(s, "}");
         drop put_reduced(s, @all);
         drop put(s, ends);
+        relay put_chosen(s, d);
         if (waits) { drop put_barrier(s); }
         pass raw put(s, "}");
     }
@@ -380,6 +387,7 @@ pub func:put_shared_loop = NIL(Session->:s, Directive->:d, bool:joined, bool:red
     drop put(s, `} while (&{next}_next(&__omp_l_&{k}, &__omp_h_&{k}));`);
     drop put_reduced(s, @all);
     drop put(s, ends);
+    relay put_chosen(s, d);
     if (waits) { drop put_waiting(s, "GOMP_loop_end"); } else { drop put(s, "GOMP_loop_end_nowait();"); }
     pass raw put(s, "}");
 };

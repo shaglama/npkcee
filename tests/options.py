@@ -42,9 +42,13 @@ def beside(what, folder, options, ask):
 SETS = """sse3 ssse3 sse4.1 sse4.2 popcnt crc32 lzcnt abm aes pclmul bmi bmi2 movbe rdrnd rdseed adx avx avx2 fma f16c xsave xsaveopt xsavec xsaves avx512f avx512cd avx512bw
     avx512dq avx512vl avx512vbmi avx512vbmi2 avx512ifma avx512vnni avx512bitalg avx512vpopcntdq avx512bf16 avx512fp16 avx512vp2intersect avxvnni avxifma avxvnniint8 avxvnniint16 avxneconvert
     gfni vaes vpclmulqdq sha fsgsbase clflushopt clwb rdpid rtm prfchw pku serialize waitpkg movdiri movdir64b""".split()
-INSTRUCTIONS = {f"__{k.upper().replace('.', '_')}__" for k in SETS} | {"__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16", "__LAHF_SAHF__"}
+# Those that hardly anybody asks for.
+RARER = """tbm lwp clzero mwaitx wbnoinvd pconfig prefetchi sgx uintr raoint cmpccxadd kl widekl movrs cldemote enqcmd hreset ptwrite tsxldtrk shstk sha512 sm3 sm4 amx-tile amx-int8 amx-bf16
+    amx-fp16 amx-complex amx-avx512 amx-fp8 amx-movrs amx-tf32 sse4a fma4 xop""".split()
+INSTRUCTIONS = {f"__{k.upper().replace('.', '_').replace('-', '_')}__" for k in SETS + RARER} | {"__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16", "__LAHF_SAHF__", "__3dNOW__", "__3dNOW_A__", "__USER_MSR__",
+    "__APX_F__", "__AVX10_1__", "__AVX10_2__", "__MMX__", "__FXSR__", "__FLT_EVAL_METHOD__"}
 # Without xsave GCC still has vaes, and without avx512dq still avx512vp2intersect, which can't be without them. npkcee hasn't.
-FLAGS = [s for s in SETS if s not in ("xsave", "vaes", "avx512dq", "avx512vp2intersect")] + "sse4 sse4a cx16 sahf fma4 xop sha512 sm3 avx10.1".split()
+FLAGS = [s for s in SETS if s not in ("xsave", "vaes", "avx512dq", "avx512vp2intersect")] + RARER + "sse4 cx16 sahf mmx fxsr 3dnow 3dnowa usermsr apxf avx10.1".split()
 
 ABOUT_MACROS = ["-undef", "-undef -std=c99", "-undef -std=c23", "-std=c99", "-ansi", "-std=gnu89", "-std=gnu99", "-std=c11", "-std=c23", "-std=gnu23", "-ffreestanding", "-fno-hosted", "-ffreestanding -fhosted", "-fno-freestanding -ffreestanding", "-nostdinc",
     "-frounding-math", "-fno-asynchronous-unwind-tables", "-fno-asynchronous-unwind-tables -fno-dwarf2-cfi-asm", "-fno-asynchronous-unwind-tables -g", "-fno-asynchronous-unwind-tables -funwind-tables", "-fno-dwarf2-cfi-asm", "-fcf-protection=branch", "-fcf-protection=full",

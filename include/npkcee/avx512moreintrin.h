@@ -308,6 +308,7 @@ __NPKCEE_BITALGVL __mmask16 _mm_bitshuffle_epi64_mask(__m128i __a, __m128i __b) 
 __NPKCEE_BITALGVL __mmask16 _mm_mask_bitshuffle_epi64_mask(__mmask16 __u, __m128i __a, __m128i __b) { __NPKCEE_K2M(__mmask16, "vpshufbitqmb ") }
 
 // --- BF16: floats with the upper half of their bits ---------------------------------------------------------------
+typedef __bf16 __bfloat16;
 typedef __bf16 __m128bh __attribute__((__vector_size__(16), __may_alias__));
 typedef __bf16 __m256bh __attribute__((__vector_size__(32), __may_alias__));
 typedef __bf16 __m512bh __attribute__((__vector_size__(64), __may_alias__));

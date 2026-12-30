@@ -16,6 +16,7 @@ use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "./directives.npk".*;
 use "./embed.npk".*;
+use "./later.npk".is_ours;
 use "./macro_expand.npk".*;
 use "./pp_lexer.npk".*;
 
@@ -112,7 +113,7 @@ func:has_name = Num(Session->:s, Reading->:r, Word:which) {
     Symbol:y = s.syms[t.sym.i];
     int64:v = 0i64;
     if (which == Word.HasFeature || which == Word.HasExtension) { v = is (raw has_feature(s, raw spelling(s, t), which == Word.HasExtension)) : 1i64 : 0i64; }
-    else if (which == Word.HasBuiltin) { v = is (y.builtin != Builtin.None || y.tok != Tok.Ident) : 1i64 : 0i64; }
+    else if (which == Word.HasBuiltin) { v = is (y.builtin != Builtin.None || y.tok != Tok.Ident || y.later != 0i64 || y.macro_id.i != 0i64 && raw is_ours(s, y.macro_id)) : 1i64 : 0i64; }
     else {
         bool:standard = false;
         pick (y.word) {

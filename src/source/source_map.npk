@@ -49,6 +49,7 @@ func:take_in = NIL(Session->:s, string:from) never fails {
     drop list_push(@s.lines, 0i64);
     while (i < from.len) decreases from.len - i {
         uint8:c = from.ptr[i];
+        if (c > RETURN && c < 128u8 && c != 63u8 && c != BACKSLASH) { drop list_push(@s.text, c); i += 1i64; continue; }           // most of them
         int64:used = 1i64;
         if (c == 63u8 && s.opt.trigraphs && i + 2i64 < from.len && from.ptr[i + 1i64] == 63u8) {
             uint8:stands_for = raw trigraph(from.ptr[i + 2i64]);
@@ -101,7 +102,7 @@ pub func:add_file = FileId(Session->:s, SymId:name, SymId:path, string:content, 
     SymId:folder = raw intern_at(s, path_at, cut);
     drop list_push(@s.files, SourceFile{
         name: name, path: path, folder: folder, root: root, at: at, len: len, first_line: first_line,
-        line_count: s.lines.count - first_line, guard: NO_SYM, once: false, times: 0i64, system: system, later: false, notes: raw list_init::<LineNote>(1i64), included_at: from });
+        line_count: s.lines.count - first_line, guard: NO_SYM, once: false, times: 0i64, system: system, later: false, unseen: false, notes: raw list_init::<LineNote>(1i64), included_at: from });
     pass FileId{ i: id };
 };
 

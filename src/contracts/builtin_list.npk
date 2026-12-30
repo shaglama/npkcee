@@ -6,7 +6,7 @@ mod:builtin_list;
 pub enum:Builtin = {
     None;
     VaStart; VaEnd; VaCopy; MsVaStart; MsVaEnd; MsVaCopy; UnixVaStart; UnixVaEnd; UnixVaCopy; Tgmath; VaArgPack; VaArgPackLen;
-    Expect; ExpectWithProbability; ConstantP; InFile; InFunction; OnLine; CpuInit; CpuSupports; Unreachable; Trap; DebugTrap; Pause; LoadFence; StoreFence; FullFence; TimeStamp;
+    Expect; ExpectWithProbability; ConstantP; InFile; InFunction; OnLine; CpuInit; CpuSupports; CpuIs; Unreachable; Trap; DebugTrap; Pause; LoadFence; StoreFence; FullFence; TimeStamp;
     Bswap16; Bswap32; Bswap64;
     Clz; Clzl; Clzll; Ctz; Ctzl; Ctzll; Popcount; Popcountl; Popcountll; Ffs; Ffsl; Ffsll; Parity; Parityl; Parityll;
     HugeVal; HugeValf; HugeVall; Inf; Inff; Infl; Nan; Nanf; Nanl; Nans; Nansf; Nansl;
@@ -26,6 +26,7 @@ pub enum:Builtin = {
     LeadingZeros; LeadingOnes; TrailingZeros; TrailingOnes; FirstLeadingZero; FirstLeadingOne; FirstTrailingZero; FirstTrailingOne; CountZeros; CountOnes;
     HasSingleBit; BitWidth; BitFloor; BitCeil; RotateLeft; RotateRight;
     Bswap128; AddCarry; SubCarry; Magnitude; Crc; RevCrc; SafeValue; KeptApart; ClearPadding; Assume; CountedByRef; ToWhole; AllocaLimited; StackAddress;
+    ThreadPointer; FrameEnd; UnwindInit; EhReturn; EhRegister; StackColumn; RegisterSizes; ExtendPointer;         // what an unwinder is written with
     InfOf; NanOf; NansOf; FabsOf; CopysignOf;           // of the type that the end of the name says: f128, f16, q
     OmpCode; OmpData; OmpSize; OmpAlign; OmpPart;                // of a region: lower/regions.npk
     Library;            // __builtin_memcpy and its like: the library's function without the prefix

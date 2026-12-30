@@ -9,6 +9,7 @@ use "../contracts/session.npk".*;
 use "../contracts/source.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
+use "./later.npk".is_unseen;
 use "./macro_expand.npk".*;
 use "./pp_lexer.npk".*;
 
@@ -39,7 +40,7 @@ pub func:emit_macros = NIL(Session->:s, NioW->:out) {
     while ((raw pp_next(s)).kind != Tok.Eof) unbounded { }           // the file ends
     for (int64:i in 1i64...s.syms.count) {
         MacroId:id = s.syms[i].macro_id;
-        if (id.i == 0i64 || s.macros[id.i].special != Special.Ordinary) { continue; }
+        if (id.i == 0i64 || s.macros[id.i].special != Special.Ordinary || raw is_unseen(s, id)) { continue; }
         Macro:m = s.macros[id.i];
         relay nio_put(out, "#define " + raw name_of(s, m.name));
         if (m.is_function) {

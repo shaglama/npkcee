@@ -9,6 +9,8 @@ typedef double __m128d __attribute__((__vector_size__(16), __may_alias__));
 typedef long long __m128i __attribute__((__vector_size__(16), __may_alias__));
 typedef __m128d __m128d_u __attribute__((__aligned__(1)));
 typedef __m128i __m128i_u __attribute__((__aligned__(1)));
+typedef short __m16_u __attribute__((__vector_size__(2), __may_alias__, __aligned__(1)));
+typedef int __m32_u __attribute__((__vector_size__(4), __may_alias__, __aligned__(1)));
 typedef double __v2df __attribute__((__vector_size__(16)));
 typedef long long __v2di __attribute__((__vector_size__(16)));
 typedef unsigned long long __v2du __attribute__((__vector_size__(16)));

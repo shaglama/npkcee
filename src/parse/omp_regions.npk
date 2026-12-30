@@ -45,6 +45,7 @@ pub func:put_sections = NIL(Session->:s, Directive->:d, bool:joined, bool:reduce
     relay put_private(s, d, Of.Private, false);
     if (!joined) { relay put_private(s, d, Of.First, true); }
     relay put_last(s, d, 1i64);
+    drop begin_chosen(s, d);
     drop begin_all(s, @all);
     // Where each begins.
     List<int64>:starts = raw list_init::<int64>(4i64);
@@ -77,6 +78,7 @@ pub func:put_sections = NIL(Session->:s, Directive->:d, bool:joined, bool:reduce
     drop put(s, "}");
     drop put_reduced(s, @all);
     drop put(s, raw end_of(SECTIONS_END, d.k) + ": ;");
+    relay put_chosen(s, d);
     if (joined || raw has_clause(d, Of.Nowait)) { drop put(s, "GOMP_sections_end_nowait();"); } else { drop put_waiting(s, "GOMP_sections_end"); }
     pass raw put(s, "}");
 };
@@ -85,6 +87,12 @@ pub func:put_sections = NIL(Session->:s, Directive->:d, bool:joined, bool:reduce
 
 // `__builtin_omp_code(3), __builtin_omp_data(3)`
 pub func:called = string(int64:region) never fails { pass `(void (*)(void *)) __builtin_omp_code(&{region}), __builtin_omp_data(&{region})`; };
+
+// A region has its copies already. Those of `allocate` go on to where they're wanted.
+func:put_first_in_rooms = NIL(Session->:s, Directive->:d) never fails {
+    for (int64:i in 0i64...s.omp_rooms.count) { if (raw is_listed(s, d, Of.First, s.omp_rooms[i].name) && !(raw is_listed(s, d, Of.Last, s.omp_rooms[i].name))) { drop put_copy(s, s.omp_rooms[i].name); } }
+    pass NIL;
+};
 
 // parallel and teams: some do the same.
 pub func:put_team = NIL(Session->:s, Directive->:d, bool:parallel) {
@@ -127,6 +135,7 @@ pub func:put_team = NIL(Session->:s, Directive->:d, bool:parallel) {
     if (some) { drop put_barrier(s); }
     int64:rest = d.parts & ~own;
     if ((rest & (SHARES | MASTER)) == 0i64) { relay put_private(s, d, Of.Private, false); }
+    drop put_first_in_rooms(s, d);
     drop begin_all(s, @all);
     d.parts = rest;
     relay put_parts(s, d, is (parallel) : PARALLEL : TEAMS);
@@ -296,6 +305,7 @@ pub func:put_task = NIL(Session->:s, Directive->:d) {
     drop put_special(s, Tok.OmpRegion, region);
     drop put(s, "{");
     relay put_private(s, d, Of.Private, false);
+    drop put_first_in_rooms(s, d);
     drop join_group(s, `&{d.k}`, @shares);
     drop put_body_of(s, 0i64, false, TASK_ENDS, d.k, TASK);
     drop put(s, raw end_of(TASK_ENDS, d.k) + ": ; }");
@@ -499,9 +509,12 @@ pub func:put_simd = NIL(Session->:s, Directive->:d) {
     relay put_linear(s, d, 3i64);
     relay put_private(s, d, Of.Private, false);
     relay put_last(s, d, 1i64);
+    drop begin_chosen(s, d);
     if (d.varies) { drop put_state(s, d); }
     relay begin_scan(s, d);
     drop put(s, `unsigned long long __omp_lo_&{d.k} = 0, __omp_hi_&{d.k} = __omp_n_&{d.k}; if (__omp_n_&{d.k} != 0) {`);
     relay put_turns(s, d);
-    pass raw put(s, "} }");
+    drop put(s, "}");
+    relay put_chosen(s, d);
+    pass raw put(s, "}");
 };

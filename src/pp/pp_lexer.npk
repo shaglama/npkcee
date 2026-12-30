@@ -13,6 +13,7 @@ use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "../source/source_map.npk".*;
 use "./bidi.npk".*;
+use "./unseen.npk".*;
 use "./letters.npk".*;
 
 pub func:is_digit = bool(uint8:c) pure never fails { pass c >= 48u8 && c <= 57u8; };
@@ -267,6 +268,7 @@ func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
     }
     SymId:sym = NO_SYM;
     if (numbered) { sym = raw intern(s, raw with_letters(s, at, p)); } else { sym = raw intern_hashed(s, at, p - at, h); }
+    if (s.has_names && s.files[s.now.file.i].unseen) { sym = raw unseen_name(s, sym); }
     Token:t = raw made(s, Tok.Ident, flags, sym, at, p - at);
     if (!s.keep_unknown) { drop check_poison(s, t); drop check_text(s, at, p, false); }
     if ((foreign || numbered) && !s.keep_unknown) { drop check_normal(s, sym, t.loc); }

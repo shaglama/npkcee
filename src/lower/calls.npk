@@ -150,8 +150,9 @@ func:count_at = int64(Session->:s, ExprId:e, Loc:loc) never fails {
 };
 
 // Without SSE there's no register for a floating-point number to be passed or returned in, and the C library's functions expect it in one all the same.
+// Its headers have some of those with a body, which is only for whoever calls them.
 pub func:check_registers = NIL(Session->:s, How:h, Loc:loc) never fails {
-    if (!s.opt.no_sse2 && !s.opt.no_x87) { pass NIL; }
+    if (!s.opt.no_sse2 && !s.opt.no_x87 || s.lent) { pass NIL; }
     bool:sse = h.sse > 0i64 && (s.opt.no_sse || h.t1 == M_F64 || h.t2 == M_F64);
     if (!sse && !(s.opt.no_x87 && h.t1 == M_F80 && h.way != Way.Memory)) { pass NIL; }
     pass raw err(s, loc, TYP + 331i64, "a floating-point number is passed or returned here, and that needs a register which the options say isn't there");

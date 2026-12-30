@@ -116,6 +116,21 @@ func:is_row = bool(Session->:s, ExprId:e) never fails {
     pass raw is_pointer(s, from) && raw is_array(s, raw elem_of(s, from));
 };
 
+// A pointer as another one: `*(__m256i *)&s` is no further aligned than `s`, whatever its type says.
+func:is_pointer_cast = bool(Session->:s, ExprId:e) never fails {
+    pass s.exprs[e.i].op == EOp.Cast && raw is_pointer(s, s.exprs[e.i].ty) && raw is_pointer(s, s.exprs[s.exprs[e.i].a.i].ty);
+};
+
+// Does what's at `e` say of itself what it is? What LLVM may count on is less then, and what -fsanitize=alignment asks for isn't.
+func:is_cast_on_the_way = bool(Session->:s, ExprId:e) never fails {
+    ExprId:p = e;
+    while (s.exprs[p.i].op == EOp.PtrAdd || raw is_row(s, p) || raw is_pointer_cast(s, p)) unbounded {                          // the tree ends
+        if (raw is_pointer_cast(s, p) && !(raw is_row(s, p))) { pass true; }
+        p = s.exprs[p.i].a;
+    }
+    pass false;
+};
+
 // How far the thing at `e` is sure to be aligned, when that's less than its type asks for:
 // a packed record's members, and the elements of an array that's one of them.
 func:place_align = int64(Session->:s, ExprId:e) never fails decreases s.exprs[e.i].height {
@@ -134,7 +149,7 @@ func:place_align = int64(Session->:s, ExprId:e) never fails decreases s.exprs[e.
             // Through the additions, down to the address that something has.
             ExprId:p = x.a;
             int64:top = x.height;
-            while ((s.exprs[p.i].op == EOp.PtrAdd || raw is_row(s, p)) && raw height_of(s, p) < top) decreases top {
+            while ((s.exprs[p.i].op == EOp.PtrAdd || raw is_row(s, p) || raw is_pointer_cast(s, p)) && raw height_of(s, p) < top) decreases top {
                 top = raw height_of(s, p);
                 if (s.exprs[p.i].op == EOp.PtrAdd && s.exprs[p.i].c.i == 0i64) { own = raw least(own, raw lowest_bit(s.exprs[p.i].n | 1073741824i64)); }
                 p = s.exprs[p.i].a;
@@ -143,6 +158,7 @@ func:place_align = int64(Session->:s, ExprId:e) never fails decreases s.exprs[e.
             if (s.exprs[p.i].op != EOp.AddrOf || raw height_of(s, q) >= x.height) { pass own; }
             pass raw least(own, raw place_align(s, q));
         },
+        (EOp.Var) { pass is (s.decls[x.n].align > own) : s.decls[x.n].align : own; },
         (*) { pass own; }
     }
 };
@@ -176,7 +192,7 @@ func:place_found = Place(Session->:s, ExprId:e) never fails {
             s.cir.reaches = s.exprs[(raw behind_row(s, x.a)).i].op == EOp.PtrAdd;
             p.at = raw value(s, x.a);
             p.align = raw place_align(s, e);
-            if (s.opt.sanitize != 0i64 && raw segment_of(s, x.ty) == 0i64) { drop check_access(s, x.a, p.at, x.ty, p.align, how, x.loc); }
+            if (s.opt.sanitize != 0i64 && raw segment_of(s, x.ty) == 0i64) { drop check_access(s, x.a, p.at, x.ty, is (raw is_cast_on_the_way(s, x.a)) : raw align_of(s, x.ty) : p.align, how, x.loc); }
         },
         (EOp.Member) {
             Member:m = s.members[x.n];
@@ -548,10 +564,22 @@ pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never 
     if (op == EOp.Shl || op == EOp.Shr) {
         if (raw lanes_m(m) == 0i64 && raw wants(s, SAN_SHIFT_BY | SAN_SHIFT_BASE)) { c = raw checked_shift(s, op, a, b, ty); }
         c = raw resized(s, c, m, true);
+        if (raw lanes_m(m) > 0i64 && raw elem_m(m) < 32i64) { pass raw shifted_narrow(s, i, a, c, m); }
     }
     Ins:x = raw step(i, m, a, c);
     x.wraps = uns || s.opt.wrapv || raw kind_of(s, ty) == TKind.BitInt || op == EOp.Shl || raw lanes_m(m) > 0i64;
     pass raw fit_bits(s, raw add(s, x), ty);
+};
+
+// A vector's chars or shorts, shifted. GCC takes them for `int`s, as for a char alone, so a count that's larger than they are is no mistake.
+func:shifted_narrow = int64(Session->:s, IOp:op, int64:a, int64:c, int64:m) never fails {
+    int64:most = raw const_m(s, m, ((raw elem_m(m)) - 1i64) =>! uint128);
+    int64:far = raw compare_m(s, Test.Ugt, c, most);
+    int64:by = raw select_m(s, far, most, c);
+    Ins:x = raw step(op, m, a, by);
+    x.wraps = true;
+    int64:r = raw add(s, x);
+    pass is (op == IOp.AShr) : r : raw select_m(s, far, raw const_m(s, m, 0u128), r);
 };
 
 func:moved_m = int64(Session->:s, int64:p, int64:by, Expr:x) never fails {

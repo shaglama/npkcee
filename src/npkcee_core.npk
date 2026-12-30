@@ -511,6 +511,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-frounding-math")) { s.opt.rounding = true; s.rounds = true; }
         else if (raw a.eq("-fno-rounding-math")) { s.opt.rounding = false; s.rounds = false; }
         else if (raw a.eq("-fno-builtin")) { s.opt.no_builtin = true; }
+        // round is made of an addition otherwise, and that says that something was lost. The others have an instruction that doesn't.
+        else if (raw a.eq("-fno-fp-int-builtin-inexact")) { s.opt.not_built_in = s.opt.not_built_in + ` "no-builtin-round" "no-builtin-roundf" "no-builtin-roundeven" "no-builtin-roundevenf"`; }
         else if (raw a.eq("-fbuiltin")) { s.opt.no_builtin = false; }
         else if (raw starts(a, "-fno-builtin-")) { s.opt.not_built_in = s.opt.not_built_in + ` "no-builtin-&{raw part(a, 13i64, a.len)}"`; }
         else if (raw a.eq("-fpic") || raw a.eq("-fPIC")) { s.opt.pic = true; s.opt.pie = false; s.opt.small_pic = raw a.eq("-fpic"); }
@@ -576,9 +578,13 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.unfused_words = raw flag_words(@s.opt);
     s.opt.fused = fused;
     for (int64:j in 0i64...machine.flags.count) { drop list_push(@s.opt.more_flags, machine.flags[j] + ""); }
+    s.opt.thunk = machine.thunk;
     s.opt.padded = machine.padded;
     s.opt.padded_before = machine.padded_before;
     s.opt.cpu = is (machine.no_sse2) : 0i64 : raw cpu_has(@cpu);
+    s.opt.model = raw macro_names(cpu.model);
+    s.opt.rarer = (raw cpu_rarer(@cpu, machine.no_sse2)) & (is (machine.no_mmx) : ~13i64 : -1i64);       // mmx, 3dnow and 3dnowa
+    s.opt.tuned = raw macro_names(is (cpu.tuned.len > 0i64) : cpu.tuned + "" : cpu.model + "");
     if (counted) { s.opt.counts = is (at_entry) : ` "fentry-call"="true"` : ` "instrument-function-entry-inlined"="mcount"`; }
     if (s.opt.frames.len == 0i64) { s.opt.frames = is (s.opt.optimize) : "none" : "all"; }
     if (without_leaves && raw s.opt.frames.eq("all")) { s.opt.frames = "non-leaf"; }

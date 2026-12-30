@@ -22,6 +22,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../pp/pp_lexer.npk".*;
 use "../sema/convert.npk".*;
+use "../sema/settled.npk".settled;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
@@ -32,6 +33,7 @@ use "./omp_reductions.npk".*;
 use "./omp_loops.npk".*;
 use "./omp_regions.npk".*;
 use "./omp_atomic.npk".*;
+use "./omp_variants.npk".*;
 use "./scope.npk".*;
 use "./tokens.npk".*;
 
@@ -185,6 +187,8 @@ pub func:put_combined = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
             many = own;
         }
         relay read_loops(s, @d, many);
+        // `ordered` without a number is `ordered(1)`, if there's an `ordered doacross(...)` in the loop.
+        if (o >= 0i64 && d.clauses[o].count == 0i64 && many == 1i64 && relay is_across(s)) { d.clauses[o].count = 1i64; }
         for (int64:j in 0i64...d.clauses.count) { if (d.clauses[j].of == Of.Reduction && raw reads(s, d.clauses[j].first, d.clauses[j].first + d.clauses[j].count, "inscan")) { d.scans = true; } }
         if (d.scans) {
             if ((parts & (FOR | SIMD)) == 0i64 || (parts & (DISTRIBUTE | TASKLOOP | LOOP)) != 0i64 || d.braces > 0i64 || many > d.together || raw has_clause(@d, Of.Schedule)) { drop err(s, loc, SYN + 111i64, "a loop like this can't have a scan"); fail Syntax; }
@@ -194,6 +198,25 @@ pub func:put_combined = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
     relay check_once(s, @d);
     if ((parts & LOOP) != 0i64 && (parts & (PARALLEL | TEAMS)) == 0i64 && !(raw has_clause(@d, Of.Bind)) && s.omp_open.count == 0i64) { drop err(s, loc, SYN + 111i64, "here it isn't known who does this loop, so it needs `bind(parallel)`, `bind(teams)` or `bind(thread)`"); fail Syntax; }
     pass relay put_parts(s, @d, 0i64);
+};
+
+// Does the statement that comes next have a directive in it by which turns wait for others? The parser gets its tokens back.
+func:is_across = bool(Session->:s) {
+    if (!(raw at(s, Tok.LBrace))) { pass false; }
+    List<Token>:all = raw list_init::<Token>(64i64);
+    relay collect(s, @all);
+    bool:found = false;
+    drop list_push(@s.ahead, s.tok);
+    int64:i = all.count;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        Token:t = all[i];
+        drop list_push(@s.ahead, t);
+        if (t.kind != Tok.Omp || t.len < 2i64 || !(raw reads(s, t.at, t.at + t.len, "ordered"))) { continue; }
+        if (raw reads(s, t.at + 1i64, t.at + t.len, "doacross") || raw reads(s, t.at + 1i64, t.at + t.len, "depend")) { found = true; }
+    }
+    drop advance(s);
+    pass found;
 };
 
 // What these tokens are worth.
@@ -330,7 +353,13 @@ pub func:declare_reduction = NIL(Session->:s, int64:first, int64:stop, Loc:loc) 
 pub func:is_declaring = bool(Session->:s, Token:t) never fails {
     int64:stop = t.at + t.len;
     string[9]:words = [ "threadprivate", "declare", "requires", "begin", "end", "assumes", "allocate", "nothing", "error" ];
-    for (int64:i in 0i64...9i64) { if (raw reads(s, t.at, stop, words[i])) { pass true; } }
+    for (int64:i in 0i64...9i64) { if (raw reads(s, t.at, stop, words[i])) { pass i < 8i64 || !(raw is_said_later(s, t.at, stop)); } }
+    pass false;
+};
+
+// `error at(execution)`, which the program says when it comes to it.
+func:is_said_later = bool(Session->:s, int64:first, int64:stop) never fails {
+    for (int64:i in first...stop - 3i64) { if (raw reads(s, i, stop, "at") && raw is_kind(s, i + 1i64, stop, Tok.LParen) && raw reads(s, i + 2i64, stop, "execution")) { pass true; } }
     pass false;
 };
 
@@ -340,10 +369,45 @@ pub func:is_atomic = bool(Session->:s, Token:t) never fails { pass raw reads(s, 
 pub func:is_known = bool(Session->:s, Token:t) never fails {
     if (t.len == 0i64) { pass true; }
     string:word = raw spelling(s, s.omp_tokens[t.at]);
+    if (raw word.eq("error")) { pass raw is_said_later(s, t.at, t.at + t.len); }
     string[24]:words = [ "single", "task", "scope", "ordered", "taskwait", "taskgroup", "cancel", "cancellation", "critical", "atomic", "barrier", "taskyield", "flush", "section", "depobj", "scan", "tile", "unroll",
         "interchange", "metadirective", "interop", "dispatch", "allocators", "assume" ];
     for (int64:i in 0i64...24i64) { if (raw word.eq(words[i])) { pass true; } }
     pass raw part_called(word) > 0i64;
+};
+
+// `allocate(x, y) align(64) allocator(omp_low_lat_mem_alloc)`, for variables that are declared already. All the memory here is of one kind, so what's left is how
+// they're aligned, and an allocator of the program's own would ask for more.
+func:allocate_directive = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
+    if (!(raw is_kind(s, first, stop, Tok.LParen))) { drop err(s, loc, SYN + 110i64, "there should be variables in brackets after `allocate`"); fail Syntax; }
+    int64:past = raw past_brackets(s, first, stop);
+    int64:align = 0i64;
+    int64:i = past;
+    while (i < stop) unbounded {                                // each turn reads a clause
+        if (raw is_kind(s, i, stop, Tok.Comma)) { i += 1i64; continue; }
+        int64:next = is (raw is_kind(s, i + 1i64, stop, Tok.LParen)) : raw past_brackets(s, i + 1i64, stop) : i;
+        bool:aligned = raw reads(s, i, stop, "align");
+        if (next == i || !aligned && !(raw reads(s, i, stop, "allocator"))) { drop err(s, s.omp_tokens[i].loc, SYN + 111i64, "after `allocate(...)` there can be align(...) and allocator(...)"); fail Syntax; }
+        drop read_tokens(s, i + 2i64, next - i - 3i64);
+        ExprId:e = raw settled(s, raw value_of(s, relay assignment(s)), true);
+        if (!(raw at(s, Tok.RParen))) { relay wrong(s, 110i64, "there should be a number here, and nothing else"); }
+        drop advance(s);
+        int64:n = is (raw is_int(s, e)) : raw small_value(s, e) : -1i64;
+        if (aligned) {
+            if (n < 1i64 || (n & (n - 1i64)) != 0i64) { drop err(s, s.omp_tokens[i].loc, SYN + 111i64, "how it's aligned has to be a power of 2 that's known now"); fail Syntax; }
+            align = n;
+        }
+        else if (n < 1i64 || n > 8i64) { pass relay no_such(s, loc, "allocate with an allocator of the program's own"); }
+        i = next;
+    }
+    i = first + 1i64;
+    while (i < past - 1i64) unbounded {                         // each turn reads a name
+        DeclId:d = is (s.omp_tokens[i].kind == Tok.Ident) : s.syms[s.omp_tokens[i].sym.i].decl : NO_DECL;
+        if (d.i == 0i64 || s.decls[d.i].kind != DKind.Var || s.decls[d.i].param) { drop err(s, s.omp_tokens[i].loc, SYN + 111i64, "there should be the name of a variable here"); fail Syntax; }
+        if (align > s.decls[d.i].align && align > raw align_of(s, s.decls[d.i].ty)) { s.decls[d.i].align = align; }
+        i = (raw next_of(s, i, past - 1i64, Tok.Comma)) + 1i64;
+    }
+    pass NIL;
 };
 
 pub func:declaring_directive = NIL(Session->:s, Token:t) {
@@ -355,8 +419,8 @@ pub func:declaring_directive = NIL(Session->:s, Token:t) {
     if (raw reads(s, first, stop, "declare")) {
         if (raw reads(s, first + 1i64, stop, "reduction")) { pass relay declare_reduction(s, first + 2i64, stop, t.loc); }
         // What npkcee makes of the function does for vectors and other devices as well.
-        if (raw reads(s, first + 1i64, stop, "simd") || raw reads(s, first + 1i64, stop, "target")) { pass NIL; }
-        pass relay no_such(s, t.loc, "declare variant");
+        if (raw reads(s, first + 1i64, stop, "simd") || raw reads(s, first + 1i64, stop, "target") || raw reads(s, first + 1i64, stop, "mapper")) { pass NIL; }
+        pass relay declare_variant(s, first + 2i64, stop, t.loc);
     }
     if (raw reads(s, first, stop, "begin") || raw reads(s, first, stop, "end")) {
         if (raw reads(s, first + 2i64, stop, "variant")) { pass relay no_such(s, t.loc, "begin declare variant"); }
@@ -367,14 +431,13 @@ pub func:declaring_directive = NIL(Session->:s, Token:t) {
         string:message = "#pragma omp error";
         for (int64:i in first...stop) {
             if (raw reads(s, i, stop, "warning")) { mild = true; }
-            if (raw reads(s, i, stop, "execution")) { pass relay no_such(s, t.loc, "error at(execution)"); }
             if (s.omp_tokens[i].kind == Tok.Str) { message = raw spelling(s, s.omp_tokens[i]); }
         }
         if (mild) { pass raw warn(s, s.omp_tokens[first].loc, SYN + 114i64, message); }
         pass raw err(s, t.loc, SYN + 114i64, message);
     }
     if (raw reads(s, first, stop, "requires") && s.fun.i != 0i64) { drop err(s, t.loc, SYN + 110i64, "this directive belongs outside of functions"); fail Syntax; }
-    if (raw reads(s, first, stop, "allocate")) { pass relay no_such(s, t.loc, "allocate"); }
+    if (raw reads(s, first, stop, "allocate")) { pass relay allocate_directive(s, first + 1i64, stop, t.loc); }
     pass NIL;                                                   // requires, assumes, nothing
 };
 
@@ -404,10 +467,31 @@ pub func:follow_directive = NIL(Session->:s, Token:t) {
     }
     if (raw part_called(word) > 0i64) { pass relay put_combined(s, i, stop, t.loc); }
     i += 1i64;
+    if (raw word.eq("metadirective")) {
+        Token:one = relay chosen_directive(s, i, stop, t);
+        if (one.len == 0i64 || raw reads(s, one.at, one.at + one.len, "nothing")) { pass raw put(s, ""); }
+        pass relay follow_directive(s, one);
+    }
     if (raw word.eq("barrier")) { relay nothing_after(s, i, stop); relay check_place(s, 0i64, true, NO_SYM); pass raw put_barrier(s); }
     if (raw word.eq("taskyield")) { relay nothing_after(s, i, stop); pass raw put(s, "{ extern void GOMP_taskyield(void); GOMP_taskyield(); }"); }
     if (raw word.eq("flush")) { pass raw put(s, "__sync_synchronize();"); }
     if (raw word.eq("atomic")) { pass relay put_atomic(s, i, stop); }
+    if (raw word.eq("error")) {
+        bool:mild = false;
+        int64:message = -1i64;
+        while (i < stop) decreases stop - i {
+            if (raw is_kind(s, i, stop, Tok.Comma)) { i += 1i64; continue; }
+            int64:end_at = is (raw is_kind(s, i + 1i64, stop, Tok.LParen)) : raw past_brackets(s, i + 1i64, stop) : i;
+            if (end_at <= i) { drop err(s, s.omp_tokens[i].loc, SYN + 110i64, "after `error` there can be at(...), severity(...) and message(...)"); fail Syntax; }
+            if (raw reads(s, i, stop, "severity")) { mild = raw reads(s, i + 2i64, stop, "warning"); }
+            if (raw reads(s, i, stop, "message")) { message = i; }
+            i = end_at;
+        }
+        string:does = is (mild) : "GOMP_warning" : "GOMP_error";
+        drop put(s, `{ extern void &{does}(const char *, unsigned long); &{does}(`);
+        if (message < 0i64) { drop put(s, "0"); } else { drop put_own(s, message + 1i64, (raw past_brackets(s, message + 1i64, stop)) - message - 1i64); }
+        pass raw put(s, ", -1ul); }");
+    }
     if (raw word.eq("critical")) {
         // Those with one name are never done at the same time, in the whole program.
         string:name = "";
@@ -499,8 +583,8 @@ pub func:follow_directive = NIL(Session->:s, Token:t) {
     }
     if (raw word.eq("depobj")) { pass relay put_depobj(s, i, stop, t.loc); }
     if (raw word.eq("assume") || raw word.eq("unroll")) { pass raw put_body(s, 0i64); }              // what the program promises is no reason to do anything, and LLVM unrolls loops as it sees fit
-    if (raw word.eq("section") || raw word.eq("scan") || raw word.eq("tile") || raw word.eq("interchange") || raw word.eq("metadirective") ||
-        raw word.eq("interop") || raw word.eq("dispatch") || raw word.eq("allocators") || raw word.eq("masked")) {
+    if (raw word.eq("section") || raw word.eq("scan") || raw word.eq("tile") || raw word.eq("interchange") ||
+        raw word.eq("interop") || raw word.eq("dispatch") || raw word.eq("allocators")) {
         if (raw word.eq("section")) { drop err(s, t.loc, SYN + 110i64, "a section belongs in the braces after `#pragma omp sections`"); fail Syntax; }
         pass relay no_such(s, t.loc, word);
     }
