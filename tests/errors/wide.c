@@ -41,7 +41,7 @@ constexpr _BitInt(200) k2 = a; //~ error CEV-007
 int array[0x7fffffffffffffffffffffffffffffffffffffffffwb]; //~ error TYP-084
 _BitInt(0) z0; //~ error SYN-012
 _BitInt(1) z1; //~ error SYN-012
-unsigned _BitInt(4097) z2; //~ error SYN-012
+unsigned _BitInt(65536) z2; //~ error SYN-012
 enum big : _BitInt(200) { Z }; //~ error TYP-072
 enum { E = 0x7fffffffffffffffffffffffffffffffffffffffffwb }; //~ error CEV-001
 int last = ; //~ error SYN-032

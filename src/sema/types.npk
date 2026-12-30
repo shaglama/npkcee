@@ -50,6 +50,9 @@ pub func:fill_types = NIL(Session->:s) never fails {
     drop basic(s, TKind.Quad, 16i64, false);
     drop basic(s, TKind.Bad, 4i64, false);
     drop basic(s, TKind.LDouble, 16i64, false);
+    drop basic(s, TKind.Dec32, 4i64, false);
+    drop basic(s, TKind.Dec64, 8i64, false);
+    drop basic(s, TKind.Dec128, 16i64, false);
     pass NIL;
 };
 
@@ -255,6 +258,7 @@ pub func:is_void = bool(Session->:s, QT:t) never fails { pass t.t.i == T_VOID.i;
 pub func:is_bad = bool(QT:t) pure never fails { pass t.t.i == T_BAD.i; };
 pub func:is_integer = bool(Session->:s, QT:t) never fails { pass raw is_integer_kind(raw kind_of(s, t)); };
 pub func:is_float = bool(Session->:s, QT:t) never fails { pass raw is_float_kind(raw kind_of(s, t)); };
+pub func:is_decimal = bool(Session->:s, QT:t) never fails { pass raw is_decimal_kind(raw kind_of(s, t)); };
 pub func:is_number = bool(Session->:s, QT:t) never fails { pass raw is_integer(s, t) || raw is_float(s, t); };
 pub func:is_pointer = bool(Session->:s, QT:t) never fails { pass raw kind_of(s, t) == TKind.Pointer; };
 pub func:is_function = bool(Session->:s, QT:t) never fails { pass raw kind_of(s, t) == TKind.Function; };
@@ -600,6 +604,7 @@ func:basic_name = string(TKind:k) never fails {
         (TKind.ULLong) { pass "unsigned long long"; }, (TKind.Int128) { pass "__int128"; }, (TKind.UInt128) { pass "unsigned __int128"; },
         (TKind.Float) { pass "float"; }, (TKind.Double) { pass "double"; }, (TKind.LDouble) { pass "long double"; },
         (TKind.Half) { pass "_Float16"; }, (TKind.Quad) { pass "__float128"; },
+        (TKind.Dec32) { pass "_Decimal32"; }, (TKind.Dec64) { pass "_Decimal64"; }, (TKind.Dec128) { pass "_Decimal128"; },
         (TKind.Nullptr) { pass "nullptr_t"; }, (*) { pass "an unknown type"; }
     }
 };

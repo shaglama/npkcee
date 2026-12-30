@@ -200,6 +200,7 @@ func:fold_complex = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, bool:now, QT
 // what libgcc makes of one can be another number in its last bit.
 pub func:complex_binary = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, bool:now, Loc:loc) never fails {
     if (!(raw takes_complex(s, op, x, y))) { pass raw wrong_pair(s, op, x, y, loc); }
+    if (raw is_decimal(s, raw type_of(s, x)) || raw is_decimal(s, raw type_of(s, y))) { discard(raw common_type(s, x, y)); pass raw bad_expr(s, loc); }
     QT:work = raw complex_common(s, x, y);
     ExprId:a = raw complex_side(s, x, work);
     ExprId:b = raw complex_side(s, y, work);

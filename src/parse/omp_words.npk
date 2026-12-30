@@ -1,0 +1,408 @@
+// OpenMP: which directives and clauses there are, how they're read, and how C is made of them: see openmp.npk.
+
+mod:omp_words;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../pp/pp_lexer.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./expression.npk".*;
+use "./omp_regions.npk".*;
+use "./scope.npk".*;
+use "./tokens.npk".*;
+
+// --- what there is ---------------------------------------------------------------------------------------------------
+
+// The directives that others can be made of, from the outermost to the innermost.
+pub fixed int64:TARGET = 1i64;
+pub fixed int64:TEAMS = 2i64;
+pub fixed int64:DISTRIBUTE = 4i64;
+pub fixed int64:PARALLEL = 8i64;
+pub fixed int64:MASTER = 16i64;
+pub fixed int64:FOR = 32i64;
+pub fixed int64:SECTIONS = 64i64;
+pub fixed int64:LOOP = 128i64;
+pub fixed int64:TASKLOOP = 256i64;
+pub fixed int64:SIMD = 512i64;
+pub fixed string[11]:PARTS = [ "target", "teams", "distribute", "parallel", "master", "for", "sections", "loop", "taskloop", "simd", "masked" ];
+// And those that stand alone.
+pub fixed int64:SINGLE = 1024i64;
+pub fixed int64:TASK = 2048i64;
+pub fixed int64:SCOPE = 4096i64;
+pub fixed int64:CRITICAL = 8192i64;
+pub fixed int64:ORDERED = 16384i64;
+pub fixed int64:TASKWAIT = 32768i64;
+pub fixed int64:TASKGROUP = 65536i64;
+pub fixed int64:CANCEL = 131072i64;
+pub fixed int64:SHARES = 996i64;            // DISTRIBUTE, FOR, SECTIONS, LOOP, TASKLOOP and SIMD
+pub fixed int64:LOOPS = 932i64;             // those of them that are about a loop
+pub fixed int64:ANY_TASK = 2304i64;
+
+#[derive(Copy)]
+pub enum:Of = {
+    Private; First; Last; Shared; Default; Reduction; Copyin; Copyprivate; If; NumThreads; ProcBind; Schedule; Ordered; Nowait; Collapse; Linear; Aligned; Safelen; Simdlen;
+    Nontemporal; Order; Final; Untied; Mergeable; Priority; Depend; Detach; Affinity; InReduction; TaskReduction; Grainsize; NumTasks; Nogroup; NumTeams; ThreadLimit; DistSchedule;
+    Doacross; Map; Device; IsDevicePtr; HasDeviceAddr; Defaultmap; UsesAllocators; Bind; Filter; Allocate; Hint; Threads; Simd; UseDevicePtr; UseDeviceAddr;
+};
+
+pub struct:Kind = { string:name; Of:of; int64:parts; int64:has; };          // `has` is 0 for one without brackets, 1 for one with them, and 2 where they can be left out
+
+pub func:kind = Kind(move string:name, Of:of, int64:parts, int64:has) never fails { pass Kind{ name: move(name), of: of, parts: parts, has: has }; };
+
+// Which directives take the clause, and with what.
+pub func:kind_at = Kind(int64:i) never fails {
+    int64:all = SHARES | TARGET | TEAMS | PARALLEL | SINGLE | TASK | SCOPE;
+    pick (i) {
+        (0) { pass raw kind("private", Of.Private, all, 1i64); },
+        (1) { pass raw kind("firstprivate", Of.First, all & ~(LOOP | SIMD), 1i64); },
+        (2) { pass raw kind("lastprivate", Of.Last, SHARES, 1i64); },
+        (3) { pass raw kind("shared", Of.Shared, PARALLEL | TEAMS | ANY_TASK, 1i64); },
+        (4) { pass raw kind("default", Of.Default, PARALLEL | TEAMS | ANY_TASK | TARGET, 1i64); },
+        (5) { pass raw kind("reduction", Of.Reduction, all & ~TASK & ~TARGET & ~SINGLE, 1i64); },
+        (6) { pass raw kind("copyin", Of.Copyin, PARALLEL, 1i64); },
+        (7) { pass raw kind("copyprivate", Of.Copyprivate, SINGLE, 1i64); },
+        (8) { pass raw kind("if", Of.If, PARALLEL | ANY_TASK | TARGET | SIMD | TEAMS | CANCEL, 1i64); },
+        (9) { pass raw kind("num_threads", Of.NumThreads, PARALLEL, 1i64); },
+        (10) { pass raw kind("proc_bind", Of.ProcBind, PARALLEL, 1i64); },
+        (11) { pass raw kind("schedule", Of.Schedule, FOR, 1i64); },
+        (12) { pass raw kind("ordered", Of.Ordered, FOR, 2i64); },
+        (13) { pass raw kind("nowait", Of.Nowait, FOR | SECTIONS | SINGLE | TARGET | SCOPE | TASKWAIT, 0i64); },
+        (14) { pass raw kind("collapse", Of.Collapse, LOOPS, 1i64); },
+        (15) { pass raw kind("linear", Of.Linear, FOR | SIMD, 1i64); },
+        (16) { pass raw kind("aligned", Of.Aligned, SIMD, 1i64); },
+        (17) { pass raw kind("safelen", Of.Safelen, SIMD, 1i64); },
+        (18) { pass raw kind("simdlen", Of.Simdlen, SIMD, 1i64); },
+        (19) { pass raw kind("nontemporal", Of.Nontemporal, SIMD, 1i64); },
+        (20) { pass raw kind("order", Of.Order, LOOPS & ~TASKLOOP, 1i64); },
+        (21) { pass raw kind("final", Of.Final, ANY_TASK, 1i64); },
+        (22) { pass raw kind("untied", Of.Untied, ANY_TASK, 0i64); },
+        (23) { pass raw kind("mergeable", Of.Mergeable, ANY_TASK, 0i64); },
+        (24) { pass raw kind("priority", Of.Priority, ANY_TASK, 1i64); },
+        (25) { pass raw kind("depend", Of.Depend, TASK | TARGET | TASKWAIT | ORDERED, 1i64); },
+        (26) { pass raw kind("detach", Of.Detach, TASK, 1i64); },
+        (27) { pass raw kind("affinity", Of.Affinity, TASK, 1i64); },
+        (28) { pass raw kind("in_reduction", Of.InReduction, ANY_TASK | TARGET, 1i64); },
+        (29) { pass raw kind("task_reduction", Of.TaskReduction, TASKGROUP, 1i64); },
+        (30) { pass raw kind("grainsize", Of.Grainsize, TASKLOOP, 1i64); },
+        (31) { pass raw kind("num_tasks", Of.NumTasks, TASKLOOP, 1i64); },
+        (32) { pass raw kind("nogroup", Of.Nogroup, TASKLOOP, 0i64); },
+        (33) { pass raw kind("num_teams", Of.NumTeams, TEAMS, 1i64); },
+        (34) { pass raw kind("thread_limit", Of.ThreadLimit, TEAMS | TARGET, 1i64); },
+        (35) { pass raw kind("dist_schedule", Of.DistSchedule, DISTRIBUTE, 1i64); },
+        (36) { pass raw kind("map", Of.Map, TARGET, 1i64); },
+        (37) { pass raw kind("device", Of.Device, TARGET, 1i64); },
+        (38) { pass raw kind("is_device_ptr", Of.IsDevicePtr, TARGET, 1i64); },
+        (39) { pass raw kind("has_device_addr", Of.HasDeviceAddr, TARGET, 1i64); },
+        (40) { pass raw kind("defaultmap", Of.Defaultmap, TARGET, 1i64); },
+        (41) { pass raw kind("uses_allocators", Of.UsesAllocators, TARGET, 1i64); },
+        (42) { pass raw kind("bind", Of.Bind, LOOP, 1i64); },
+        (43) { pass raw kind("filter", Of.Filter, MASTER, 1i64); },
+        (44) { pass raw kind("allocate", Of.Allocate, all | TASKGROUP, 1i64); },
+        (45) { pass raw kind("hint", Of.Hint, CRITICAL, 1i64); },
+        (46) { pass raw kind("threads", Of.Threads, ORDERED, 0i64); },
+        (47) { pass raw kind("simd", Of.Simd, ORDERED, 0i64); },
+        (48) { pass raw kind("use_device_ptr", Of.UseDevicePtr, TARGET, 1i64); },
+        (49) { pass raw kind("use_device_addr", Of.UseDeviceAddr, TARGET, 1i64); },
+        (50) { pass raw kind("doacross", Of.Doacross, ORDERED, 1i64); },
+        (*) { pass raw kind("", Of.Private, 0i64, -1i64); }
+    }
+};
+
+#[derive(Copy)]
+pub struct:Clause = { Of:of; Loc:loc; int64:first; int64:count; };                 // what's in the brackets, in `omp_tokens`
+
+// The head of a loop: `for (T name = from; name how to; name += step)`.
+#[derive(Copy)]
+pub struct:Head = {
+    SymId:name; Loc:loc;
+    int64:type_first; int64:type_count;                 // none if the variable was there before
+    int64:from; int64:from_count;
+    int64:to; int64:to_count;
+    int64:step; int64:step_count;                       // none for 1
+    Tok:how;                                            // Lt, Le, Gt, Ge or NotEq
+    bool:down;                                          // the step is taken away
+    bool:points;                                        // it's a pointer
+};
+
+pub struct:Directive = {
+    int64:parts;                                        // what's left to be made of it
+    int64:whole;                                        // and all that it said
+    int64:k;                                            // the number of the names that are made for it
+    Loc:loc;
+    List<Clause>:clauses;
+    List<Head>:loops;
+    int64:together;                                     // how many of them are shared out as one
+    bool:scans;                                         // a `scan` divides each turn into two: it's in `body`
+    bool:varies;                                        // how often an inner one goes round depends on the others
+    int64:braces;                                       // that were opened between the loops
+    int64:body;                                         // the sections, in `omp_tokens`
+    int64:body_count;
+};
+
+// --- what's made ---------------------------------------------------------------------------------------------------------
+
+pub func:put_token = NIL(Session->:s, Token:t) never fails { drop list_push(@s.omp_out, t); pass NIL; };
+
+// The tokens of `text`, which is C.
+pub func:put = NIL(Session->:s, string:text) never fails {
+    int64:at = s.text.count;
+    drop add_text(s, text);
+    drop list_push(@s.text, 10u8);
+    drop list_push(@s.text, 0u8);
+    Input:was = s.now;
+    bool:directive = s.in_directive;
+    s.now.pos = at;
+    s.now.stop = at + text.len + 1i64;
+    s.now.file = NO_FILE;
+    s.in_directive = true;
+    while (true) unbounded {                            // the line has an end
+        Token:t = raw lex(s);
+        if (t.kind == Tok.Newline || t.kind == Tok.Eof) { break; }
+        if (t.kind == Tok.Ident) { t.kind = s.syms[t.sym.i].tok; }
+        t.loc = s.omp_loc;
+        t.flags = FROM_OMP;
+        drop put_token(s, t);
+    }
+    s.in_directive = directive;
+    s.now = was;
+    pass NIL;
+};
+
+// The program's own ones, as they are.
+pub func:put_own = NIL(Session->:s, int64:first, int64:count) never fails {
+    for (int64:i in first...first + count) { drop put_token(s, s.omp_tokens[i]); }
+    pass NIL;
+};
+
+pub func:put_name = NIL(Session->:s, SymId:name) never fails {
+    pass raw put_token(s, Token{ kind: Tok.Ident, flags: FROM_OMP, sym: name, at: s.syms[name.i].at, len: s.syms[name.i].len, loc: s.omp_loc });
+};
+
+// `before`, the name and `after`.
+pub func:put_around = NIL(Session->:s, string:before, SymId:name, string:after) never fails {
+    drop put(s, before);
+    drop put_name(s, name);
+    pass raw put(s, after);
+};
+
+pub func:put_special = NIL(Session->:s, Tok:kind, int64:at) never fails {
+    pass raw put_token(s, Token{ kind: kind, flags: FROM_OMP, sym: NO_SYM, at: at, len: 0i64, loc: s.omp_loc });
+};
+
+// The program's statement comes here.
+pub func:put_body = NIL(Session->:s, int64:kind) never fails { pass raw put_body_of(s, 0i64, false, 0i64, 0i64, kind); };
+
+pub fixed int64:THREADS_END = 1i64;
+pub fixed int64:LOOP_ENDS = 2i64;
+pub fixed int64:SECTIONS_END = 4i64;
+pub fixed int64:TASK_ENDS = 8i64;
+
+// And a `cancel` in it goes to the end of the directive `k`.
+pub func:put_body_of = NIL(Session->:s, int64:braces, bool:is_loop, int64:what, int64:k, int64:kind) never fails {
+    drop list_push(@s.omp_bodies, OmpBody{ first: 0i64, count: 0i64, own: 0i64, braces: braces, is_loop: is_loop, what: what, k: k, heads: 0i64, head_count: 0i64, together: 0i64, kind: kind, name: NO_SYM });
+    pass raw put_special(s, Tok.OmpBody, s.omp_bodies.count - 1i64);
+};
+
+pub func:end_of = string(int64:what, int64:k) never fails { pass `__omp_end_&{what}_&{k}`; };
+
+// Where the innermost directive that `what` is about ends, if it's in the same function. Otherwise -1.
+pub func:open_body = int64(Session->:s, int64:what) never fails {
+    int64:i = s.omp_open.count;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        if (s.omp_open[i].fun == s.fun.i && s.omp_bodies[s.omp_open[i].body].what == what) { pass s.omp_open[i].body; }
+    }
+    pass -1i64;
+};
+
+// `if (CALL) goto END;`, where all the threads can be told to end.
+pub func:put_waiting = NIL(Session->:s, string:name) never fails {
+    int64:b = raw open_body(s, THREADS_END);
+    if (b < 0i64) { pass raw put(s, `{ extern void &{name}(void); &{name}(); }`); }
+    pass raw put(s, `{ extern _Bool &{name}_cancel(void); if (&{name}_cancel()) goto &{raw end_of(THREADS_END, s.omp_bodies[b].k)}; }`);
+};
+
+// The parser is given what has been made, and goes on with what it was at after that.
+pub func:read_made = NIL(Session->:s) never fails {
+    // How many tokens come after each body is counted now.
+    int64:n = s.omp_out.count;
+    for (int64:i in 0i64...n) { if (s.omp_out[i].kind == Tok.OmpBody) { int64:b = s.omp_out[i].at; s.omp_bodies[b].count = n - 1i64 - i - s.omp_bodies[b].own; } }
+    drop list_push(@s.ahead, s.tok);
+    int64:i = n;
+    while (i > 0i64) decreases i { i -= 1i64; drop list_push(@s.ahead, s.omp_out[i]); }
+    drop list_clear(@s.omp_out);
+    pass raw advance(s);
+};
+
+// --- the directive's line --------------------------------------------------------------------------------------------------
+
+pub func:reads = bool(Session->:s, int64:i, int64:stop, string:word) never fails { pass i < stop && raw (raw spelling(s, s.omp_tokens[i])).eq(word); };
+pub func:is_kind = bool(Session->:s, int64:i, int64:stop, Tok:k) never fails { pass i < stop && s.omp_tokens[i].kind == k; };
+
+pub func:opens = bool(Tok:k) never fails { pass k == Tok.LParen || k == Tok.LBracket || k == Tok.LBrace; };
+pub func:closes = bool(Tok:k) never fails { pass k == Tok.RParen || k == Tok.RBracket || k == Tok.RBrace; };
+
+// Past the bracket that closes the one at `i`, or `stop`.
+pub func:past_brackets = int64(Session->:s, int64:i, int64:stop) never fails {
+    int64:open = 0i64;
+    for (int64:k in i...stop) {
+        if (raw opens(s.omp_tokens[k].kind)) { open += 1i64; }
+        if (raw closes(s.omp_tokens[k].kind)) { open -= 1i64; if (open == 0i64) { pass k + 1i64; } }
+    }
+    pass stop;
+};
+
+// The next of these between `i` and `stop` that's in no brackets, or `stop`.
+pub func:next_of = int64(Session->:s, int64:from, int64:stop, Tok:k) never fails {
+    int64:i = from;
+    while (i < stop) unbounded {                        // each turn goes on
+        if (s.omp_tokens[i].kind == k) { pass i; }
+        i = is (raw opens(s.omp_tokens[i].kind)) : raw past_brackets(s, i, stop) : i + 1i64;
+    }
+    pass stop;
+};
+
+// The clauses from `i` on, up to the end of the line.
+pub func:read_clauses = NIL(Session->:s, Directive->:d, int64:from, int64:stop) {
+    int64:i = from;
+    while (i < stop) unbounded {                        // each turn reads one
+        if (s.omp_tokens[i].kind == Tok.Comma) { i += 1i64; if (i == stop) { break; } }
+        Token:t = s.omp_tokens[i];
+        string:name = raw spelling(s, t);
+        Kind:k = raw kind_at(0i64);
+        int64:n = 0i64;
+        while (k.has >= 0i64 && !(raw name.eq(k.name))) unbounded { n += 1i64; k = raw kind_at(n); }            // the list ends
+        if (k.has < 0i64) { drop err(s, t.loc, SYN + 111i64, `OpenMP has no clause "&{name}"`); fail Syntax; }
+        if ((k.parts & d.parts) == 0i64) { drop err(s, t.loc, SYN + 111i64, `the clause "&{name}" isn't for this directive`); fail Syntax; }
+        Clause:c = Clause{ of: k.of, loc: t.loc, first: i + 1i64, count: 0i64 };
+        i += 1i64;
+        if (raw is_kind(s, i, stop, Tok.LParen) && k.has > 0i64) {
+            int64:past = raw past_brackets(s, i, stop);
+            if (s.omp_tokens[past - 1i64].kind != Tok.RParen || past - i < 3i64) { drop err(s, t.loc, SYN + 111i64, `the clause "&{name}" has to say something in brackets`); fail Syntax; }
+            c.first = i + 1i64;
+            c.count = past - i - 2i64;
+            i = past;
+        }
+        else if (k.has == 1i64) { drop err(s, t.loc, SYN + 111i64, `the clause "&{name}" has to say something in brackets`); fail Syntax; }
+        if (k.of == Of.Allocate && raw next_of(s, c.first, c.first + c.count, Tok.Colon) < c.first + c.count) { drop err(s, t.loc, SYN + 113i64, "npkcee can't give a thread's own variables another place"); fail Syntax; }
+        if (k.of == Of.Last && raw reads(s, c.first, c.first + c.count, "conditional") && raw is_kind(s, c.first + 1i64, c.first + c.count, Tok.Colon)) { drop err(s, t.loc, SYN + 113i64, "npkcee has no lastprivate with a condition"); fail Syntax; }
+        bool:once = true;
+        pick (k.of) {
+            (Of.Private, Of.First, Of.Last, Of.Shared, Of.Reduction, Of.Copyin, Of.Copyprivate, Of.If, Of.Linear, Of.Aligned, Of.Nontemporal, Of.Depend, Of.Doacross, Of.Affinity, Of.InReduction, Of.TaskReduction, Of.Map,
+             Of.IsDevicePtr, Of.HasDeviceAddr, Of.Defaultmap, Of.UsesAllocators, Of.Allocate, Of.UseDevicePtr, Of.UseDeviceAddr) { once = false; },
+            (*) { }
+        }
+        if (once) { for (int64:j in 0i64...d.clauses.count) { if (d.clauses[j].of == k.of) { drop err(s, t.loc, SYN + 111i64, `the clause "&{name}" is here twice`); fail Syntax; } } }
+        drop list_push(@d.clauses, c);
+    }
+    pass NIL;
+};
+
+pub func:clause_at = int64(Directive->:d, Of:of) never fails {
+    for (int64:i in 0i64...d.clauses.count) { if (d.clauses[i].of == of) { pass i; } }
+    pass -1i64;
+};
+pub func:has_clause = bool(Directive->:d, Of:of) never fails { pass raw clause_at(d, of) >= 0i64; };
+
+// `(...)` with what the clause says, or `usual`.
+pub func:put_clause = NIL(Session->:s, Directive->:d, Of:of, string:usual) never fails {
+    int64:i = raw clause_at(d, of);
+    if (i < 0i64) { pass raw put(s, usual); }
+    drop put(s, "(");
+    drop put_own(s, d.clauses[i].first, d.clauses[i].count);
+    pass raw put(s, ")");
+};
+
+// `if (task: x > 3)`: the condition for the directive that's called so, or for all of them.
+pub func:put_condition = NIL(Session->:s, Directive->:d, string:called, string:usual) never fails {
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        if (c.of != Of.If) { continue; }
+        int64:stop = c.first + c.count;
+        int64:from = c.first;
+        // The names are of one word or more: `target enter data:`.
+        int64:k = from;
+        while (k < stop && (s.omp_tokens[k].kind == Tok.Ident || s.omp_tokens[k].kind == Tok.KwFor)) decreases stop - k { k += 1i64; }
+        if (k > from && raw is_kind(s, k, stop, Tok.Colon)) {
+            if (!(raw reads(s, from, stop, called))) { continue; }
+            from = k + 1i64;
+        }
+        drop put(s, "((");
+        drop put_own(s, from, stop - from);
+        pass raw put(s, ") ? 1 : 0)");
+    }
+    pass raw put(s, usual);
+};
+
+// --- lists of variables ----------------------------------------------------------------------------------------------------------
+
+// One of a list: a name, and what's written after that.
+#[derive(Copy)]
+pub struct:Listed = { SymId:name; Loc:loc; int64:first; int64:count; int64:next; };           // `next` is where the one after it begins, or -1
+
+pub func:listed_at = Listed(Session->:s, int64:i, int64:stop) {
+    if (i >= stop || s.omp_tokens[i].kind != Tok.Ident) {
+        drop err(s, is (i < stop) : s.omp_tokens[i].loc : s.omp_loc, SYN + 111i64, "there should be the name of a variable here");
+        fail Syntax;
+    }
+    int64:comma = raw next_of(s, i, stop, Tok.Comma);
+    Token:t = s.omp_tokens[i];
+    DeclId:d = s.syms[t.sym.i].decl;
+    if (d.i == 0i64) { drop err(s, t.loc, TYP + 101i64, `"&{raw name_of(s, t.sym)}" hasn't been declared`); fail Syntax; }
+    if (s.decls[d.i].kind != DKind.Var) { drop err(s, t.loc, SYN + 111i64, `"&{raw name_of(s, t.sym)}" is no variable, and this clause is about those`); fail Syntax; }
+    s.decls[d.i].seen = true;
+    s.decls[d.i].read = true;
+    pass Listed{ name: t.sym, loc: t.loc, first: i + 1i64, count: comma - i - 1i64, next: is (comma < stop) : comma + 1i64 : -1i64 };
+};
+
+pub func:decl_of = Decl(Session->:s, SymId:name) never fails { pass s.decls[s.syms[name.i].decl.i]; };
+
+pub func:only_a_name = NIL(Session->:s, Listed:x) {
+    if (x.count > 0i64) { drop err(s, x.loc, SYN + 111i64, `this clause is about variables, and not about parts of them`); fail Syntax; }
+    pass NIL;
+};
+
+pub func:fresh = int64(Session->:s) never fails { s.omp_count += 1i64; pass s.omp_count; };
+
+// `x` from here on is another variable of the same type.
+pub func:put_new = NIL(Session->:s, SymId:name) never fails {
+    int64:align = (raw decl_of(s, name)).align;
+    drop put_around(s, "__typeof_unqual__(", name, ")");
+    pass raw put_around(s, "", name, is (align > 0i64) : ` __attribute__((aligned(&{align})));` : ";");
+};
+
+// And it has the value that the other one had.
+pub func:put_copy = NIL(Session->:s, SymId:name) never fails {
+    int64:n = raw fresh(s);
+    QT:ty = (raw decl_of(s, name)).ty;
+    if (raw is_array(s, ty)) {
+        drop put_around(s, "const void *__omp_old_" + `&{n} = &`, name, ";");
+        drop put_new(s, name);
+        drop put_around(s, "__builtin_memcpy((void *) &", name, `, __omp_old_&{n}, `);
+        pass raw put_around(s, "sizeof ", name, ");");
+    }
+    drop put_around(s, "__typeof_unqual__(", name, `) __omp_old_&{n} = `);
+    drop put_around(s, "", name, ";");
+    drop put_around(s, "__typeof_unqual__(", name, ")");
+    pass raw put_around(s, "", name, ` = __omp_old_&{n};`);
+};
+
+pub func:is_listed = bool(Session->:s, Directive->:d, Of:of, SymId:name) never fails {
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        if (c.of != of) { continue; }
+        int64:k = c.first;
+        while (k < c.first + c.count) unbounded {               // each turn goes on
+            if (s.omp_tokens[k].kind == Tok.Ident && s.omp_tokens[k].sym.i == name.i) { pass true; }
+            k = (raw next_of(s, k, c.first + c.count, Tok.Comma)) + 1i64;
+        }
+    }
+    pass false;
+};

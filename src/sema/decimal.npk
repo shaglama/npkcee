@@ -1,0 +1,274 @@
+// Decimal floating point: _Decimal32, _Decimal64 and _Decimal128, as C23 and IEEE 754 have them. What constants are worth is worked out here; when a program
+// runs, libgcc does it.
+//
+// Such a number is a whole number of 7, 16 or 34 digits at most, times a power of 10. So 1.10 and 1.1 are the same, and not alike: how a result is written is
+// settled too. The bits are those of Intel's way to encode them, which is that of x86: the whole number is in base 2.
+
+mod:decimal;
+
+use "../contracts/c_types.npk".*;
+use "./softfloat.npk".*;
+
+#[derive(Copy)]
+pub struct:Dec = { Class:class; bool:neg; bool:signals; uint128:digits; int64:tens; };
+
+pub func:dec_digits = int64(TKind:k) pure never fails { pass is (k == TKind.Dec32) : 7i64 : (is (k == TKind.Dec64) : 16i64 : 34i64); };
+func:dec_bias = int64(TKind:k) pure never fails { pass is (k == TKind.Dec32) : 101i64 : (is (k == TKind.Dec64) : 398i64 : 6176i64); };
+func:dec_most = int64(TKind:k) pure never fails { pass is (k == TKind.Dec32) : 90i64 : (is (k == TKind.Dec64) : 369i64 : 6111i64); };         // the largest power
+func:dec_bits = int64(TKind:k) pure never fails { pass is (k == TKind.Dec32) : 32i64 : (is (k == TKind.Dec64) : 64i64 : 128i64); };
+
+func:dec_of = Dec(Class:class, bool:neg) pure never fails { pass Dec{ class: class, neg: neg, signals: false, digits: 0u128, tens: 0i64 }; };
+pub func:dec_infinity = Dec(bool:neg) pure never fails { pass raw dec_of(Class.Infinite, neg); };
+pub func:dec_nan = Dec(bool:signals) pure never fails { Dec:d = raw dec_of(Class.Nan, false); d.signals = signals; pass d; };
+
+func:ten_to = uint256(int64:n) pure never fails {
+    uint256:p = 1u256;
+    for (int64:i in 0i64...n) { p = p * 10u256; }
+    pass p;
+};
+
+// How many digits it has. 0 has none.
+func:length10 = int64(uint256:v) pure never fails {
+    int64:n = 0i64;
+    uint256:left = v;
+    while (left != 0u256) unbounded { left = left / 10u256; n += 1i64; }            // it gets smaller
+    pass n;
+};
+
+// `v` * 10^tens as such a number, with `more` when there was something after its last digit. It's rounded once, to the even one of two that are as near.
+func:dec_fit = Dec(bool:neg, uint256:v, int64:tens, bool:more, TKind:k) pure never fails {
+    int64:least = 0i64 - raw dec_bias(k);
+    int64:most = raw dec_most(k);
+    int64:room = raw dec_digits(k);
+    Dec:d = raw dec_of(Class.Finite, neg);
+    int64:n = raw length10(v);
+    int64:cut = n - room;
+    if (least - tens > cut) { cut = least - tens; }
+    uint256:c = v;
+    int64:e = tens;
+    if (cut > 0i64) {
+        if (cut > n) { c = 0u256; e = least; }                      // far less than half of the smallest there is
+        else {
+            uint256:by = raw ten_to(cut);
+            uint256:rest = c % by;
+            uint256:half = by / 2u256;
+            c = c / by;
+            e += cut;
+            if (rest > half || rest == half && (more || (c & 1u256) == 1u256)) { c = c + 1u256; }
+            if (c == raw ten_to(room)) { c = c / 10u256; e += 1i64; }
+        }
+    }
+    // One digit more makes the power smaller.
+    while (e > most && c != 0u256 && raw length10(c) < room) unbounded { c = c * 10u256; e -= 1i64; }               // it runs out of digits
+    if (e > most) {
+        if (c != 0u256) { pass raw dec_infinity(neg); }
+        e = most;
+    }
+    if (e < least) { e = least; }
+    d.class = is (c == 0u256) : Class.Zero : Class.Finite;
+    d.digits = c =>! uint128;
+    d.tens = e;
+    pass d;
+};
+
+pub func:dec_pack = uint128(Dec:d, TKind:k) pure never fails {
+    uint128:top = (raw dec_bits(k)) =>! uint128;
+    uint128:sign = is (d.neg) : 1u128 << (top - 1u128) : 0u128;
+    if (d.class == Class.Infinite) { pass sign | 120u128 << (top - 8u128); }
+    if (d.class == Class.Nan) { pass sign | (is (d.signals) : 126u128 : 124u128) << (top - 8u128); }
+    uint128:field = (d.tens + raw dec_bias(k)) =>! uint128;
+    uint128:low = is (k == TKind.Dec32) : 23u128 : (is (k == TKind.Dec64) : 53u128 : 113u128);
+    if ((d.digits >> low) == 0u128) { pass sign | field << low | d.digits; }
+    // With its highest bits 100 it goes without them, and two ones in front say so.
+    pass sign | 3u128 << (top - 3u128) | field << (low - 2u128) | d.digits & ((1u128 << (low - 2u128)) - 1u128);
+};
+
+pub func:dec_unpack = Dec(uint128:bits, TKind:k) pure never fails {
+    uint128:top = (raw dec_bits(k)) =>! uint128;
+    bool:neg = (bits >> (top - 1u128) & 1u128) == 1u128;
+    uint128:head = bits >> (top - 8u128) & 127u128;
+    if (head >= 124u128) { Dec:n = raw dec_nan(head >= 126u128); n.neg = neg; pass n; }
+    if (head >= 120u128) { pass raw dec_infinity(neg); }
+    uint128:low = is (k == TKind.Dec32) : 23u128 : (is (k == TKind.Dec64) : 53u128 : 113u128);
+    uint128:digits = bits & ((1u128 << low) - 1u128);
+    uint128:field = bits >> low & ((1u128 << (top - 1u128 - low)) - 1u128);
+    if (head >= 96u128) {
+        digits = bits & ((1u128 << (low - 2u128)) - 1u128) | 4u128 << (low - 2u128);
+        field = bits >> (low - 2u128) & ((1u128 << (top - 1u128 - low)) - 1u128);
+    }
+    if (raw length10(digits => uint256) > raw dec_digits(k)) { digits = 0u128; }                  // more than there can be counts for none
+    pass Dec{ class: is (digits == 0u128) : Class.Zero : Class.Finite, neg: neg, signals: false, digits: digits, tens: (field =>! int64) - raw dec_bias(k) };
+};
+
+// The smallest one with all of its digits.
+pub func:dec_smallest = Dec(TKind:k) pure never fails { Dec:d = raw dec_of(Class.Finite, false); d.digits = 1u128; d.tens = raw dec_digits(k) - 1i64 - raw dec_bias(k); pass d; };
+
+// --- arithmetic ------------------------------------------------------------------------------------------------------
+
+func:is_quiet_nan = Dec(Dec:a, Dec:b) pure never fails { Dec:r = is (a.class == Class.Nan) : a : b; r.signals = false; pass r; };
+
+pub func:dec_add = Dec(Dec:x, Dec:y, TKind:k) pure never fails {
+    if (x.class == Class.Nan || y.class == Class.Nan) { pass raw is_quiet_nan(x, y); }
+    if (x.class == Class.Infinite) { pass is (y.class == Class.Infinite && x.neg != y.neg) : raw dec_nan(false) : x; }
+    if (y.class == Class.Infinite) { pass y; }
+    // `a` has the larger power of 10.
+    Dec:a = is (x.tens >= y.tens) : x : y;
+    Dec:b = is (x.tens >= y.tens) : y : x;
+    int64:apart = a.tens - b.tens;
+    uint256:p = a.digits => uint256;
+    uint256:q = b.digits => uint256;
+    if (p == 0u256) {
+        if (q == 0u256) { Dec:zero = b; zero.neg = a.neg && b.neg; pass zero; }
+        pass raw dec_fit(b.neg, q, b.tens, false, k);
+    }
+    int64:tens = b.tens;
+    bool:more = false;
+    int64:n = raw length10(p);
+    if (n + apart <= 76i64) { p = p * raw ten_to(apart); }
+    else {
+        // What's added is too small to be seen, but for how the rest is rounded. If it's nothing, the result has as many digits as there's room for.
+        int64:by = is (q == 0u256) : raw dec_digits(k) - n : 40i64 - n;
+        if (by > apart) { by = apart; }
+        p = p * raw ten_to(by);
+        tens = a.tens - by;
+        if (q != 0u256) { more = true; if (a.neg != b.neg) { p = p - 1u256; } }
+        q = 0u256;
+    }
+    if (a.neg == b.neg) { pass raw dec_fit(a.neg, p + q, tens, more, k); }
+    if (p == q) { Dec:zero = raw dec_fit(false, 0u256, tens, false, k); pass zero; }
+    pass is (p > q) : raw dec_fit(a.neg, p - q, tens, more, k) : raw dec_fit(b.neg, q - p, tens, more, k);
+};
+
+pub func:dec_negated = Dec(Dec:a) pure never fails { Dec:r = a; r.neg = !a.neg; pass r; };
+
+pub func:dec_mul = Dec(Dec:a, Dec:b, TKind:k) pure never fails {
+    if (a.class == Class.Nan || b.class == Class.Nan) { pass raw is_quiet_nan(a, b); }
+    bool:neg = a.neg != b.neg;
+    if (a.class == Class.Infinite || b.class == Class.Infinite) { pass is (a.class == Class.Zero || b.class == Class.Zero) : raw dec_nan(false) : raw dec_infinity(neg); }
+    pass raw dec_fit(neg, (a.digits => uint256) * (b.digits => uint256), a.tens + b.tens, false, k);
+};
+
+pub func:dec_div = Dec(Dec:a, Dec:b, TKind:k) pure never fails {
+    if (a.class == Class.Nan || b.class == Class.Nan) { pass raw is_quiet_nan(a, b); }
+    bool:neg = a.neg != b.neg;
+    if (a.class == Class.Infinite) { pass is (b.class == Class.Infinite) : raw dec_nan(false) : raw dec_infinity(neg); }
+    if (b.class == Class.Infinite) { pass raw dec_fit(neg, 0u256, 0i64 - raw dec_bias(k), false, k); }
+    if (b.class == Class.Zero) { pass is (a.class == Class.Zero) : raw dec_nan(false) : raw dec_infinity(neg); }
+    int64:tens = a.tens - b.tens;
+    if (a.class == Class.Zero) { pass raw dec_fit(neg, 0u256, tens, false, k); }
+    int64:by = raw dec_digits(k) + 2i64 + raw length10(b.digits => uint256) - raw length10(a.digits => uint256);
+    if (by < 0i64) { by = 0i64; }
+    uint256:n = (a.digits => uint256) * raw ten_to(by);
+    uint256:q = n / (b.digits => uint256);
+    bool:more = n % (b.digits => uint256) != 0u256;
+    // One that comes out even has the power that the two of them would have, or the nearest to it.
+    while (!more && by > 0i64 && q % 10u256 == 0u256) unbounded { q = q / 10u256; by -= 1i64; }                  // it gets smaller
+    pass raw dec_fit(neg, q, tens - by, more, k);
+};
+
+pub func:dec_compare = Compared(Dec:a, Dec:b) pure never fails {
+    if (a.class == Class.Nan || b.class == Class.Nan) { pass Compared.Unordered; }
+    if (a.class == Class.Zero && b.class == Class.Zero) { pass Compared.Same; }
+    if (a.class == Class.Zero) { pass is (b.neg) : Compared.Greater : Compared.Less; }
+    if (b.class == Class.Zero || a.neg != b.neg) { pass is (a.neg) : Compared.Less : Compared.Greater; }
+    Compared:r = Compared.Same;
+    if (a.class == Class.Infinite || b.class == Class.Infinite) {
+        if (a.class == b.class) { pass Compared.Same; }
+        r = is (a.class == Class.Infinite) : Compared.Greater : Compared.Less;
+    }
+    else {
+        uint256:p = a.digits => uint256;
+        uint256:q = b.digits => uint256;
+        int64:i = raw length10(p) + a.tens;
+        int64:j = raw length10(q) + b.tens;
+        if (i != j) { r = is (i > j) : Compared.Greater : Compared.Less; }
+        else {
+            if (a.tens > b.tens) { p = p * raw ten_to(a.tens - b.tens); } else { q = q * raw ten_to(b.tens - a.tens); }
+            r = is (p > q) : Compared.Greater : (is (p < q) : Compared.Less : Compared.Same);
+        }
+    }
+    if (a.neg && r != Compared.Same) { pass is (r == Compared.Greater) : Compared.Less : Compared.Greater; }
+    pass r;
+};
+
+// --- from and to other numbers ----------------------------------------------------------------------------------------------
+
+pub func:dec_rounded = Dec(Dec:d, TKind:k) pure never fails {
+    if (d.class == Class.Nan || d.class == Class.Infinite) { Dec:r = d; r.signals = false; pass r; }
+    pass raw dec_fit(d.neg, d.digits => uint256, d.tens, false, k);
+};
+
+pub func:dec_from_integer = Dec(uint128:v, bool:neg, TKind:k) pure never fails { pass raw dec_fit(neg, v => uint256, 0i64, false, k); };
+
+// What's before the point.
+pub func:dec_to_integer = Whole(Dec:d) pure never fails {
+    if (d.class == Class.Zero) { pass Whole{ fits: true, value: 0u128 }; }
+    if (d.class != Class.Finite) { pass Whole{ fits: false, value: 0u128 }; }
+    uint256:v = d.digits => uint256;
+    if (d.tens < 0i64) { v = is (d.tens < -40i64) : 0u256 : v / raw ten_to(0i64 - d.tens); }
+    else if (d.tens > 40i64) { pass Whole{ fits: false, value: 0u128 }; }
+    else { v = v * raw ten_to(d.tens); }
+    if ((v >> 127u256) != 0u256 && !(d.neg && v == 1u256 << 127u256) && (d.neg || (v >> 128u256) != 0u256)) { pass Whole{ fits: false, value: 0u128 }; }
+    uint128:w = v =>! uint128;
+    pass Whole{ fits: true, value: is (d.neg) : 0u128 -% w : w };
+};
+
+pub func:dec_from_real = Dec(Real:r, TKind:k) never fails {
+    if (r.class == Class.Nan) { Dec:n = raw dec_nan(false); n.neg = r.neg; pass n; }
+    if (r.class == Class.Infinite) { pass raw dec_infinity(r.neg); }
+    if (r.class == Class.Zero) { pass raw dec_fit(r.neg, 0u256, 0i64, false, k); }
+    Tens:t = raw to_decimal(r);
+    pass raw dec_fit(r.neg, t.digits, t.tens, t.more, k);
+};
+
+pub func:dec_to_real = Real(Dec:d) never fails {
+    pick (d.class) {
+        (Class.Nan) { Real:n = raw real_nan(); n.neg = d.neg; pass n; },
+        (Class.Infinite) { pass raw real_infinity(d.neg); },
+        (Class.Zero) { pass raw real_zero(d.neg); },
+        (Class.Finite) { Real:r = raw of_decimal(d.digits, d.tens); r.neg = d.neg; pass r; }
+    }
+};
+
+// --- reading ------------------------------------------------------------------------------------------------------------------
+
+pub struct:DecRead = { bool:fine; Dec:value; int64:used; };
+
+// `1.50e3` with as many digits as it's written with: 150 * 10^1.
+pub func:read_dec = DecRead(fixed uint8[]:t, TKind:k) never fails {
+    int64:i = 0i64;
+    uint256:v = 0u256;
+    int64:n = 0i64;                                             // digits that count
+    int64:tens = 0i64;
+    bool:more = false;
+    bool:point = false;
+    bool:seen = false;
+    while (i < t.len) decreases t.len - i {
+        uint8:c = t[i];
+        if (c == 46u8 && !point) { point = true; i += 1i64; continue; }
+        if (c == 39u8 && seen) { i += 1i64; continue; }
+        if (c < 48u8 || c > 57u8) { break; }
+        seen = true;
+        i += 1i64;
+        if (point) { tens -= 1i64; }
+        if (n == 0i64 && c == 48u8) { continue; }
+        // After 70 digits only one thing counts: whether there's anything but zeros.
+        if (n >= 70i64) { if (c != 48u8) { more = true; } tens += 1i64; n += 1i64; continue; }
+        v = v * 10u256 + ((c - 48u8) => uint256);
+        n += 1i64;
+    }
+    bool:has_exp = false;
+    if (i < t.len && (t[i] | 32u8) == 101u8) {
+        int64:j = i + 1i64;
+        bool:minus = j < t.len && t[j] == 45u8;
+        if (j < t.len && (t[j] == 45u8 || t[j] == 43u8)) { j += 1i64; }
+        int64:exp = 0i64;
+        while (j < t.len && (t[j] >= 48u8 && t[j] <= 57u8 || t[j] == 39u8 && has_exp)) decreases t.len - j {
+            if (t[j] != 39u8 && exp < 1000000i64) { exp = exp * 10i64 + ((t[j] - 48u8) => int64); }
+            has_exp = true;
+            j += 1i64;
+        }
+        if (has_exp) { i = j; tens += is (minus) : 0i64 - exp : exp; }
+    }
+    pass DecRead{ fine: seen && (point || has_exp), value: raw dec_fit(false, v, tens, more, k), used: i };
+};

@@ -1,0 +1,111 @@
+// Calls of libgcc's functions for what neither the processor does nor LLVM: decimal numbers (lower/decimals.npk), and whole numbers of thousands of bits.
+
+mod:libgcc;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../abi/sysv.npk".*;
+use "../parse/scope.npk".*;
+use "../sema/types.npk".*;
+use "../source/intern.npk".*;
+use "./build.npk".*;
+use "./unwinding.npk".*;
+use "./values.npk".*;
+use "./vectors.npk".*;
+
+// What the function gets.
+#[derive(Copy)]
+pub struct:Given = { int64:v; QT:ty; };
+
+pub func:libgcc_call = int64(Session->:s, string:name, QT:gives_back, List<Given>->:args) never fails {
+    SymId:id = raw intern(s, name);
+    DeclId:f = s.syms[id.i].shared;
+    if (f.i == 0i64) {
+        for (int64:i in 0i64...args.count) { drop list_push(@s.params, (<-args)[i].ty); }
+        Decl:d = BLANK_DECL;
+        d.kind = DKind.Func;
+        d.name = id;
+        d.ty = raw function_of(s, gives_back, Proto.Fixed, args.count);
+        d.nothrow = true;
+        DeclId:known = s.syms[id.i].decl;
+        f = raw declare_shared(s, d);
+        s.syms[id.i].decl = known;
+    }
+    s.decls[f.i].seen = true;
+    Ins:c = raw step(IOp.Call, raw machine(s, gives_back), raw global_address(s, f.i), 0i64);
+    c.n = s.cir.args.count;
+    c.count = args.count;
+    c.sig.fixed_count = args.count;
+    c.sig.nothrow = true;
+    for (int64:i in 0i64...args.count) {
+        drop list_push(@s.cir.args, Pass{ val: (<-args)[i].v, ty: raw machine(s, (<-args)[i].ty), ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false, chain: false });
+    }
+    pass raw add_call(s, c);
+};
+
+// --- more than 4,096 bits: LLVM would take minutes to multiply two of these ----------------------------------------------
+
+pub fixed int64:FAST_BITS = 4096i64;
+
+func:room_for_one = int64(Session->:s, int64:m) never fails { pass raw slot_address(s, raw new_slot(s, raw m_bytes(m), 16i64, m, 0i64)); };
+
+// How many bits it has, below 0 if it has a sign.
+func:width = Given(Session->:s, QT:ty) never fails {
+    int64:bits = raw bits_of(s, ty);
+    pass Given{ v: raw number_m(s, M_I32, is (raw is_unsigned(s, ty)) : bits : 0i64 - bits), ty: raw plain(T_INT) };
+};
+
+func:address_of = Given(Session->:s, int64:at) never fails { pass Given{ v: at, ty: raw pointer_to(s, raw plain(T_VOID)) }; };
+
+pub func:long_product = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never fails {
+    int64:m = raw type_m(s, a);
+    List<Given>:args = raw list_init::<Given>(8i64);
+    int64:to = raw room_for_one(s, m);
+    Given:none = raw address_of(s, raw number_m(s, M_PTR, 0i64));
+    Given:nothing = Given{ v: raw number_m(s, M_I32, 0i64), ty: raw plain(T_INT) };
+    if (op == EOp.Rem) { drop list_push(@args, none); drop list_push(@args, nothing); }
+    drop list_push(@args, raw address_of(s, to));
+    drop list_push(@args, Given{ v: raw number_m(s, M_I32, raw bits_of(s, ty)), ty: raw plain(T_INT) });              // the result has no sign to them
+    if (op == EOp.Div) { drop list_push(@args, none); drop list_push(@args, nothing); }
+    drop list_push(@args, raw address_of(s, raw in_memory(s, a)));
+    drop list_push(@args, raw width(s, ty));
+    drop list_push(@args, raw address_of(s, raw in_memory(s, b)));
+    drop list_push(@args, raw width(s, ty));
+    discard(raw libgcc_call(s, is (op == EOp.Mul) : "__mulbitint3" : "__divmodbitint4", raw plain(T_VOID), @args));
+    pass raw load_m(s, m, to, 16i64, false);
+};
+
+func:float_letters = string(TKind:k) pure never fails {
+    pick (k) {
+        (TKind.Half) { pass "hf"; }, (TKind.Float) { pass "sf"; }, (TKind.Double) { pass "df"; }, (TKind.LDouble) { pass "xf"; }, (TKind.Quad) { pass "tf"; },
+        (TKind.Dec32) { pass "sd"; }, (TKind.Dec64) { pass "dd"; }, (*) { pass "td"; }
+    }
+};
+
+// A _BitInt as a floating number, and one of those as a _BitInt.
+pub func:long_to_float = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
+    TKind:k = raw kind_of(s, to);
+    List<Given>:args = raw list_init::<Given>(2i64);
+    drop list_push(@args, raw address_of(s, raw in_memory(s, v)));
+    drop list_push(@args, raw width(s, from));
+    pass raw libgcc_call(s, (is (raw is_decimal_kind(k)) : "__bid_floatbitint" : "__floatbitint") + raw float_letters(k), raw unqual(to), @args);
+};
+
+pub func:float_to_long = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
+    TKind:k = raw kind_of(s, from);
+    int64:m = raw machine(s, to);
+    int64:room = raw room_for_one(s, m);
+    if (k == TKind.Half) {                                      // there's none for that
+        QT:wider = raw plain(T_FLOAT);
+        pass raw float_to_long(s, raw converted_m(s, v, from, wider), wider, to);
+    }
+    List<Given>:args = raw list_init::<Given>(4i64);
+    drop list_push(@args, raw address_of(s, room));
+    drop list_push(@args, raw width(s, to));
+    drop list_push(@args, Given{ v: v, ty: raw unqual(from) });
+    discard(raw libgcc_call(s, (is (raw is_decimal_kind(k)) : "__bid_fix" : "__fix") + raw float_letters(k) + "bitint", raw plain(T_VOID), @args));
+    pass raw fit_bits(s, raw load_m(s, m, room, 16i64, false), to);
+};

@@ -66,7 +66,7 @@ pub func:back_to_scope = NIL(Session->:s, int64:mark, int64:depth) never fails {
 
 // From here to the end of scope `scope` there's no jumping in from outside.
 pub func:open_reach = NIL(Session->:s, int64:scope, bool:in_expression) never fails {
-    drop list_push(@s.reaches, Reach{ outer: s.reach, scope: scope, in_expression: in_expression, by_defer: false });
+    drop list_push(@s.reaches, Reach{ outer: s.reach, scope: scope, in_expression: in_expression, by_defer: false, by_omp: false });
     s.reach = s.reaches.count - 1i64;
     pass NIL;
 };
@@ -79,7 +79,12 @@ pub func:is_reached = bool(Session->:s, int64:from, int64:to) never fails {
 };
 
 pub func:check_jump = NIL(Session->:s, int64:from, int64:to, Loc:loc) never fails {
-    if (raw is_reached(s, from, to)) { pass NIL; }
+    if (raw is_reached(s, from, to)) {
+        int64:r = from;
+        while (r != to && r != 0i64) decreases r { if (s.reaches[r].by_omp) { pass raw err(s, loc, SYN + 115i64, "this jumps out of what a directive of OpenMP is about"); } r = s.reaches[r].outer; }
+        pass NIL;
+    }
+    if (s.reaches[to].by_omp) { pass raw err(s, loc, SYN + 115i64, "this jumps into what a directive of OpenMP is about"); }
     if (s.reaches[to].in_expression) { pass raw err(s, loc, SYN + 55i64, "this jumps into a block that's in an expression"); }
     if (s.reaches[to].by_defer) { pass raw err(s, loc, SYN + 55i64, "this jumps past a `defer`, to where that would have to be done"); }
     pass raw err(s, loc, SYN + 55i64, "this jumps past the declaration of something whose length depends on a variable");
@@ -138,9 +143,9 @@ pub func:note_first = NIL(Session->:s, DeclId:d) never fails {
 // The names of floating types that GCC has. Those with as many bits as `float` and `double` are the same types here, as glibc has it for a compiler
 // that doesn't know them.
 pub func:declare_floats = NIL(Session->:s) never fails {
-    string[7]:names = [ "_Float16", "_Float32", "_Float64", "_Float128", "_Float32x", "_Float64x", "__float80" ];
-    TypeId[7]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_LDOUBLE ];
-    for (int64:i in 0i64...7i64) {
+    string[11]:names = [ "_Float16", "_Float32", "_Float64", "_Float128", "_Float32x", "_Float64x", "__float80", "_Decimal32", "_Decimal64", "_Decimal128", "_Decimal64x" ];
+    TypeId[11]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_LDOUBLE, T_DEC32, T_DEC64, T_DEC128, T_DEC128 ];
+    for (int64:i in 0i64...11i64) {
         Decl:d = BLANK_DECL;
         d.kind = DKind.Typedef;
         d.name = raw intern(s, names[i]);
@@ -375,7 +380,7 @@ pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
         drop err(s, new.loc, TYP + 45i64, `"&{name}" was "static" before, and isn't here`);
         drop note_first(s, was);
     }
-    if (new.tls != o.tls) {
+    if (new.tls != o.tls && !o.threadprivate) {
         drop err(s, new.loc, TYP + 46i64, `"&{name}" belongs to each thread in one of its declarations, and not in the other`);
     }
     drop keep(s, @s.decls[was.i], new);

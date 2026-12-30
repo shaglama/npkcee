@@ -15,9 +15,9 @@ use "./convert.npk".*;
 use "./softfloat.npk".*;
 use "./types.npk".*;
 
-// The most that npkcee's _BitInt has is 4096 bits.
-pub fixed int64:LIMBS = 64i64;
-pub struct:Wide = { uint64[64]:limb; };
+// A _BitInt has 65,535 bits at most, as with GCC.
+pub fixed int64:LIMBS = 1024i64;
+pub struct:Wide = { uint64[1024]:limb; };
 
 func:blank = Wide() never fails { Wide:w = Wide{ limb: [] }; pass w; };
 
@@ -146,16 +146,30 @@ func:is_under = bool(Wide->:a, Wide->:b) never fails {
 
 struct:Parted = { Wide:whole; Wide:rest; };
 
-// Bit by bit, from the top. Both have no sign, and `b` isn't 0.
+// Bit by bit, from the top. Both have no sign, and `b` isn't 0. What's left is never longer than twice `b`, so only so much of it is looked at.
 func:wide_parted = Parted(Wide:a, Wide:b) never fails {
     Parted:p = Parted{ whole: raw blank(), rest: raw blank() };
-    int64:i = LIMBS * 64i64;
+    int64:used = (raw highest_bit(@b) + 1i64) / 64i64 + 1i64;
+    if (used > LIMBS) { used = LIMBS; }
+    int64:i = raw highest_bit(@a) + 1i64;
     while (i > 0i64) decreases i {
         i -= 1i64;
-        p.rest = raw wide_shifted_left(p.rest, 1i64);
-        p.rest.limb[0i64] = p.rest.limb[0i64] | a.limb[i / 64i64] >> ((i % 64i64) =>! uint64) & 1u64;
-        if (raw is_under(@p.rest, @b)) { continue; }
-        p.rest = raw wide_less(p.rest, b);
+        uint64:carry = a.limb[i / 64i64] >> ((i % 64i64) =>! uint64) & 1u64;
+        for (int64:k in 0i64...used) {
+            uint64:v = p.rest.limb[k];
+            p.rest.limb[k] = v << 1u64 | carry;
+            carry = v >> 63u64;
+        }
+        bool:under = false;
+        int64:k = used;
+        while (k > 0i64) decreases k { k -= 1i64; if (p.rest.limb[k] != b.limb[k]) { under = p.rest.limb[k] < b.limb[k]; break; } }
+        if (under) { continue; }
+        uint128:borrow = 1u128;
+        for (int64:j in 0i64...used) {
+            borrow = borrow + (p.rest.limb[j] => uint128) + ((~b.limb[j]) => uint128);
+            p.rest.limb[j] = (borrow & ((1u128 << 64u128) - 1u128)) =>! uint64;
+            borrow = borrow >> 64u128;
+        }
         p.whole.limb[i / 64i64] = p.whole.limb[i / 64i64] | 1u64 << ((i % 64i64) =>! uint64);
     }
     pass p;
@@ -288,7 +302,7 @@ pub func:wide_digits = int64(Session->:s, int64:from, int64:stop, int64:base, Wi
         if (c == 39u8) { continue; }
         int64:d = is (c >= 48u8 && c <= 57u8) : (c - 48u8) => int64 : ((c | 32u8) - 87u8) => int64;
         if (d >= base) { break; }
-        w = raw wide_sum(raw wide_product(w, by), raw wide_of(d =>! uint128, true), false);
+        w = raw wide_sum(raw wide_product(by, w), raw wide_of(d =>! uint128, true), false);
     }
     <-to = w;
     pass raw highest_bit(@w) + 1i64;

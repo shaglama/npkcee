@@ -1,0 +1,115 @@
+// Work with decimal numbers when a program runs. The processor has no instructions for them, and LLVM doesn't know them: they go about as a float, a double or a
+// __float128 with the same bits, and functions of libgcc do the rest, as with GCC. They end in sd, dd or td for the three types.
+
+mod:decimals;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../abi/sysv.npk".*;
+use "../sema/types.npk".*;
+use "./build.npk".*;
+use "./libgcc.npk".*;
+use "./vectors.npk".*;
+use "./values.npk".*;
+
+func:letters = string(TKind:k) pure never fails {
+    pick (k) {
+        (TKind.Dec32) { pass "sd"; }, (TKind.Dec64) { pass "dd"; }, (TKind.Dec128) { pass "td"; },
+        (TKind.Half) { pass "hf"; }, (TKind.Float) { pass "sf"; }, (TKind.Double) { pass "df"; }, (TKind.LDouble) { pass "xf"; }, (*) { pass "tf"; }
+    }
+};
+
+// A function of libgcc that takes one or two things of the types `p` and `q`.
+func:called = int64(Session->:s, string:name, QT:gives_back, int64:a, QT:p, int64:b, QT:q) never fails {
+    List<Given>:args = raw list_init::<Given>(2i64);
+    drop list_push(@args, Given{ v: a, ty: p });
+    if (b != 0i64) { drop list_push(@args, Given{ v: b, ty: q }); }
+    pass raw libgcc_call(s, "__bid_" + name, gives_back, @args);
+};
+
+pub func:decimal_sum = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never fails {
+    QT:of = raw unqual(ty);
+    string:name = is (op == EOp.Add) : "add" : (is (op == EOp.Sub) : "sub" : (is (op == EOp.Mul) : "mul" : "div"));
+    pass raw called(s, name + raw letters(raw kind_of(s, of)) + "3", of, a, of, b, of);
+};
+
+// Whether `a` op `b`: one bit.
+pub func:decimal_test = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never fails {
+    QT:of = raw unqual(ty);
+    string:name = "";
+    Test:t = Test.Eq;
+    pick (op) {
+        (EOp.Eq) { name = "eq"; }, (EOp.Ne) { name = "ne"; t = Test.Ne; }, (EOp.Lt) { name = "lt"; t = Test.Slt; }, (EOp.Le) { name = "le"; t = Test.Sle; },
+        (EOp.Gt) { name = "gt"; t = Test.Sgt; }, (EOp.Ge) { name = "ge"; t = Test.Sge; }, (*) { name = "unord"; t = Test.Ne; }
+    }
+    int64:r = raw called(s, name + raw letters(raw kind_of(s, of)) + "2", raw plain(T_INT), a, of, b, of);
+    pass raw compare_m(s, t, r, raw number_m(s, M_I32, 0i64));
+};
+
+pub func:decimal_truth = int64(Session->:s, int64:v, QT:ty) never fails { pass raw decimal_test(s, EOp.Ne, v, raw const_m(s, raw type_m(s, v), 0u128), ty); };
+
+// To or from one of them.
+pub func:decimal_converted = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
+    QT:p = raw unqual(from);
+    QT:q = raw unqual(to);
+    TKind:j = raw kind_of(s, p);
+    TKind:k = raw kind_of(s, q);
+    if (j == k) { pass v; }
+    if (raw number_kind(s, q) == TKind.Bool) { pass raw resized(s, raw decimal_truth(s, v, p), M_I8, true); }
+    if (raw is_float_kind(j) && raw is_float_kind(k)) {
+        // With as many bytes the decimal one has more digits.
+        bool:grows = raw size_of(s, q) > raw size_of(s, p) || raw size_of(s, q) == raw size_of(s, p) && raw is_decimal_kind(k);
+        string:tail = is (raw is_decimal_kind(j) && raw is_decimal_kind(k)) : "2" : "";
+        pass raw called(s, (is (grows) : "extend" : "trunc") + raw letters(j) + raw letters(k) + tail, q, v, p, 0i64, p);
+    }
+    // Whole numbers go by way of one with 4, 8 or 16 bytes.
+    bool:is_from = raw is_decimal_kind(j);
+    QT:whole = is (is_from) : q : p;
+    if (raw bits_of(s, whole) > 128i64) { pass is (is_from) : raw float_to_long(s, v, p, q) : raw long_to_float(s, v, p, q); }
+    bool:uns = raw is_unsigned(s, whole);
+    int64:bits = raw bits_of(s, whole);
+    QT:by = raw plain(is (bits < 32i64 || bits == 32i64 && !uns) : T_INT : (is (bits == 32i64) : T_UINT : (is (bits <= 64i64) : (is (uns) : T_ULONG : T_LONG) : (is (uns) : T_UINT128 : T_INT128))));
+    bool:plus = raw is_unsigned(s, by);
+    string:size = is (raw size_of(s, by) == 4i64) : "si" : (is (raw size_of(s, by) == 8i64) : "di" : "ti");
+    if (is_from) {
+        int64:r = raw called(s, (is (plus) : "fixuns" : "fix") + raw letters(j) + size, by, v, p, 0i64, p);
+        pass raw converted_m(s, r, by, q);
+    }
+    int64:n = raw converted_m(s, v, p, by);
+    pass raw called(s, (is (plus) : "floatuns" : "float") + size + raw letters(k), q, n, by, 0i64, by);
+};
+
+// isnan and its like, by the bits.
+pub func:decimal_question = int64(Session->:s, Builtin:b, int64:v, int64:w, QT:ty) never fails {
+    int64:m = raw m_bytes(raw type_m(s, v)) * 8i64;
+    int64:bits = raw same_bits(s, v, m);
+    int64:head = raw resized(s, raw op2(s, IOp.LShr, m, bits, raw number_m(s, m, m - 8i64)), M_I32, true);
+    int64:one = 0i64;
+    pick (b) {
+        (Builtin.Signbit) { one = raw compare_m(s, Test.Uge, head, raw number_m(s, M_I32, 128i64)); },
+        (Builtin.IsNan) { one = raw masked(s, head, 124i64, 124i64); },
+        (Builtin.IsSignaling) { one = raw masked(s, head, 126i64, 126i64); },
+        (Builtin.IsInf, Builtin.IsInfSign) { one = raw masked(s, head, 124i64, 120i64); },
+        (Builtin.IsFinite) { one = raw compare_m(s, Test.Ne, raw op2(s, IOp.And, M_I32, head, raw number_m(s, M_I32, 120i64)), raw number_m(s, M_I32, 120i64)); },
+        (Builtin.IsZero) { one = raw decimal_test(s, EOp.Eq, v, raw const_m(s, raw type_m(s, v), 0u128), ty); },
+        (Builtin.IsUnordered) { one = raw decimal_test(s, EOp.Bad, v, w, ty); },
+        (Builtin.IsLessGreater) { one = raw op2(s, IOp.Or, M_I1, raw decimal_test(s, EOp.Lt, v, w, ty), raw decimal_test(s, EOp.Gt, v, w, ty)); },
+        (Builtin.IsGreater) { one = raw decimal_test(s, EOp.Gt, v, w, ty); },
+        (Builtin.IsGreaterEqual) { one = raw decimal_test(s, EOp.Ge, v, w, ty); },
+        (Builtin.IsLess) { one = raw decimal_test(s, EOp.Lt, v, w, ty); },
+        (Builtin.IsLessEqual) { one = raw decimal_test(s, EOp.Le, v, w, ty); },
+        (*) { pass 0i64; }
+    }
+    if (b == Builtin.IsInfSign) {
+        int64:minus = raw compare_m(s, Test.Uge, head, raw number_m(s, M_I32, 128i64));
+        pass raw select_m(s, one, raw select_m(s, minus, raw number_m(s, M_I32, -1i64), raw number_m(s, M_I32, 1i64)), raw number_m(s, M_I32, 0i64));
+    }
+    pass raw as_int(s, one, M_I32);
+};
+
+func:masked = int64(Session->:s, int64:v, int64:mask, int64:want) never fails { pass raw compare_m(s, Test.Eq, raw op2(s, IOp.And, M_I32, v, raw number_m(s, M_I32, mask)), raw number_m(s, M_I32, want)); };

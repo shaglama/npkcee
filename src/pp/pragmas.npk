@@ -396,6 +396,8 @@ func:pragma = NIL(Session->:s) never fails {
             else if (raw sym_reads(s, t.sym, "scalar_storage_order") && raw (raw spelling(s, raw lex(s))).eq("big")) {
                 drop err(s, t.loc, TYP + 52i64, "npkcee can't do what #pragma scalar_storage_order big-endian asks for");
             }
+            // With -fopenmp-simd it's about loops that can be done some turns at a time, and one after the other is right too.
+            else if (s.opt.openmp_simd && raw sym_reads(s, t.sym, "omp")) { }
             else if (!(raw sym_reads(s, t.sym, "scalar_storage_order")) && !(raw sym_reads(s, t.sym, "region")) && !(raw sym_reads(s, t.sym, "endregion")) && !(raw sym_reads(s, t.sym, "mark"))) { drop unknown(s, raw spelling(s, t), t.loc); }
         }
     }
@@ -449,6 +451,7 @@ func:standard_pragma = NIL(Session->:s) never fails {
             s.no_fusing = how.kind == Tok.Ident && raw sym_reads(s, how.sym, "OFF");
             if (s.no_fusing) { s.no_fusing_here = true; }
         }
+        else if (raw name.eq("FLOAT_CONST_DECIMAL64")) { Token:how = raw lex(s); s.tens = how.kind == Tok.Ident && raw sym_reads(s, how.sym, "ON"); }
         else if (!(raw name.eq("CX_LIMITED_RANGE"))) { drop unknown(s, `STDC &{name}`, what.loc); }
         pass NIL;
     }
@@ -462,12 +465,14 @@ func:standard_pragma = NIL(Session->:s) never fails {
 // isn't passed on, as with GCC and Clang. Only with -dD the reader still has to know what becomes of a macro, and `GCC diagnostic` is for
 // both. And the names that a macro stands for are in what's passed on where GCC expands them: a reader has no macros any more.
 #[derive(Copy)]
-struct:Whose = { bool:ours; bool:passed; bool:expanded; };
+struct:Whose = { bool:ours; bool:passed; bool:expanded; bool:of_omp; };
 
 func:whose = Whose(Session->:s) never fails {
     Input:was = s.now;
     s.keep_unknown = true;                  // it's read again
-    Word:w = raw word_of(s, raw lex(s));
+    Token:named = raw lex(s);
+    Word:w = raw word_of(s, named);
+    bool:of_omp = s.opt.openmp && named.kind == Tok.Ident && raw sym_reads(s, named.sym, "omp");
     Word:second = is (w == Word.Gcc) : raw word_of(s, raw lex(s)) : Word.Plain;
     s.keep_unknown = false;
     s.now = was;
@@ -476,7 +481,7 @@ func:whose = Whose(Session->:s) never fails {
     bool:ours = w == Word.Once || of_macros || for_both || second == Word.SystemHeader || second == Word.Poison || second == Word.Warn || second == Word.Err || second == Word.Dependency;
     pass Whose{
         ours: ours, passed: s.opt.keep_pragmas && (!ours || for_both || of_macros && s.opt.keep_defines),
-        expanded: w == Word.Message || w == Word.RedefineExtname };
+        expanded: w == Word.Message || w == Word.RedefineExtname || of_omp, of_omp: of_omp };
 };
 
 pub func:pragma_line = Token(int64:at, int64:len, Loc:loc) never fails {
@@ -498,12 +503,26 @@ func:expanded_line = Token(Session->:s, Loc:loc) never fails {
     pass raw pragma_line(at, s.text.count - at, loc);
 };
 
-// The line after `#pragma`. Gives a token back if -E passes it on.
+// A #pragma omp, for the parser. Macros in it are expanded, as with GCC.
+func:omp_line = Token(Session->:s, Loc:loc) never fails {
+    discard(raw lex(s));                                // `omp`
+    Arg:rest = raw expanded_rest(s, loc);
+    int64:at = s.omp_tokens.count;
+    for (int64:i in rest.exp_first...rest.exp_first + rest.exp_count) {
+        Token:t = s.pool[i];
+        if (t.kind == Tok.Ident) { t.kind = s.syms[t.sym.i].tok; }
+        drop list_push(@s.omp_tokens, t);
+    }
+    pass Token{ kind: Tok.Omp, flags: AT_BOL, sym: NO_SYM, at: at, len: rest.exp_count, loc: loc };
+};
+
+// The line after `#pragma`. Gives a token back if -E passes it on, or the parser has to follow it.
 pub func:pragma_directive = Token(Session->:s, Token:hash) never fails {
     int64:at = s.now.pos;
     while (s.text[at] == 32u8 || s.text[at] == 9u8) unbounded { at += 1i64; }      // the line has an end
     Whose:way = raw whose(s);
     if (way.passed && way.expanded) { pass raw expanded_line(s, hash.loc); }
+    if (way.of_omp) { pass raw omp_line(s, hash.loc); }
     if (way.ours || !way.passed) { drop pragma(s); }
     else { discard(raw lex(s)); }                       // it can have a quote that isn't closed
     drop finish_line(s);
@@ -525,12 +544,13 @@ pub func:pragma_text = Token(Session->:s, int64:at, int64:len, Token:name) never
     Whose:way = raw whose(s);
     Token:whole = raw pragma_line(at, len, name.loc);
     if (way.passed && way.expanded) { whole = raw expanded_line(s, name.loc); }
+    else if (way.of_omp) { whole = raw omp_line(s, name.loc); }
     else if (way.ours || !way.passed) { drop pragma(s); }
     s.in_directive = false;
     s.outer_end = end_was;
     s.now = was;
     if (s.files[NO_FILE.i].once) { s.files[NO_FILE.i].once = false; s.files[file.i].once = true; }
     if (s.files[NO_FILE.i].system) { s.files[NO_FILE.i].system = false; drop system_from_here(s, name.loc); }
-    if (way.passed) { pass whole; }
+    if (way.passed || way.of_omp) { pass whole; }
     pass raw nothing_more(name.loc);
 };

@@ -27,7 +27,7 @@ say gcc-tests
 if [ ! -d $S/gcc-tests/.git ]; then
     git clone -q --depth 1 --filter=blob:none --sparse --branch releases/gcc-13.3.0 https://github.com/gcc-mirror/gcc $S/gcc-tests
 fi
-git -C $S/gcc-tests sparse-checkout set gcc/testsuite/gcc.c-torture gcc/testsuite/gcc.dg/torture         # which has what is in gcc.dg itself too
+git -C $S/gcc-tests sparse-checkout set gcc/testsuite/gcc.c-torture gcc/testsuite/gcc.dg/torture gcc/testsuite/gcc.dg/dfp libgomp/testsuite/libgomp.c libgomp/testsuite/libgomp.c-c++-common         # which has what is in gcc.dg itself too
 [ "$(git -C $S/gcc-tests rev-parse HEAD)" = b71f1de6e9cf7181a288c0f39f9b1ef6580cf5c8 ] || die "gcc-tests isn't at GCC 13.3"
 if [ "${1:-}" = --more ]; then
     one madler/zlib 3a4e51569cbdf19726935cd308e69d395d051935 zlib

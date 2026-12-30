@@ -433,6 +433,41 @@ func:decimal = Real(List<uint32>->:d, int64:tens) never fails {
     pass raw from256(false, q.top, up - by, q.more || cut);
 };
 
+// `digits` * 10^tens, for numbers that are decimal.
+pub func:of_decimal = Real(uint128:digits, int64:tens) never fails {
+    List<uint32>:d = raw list_init::<uint32>(4i64);
+    uint128:left = digits;
+    while (left != 0u128) unbounded { drop list_push(@d, left =>! uint32); left = left >> 32u128; }                 // it gets smaller
+    pass raw decimal(@d, tens);
+};
+
+// And the other way: some 42 digits of a number that isn't 0, times a power of 10, and whether there's more after them. One with fewer has as many as it needs.
+#[derive(Copy)]
+pub struct:Tens = { uint256:digits; int64:tens; bool:more; };
+
+pub func:to_decimal = Tens(Real:r) never fails {
+    uint128:sig = r.sig;
+    int64:twos = r.exp - 127i64;
+    while ((sig & 1u128) == 0u128) unbounded { sig = sig >> 1u128; twos += 1i64; }                  // its top bit is set
+    if (twos >= 0i64 && r.exp < 250i64) { pass Tens{ digits: (sig => uint256) << (twos =>! uint256), tens: 0i64, more: false }; }
+    int64:tens = r.exp * 30103i64 / 100000i64 - 41i64;
+    List<uint32>:n = raw list_init::<uint32>(8i64);
+    while (sig != 0u128) unbounded { drop list_push(@n, sig =>! uint32); sig = sig >> 32u128; }
+    List<uint32>:d = raw big_from(1u64);
+    if (tens >= 0i64) { drop big_times_power(@d, tens); } else { drop big_times_power(@n, 0i64 - tens); }
+    int64:down = is (twos < 0i64) : 0i64 - twos : 0i64;
+    // The divisor's top bit has to be set, in the second digit or a later one.
+    int64:by = (32i64 - (raw big_length(@d) + down) % 32i64) % 32i64;
+    if (raw big_length(@d) + down + by < 64i64) { by += 32i64; }
+    List<uint32>:p = raw big_shifted(@n, by + (is (twos > 0i64) : twos : 0i64));
+    List<uint32>:q = raw big_shifted(@d, by + down);
+    while (p.count < q.count) unbounded { drop list_push(@p, 0u32); }               // it's as long then
+    Top:whole = raw big_divide(@p, @q);
+    Tens:t = Tens{ digits: whole.top, tens: tens, more: whole.more };
+    while (!t.more && t.tens < 0i64 && t.digits % 10u256 == 0u256) unbounded { t.digits = t.digits / 10u256; t.tens += 1i64; }            // it gets smaller
+    pass t;
+};
+
 fixed int64:FAR = 100000i64;            // further than any exponent that matters
 
 // The number written in `t`, as far as it goes. The suffix is left for the caller.

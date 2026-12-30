@@ -24,7 +24,9 @@ use "./build.npk".*;
 use "./calls.npk".*;
 use "./built_in.npk".*;
 use "./checks.npk".*;
+use "./decimals.npk".*;
 use "./halves.npk".*;
+use "./libgcc.npk".*;
 use "./nested.npk".*;
 use "./statements.npk".*;
 use "./vectors.npk".*;
@@ -382,6 +384,7 @@ pub func:as_int = int64(Session->:s, int64:bit, int64:m) never fails { pass raw 
 
 // Is a value of the type `ty` anything but zero?
 func:truth_as = int64(Session->:s, int64:v, QT:ty) never fails {
+    if (raw is_decimal(s, ty)) { pass raw decimal_truth(s, v, ty); }
     pass raw truth(s, is (raw is_complex(s, ty)) : raw complex_converted(s, v, ty, raw plain(T_BOOL)) : v);
 };
 
@@ -438,6 +441,7 @@ pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
     int64:b = raw machine(s, to);
     if (raw is_complex(s, from) || raw is_complex(s, to)) { pass raw complex_converted(s, v, from, to); }
     if (b == M_NONE) { pass v; }
+    if ((raw is_decimal(s, from) || raw is_decimal(s, to)) && raw is_number(s, from) && raw is_number(s, to)) { pass raw decimal_converted(s, v, from, to); }
     if (raw lanes_m(a) > 0i64 || raw lanes_m(b) > 0i64) { pass raw same_bits(s, v, b); }
     if (t == TKind.Bool) {
         if (raw number_kind(s, from) == TKind.Bool) { pass v; }
@@ -447,6 +451,7 @@ pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
     if (raw is_int_m(a)) {
         if (raw is_int_m(b)) { pass raw fit_bits(s, raw resized(s, v, b, uns), to); }
         if (b == M_PTR) { pass raw op2(s, IOp.IToP, M_PTR, raw resized(s, v, M_I64, uns), 0i64); }
+        if (a < 0i64 && raw bits_m(a) > FAST_BITS) { pass raw long_to_float(s, v, from, to); }
         if (a < 0i64) { pass raw rounded_wide(s, v, uns, b); }
         pass raw op2(s, is (uns) : IOp.UToF : IOp.SToF, b, v, 0i64);
     }
@@ -459,6 +464,7 @@ pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
         pass raw op2(s, is (b < a) : IOp.FTrunc : IOp.FExt, b, v, 0i64);
     }
     if (raw wants(s, SAN_FLOAT_CAST)) { drop check_float_cast(s, v, raw unqual(from), raw unqual(to)); }
+    if (b < 0i64 && raw bits_m(b) > FAST_BITS) { pass raw float_to_long(s, v, from, to); }
     if (b < 0i64) { pass raw fit_bits(s, raw op2(s, is (raw is_unsigned(s, to)) : IOp.FToU : IOp.FToS, b, v, 0i64), to); }
     // One that doesn't fit is undefined, but programs do it. The next larger type is what
     // x86 has an instruction for, and what other compilers go through.
@@ -509,6 +515,7 @@ pub func:sure_to_fit = int64(Session->:s, Intrin:which, int64:a, int64:b, QT:ty)
 // `a` op `b`, both already of the type `ty`.
 pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never fails {
     int64:m = raw type_m(s, a);
+    if (raw is_decimal(s, ty)) { pass raw decimal_sum(s, op, a, b, ty); }
     if ((op == EOp.Div || op == EOp.Rem) && raw lanes_m(m) == 0i64 && raw wants(s, SAN_DIV_ZERO | SAN_SIGNED | SAN_FLOAT_ZERO)) { drop check_division(s, a, b, ty); }
     if (raw is_float_m(raw elem_m(m))) {
         pick (op) {
@@ -518,6 +525,7 @@ pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never 
             (*) { pass raw op2(s, IOp.FDiv, m, a, b); }
         }
     }
+    if (m < 0i64 && raw bits_m(m) > FAST_BITS && (op == EOp.Mul || op == EOp.Div || op == EOp.Rem)) { pass raw fit_bits(s, raw long_product(s, op, a, b, ty), ty); }
     bool:uns = raw is_unsigned(s, ty);
     if ((op == EOp.Add || op == EOp.Sub || op == EOp.Mul) && raw lanes_m(m) == 0i64 && (uns || !s.opt.wrapv) && raw wants(s, is (uns) : SAN_UNSIGNED : SAN_SIGNED)) { pass raw checked_sum(s, op, a, b, ty); }
     if (s.opt.trapv && !uns && raw lanes_m(m) == 0i64) {
@@ -800,6 +808,7 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
             int64:a = raw value(s, x.a);
             int64:b = raw value(s, x.b);
             QT:of = s.exprs[x.a.i].ty;
+            if (raw is_decimal(s, of)) { pass raw as_int(s, raw decimal_test(s, x.op, a, b, of), M_I32); }
             int64:yes = raw compare_m(s, raw test_for(x.op, raw elem_m(raw type_m(s, a)), raw is_unsigned(s, of)), a, b);
             if (s.cir.ins[yes].op == IOp.FCmp && x.op != EOp.Eq && x.op != EOp.Ne) { s.cir.ins[yes].wraps = true; }
             pass is (raw lanes_m(m) > 0i64) : raw resized(s, yes, m, false) : raw as_int(s, yes, M_I32);

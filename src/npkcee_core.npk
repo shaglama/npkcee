@@ -491,6 +491,10 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-masm=att")) { s.opt.intel = false; }
         else if (raw a.eq("-mabi=ms")) { s.opt.ms_calls = true; }
         else if (raw a.eq("-mabi=sysv")) { s.opt.ms_calls = false; }
+        else if (raw a.eq("-fopenmp")) { s.opt.openmp = true; }
+        else if (raw a.eq("-fno-openmp")) { s.opt.openmp = false; }
+        else if (raw a.eq("-fopenmp-simd")) { s.opt.openmp_simd = true; }
+        else if (raw a.eq("-fno-openmp-simd")) { s.opt.openmp_simd = false; }
         else if (raw a.eq("-ftrampoline-impl=heap")) { s.opt.heap_ways = true; }
         else if (raw a.eq("-ftrampoline-impl=stack")) { s.opt.heap_ways = false; }
         else if (raw a.eq("-fno-plt")) { s.opt.no_plt = true; }

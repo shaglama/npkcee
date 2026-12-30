@@ -1,0 +1,232 @@
+// The regions of OpenMP: parts of a function that others can run, and so functions inside it, of the kind that lower/nested.npk is about.
+//
+// libgomp calls such a function with one pointer. For the threads of a team it's the frame of the function around it, and that function waits until all are
+// done. A task can come later than that, when the variables around it are gone. So it's given a few bytes that libgomp keeps for it:
+//
+//     0   the number of its first turn, and 8 that of its last, if it's one of a loop's. Or the event that it ends with
+//     .   the frame, for functions inside the one around it
+//     .   its own copies of variables, as they were when the directive was come to, and the addresses of those that are everybody's
+//
+// Which variables those are, OpenMP says by where they're from, and it's settled here, when a region first uses one. The clauses of the directive come first.
+
+mod:regions;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../parse/builtins.npk".*;
+use "../sema/operators.npk".*;
+use "./build.npk".*;
+use "./calls.npk".*;
+use "./nested.npk".*;
+use "./statements.npk".*;
+use "./unwinding.npk".*;
+use "./values.npk".*;
+
+func:is_later = bool(RegionKind:k) never fails { pass k == RegionKind.Task || k == RegionKind.Taskloop; };
+
+func:frame_at = int64(Region:r) never fails { pass is (r.has_numbers) : 16i64 : (is (r.event != 0i64) : 8i64 : 0i64); };
+
+// Is the function `home` around the threads of the team that the region `f` is in? If so, its variables are everybody's.
+func:is_shared_by_all = bool(Session->:s, int64:f, int64:home) never fails {
+    int64:p = s.decls[f].home;
+    while (p != 0i64) unbounded {                       // each is in one more
+        RegionKind:k = s.regions[s.decls[p].region].kind;
+        if (k == RegionKind.Parallel || k == RegionKind.Teams) { break; }
+        p = s.decls[p].home;
+    }
+    while (p != 0i64) unbounded {
+        p = s.decls[p].home;
+        if (p == home) { pass true; }
+    }
+    pass false;
+};
+
+func:is_made_here = bool(Session->:s, int64:d) never fails {
+    string:name = raw name_of(s, s.decls[d].name);
+    pass name.len > 6i64 && raw (string_slice(name, 0i64, 6i64) ?| "").eq("__omp_");
+};
+
+// Does the region of the function `f` have a copy of `d`, which is `there` in the function around it?
+func:is_copied = bool(Session->:s, int64:f, int64:d, int64:there) never fails {
+    int64:r = s.decls[f].region;
+    Region:g = s.regions[r];
+    int64:i = s.region_names.count;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        Named:n = s.region_names[i];
+        if (n.region == r && (n.decl == d || n.decl == there)) { pass n.copied; }
+    }
+    if (!(raw is_made_here(s, d))) {
+        if (g.rest == Unnamed.Copied || g.rest == Unnamed.Fresh) { pass true; }
+        if (g.rest != Unnamed.Usual) { pass false; }
+    }
+    if (g.kind == RegionKind.Target) { pass raw is_scalar(s, s.decls[d].ty) && !(raw is_made_here(s, d)); }
+    if (!(raw is_later(g.kind))) { pass false; }
+    pass !(raw is_shared_by_all(s, f, s.decls[there].home));
+};
+
+// Which variable it is that's called `d` for the function `f`: that one, or the copy that a region between the two has. For a task what's everybody's comes as
+// an address, since the functions around it can have ended: then it's the variable that has that.
+#[derive(Copy)]
+pub struct:Meant = { int64:decl; bool:by_address; };
+
+pub func:meant_by = Meant(Session->:s, int64:f, int64:d) never fails {
+    int64:home = s.decls[d].home;
+    if (home == 0i64 || home == f || f == 0i64 || home == s.decls[f].copy_of) { pass Meant{ decl: d, by_address: false }; }
+    Meant:there = raw meant_by(s, s.decls[f].home, d);
+    int64:r = s.decls[f].region;
+    if (r == 0i64) { pass there; }
+    for (int64:i in 0i64...s.caught.count) { if (s.caught[i].region == r && s.caught[i].outer == there.decl) { pass Meant{ decl: s.caught[i].inner, by_address: s.caught[i].by_address }; } }
+    bool:copied = raw is_copied(s, f, d, there.decl);
+    bool:later = raw is_later(s.regions[r].kind);
+    if (!copied && !later) { pass there; }
+    Decl:v = s.decls[d];
+    if (!copied) { v = BLANK_DECL; v.kind = DKind.Var; v.defined = true; v.loc = s.decls[d].loc; v.ty = raw pointer_to(s, raw plain(T_VOID)); }
+    v.home = f;
+    v.slot = 0i64; v.slot_of = 0i64; v.framed = 0i64; v.param = false; v.cleanup = NO_DECL; v.ends = 0i64; v.is_register = false; v.placed_by = 0i64;
+    drop list_push(@s.decls, v);
+    int64:c = s.decls.count - 1i64;
+    int64:at = 0i64;
+    if (later) {
+        // One whose size depends on something is on the heap until the task ends.
+        bool:varies = raw is_variable(s, v.ty);
+        int64:own = is (varies) : 8i64 : raw alignment(s, v);
+        int64:size = is (varies) : 8i64 : raw size_of(s, v.ty);
+        at = is (s.regions[r].size > 0i64) : s.regions[r].size : (raw frame_at(s.regions[r])) + 8i64;
+        at = (at + own - 1i64) / own * own;
+        s.regions[r].size = at + size;
+        if (there.decl == s.regions[r].event && size <= 8i64) { at = 0i64; }               // libgomp writes it there
+        if (own > s.regions[r].align) { s.regions[r].align = own; }
+    }
+    drop list_push(@s.caught, Caught{ region: r, outer: there.decl, through: there.by_address, inner: c, by_address: !copied, at: at, filled: s.regions[r].rest != Unnamed.Fresh || raw is_made_here(s, d) || !copied });
+    pass Meant{ decl: c, by_address: !copied };
+};
+
+func:alignment = int64(Session->:s, Decl:v) never fails { int64:n = raw align_of(s, v.ty); pass is (v.align > n) : v.align : n; };
+
+// Where the function around the region has it.
+func:caught_from = int64(Session->:s, Caught:c) never fails {
+    int64:at = raw outer_slot(s, c.outer);
+    pass is (c.through) : raw load_m(s, M_PTR, at, 8i64, false) : at;
+};
+
+// What libgomp gives the function: the frame, or the bytes with that and more.
+pub func:begin_region = NIL(Session->:s, int64:p) never fails {
+    Region:r = s.regions[s.decls[s.fun.i].region];
+    s.cir.given = p;
+    if (raw is_later(r.kind)) { s.cir.chain = raw load_m(s, M_PTR, raw offset_m(s, p, raw frame_at(r)), 8i64, false); }
+    pass NIL;
+};
+
+func:copy_whole = NIL(Session->:s, int64:to, int64:from, int64:size) never fails {
+    Ins:i = raw step(IOp.LibCopy, M_NONE, to, from);
+    i.c = size;
+    discard(raw add(s, i));
+    pass NIL;
+};
+
+// A call of one of the C library's functions that take one thing.
+func:library_call = int64(Session->:s, string:name, int64:given, int64:its, int64:back) never fails {
+    DeclId:f = raw library_function(s, raw intern(s, name), NO_LOC);
+    s.decls[f.i].seen = true;
+    Ins:c = raw step(IOp.Call, back, raw global_address(s, f.i), 0i64);
+    c.n = s.cir.args.count;
+    c.count = 1i64;
+    c.sig.fixed_count = 1i64;
+    c.sig.nothrow = true;
+    drop list_push(@s.cir.args, raw pass_of(given, its));
+    pass raw add_call(s, c);
+};
+
+// At the end of a task, what its creator put on the heap for it goes.
+pub func:end_region = NIL(Session->:s) never fails {
+    int64:r = s.decls[s.fun.i].region;
+    if (!(raw is_later(s.regions[r].kind))) { pass NIL; }
+    for (int64:i in 0i64...s.caught.count) {
+        Caught:c = s.caught[i];
+        if (c.region != r || !c.filled || !(raw is_variable(s, s.decls[c.inner].ty))) { continue; }
+        discard(raw library_call(s, "__builtin_free", raw load_m(s, M_PTR, raw slot_address(s, raw slot_for(s, c.inner)), 8i64, false), M_PTR, M_NONE));
+    }
+    pass NIL;
+};
+
+// The variables that keep the lengths in this type are used too.
+func:catch_lengths = NIL(Session->:s, QT:ty) never fails {
+    QT:t = ty;
+    while (raw is_variable(s, t)) unbounded {                   // each has another in it
+        TypeDesc:d = raw desc(s, t);
+        if (d.len == VLA_LEN) { discard(raw meant_by(s, s.fun.i, d.vla.i)); }
+        if (d.kind == TKind.Record) { discard(raw meant_by(s, s.fun.i, s.records[d.rec.i].size_in.i)); pass NIL; }
+        t = d.elem;
+    }
+    pass NIL;
+};
+
+// Puts the copies where the function has its own variables. All of its steps are there by now, so it's known which ones it uses.
+pub func:fill_copies = NIL(Session->:s) never fails {
+    int64:r = s.decls[s.fun.i].region;
+    bool:later = raw is_later(s.regions[r].kind);
+    for (int64:i in 0i64...s.caught.count) { if (s.caught[i].region == r) { drop catch_lengths(s, s.decls[s.caught[i].inner].ty); } }
+    // Those lengths come first.
+    for (int64:turn in 0i64...2i64) {
+        for (int64:i in 0i64...s.caught.count) {
+            Caught:c = s.caught[i];
+            if (c.region != r || !c.filled) { continue; }
+            Decl:v = s.decls[c.inner];
+            if ((raw is_variable(s, v.ty)) != (turn == 1i64)) { continue; }
+            int64:slot = raw slot_address(s, raw slot_for(s, c.inner));
+            if (turn == 0i64) {
+                int64:from = is (later) : raw offset_m(s, s.cir.given, c.at) : raw caught_from(s, c);
+                drop copy_bytes(s, slot, from, raw size_of(s, v.ty), raw alignment(s, v), false);
+                continue;
+            }
+            if (later) { drop store_m(s, slot, raw load_m(s, M_PTR, raw offset_m(s, s.cir.given, c.at), 8i64, false), 8i64, false); continue; }
+            int64:size = raw value(s, raw size_expr(s, v.ty, v.loc));
+            Ins:room = raw step(IOp.Alloca, M_PTR, size, 0i64);
+            room.n = is (raw alignment(s, v) > 16i64) : raw alignment(s, v) : 16i64;
+            int64:copy = raw add(s, room);
+            drop store_m(s, slot, copy, 8i64, false);
+            drop copy_whole(s, copy, raw load_m(s, M_PTR, raw caught_from(s, c), 8i64, false), size);
+        }
+    }
+    if (s.regions[r].size == 0i64) { s.regions[r].size = (raw frame_at(s.regions[r])) + 8i64; }
+    pass NIL;
+};
+
+// The four builtins that what's made of a directive has.
+pub func:region_value = int64(Session->:s, Expr:x) never fails {
+    int64:n = s.exprs[s.elist[x.n].i].v =>! int64;
+    if (x.bi == Builtin.OmpPart) { pass raw load_m(s, M_I64, raw offset_m(s, s.cir.given, n * 8i64), 8i64, false); }
+    Region:r = s.regions[n];
+    if (x.bi == Builtin.OmpSize) { pass raw number_m(s, M_I64, r.size); }
+    if (x.bi == Builtin.OmpAlign) { pass raw number_m(s, M_I64, r.align); }
+    if (x.bi == Builtin.OmpCode) { pass raw global_address(s, r.fun); }
+    int64:frame = raw chain_for(s, r.fun);
+    if (frame == 0i64) { frame = raw number_m(s, M_PTR, 0i64); }
+    if (!(raw is_later(r.kind))) { pass frame; }
+    int64:room = raw slot_address(s, raw new_slot(s, r.size, r.align, 0i64, 0i64));
+    drop store_m(s, raw offset_m(s, room, raw frame_at(r)), frame, 8i64, false);
+    for (int64:i in 0i64...s.caught.count) {
+        Caught:c = s.caught[i];
+        if (c.region != n || !c.filled) { continue; }
+        Decl:v = s.decls[c.inner];
+        if (raw is_variable(s, v.ty)) {
+            int64:size = raw value(s, raw size_expr(s, v.ty, v.loc));
+            int64:copy = raw library_call(s, "__builtin_malloc", size, M_I64, M_PTR);
+            drop copy_whole(s, copy, raw load_m(s, M_PTR, raw caught_from(s, c), 8i64, false), size);
+            drop store_m(s, raw offset_m(s, room, c.at), copy, 8i64, false);
+        }
+        else if (c.by_address) { drop store_m(s, raw offset_m(s, room, c.at), raw caught_from(s, c), 8i64, false); }
+        else { drop copy_bytes(s, raw offset_m(s, room, c.at), raw caught_from(s, c), raw size_of(s, v.ty), raw alignment(s, v), false); }
+    }
+    pass room;
+};

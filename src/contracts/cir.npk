@@ -34,8 +34,8 @@ pub fixed int64:M_PTR  = 2000i64;
 
 // A vector's is that of its elements, and 10,000 for each of them.
 pub fixed int64:M_LANE = 10000i64;
-pub func:lanes_m = int64(int64:m) pure never fails { pass m / M_LANE; };       // 0 when it's no vector
-pub func:elem_m = int64(int64:m) pure never fails { pass m % M_LANE; };
+pub func:lanes_m = int64(int64:m) pure never fails { pass is (m < 0i64) : 0i64 : m / M_LANE; };       // 0 when it's no vector
+pub func:elem_m = int64(int64:m) pure never fails { pass is (m < 0i64) : m : m % M_LANE; };
 pub func:vector_m = int64(int64:lanes, int64:elem) pure never fails { pass lanes * M_LANE + elem; };
 
 pub func:is_int_m = bool(int64:m) pure never fails { pass m != 0i64 && m < 1000i64; };
@@ -303,6 +303,7 @@ pub struct:Cir = {
     int64:back;         // where a returned record goes: the slot with its address,
     int64:back_as;      // and the step with it, as it came
     int64:chain;        // in a function inside another: the step with that one's frame. In one with others in it:
+    int64:given;        // of a region of OpenMP: the step with what it's called with
     int64:frame;        // the slot with its own frame, or 0,
     bool:lands;         // whether they jump to labels here,
     int64:top;          // the slot that stands for a variable in the stack pointer, or 0
@@ -347,6 +348,6 @@ pub func:new_cir = Cir() never fails {
         args: raw list_init::<Pass>(64i64), params: raw list_init::<Pass>(16i64), arms: raw list_init::<Arm>(16i64),
         texts: raw list_init::<string>(4i64), order: raw list_init::<int64>(128i64), now: 0i64,
         ret: 0i64, ret2: 0i64, ret_ext: 0i64, leaves: raw list_init::<int64>(16i64), undo: raw list_init::<Undo>(4i64), undo_now: 0i64, gotos: raw list_init::<Goto>(4i64), flight: 0i64,
-        open: raw list_init::<int64>(16i64), open_before: 0i64, passed: raw list_init::<int64>(4i64), reads: raw list_init::<ReadStep>(16i64), births: raw list_init::<Birth>(8i64), falls: raw list_init::<Fall>(4i64), strays: raw list_init::<Stray>(4i64), bumps: raw list_init::<Bump>(4i64), bump_of: raw list_init::<int64>(4i64), did: NO_LOC, held: 0i64, tail: false, doing: NO_LOC, by: NO_QT, unseen: false, touch: 0i64, reaches: false, clears: false, here: NO_LOC, scope: 0i64, function: 0i64, back: 0i64, back_as: 0i64, chain: 0i64, frame: 0i64, lands: false, top: 0i64, heap_ways: 0i64
+        open: raw list_init::<int64>(16i64), open_before: 0i64, given: 0i64, passed: raw list_init::<int64>(4i64), reads: raw list_init::<ReadStep>(16i64), births: raw list_init::<Birth>(8i64), falls: raw list_init::<Fall>(4i64), strays: raw list_init::<Stray>(4i64), bumps: raw list_init::<Bump>(4i64), bump_of: raw list_init::<int64>(4i64), did: NO_LOC, held: 0i64, tail: false, doing: NO_LOC, by: NO_QT, unseen: false, touch: 0i64, reaches: false, clears: false, here: NO_LOC, scope: 0i64, function: 0i64, back: 0i64, back_as: 0i64, chain: 0i64, frame: 0i64, lands: false, top: 0i64, heap_ways: 0i64
     };
 };

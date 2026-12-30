@@ -34,6 +34,7 @@ WEIGHTS += [1] * len(WIDTHS)
 # And the smallest and the largest floating type.
 OTHERS = {"half": "_Float16", "quad": "__float128", "chalf": "_Complex _Float16", "cquad": "_Complex _Float128"}
 SCALARS += list(OTHERS)
+DECIMAL = {"float": "dec32", "double": "dec64", "quad": "dec128", "long double": "dec128"}
 WEIGHTS += [3, 4, 2, 2]
 SMALL = ["int", "unsigned", "long", "unsigned long", "long long", "double", "void *", "_Complex float", "_Complex int", "v2si", "v2sf", "v4hi", "bits7", "half"]
 WHOLE = {"signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16, "int": 32, "unsigned": 32, "long": 64, "unsigned long": 64, "long long": 64}
@@ -55,6 +56,9 @@ class Maker:
 
     def scalar(self):
         t = self.r.choices(SCALARS, WEIGHTS)[0]
+        # Clang has no decimal numbers.
+        if self.gcc and not self.ms and t in DECIMAL and self.r.random() < 0.2:
+            return DECIMAL[t]
         # And GCC 13 loses half of the bytes of a union with a vector of one __int128.
         # And GCC 15 loses the second eight bytes of a struct with four _Complex _Float16.
         return "quad" if t == "chalf" and self.gcc else "float" if t == "v1sf" and not self.gcc else "v2di" if t == "v1ti" and self.gcc else t
@@ -89,7 +93,7 @@ class Maker:
         elif t in ("chalf", "cquad"):
             for part in ("__real__", "__imag__"):
                 self.fill(t[1:], "%s %s" % (part, path), out, depth)
-        elif t in ("float", "double", "long double", "half", "quad"):
+        elif t in ("float", "double", "long double", "half", "quad", "dec32", "dec64", "dec128"):
             out.append("%s = (%s)((int)(NEXT %% 20001) - 10000) / 8;" % (path, t))
         elif t == "void *":
             out.append("%s = (void *)NEXT;" % path)
@@ -127,7 +131,7 @@ class Maker:
         elif t in ("chalf", "cquad"):
             for part in ("__real__", "__imag__"):
                 self.show(t[1:], "%s %s" % (part, path), out, depth)
-        elif t in ("float", "double", "half", "quad"):
+        elif t in ("float", "double", "half", "quad", "dec32", "dec64", "dec128"):
             out.append('printf(" %%.4f", (double)%s);' % path)
         elif t == "long double":
             out.append('printf(" %%.4Lf", %s);' % path)
@@ -188,7 +192,7 @@ class Maker:
             out = []
             self.show(t, "(*p)", out)
             self.lines.append("static void show_%s(const %s *p) { %s }" % (tag, t[0], " ".join(out)))
-        for i, t in enumerate(SCALARS):
+        for i, t in enumerate(SCALARS + (sorted(set(DECIMAL.values())) if self.gcc and not self.ms else [])):
             out = []
             self.fill(t, "(*p)", out)
             self.lines.append("static void fill_s%d(%s *p) { %s }" % (i, t, " ".join(out)))
@@ -209,7 +213,7 @@ class Maker:
 
     @staticmethod
     def tag(t):
-        return "s%d" % SCALARS.index(t) if isinstance(t, str) else t[0].split()[1]
+        return "s%d" % (SCALARS + sorted(set(DECIMAL.values()))).index(t) if isinstance(t, str) else t[0].split()[1]
 
     @staticmethod
     def name(t):
@@ -233,6 +237,8 @@ class Maker:
         for t, bits in WIDTHS.items():
             self.lines.append("typedef %s_BitInt(%d) %s;" % ("unsigned " if t[0] == "u" else "", bits, t))
         self.lines.append("#ifdef __clang__\n#define _Float128 __float128\n#endif")
+        if self.gcc and not self.ms:
+            self.lines.append("typedef _Decimal32 dec32; typedef _Decimal64 dec64; typedef _Decimal128 dec128;")
         for t, text in OTHERS.items():
             self.lines.append("typedef %s %s;" % (text, t))
         for k in range(3):

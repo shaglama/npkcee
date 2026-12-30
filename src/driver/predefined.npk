@@ -22,6 +22,13 @@ func:sized = string(string:bits, string:s_type, string:u_type, string:s_max, str
     pass t;
 };
 
+// What a decimal type is like.
+func:tenfold = string(string:name, string:ending, string:digits, string:most, string:least, string:max, string:min, string:epsilon, string:smallest) never fails {
+    string:n = "__" + name + "_";
+    pass raw def(n + "MANT_DIG__", digits) + raw def(n + "MAX_EXP__", most) + raw def(n + "MIN_EXP__", least) + raw def(n + "MAX__", max + ending) + raw def(n + "MIN__", min + ending) +
+        raw def(n + "EPSILON__", epsilon + ending) + raw def(n + "SUBNORMAL_MIN__", smallest + ending);
+};
+
 func:floating = string(string:name, string:tail, string:dig, string:mant, string:min_exp, string:min_10, string:max_exp, string:max_10,
     string:most, string:least, string:epsilon, string:denorm) never fails {
     string:t = raw def(`__&{name}_DIG__`, dig) + raw def(`__&{name}_MANT_DIG__`, mant) + raw def(`__&{name}_MIN_EXP__`, min_exp);
@@ -110,7 +117,7 @@ pub func:predefined = string(Session->:s) never fails {
     string[4]:swap = [ "1", "2", "4", "8" ];
     for (int64:i in 0i64...4i64) { t = t + raw def(`__GCC_HAVE_SYNC_COMPARE_AND_SWAP_&{swap[i]}`, "1"); }
     // sizes
-    t = t + raw def("__SIZEOF_SHORT__", "2") + raw def("__SIZEOF_INT__", "4") + raw def("__SIZEOF_LONG__", "8") + raw def("__SIZEOF_LONG_LONG__", "8") + raw def("__SIZEOF_INT128__", "16") + raw def("__BITINT_MAXWIDTH__", "4096");
+    t = t + raw def("__SIZEOF_SHORT__", "2") + raw def("__SIZEOF_INT__", "4") + raw def("__SIZEOF_LONG__", "8") + raw def("__SIZEOF_LONG_LONG__", "8") + raw def("__SIZEOF_INT128__", "16") + raw def("__BITINT_MAXWIDTH__", "65535");
     t = t + raw def("__SIZEOF_FLOAT__", "4") + raw def("__SIZEOF_DOUBLE__", "8") + raw def("__SIZEOF_LONG_DOUBLE__", is (s.opt.long_double == 64i64) : "8" : "16") + raw def("__SIZEOF_POINTER__", "8");
     t = t + raw def("__SIZEOF_SIZE_T__", "8") + raw def("__SIZEOF_PTRDIFF_T__", "8") + raw def("__SIZEOF_WCHAR_T__", is (s.opt.short_wchar) : "2" : "4") + raw def("__SIZEOF_WINT_T__", "4");
     t = t + raw def("__SCHAR_MAX__", "127") + raw def("__SHRT_MAX__", "32767") + raw def("__INT_MAX__", "2147483647") + raw def("__LONG_MAX__", "9223372036854775807L") + raw def("__LONG_LONG_MAX__", "9223372036854775807LL");
@@ -132,10 +139,11 @@ pub func:predefined = string(Session->:s) never fails {
     if (s.opt.plain_unsigned) { t = t + raw ones("__CHAR_UNSIGNED__"); }
     // floating point
     t = t + raw floating("FLT", "F", "6", "24", "(-125)", "(-37)", "128", "38", "3.40282347e+38", "1.17549435e-38", "1.19209290e-7", "1.40129846e-45") + raw def("__FLT_DECIMAL_DIG__", "9");
-    // A constant can be a float whatever it says, so as with GCC these come from one that says `L`.
-    string:plain = is (s.opt.single) : "L)" : "";
-    string:from = is (s.opt.single) : "((double)" : "";
-    t = t + raw floating("DBL", plain, "15", "53", "(-1021)", "(-307)", "1024", "308", from + "1.7976931348623157e+308", from + "2.2250738585072014e-308", from + "2.2204460492503131e-16", from + "4.9406564584124654e-324") + raw def("__DBL_DECIMAL_DIG__", "17");
+    // A constant can be a float whatever it says, or a _Decimal64, so as with GCC these come from one that says `L`. They have all the digits that a long double
+    // has, so that nothing is lost on the way.
+    string:plain = "L)";
+    string:from = "((double)";
+    t = t + raw floating("DBL", plain, "15", "53", "(-1021)", "(-307)", "1024", "308", from + "1.79769313486231570814527423731704357e+308", from + "2.22507385850720138309023271733240406e-308", from + "2.22044604925031308084726333618164062e-16", from + "4.94065645841246544176568792868221372e-324") + raw def("__DBL_DECIMAL_DIG__", "17");
     if (s.opt.long_double == 80i64) { t = t + raw floating("LDBL", "L", "18", "64", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176502e+4932", "3.36210314311209350626e-4932", "1.08420217248550443401e-19", "3.64519953188247460253e-4951") + raw def("__LDBL_DECIMAL_DIG__", "21"); }
     else if (s.opt.long_double == 64i64) { t = t + raw floating("LDBL", "L", "15", "53", "(-1021)", "(-307)", "1024", "308", "1.79769313486231570814527423731704357e+308", "2.22507385850720138309023271733240406e-308", "2.22044604925031308084726333618164062e-16", "4.94065645841246544176568792868221372e-324") + raw def("__LDBL_DECIMAL_DIG__", "17") + raw ones("__LONG_DOUBLE_64__"); }
     else { t = t + raw floating("LDBL", "L", "33", "113", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176508575932662800702e+4932", "3.36210314311209350626267781732175260e-4932", "1.92592994438723585305597794258492732e-34", "6.47517511943802511092443895822764655e-4966") + raw def("__LDBL_DECIMAL_DIG__", "36") + raw ones("__LONG_DOUBLE_128__"); }
@@ -148,6 +156,11 @@ pub func:predefined = string(Session->:s) never fails {
     if (s.opt.long_double == 80i64) { t = t + raw floating("FLT64X", "F64x", "18", "64", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176502126385303097021e+4932", "3.36210314311209350626267781732175260e-4932", "1.08420217248550443400745280086994171e-19", "3.64519953188247460252840593361941982e-4951") + raw def("__FLT64X_DECIMAL_DIG__", "21"); }
     else { t = t + raw floating("FLT64X", "F64x", "33", "113", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176508575932662800702e+4932", "3.36210314311209350626267781732175260e-4932", "1.92592994438723585305597794258492732e-34", "6.47517511943802511092443895822764655e-4966") + raw def("__FLT64X_DECIMAL_DIG__", "36"); }
     t = t + raw ones("__FLT16_IS_IEC_60559__ __FLT32_IS_IEC_60559__ __FLT64_IS_IEC_60559__ __FLT128_IS_IEC_60559__ __FLT32X_IS_IEC_60559__ __FLT64X_IS_IEC_60559__");
+    t = t + raw tenfold("DEC32", "DF", "7", "97", "(-94)", "9.999999E96", "1E-95", "1E-6", "0.000001E-95") + raw tenfold("DEC64", "DD", "16", "385", "(-382)", "9.999999999999999E384", "1E-383", "1E-15", "0.000000000000001E-383");
+    string:nines = "9.999999999999999999999999999999999E6144";
+    string:tiny = "0.000000000000000000000000000000001E-6143";
+    t = t + raw tenfold("DEC128", "DL", "34", "6145", "(-6142)", nines, "1E-6143", "1E-33", tiny) + raw tenfold("DEC64X", "D64x", "34", "6145", "(-6142)", nines, "1E-6143", "1E-33", tiny);
+    t = t + raw def("__DEC_EVAL_METHOD__", "2") + raw def("__DECIMAL_BID_FORMAT__", "1");
     t = t + raw def("__SIZEOF_FLOAT80__", "16") + raw def("__SIZEOF_FLOAT128__", "16") + raw def("__FLT_EVAL_METHOD_TS_18661_3__", "0");
     if (s.opt.pic) {
         string:how = is (s.opt.small_pic) : "1" : "2";
@@ -172,6 +185,7 @@ pub func:predefined = string(Session->:s) never fails {
     if (raw s.opt.protector.eq(" ssp")) { t = t + raw def("__SSP__", "1"); }
     if (raw s.opt.protector.eq(" sspreq")) { t = t + raw def("__SSP_ALL__", "2"); }
     if (raw s.opt.protector.eq(" sspstrong")) { t = t + raw def("__SSP_STRONG__", "3"); }
+    if (s.opt.openmp) { t = t + raw def("_OPENMP", "201511"); }
     if (s.opt.optimize) { t = t + raw def("__OPTIMIZE__", "1"); } else { t = t + raw def("__NO_INLINE__", "1"); }
     pass t;
 };

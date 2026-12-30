@@ -13,6 +13,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../driver/sanitizers.npk".*;
 use "../sema/convert.npk".*;
+use "../sema/decimal.npk".*;
 use "../sema/room.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
@@ -21,7 +22,9 @@ use "./bit_work.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
 use "./checks.npk".*;
+use "./decimals.npk".*;
 use "./halves.npk".*;
+use "./regions.npk".*;
 use "./values.npk".*;
 use "./vectors.npk".*;
 
@@ -65,10 +68,35 @@ func:is_signaling = int64(Session->:s, int64:a, int64:m) never fails {
     pass raw op2(s, IOp.And, M_I1, top, raw compare_m(s, Test.Ne, below, raw number_m(s, w, 0i64)));
 };
 
+// The same for a decimal number.
+func:decimal_asked = int64(Session->:s, Expr:x) never fails {
+    QT:ty = raw plain(x.ty2);
+    int64:first = is (x.bi == Builtin.FpClassify) : 5i64 : 0i64;
+    int64[5]:names = [];
+    for (int64:i in 0i64...first) { names[i] = raw arg(s, x, i); }
+    int64:v = raw arg(s, x, first);
+    if (x.bi != Builtin.FpClassify && x.bi != Builtin.IsNormal && x.bi != Builtin.IsSubnormal) { pass raw decimal_question(s, x.bi, v, is (x.count > 1i64) : raw arg(s, x, 1i64) : 0i64, ty); }
+    int64:m = raw type_m(s, v);
+    int64:size = raw intrinsic(s, Intrin.Fabs, m, v, 0i64, 0i64);
+    int64:normal = raw decimal_test(s, EOp.Ge, size, raw const_m(s, m, raw dec_pack(raw dec_smallest(raw kind_of(s, ty)), raw kind_of(s, ty))), ty);
+    int64:finite = raw truth(s, raw decimal_question(s, Builtin.IsFinite, v, 0i64, ty));
+    int64:zero = raw truth(s, raw decimal_question(s, Builtin.IsZero, v, 0i64, ty));
+    if (x.bi == Builtin.IsNormal) { pass raw as_int(s, raw op2(s, IOp.And, M_I1, finite, normal), M_I32); }
+    if (x.bi == Builtin.IsSubnormal) {
+        int64:less = raw op2(s, IOp.Or, M_I1, zero, normal);
+        pass raw as_int(s, raw op2(s, IOp.And, M_I1, finite, raw op2(s, IOp.Xor, M_I1, less, raw number_m(s, M_I1, 1i64))), M_I32);
+    }
+    int64:r = raw select_m(s, normal, names[2i64], names[3i64]);
+    r = raw select_m(s, zero, names[4i64], r);
+    r = raw select_m(s, finite, r, names[1i64]);
+    pass raw select_m(s, raw truth(s, raw decimal_question(s, Builtin.IsNan, v, 0i64, ty)), names[0i64], r);
+};
+
 // The smaller of two sizes, or the first if there's no second.
 func:smaller = int64(Session->:s, int64:a, int64:b) never fails { pass is (b == 0i64) : a : raw select_m(s, raw compare_m(s, Test.Ult, a, b), a, b); };
 
 func:float_question = int64(Session->:s, Expr:x) never fails {
+    if (raw is_decimal(s, raw plain(x.ty2))) { pass raw decimal_asked(s, x); }
     if (x.bi == Builtin.FpClassify) {
         // nan, infinite, normal, subnormal, zero
         int64[5]:names = [];
@@ -659,6 +687,7 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
             i.n = (s.exprs[s.elist[x.n + 1i64].i].v / 8u128) =>! int64;
             pass raw filled_room(s, i);
         },
+        (Builtin.OmpCode, Builtin.OmpData, Builtin.OmpSize, Builtin.OmpAlign, Builtin.OmpPart) { pass raw region_value(s, x); },
         (Builtin.StackSave) { pass raw op2(s, IOp.StackSave, M_PTR, 0i64, 0i64); },
         (Builtin.StackRestore) { discard(raw op2(s, IOp.StackRestore, M_NONE, raw arg(s, x, 0i64), 0i64)); },
         (Builtin.FrameAddress, Builtin.ReturnAddress) {

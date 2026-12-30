@@ -25,6 +25,7 @@ use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "../sema/types.npk".*;
 use "./build.npk".*;
+use "./regions.npk".*;
 use "./statements.npk".*;
 use "./values.npk".*;
 
@@ -66,7 +67,19 @@ func:from_frame = int64(Session->:s, int64:home, int64:n) never fails {
 };
 
 // The slot of the variable `d`, wherever that is.
-pub func:variable_slot = int64(Session->:s, int64:d) never fails {
+pub func:variable_slot = int64(Session->:s, int64:of) never fails {
+    if (s.regions.count == 1i64) { pass raw outer_slot(s, of); }
+    Meant:v = raw meant_by(s, s.fun.i, of);
+    int64:at = raw outer_slot(s, v.decl);
+    pass is (v.by_address) : raw load_m(s, M_PTR, at, 8i64, false) : at;
+};
+
+// The same for one that no region has a copy of.
+pub func:outer_slot = int64(Session->:s, int64:d) never fails {
+    if (s.decls[d].placed_by != 0i64) {
+        int64:at = raw outer_slot(s, s.decls[d].placed_by);
+        pass is (raw is_variable(s, s.decls[d].ty)) : at : raw load_m(s, M_PTR, at, 8i64, false);
+    }
     int64:home = s.decls[d].home;
     if (raw is_home(s, home)) { pass raw slot_address(s, raw slot_for(s, d)); }
     if (s.decls[d].framed == 0i64) { int64:n = raw new_place(s, home, Link{ home: home, kind: LinkKind.Variable, n: d }); s.decls[d].framed = n; }

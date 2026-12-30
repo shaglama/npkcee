@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""OpenMP. First random loops that threads share out, in programs that see by themselves whether each turn was done once and with the right values. Then GCC's own
+tests, those of libgomp, which are programs that stop when something is wrong.
+
+    tests/openmp.py [--some] [NAME...]         --some is a quarter of GCC's
+    tests/openmp.py --loops COUNT [SEED]
+
+GCC's are fetched by scripts/suites.sh. A test counts if GCC compiles it and its program ends well here. Then npkcee's has to end well too, or npkcee
+says that it doesn't have what the test needs: how many those are is printed, and there may not be more than MOST.
+"""
+import concurrent.futures, glob, os, random, re, shutil, subprocess, sys, tempfile
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+NPKCEE = ROOT + "/build/npkcee"
+SUITE = ROOT + "/build/suites/gcc-tests/libgomp/testsuite"
+MOST = 22
+# Tasks that read a variable which the thread that made them goes on to change: what comes of it depends on who's first.
+RACES = {"pr80809-1.c", "pr80809-2.c", "pr80809-3.c", "task-reduction-1.c"}
+# What isn't one program in C for this machine and its processor.
+SKIP = re.compile(r"dg-require-effective-target (offload|omp_usm|non_shared_as|hwloc|vect_simd_clones|tls_runtime_x|avx)|dg-do (compile|link)|dg-shouldfail|oacc|dg-skip-if \"\" \{ \*-\*-\* \}")
+
+
+def run(words, folder, seconds):
+    try:
+        # Threads that wait don't use the processor, which others here can need.
+        env = {**os.environ, "OMP_NUM_THREADS": "4", "GOMP_SPINCOUNT": "0", "LC_ALL": "C"}
+        r = subprocess.run(words, capture_output=True, cwd=folder, timeout=seconds, env=env)
+    except subprocess.TimeoutExpired:
+        return None, "it takes too long"
+    return r.returncode, (r.stdout + r.stderr).decode(errors="replace")
+
+
+def one(path):
+    text = open(path, errors="replace").read()
+    if SKIP.search(text) or os.path.basename(path) in RACES:
+        return path, "not here", ""
+    options = ["-w", "-O2"]
+    for m in re.finditer(r"dg-(?:additional-)?options \"(.*?)\"([^\n]*)", text):
+        if "target" not in m[2] or re.search(r"x86_64|i\?86", m[2]):
+            options += m[1].split()
+    more = [os.path.join(os.path.dirname(path), f) for m in re.findall(r"dg-additional-sources \"?(.*?)\"? \}", text) for f in m.split()]
+    folder = tempfile.mkdtemp(prefix="npkcee-openmp-")
+    try:
+        for compiler in ("gcc", NPKCEE):
+            code, said = run([compiler, "-fopenmp", *options, path, *more, "-lm", "-o", folder + "/a"], folder, 300)
+            if code != 0:
+                if compiler == "gcc":
+                    return path, "not here", ""
+                wants = re.search(r"npkcee (?:has no|can't|can only|only) .*", said)
+                return path, "refused" if wants else "WRONG", wants[0] if wants else said[:600]
+            code, said = run([folder + "/a"], folder, 60)
+            if code != 0:
+                if compiler == "gcc":
+                    return path, "not here", ""
+                return path, "WRONG", f"it ends with {code}: {said[:300]}"
+            os.unlink(folder + "/a")
+        return path, "right", ""
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+KINDS = ["int", "unsigned", "long", "unsigned long", "short", "signed char", "unsigned char", "long long"]
+BITS = {"int": 32, "unsigned": 32, "long": 64, "unsigned long": 64, "short": 16, "signed char": 8, "unsigned char": 8, "long long": 64}
+SHARES = ["", "", "schedule(static)", "schedule(static, 1)", "schedule(static, 3)", "schedule(dynamic)", "schedule(dynamic, 5)", "schedule(guided)", "schedule(guided, 4)", "schedule(auto)", "schedule(runtime)",
+          "schedule(monotonic: dynamic, 2)", "schedule(nonmonotonic: guided)"]
+
+
+def head(r, name, outer, outers, most):
+    """The head of a loop, and that of one which only counts, as a text for C."""
+    ty = r.choice(KINDS)
+    signed = not ty.startswith("unsigned")
+    room = 100 if BITS[ty] == 8 else 1000
+    low = r.randint(-room // 2, room // 2) if signed else r.randint(0, room // 2)
+    if r.random() < 0.1 and most == 60:                 # not where an inner loop can go on from it
+        low = {8: -120, 16: -32760, 32: -2**31 + 5, 64: -2**62}[BITS[ty]] if signed else 0
+    turns, step = r.choice([0, 1, 2, 3, r.randint(4, most)]), r.choice([1, 1, 1, 2, 3, r.randint(4, 9)])
+    top = low + turns * step
+    if BITS[ty] == 8 and top > 100:
+        turns = max(0, (100 - low) // step)
+        top = low + turns * step
+    low, top = str(low), str(top)
+    if BITS[ty] == 64:
+        low += "l"; top += "l"
+    if outer and outers in ("int", "long", "short", "long long") and r.random() < 0.3:
+        # As long as the outer one says.
+        low, top, ty, step = f"{outer} - {r.randint(0, 9)}", f"{outer} + {r.randint(0, 9)}", outers, 1
+    slack = r.randint(0, step - 1) if step > 1 else 0
+    if r.random() < 0.35 and not (outer and outer in top):
+        # Downwards.
+        end = f"{low} - {slack}" if slack and signed and BITS[ty] < 64 and int(low) > -100 else low
+        how = r.choice([f"{name}--", f"--{name}"]) if step == 1 else r.choice([f"{name} -= {step}", f"{name} = {name} - {step}", f"{name} += -{step}"])
+        return f"{ty} {name} = {top}; {r.choice([f'{name} > {end}', f'{end} < {name}'])}; {how}"
+    how = r.choice([f"{name}++", f"++{name}", f"{name} += 1"]) if step == 1 else r.choice([f"{name} += {step}", f"{name} = {name} + {step}", f"{name} = {step} + {name}"])
+    test = r.choice([f"{name} < {top}", f"{top} > {name}"] + ([f"{name} != {top}"] if step == 1 and not (outer and outer in top) else []))
+    return f"{ty} {name} = {low}; {test}; {how}"
+
+
+def loops(seed):
+    r = random.Random(seed)
+    text = ["#include <stdio.h>", "#include <string.h>", "static int seen[200000]; static long keys[200000];", "int main(void) {"]
+    for n in range(12):
+        many = r.choice([1, 1, 1, 2, 2, 3])
+        names = ["i", "j", "k"][:many]
+        heads = []
+        for m, name in enumerate(names):
+            heads.append(head(r, name, names[m - 1] if m else "", heads[-1].split(f" {names[m - 1]} =")[0] if m else "", [60, 20, 9][many - 1]))
+        varies = any(re.search(rf"= {n} -", h) for n in names for h in heads[1:])
+        loop = " ".join(f"for ({h})" for h in heads)
+        key = " * 31 + ".join(f"(unsigned long) {name}" for name in names)
+        how = r.choice(["parallel for", "parallel for", "parallel for simd", "for", "taskloop", "teams distribute", "teams distribute parallel for", "simd", "parallel master taskloop"])
+        words = [f"#pragma omp {how}"]
+        if many > 1:
+            words.append(f"collapse({many})")
+        if "for" in how and "distribute" not in how:
+            words.append("" if varies else r.choice(SHARES))
+        # After a reduction in tasks that no threads are around, those of a later region can wait for each other forever. That's libgomp: GCC's programs stop there as well.
+        adds = r.random() < 0.7 and how != "taskloop"
+        if adds:
+            words.append(r.choice(["reduction(+: sum)", "reduction(+: sum) reduction(max: most)", "reduction(+: sum) reduction(^: mixed)"]))
+        both = "reduction(max" in words[-1]
+        mixes = "reduction(^" in words[-1]
+        last = "taskloop" not in how and r.random() < 0.4
+        if last:
+            words.append("lastprivate(last)")
+        first = "loop" not in how.split()[-1:] and "simd" not in how and r.random() < 0.4
+        if first:
+            words.append("firstprivate(five)")
+        body = f"long key = {key}; int at;\n#pragma omp atomic capture\nat = count++;\nkeys[at] = key;"
+        if adds:
+            body += " sum += key;" + (" if (key > most) most = key;" if both else "") + (" mixed ^= (unsigned long) key * 7;" if mixes else "")
+        if last:
+            body += " last = key;"
+        if first:
+            body += " if (five != 5) bad = 1;"
+        if r.random() < 0.3:
+            body += " if (key & 1) continue; other++;".replace("other++", "at = 0")
+        inside = f"{loop} {{ {body} }}"
+        directive = " ".join(w for w in words if w)
+        if how == "taskloop":
+            directive += " shared(count, bad)"                 # there are no threads around it that would share them
+        if how == "for":
+            directive = "#pragma omp parallel\n" + directive
+        # The same one after the other, and what the keys are then.
+        again = f"{{ long key = {key}; int at = want++; seen[at] = 0; long *found = 0; for (int q = 0; q < count; q++) if (!used[q] && keys[q] == key) {{ found = &keys[q]; used[q] = 1; break; }} if (!found) bad = 2; wsum += key; if (key > wmost) wmost = key; wmixed ^= (unsigned long) key * 7; wlast = key; }}"
+        text.append(f"  {{ int count = 0, want = 0, five = 5, bad = 0; unsigned long sum = 0, wsum = 0, mixed = 0, wmixed = 0; long most = -(1l << 62) * 2, wmost = most, last = 0, wlast = 0; static char used[200000]; memset(used, 0, sizeof used);")
+        text.append(directive + "\n" + inside)
+        text.append(f"  {loop} {again}")
+        checks = ["bad", "count != want"] + (["sum != wsum"] if adds else []) + (["want && most != wmost"] if both else []) + (["mixed != wmixed"] if mixes else []) + (["want && last != wlast"] if last else [])
+        text.append(f'  if ({" || ".join(checks)}) printf("loop {n}: %d, %d of %d turns, %ld for %ld, %ld for %ld\\n", bad, count, want, sum, wsum, last, wlast); }}')
+    text.append("  return 0; }")
+    return "\n".join(text) + "\n"
+
+
+def try_loops(seed):
+    folder = tempfile.mkdtemp(prefix="npkcee-openmp-")
+    try:
+        with open(folder + "/a.c", "w") as f:
+            f.write(loops(seed))
+        for level in ("-O0", "-O2"):
+            code, said = run([NPKCEE, "-w", "-fopenmp", level, "a.c", "-o", "a"], folder, 300)
+            if code == 0:
+                code, said = run(["./a"], folder, 60)
+            if code != 0 or said:
+                return f"seed {seed} {level}: {said[:600]}"
+        return ""
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def all_loops(count, seed):
+    with concurrent.futures.ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 4)) as pool:
+        wrong = [w for w in pool.map(try_loops, range(seed, seed + count)) if w]
+    print("\n".join(wrong[:5] + [f"{12 * count} random loops shared out, {len(wrong)} programs wrong"]))
+    return bool(wrong)
+
+
+def main():
+    names = [a for a in sys.argv[1:] if a and a != "--some"]
+    if names[:1] == ["--loops"]:
+        sys.exit(all_loops(int(names[1]), int(names[2]) if len(names) > 2 else 1))
+    bad = not names and all_loops(40, 1)
+    paths = [p for folder in ("libgomp.c", "libgomp.c-c++-common") for p in sorted(glob.glob(f"{SUITE}/{folder}/*.c"))]
+    if "--some" in sys.argv:
+        paths = paths[::4]
+    if names:
+        paths = [p for p in paths if any(n in os.path.basename(p) for n in names)]
+    if not paths:
+        print("GCC's tests for OpenMP aren't here: scripts/suites.sh fetches them")
+        sys.exit(bad)
+    count = {"right": 0, "refused": 0, "WRONG": 0, "not here": 0}
+    # Each has threads of its own.
+    with concurrent.futures.ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 4)) as pool:
+        for path, how, why in pool.map(one, paths):
+            count[how] += 1
+            if how == "WRONG" or how == "refused" and names:
+                print(f"{os.path.relpath(path, SUITE)}: {how}: {why}")
+            elif how == "refused" and "-v" in os.environ.get("SHOW", ""):
+                print(f"{os.path.basename(path)}: {why}")
+    print(f"{count['right']} of GCC's tests for OpenMP right, {count['refused']} need what npkcee doesn't have, {count['WRONG']} wrong ({count['not here']} aren't for here)")
+    sys.exit(bad or count["WRONG"] > 0 or count["refused"] > MOST and not names)
+
+
+if __name__ == "__main__":
+    main()

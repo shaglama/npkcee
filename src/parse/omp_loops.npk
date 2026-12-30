@@ -1,0 +1,725 @@
+// OpenMP's loops: how often they go round is worked out first, and then the turns are shared out. See openmp.npk.
+
+mod:omp_loops;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../pp/pp_lexer.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./omp_words.npk".*;
+use "./omp_reductions.npk".*;
+use "./openmp.npk".*;
+use "./tokens.npk".*;
+
+// --- what each thread has for itself -------------------------------------------------------------------------------------------------
+
+// The variables that a clause gives to this part of the directive. `region` is what it's about, or 0 where the part is no function of its own.
+pub func:put_private = NIL(Session->:s, Directive->:d, Of:of, bool:copied) {
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        if (c.of != of) { continue; }
+        int64:k = c.first;
+        while (k >= 0i64) unbounded {                           // the list ends
+            Listed:x = relay listed_at(s, k, c.first + c.count);
+            k = x.next;
+            relay only_a_name(s, x);
+            QT:ty = (raw decl_of(s, x.name)).ty;
+            if (!(raw is_complete(s, ty)) && !(raw is_variable(s, ty))) { drop err(s, x.loc, TYP + 393i64, `"&{raw name_of(s, x.name)}" is a "&{raw type_text(s, ty)}", whose size isn't known`); fail Syntax; }
+            if (copied) { drop put_copy(s, x.name); } else { drop put_new(s, x.name); }
+        }
+    }
+    pass NIL;
+};
+
+// What the region does with a variable, for lower/regions.npk. The names are looked up when the region begins.
+pub func:name_in_region = NIL(Session->:s, Directive->:d, int64:region, Of:of, bool:copied) {
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        if (c.of != of) { continue; }
+        int64:k = c.first;
+        while (k >= 0i64 && k < c.first + c.count) unbounded {                           // the list ends
+            // `map(always, tofrom: x)`, and `reduction(+: x)`
+            int64:colon = raw next_of(s, k, c.first + c.count, Tok.Colon);
+            if (colon < c.first + c.count && (of == Of.Map || of == Of.Reduction || of == Of.InReduction)) { k = colon + 1i64; }
+            if (s.omp_tokens[k].kind != Tok.Ident) { break; }
+            Listed:x = relay listed_at(s, k, c.first + c.count);
+            k = x.next;
+            drop list_push(@s.region_names, Named{ region: region, decl: x.name.i, copied: copied });
+        }
+    }
+    pass NIL;
+};
+
+pub func:new_region = int64(Session->:s, RegionKind:kind, Directive->:d) {
+    Region:r = BLANK_REGION;
+    r.kind = kind;
+    r.loc = d.loc;
+    r.has_numbers = kind == RegionKind.Taskloop;
+    int64:i = raw clause_at(d, Of.Default);
+    if (i >= 0i64 && kind != RegionKind.Target) {
+        Clause:c = d.clauses[i];
+        int64:stop = c.first + c.count;
+        if (raw reads(s, c.first, stop, "shared")) { r.rest = Unnamed.Shared; }
+        else if (raw reads(s, c.first, stop, "none")) { r.rest = Unnamed.None; }
+        else if (raw reads(s, c.first, stop, "firstprivate")) { r.rest = Unnamed.Copied; }
+        else if (raw reads(s, c.first, stop, "private")) { r.rest = Unnamed.Fresh; }
+        else { drop err(s, c.loc, SYN + 111i64, "a default is shared, none, firstprivate or private"); fail Syntax; }
+    }
+    drop list_push(@s.regions, r);
+    int64:id = s.regions.count - 1i64;
+    relay name_in_region(s, d, id, Of.Shared, false);
+    relay name_in_region(s, d, id, Of.Reduction, false);
+    relay name_in_region(s, d, id, Of.Last, false);
+    relay name_in_region(s, d, id, Of.Private, false);
+    relay name_in_region(s, d, id, Of.Copyin, false);
+    if (kind == RegionKind.Target) { relay name_in_region(s, d, id, Of.InReduction, false); relay name_in_region(s, d, id, Of.Map, false); relay name_in_region(s, d, id, Of.HasDeviceAddr, false); }
+    int64:event = raw clause_at(d, Of.Detach);
+    if (event >= 0i64) { s.regions[id].event = s.omp_tokens[d.clauses[event].first].sym.i; }
+    pass id;
+};
+
+// firstprivate, for a region. What lasts isn't in the frame of a function, so it's copied before.
+pub func:put_first = NIL(Session->:s, Directive->:d, int64:region, bool:later) {
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        if (c.of != Of.First) { continue; }
+        int64:k = c.first;
+        while (k >= 0i64) unbounded {                           // the list ends
+            Listed:x = relay listed_at(s, k, c.first + c.count);
+            k = x.next;
+            relay only_a_name(s, x);
+            if (later && raw is_listed(s, d, Of.Last, x.name)) { drop list_push(@s.region_names, Named{ region: region, decl: x.name.i, copied: false }); continue; }
+            Decl:v = raw decl_of(s, x.name);
+            if (v.home == 0i64) { drop put_copy(s, x.name); }
+            drop list_push(@s.region_names, Named{ region: region, decl: x.name.i, copied: true });
+        }
+    }
+    pass NIL;
+};
+
+// --- loops ----------------------------------------------------------------------------------------------------------------------------
+
+// Takes tokens from the parser up to the bracket that closes the one that it's at, that one too.
+pub func:collect = NIL(Session->:s, List<Token>->:to) {
+    int64:open = 0i64;
+    while (true) unbounded {                                    // the file ends
+        Token:t = s.tok;
+        if (t.kind == Tok.Eof) { relay wrong(s, 1i64, "the file ends in the middle of this"); }
+        drop list_push(to, t);
+        drop advance(s);
+        if (raw opens(t.kind)) { open += 1i64; }
+        if (raw closes(t.kind)) { open -= 1i64; if (open == 0i64) { pass NIL; } }
+    }
+    pass NIL;
+};
+
+// Puts them with the directives' own, which come in between while these are read. Where they begin.
+pub func:keep_tokens = int64(Session->:s, List<Token>->:from) never fails {
+    int64:at = s.omp_tokens.count;
+    for (int64:i in 0i64...from.count) { drop list_push(@s.omp_tokens, (<-from)[i]); }
+    pass at;
+};
+
+pub func:not_such_a_loop = NIL(Session->:s, Loc:loc) {
+    drop err(s, loc, SYN + 112i64, "OpenMP needs a loop like `for (int i = a; i < b; i += c)` here, so that it's known before how often it goes round");
+    fail Syntax;
+};
+
+pub func:is_name = bool(Session->:s, int64:i, int64:stop, SymId:name) never fails { pass i < stop && s.omp_tokens[i].kind == Tok.Ident && s.omp_tokens[i].sym.i == name.i; };
+
+pub func:compares = bool(Tok:k) never fails { pass k == Tok.Lt || k == Tok.Le || k == Tok.Gt || k == Tok.Ge || k == Tok.NotEq; };
+pub func:turned = Tok(Tok:k) never fails {
+    pick (k) {
+        (Tok.Lt) { pass Tok.Gt; },
+        (Tok.Le) { pass Tok.Ge; },
+        (Tok.Gt) { pass Tok.Lt; },
+        (Tok.Ge) { pass Tok.Le; },
+        (*) { pass k; }
+    }
+};
+
+// `(int i = 0; i < n; i++)`, from `from` on up to `stop`.
+pub func:read_head = Head(Session->:s, int64:from, int64:stop, Loc:loc) {
+    Head:h = Head{ name: NO_SYM, loc: loc, type_first: from + 1i64, type_count: 0i64, from: 0i64, from_count: 0i64, to: 0i64, to_count: 0i64, step: 0i64, step_count: 0i64, how: Tok.Lt, down: false, points: false };
+    int64:last = stop - 1i64;                                   // the `)`
+    int64:first = from + 1i64;
+    int64:one = raw next_of(s, first, last, Tok.Semi);
+    int64:two = raw next_of(s, one + 1i64, last, Tok.Semi);
+    int64:eq = raw next_of(s, first, one, Tok.Eq);
+    if (one >= last || two >= last || eq >= one || eq == first || s.omp_tokens[eq - 1i64].kind != Tok.Ident || eq + 1i64 == one) { relay not_such_a_loop(s, loc); }
+    h.name = s.omp_tokens[eq - 1i64].sym;
+    h.loc = s.omp_tokens[eq - 1i64].loc;
+    h.type_count = eq - 1i64 - first;
+    h.from = eq + 1i64;
+    h.from_count = one - eq - 1i64;
+    if (raw next_of(s, eq, one, Tok.Comma) < one) { relay not_such_a_loop(s, loc); }
+    if (h.type_count == 0i64) {
+        Decl:v = raw decl_of(s, h.name);
+        if (v.kind != DKind.Var || !(raw is_integer(s, v.ty)) && !(raw is_pointer(s, v.ty))) { relay not_such_a_loop(s, loc); }
+        h.points = raw is_pointer(s, v.ty);
+        s.decls[s.syms[h.name.i].decl.i].seen = true;
+        s.decls[s.syms[h.name.i].decl.i].read = true;
+    }
+    else {
+        for (int64:i in first...eq) { if (s.omp_tokens[i].kind == Tok.Star) { h.points = true; } }
+        Token:t = s.omp_tokens[eq - 2i64];
+        if (t.kind == Tok.Ident && raw is_pointer(s, s.decls[s.syms[t.sym.i].decl.i].ty)) { h.points = true; }
+    }
+    // The condition.
+    int64:a = one + 1i64;
+    int64:rel = a;
+    while (rel < two && !(raw compares(s.omp_tokens[rel].kind))) unbounded { rel = is (raw opens(s.omp_tokens[rel].kind)) : raw past_brackets(s, rel, two) : rel + 1i64; }          // it goes on
+    if (rel >= two) { relay not_such_a_loop(s, loc); }
+    h.how = s.omp_tokens[rel].kind;
+    if (raw is_name(s, a, rel, h.name) && rel == a + 1i64) { h.to = rel + 1i64; h.to_count = two - rel - 1i64; }
+    else if (raw is_name(s, two - 1i64, two, h.name) && rel == two - 2i64) { h.to = a; h.to_count = rel - a; h.how = raw turned(h.how); }
+    else { relay not_such_a_loop(s, loc); }
+    if (h.to_count == 0i64) { relay not_such_a_loop(s, loc); }
+    // The step.
+    a = two + 1i64;
+    int64:n = last - a;
+    if (n == 2i64) {
+        bool:before = raw is_name(s, a + 1i64, last, h.name);
+        Tok:k = s.omp_tokens[is (before) : a : a + 1i64].kind;
+        if (!before && !(raw is_name(s, a, last, h.name)) || k != Tok.Inc && k != Tok.Dec) { relay not_such_a_loop(s, loc); }
+        h.down = k == Tok.Dec;
+    }
+    else {
+        if (n < 3i64 || !(raw is_name(s, a, last, h.name))) { relay not_such_a_loop(s, loc); }
+        Tok:k = s.omp_tokens[a + 1i64].kind;
+        h.step = a + 2i64;
+        h.step_count = n - 2i64;
+        if (k == Tok.MinusEq) { h.down = true; }
+        else if (k == Tok.Eq && n >= 5i64) {
+            // i = i + c, i = c + i, i = i - c
+            Tok:first_op = s.omp_tokens[a + 3i64].kind;
+            Tok:last_op = s.omp_tokens[last - 2i64].kind;
+            if (raw is_name(s, a + 2i64, last, h.name) && (first_op == Tok.Plus || first_op == Tok.Minus)) {
+                h.down = first_op == Tok.Minus;
+                h.step = a + 4i64;
+                h.step_count = last - a - 4i64;
+                if (h.down && (raw next_of(s, h.step, last, Tok.Minus) < last || raw next_of(s, h.step, last, Tok.Plus) < last)) { relay not_such_a_loop(s, loc); }              // i - a - b
+            }
+            else if (raw is_name(s, last - 1i64, last, h.name) && last_op == Tok.Plus) { h.step_count = n - 4i64; }
+            else { relay not_such_a_loop(s, loc); }
+        }
+        else if (k != Tok.PlusEq) { relay not_such_a_loop(s, loc); }
+        if (h.how == Tok.NotEq) {
+            int64:by = relay number_there(s, h.step, h.step_count);
+            if (by != 1i64 && by != -1i64) { drop err(s, loc, SYN + 112i64, "with `!=` a loop has to go one step at a time, so that it's known before how often it goes round"); fail Syntax; }
+        }
+    }
+    pass h;
+};
+
+// Does one of these tokens name it?
+pub func:mentions = bool(Session->:s, int64:first, int64:count, SymId:name) never fails {
+    for (int64:i in first...first + count) { if (raw is_name(s, i, first + count, name)) { pass true; } }
+    pass false;
+};
+
+// The heads of as many loops as the directive is about, one in another, come from the parser.
+pub func:read_loops = NIL(Session->:s, Directive->:d, int64:many) {
+    for (int64:i in 0i64...many) {
+        // GNU lets braces be around the inner one, as long as nothing else is in there.
+        while (i > 0i64 && raw at(s, Tok.LBrace)) unbounded { d.braces += 1i64; drop advance(s); }
+        Loc:loc = s.tok.loc;
+        if (!(raw at(s, Tok.KwFor))) {
+            drop err(s, loc, SYN + 112i64, is (i == 0i64) : "there should be a `for` after this directive" : `this is about &{many} loops, one in another, and here's something else`);
+            fail Syntax;
+        }
+        drop advance(s);
+        if (!(raw at(s, Tok.LParen))) { relay not_such_a_loop(s, loc); }
+        List<Token>:head = raw list_init::<Token>(16i64);
+        relay collect(s, @head);
+        int64:from = raw keep_tokens(s, @head);
+        Head:h = relay read_head(s, from, s.omp_tokens.count, loc);
+        if (raw in_head(s, h, h.name)) { relay not_such_a_loop(s, loc); }
+        for (int64:k in 0i64...d.loops.count) {
+            if (d.loops[k].name.i == h.name.i) { relay not_such_a_loop(s, loc); }
+            if (raw mentions(s, h.step, h.step_count, d.loops[k].name)) { relay not_such_a_loop(s, loc); }
+            if (raw in_head(s, h, d.loops[k].name)) { d.varies = true; }
+        }
+        drop list_push(@d.loops, h);
+    }
+    if (d.varies && (raw has_clause(d, Of.Schedule) || raw has_clause(d, Of.DistSchedule))) { drop err(s, d.loc, SYN + 111i64, "where an inner loop isn't as long every time, OpenMP allows no schedule"); fail Syntax; }
+    if (d.varies && d.together < many) { drop err(s, d.loc, SYN + 112i64, "here the inner loops have to be as long every time"); fail Syntax; }
+    pass NIL;
+};
+
+pub func:in_head = bool(Session->:s, Head:h, SymId:name) never fails { pass raw mentions(s, h.from, h.from_count, name) || raw mentions(s, h.to, h.to_count, name) || raw mentions(s, h.step, h.step_count, name); };
+
+pub func:down_from = string(Head:h) never fails { pass is (h.down) : " - " : " + "; };
+
+// How often loop `i` goes round, by where it begins, where it ends and its step.
+pub func:count_text = string(Directive->:d, int64:i) never fails {
+    Head:h = d.loops[i];
+    string:n = `&{d.k}_&{i}`;
+    bool:upwards = h.how == Tok.Lt || h.how == Tok.Le;
+    // As a number without a sign: how far it is, and the length of a step.
+    string:wide = "(unsigned long long) ";
+    string:a = `__omp_a_&{n}`;
+    string:b = `__omp_b_&{n}`;
+    string:step = wide + `__omp_s_&{n}`;
+    string:far = "";
+    bool:either = h.how == Tok.NotEq;
+    string:compare = is (either) : "!=" : (is (h.how == Tok.Lt) : "<" : (is (h.how == Tok.Le) : "<=" : (is (h.how == Tok.Gt) : ">" : ">=")));
+    string:low = is (upwards || either) : a + "" : b + "";
+    string:high = is (upwards || either) : b + "" : a + "";
+    if (h.points) { far = wide + "(" + high + " - " + low + ")"; } else { far = "(" + wide + high + " - " + wide + low + ")"; }
+    string:all = `&{a} &{compare} &{b} ? `;
+    if (either) {
+        string:back = "(0 - " + far + ")";
+        string:minus = "(0 - " + step + ")";
+        string:up = is (h.down) : "< 0" : "> 0";
+        pass all + `(__omp_s_&{n} &{up} ? &{far} / &{is (h.down) : minus + "" : step + ""} : &{back} / &{is (h.down) : step + "" : minus + ""}) : 0`;
+    }
+    string:length = is (upwards == h.down) : "(0 - " + step + ")" : step + "";
+    pass all + (is (h.how == Tok.Lt || h.how == Tok.Gt) : `(&{far} - 1) / &{length} + 1` : `&{far} / &{length} + 1`) + " : 0";
+};
+
+// Where each loop begins, ends and what its step is, how often it goes round, and how often all of them do.
+pub func:put_counts = NIL(Session->:s, Directive->:d) never fails {
+    if (d.varies) {
+        // It has to be found out by going through all but the innermost one.
+        drop put(s, `unsigned long long __omp_n_&{d.k} = 0; {`);
+        drop put_state(s, d);
+        drop put(s, `while (__omp_ok_&{d.k}_0) { __omp_n_&{d.k} += __omp_n_&{d.k}_&{d.together - 1i64};`);
+        drop put_onwards(s, d);
+        pass raw put(s, "} }");
+    }
+    string:all = "";
+    for (int64:i in 0i64...d.loops.count) {
+        Head:h = d.loops[i];
+        string:n = `&{d.k}_&{i}`;
+        if (h.type_count > 0i64) { drop put_own(s, h.type_first, h.type_count); } else { drop put_around(s, "__typeof_unqual__(", h.name, ")"); }
+        drop put(s, `__omp_a_&{n} = `);
+        drop put_range(s, h.from, h.from_count);
+        drop put(s, `; __auto_type __omp_b_&{n} = `);
+        drop put_range(s, h.to, h.to_count);
+        drop put(s, `; __auto_type __omp_s_&{n} = `);
+        drop put_step(s, h);
+        drop put(s, `; unsigned long long __omp_n_&{n} = ` + raw count_text(d, i) + ";");
+        if (i < d.together) { all = all + (is (i > 0i64) : " * " : "") + `__omp_n_&{n}`; }
+    }
+    pass raw put(s, `unsigned long long __omp_n_&{d.k} = &{all};`);
+};
+
+pub func:put_step = NIL(Session->:s, Head:h) never fails {
+    if (h.step_count == 0i64) { pass raw put(s, "1"); }
+    pass raw put_range(s, h.step, h.step_count);
+};
+
+// `(x)`
+pub func:put_range = NIL(Session->:s, int64:first, int64:count) never fails {
+    drop put(s, "(");
+    drop put_own(s, first, count);
+    pass raw put(s, ")");
+};
+
+// Loops of which an inner one's ends depend on the others' variables. So these are there for as long as the turns are gone through, and are worked out again
+// each time that an outer one goes on: where it begins and ends, how often it goes round, and how often it has.
+pub func:put_state = NIL(Session->:s, Directive->:d) never fails {
+    string:k = `&{d.k}`;
+    for (int64:j in 0i64...d.together) {
+        Head:h = d.loops[j];
+        string:n = `&{k}_&{j}`;
+        drop put_variable(s, d, j);
+        drop put_around(s, "; __typeof__(", h.name, `) __omp_a_&{n}; __typeof__(`);
+        drop put_range(s, h.to, h.to_count);
+        drop put(s, ` + 0) __omp_b_&{n}; __typeof__(`);
+        drop put_step(s, h);
+        drop put(s, ` + 0) __omp_s_&{n}; unsigned long long __omp_n_&{n}, __omp_c_&{n}; _Bool __omp_ok_&{n};`);
+    }
+    drop put(s, `unsigned long long __omp_at_&{k} = 0;`);
+    for (int64:j in 0i64...d.together) { drop put_entry(s, d, j); }
+    pass NIL;
+};
+
+// Loop `j` begins.
+pub func:put_entry = NIL(Session->:s, Directive->:d, int64:j) never fails {
+    Head:h = d.loops[j];
+    string:n = `&{d.k}_&{j}`;
+    drop put(s, `__omp_a_&{n} = `);
+    drop put_range(s, h.from, h.from_count);
+    drop put(s, `; __omp_b_&{n} = `);
+    drop put_range(s, h.to, h.to_count);
+    drop put(s, `; __omp_s_&{n} = `);
+    drop put_step(s, h);
+    drop put(s, `; __omp_n_&{n} = ` + (is (j > 0i64) : `!__omp_ok_&{d.k}_&{j - 1i64} ? 0 : ` : "") + raw count_text(d, j) + `; __omp_c_&{n} = 0; __omp_ok_&{n} = __omp_n_&{n} != 0;`);
+    pass raw put_around(s, "", h.name, ` = __omp_a_&{n};`);
+};
+
+// Loop `j` goes on, or if it's over, the one around it does, and it begins again.
+pub func:put_next = NIL(Session->:s, Directive->:d, int64:j) never fails {
+    Head:h = d.loops[j];
+    string:n = `&{d.k}_&{j}`;
+    string:by = (is (h.down) : " -= " : " += ") + `__omp_s_&{n}; }`;
+    if (j == 0i64) { pass raw put_around(s, `{ __omp_ok_&{n} = ++__omp_c_&{n} < __omp_n_&{n}; `, h.name, by); }
+    drop put_around(s, `if (++__omp_c_&{n} < __omp_n_&{n}) { `, h.name, by + " else {");
+    drop put_next(s, d, j - 1i64);
+    drop put_entry(s, d, j);
+    pass raw put(s, "}");
+};
+
+// To the next time that the innermost one begins.
+pub func:put_onwards = NIL(Session->:s, Directive->:d) never fails {
+    drop put_next(s, d, d.together - 2i64);
+    pass raw put_entry(s, d, d.together - 1i64);
+};
+
+// What the variable of loop `i` is the `by`-th time.
+pub func:value_at = string(Directive->:d, int64:i, string:by) never fails {
+    Head:h = d.loops[i];
+    string:n = `&{d.k}_&{i}`;
+    if (h.points) { pass `(__omp_a_&{n}&{raw down_from(h)}(long) &{by} * (long) __omp_s_&{n})`; }
+    pass `(__typeof__(__omp_a_&{n})) (__omp_a_&{n}&{raw down_from(h)}&{by} * __omp_s_&{n})`;
+};
+
+pub func:put_variable = NIL(Session->:s, Directive->:d, int64:i) never fails {
+    Head:h = d.loops[i];
+    if (h.type_count > 0i64) { drop put_own(s, h.type_first, h.type_count); } else { drop put_around(s, "__typeof_unqual__(", h.name, ")"); }
+    pass raw put_name(s, h.name);
+};
+
+// `linear(x: 2)`: `how` is 0 for what comes before the loop, 3 for each thread's own ones, 1 for each turn, and 2 for the end.
+pub func:put_linear = NIL(Session->:s, Directive->:d, int64:how) {
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        if (c.of != Of.Linear) { continue; }
+        int64:stop = c.first + c.count;
+        int64:colon = raw next_of(s, c.first, stop, Tok.Colon);
+        int64:k = c.first;
+        int64:list_stop = colon;
+        // `linear(val(x): 2)`
+        if (raw is_kind(s, k + 1i64, colon, Tok.LParen)) { k += 2i64; list_stop = colon - 1i64; }
+        while (k >= 0i64) unbounded {                           // the list ends
+            Listed:x = relay listed_at(s, k, list_stop);
+            k = x.next;
+            relay only_a_name(s, x);
+            string:own = `&{d.k}_&{raw name_of(s, x.name)}`;
+            bool:of_loop = false;
+            for (int64:j in 0i64...d.loops.count) { if (d.loops[j].name.i == x.name.i) { of_loop = true; } }
+            if (of_loop) { continue; }
+            if (how == 0i64) {
+                drop put_around(s, "__typeof__(", x.name, `) *__omp_all_&{own} = &`);
+                drop put_around(s, "", x.name, ";");
+                drop put_around(s, "__typeof_unqual__(", x.name, `) __omp_was_&{own} = `);
+                drop put_around(s, "", x.name, `; __auto_type __omp_by_&{own} = (`);
+                if (colon < stop) { drop put_own(s, colon + 1i64, stop - colon - 1i64); } else { drop put(s, "1"); }
+                drop put(s, ");");
+                continue;
+            }
+            if (how == 3i64) { drop put_new(s, x.name); continue; }
+            if (how == 1i64) { drop put_around(s, "", x.name, " = "); }
+            else { drop put(s, `*__omp_all_&{d.k}_&{raw name_of(s, x.name)} = `); }
+            drop put(s, `__omp_was_&{own} + (long) &{is (how == 1i64) : "__omp_it_" : "__omp_n_"}&{d.k} * __omp_by_&{own};`);
+        }
+    }
+    pass NIL;
+};
+
+// lastprivate: `how` is 0 for the addresses of everybody's, 1 for each thread's own ones, and 2 for what the last turn leaves.
+pub func:put_last = NIL(Session->:s, Directive->:d, int64:how) {
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        if (c.of != Of.Last) { continue; }
+        int64:k = c.first;
+        while (k >= 0i64) unbounded {                           // the list ends
+            Listed:x = relay listed_at(s, k, c.first + c.count);
+            k = x.next;
+            relay only_a_name(s, x);
+            string:own = `&{d.k}_&{raw name_of(s, x.name)}`;
+            bool:of_loop = false;
+            for (int64:j in 0i64...d.loops.count) {
+                if (d.loops[j].name.i != x.name.i) { continue; }
+                of_loop = true;
+                if (how == 2i64) { drop put_around(s, "", x.name, " = " + raw value_at(d, j, `__omp_n_&{d.k}_&{j}`) + ";"); }
+            }
+            if (how == 0i64) {
+                drop put_around(s, "__typeof__(", x.name, `) *__omp_last_&{own} = &`);
+                drop put_around(s, "", x.name, ";");
+            }
+            else if (how == 1i64) { if (!of_loop && !(raw is_listed(s, d, Of.First, x.name))) { drop put_new(s, x.name); } }
+            else if (raw is_array(s, (raw decl_of(s, x.name)).ty)) {
+                drop put_around(s, `__builtin_memcpy((void *) __omp_last_&{own}, (const void *) &`, x.name, ", sizeof ");
+                drop put_around(s, "", x.name, ");");
+            }
+            else {
+                drop put_around(s, `*__omp_last_&{own} = `, x.name, ";");
+            }
+        }
+    }
+    pass NIL;
+};
+
+// Has the variable of loop `j` to be right after the loop, where nothing says so but `simd`?
+pub func:is_left = bool(Session->:s, Directive->:d, int64:j) never fails {
+    Head:h = d.loops[j];
+    pass (d.parts & SIMD) != 0i64 && h.type_count == 0i64 && !(raw is_listed(s, d, Of.Private, h.name)) && !(raw is_listed(s, d, Of.Last, h.name)) && (raw decl_of(s, h.name)).kind == DKind.Var;
+};
+
+pub func:put_left = NIL(Session->:s, Directive->:d) never fails {
+    for (int64:j in 0i64...d.loops.count) {
+        if (!(raw is_left(s, d, j))) { continue; }
+        SymId:name = d.loops[j].name;
+        drop put_around(s, `__typeof_unqual__(`, name, `) *__omp_var_&{d.k}_&{j} = (void *) &`);
+        drop put_around(s, "", name, ";");
+    }
+    pass NIL;
+};
+
+// A turn with a `scan` in it. With `inclusive(x)`, what's before that adds to x, and what's after sees the sum with that. With `exclusive(x)` the part that
+// sees the sum so far comes first, and then the one that adds. Everybody's x has the sum all the time, as the turns come one after the other.
+pub func:put_scan = NIL(Session->:s, Directive->:d) {
+    int64:stop = d.body + d.body_count;
+    int64:at = d.body;
+    int64:open = 0i64;
+    while (at < stop && !(open == 0i64 && raw is_scan(s, at))) unbounded {              // the body ends
+        if (raw opens(s.omp_tokens[at].kind)) { open += 1i64; }
+        if (raw closes(s.omp_tokens[at].kind)) { open -= 1i64; }
+        at += 1i64;
+    }
+    if (at >= stop) { drop err(s, d.loc, SYN + 112i64, "there should be a `#pragma omp scan` in the middle of this loop"); fail Syntax; }
+    Token:t = s.omp_tokens[at];
+    bool:inclusive = raw reads(s, t.at + 1i64, t.at + t.len, "inclusive");
+    if (!inclusive && !(raw reads(s, t.at + 1i64, t.at + t.len, "exclusive"))) { drop err(s, t.loc, SYN + 111i64, "a scan is `inclusive(...)` or `exclusive(...)`"); fail Syntax; }
+    List<Reduced>:all = raw list_init::<Reduced>(2i64);
+    relay all_with(s, d, @all, Of.Reduction, true);
+    drop put_body_of(s, 0i64, true, 0i64, d.k, d.whole);
+    int64:made = s.omp_out.count;
+    drop put(s, "{");
+    for (int64:i in 0i64...all.count) { drop put(s, raw for_all(all[i])); if (inclusive) { drop put_neutral(s, all[i]); } else { drop put(s, `__omp_own_&{all[i].n}[__omp_i] = __omp_all_&{all[i].n}[__omp_i];`); } }
+    drop put_own(s, d.body, at - d.body);
+    for (int64:i in 0i64...all.count) {
+        if (inclusive) { drop end_reduced(s, all[i]); drop put(s, raw for_all(all[i]) + `__omp_own_&{all[i].n}[__omp_i] = __omp_all_&{all[i].n}[__omp_i];`); }
+        else { drop put(s, raw for_all(all[i])); drop put_neutral(s, all[i]); }
+    }
+    drop put_own(s, at + 1i64, stop - at - 1i64);
+    if (!inclusive) { for (int64:i in 0i64...all.count) { drop end_reduced(s, all[i]); } }
+    drop put(s, "}");
+    s.omp_bodies[s.omp_bodies.count - 1i64].own = s.omp_out.count - made;
+    pass NIL;
+};
+
+pub func:is_scan = bool(Session->:s, int64:i) never fails {
+    Token:t = s.omp_tokens[i];
+    pass t.kind == Tok.Omp && t.len > 0i64 && raw reads(s, t.at, t.at + t.len, "scan");
+};
+
+// The variables that a scan is about, around the loop.
+pub func:begin_scan = NIL(Session->:s, Directive->:d) {
+    if (!d.scans) { pass NIL; }
+    List<Reduced>:all = raw list_init::<Reduced>(2i64);
+    relay all_with(s, d, @all, Of.Reduction, true);
+    // The numbers have to be the same each time.
+    for (int64:i in 0i64...all.count) { drop begin_reduced(s, all[i]); }
+    pass NIL;
+};
+
+// What a turn does: the program's statement, in the loops that aren't shared out.
+pub func:put_turn = NIL(Session->:s, Directive->:d) {
+    if (d.scans) { pass relay put_scan(s, d); }
+    for (int64:j in d.together...d.loops.count) {
+        Head:h = d.loops[j];
+        string:n = `&{d.k}_&{j}`;
+        drop put(s, `for (unsigned long long __omp_c_&{n} = 0; __omp_c_&{n} < __omp_n_&{n}; __omp_c_&{n}++) {`);
+        drop put_variable(s, d, j);
+        drop put(s, " = " + raw value_at(d, j, `__omp_c_&{n}`) + ";");
+    }
+    drop put_body_of(s, d.braces, true, is ((d.parts & FOR) != 0i64) : LOOP_ENDS : 0i64, d.k, d.whole);
+    int64:ordered = raw clause_at(d, Of.Ordered);
+    if (ordered >= 0i64 && d.clauses[ordered].count > 0i64) {
+        OmpBody->:b = @s.omp_bodies[s.omp_bodies.count - 1i64];
+        b.heads = s.omp_heads.count;
+        b.head_count = d.loops.count;
+        b.together = d.together;
+        for (int64:j in 0i64...d.loops.count) { drop list_push(@s.omp_heads, OmpHead{ name: d.loops[j].name, down: d.loops[j].down, points: d.loops[j].points }); }
+    }
+    for (int64:j in d.together...d.loops.count) { drop put(s, "}"); }
+    pass NIL;
+};
+
+// The turns from __omp_lo to __omp_hi, one after the other, with the program's statement in them.
+pub func:put_turns = NIL(Session->:s, Directive->:d) {
+    string:k = `&{d.k}`;
+    int64:n = d.together;
+    drop put(s, "{");
+    if (d.varies) {
+        int64:m = n - 1i64;
+        string:own = `&{k}_&{m}`;
+        // From where the last turns ended on, to the ones that these are about.
+        drop put(s, `while (__omp_lo_&{k} >= __omp_at_&{k} + __omp_n_&{own}) { __omp_at_&{k} += __omp_n_&{own};`);
+        drop put_onwards(s, d);
+        drop put(s, `} unsigned long long __omp_it_&{k} = __omp_lo_&{k}; __omp_c_&{own} = __omp_lo_&{k} - __omp_at_&{k};`);
+        drop put_name(s, d.loops[m].name);
+        drop put(s, " = " + raw value_at(d, m, "__omp_c_" + own) + `; for (;;) { for (; __omp_c_&{own} < __omp_n_&{own} && __omp_it_&{k} < __omp_hi_&{k}; __omp_c_&{own}++, __omp_it_&{k}++, `);
+        drop put_name(s, d.loops[m].name);
+        drop put(s, (is (d.loops[m].down) : " -= " : " += ") + `__omp_s_&{own}) {`);
+        relay put_linear(s, d, 1i64);
+        relay put_turn(s, d);
+        drop put(s, `} if (__omp_it_&{k} >= __omp_hi_&{k}) break; __omp_at_&{k} += __omp_n_&{own};`);
+        drop put_onwards(s, d);
+        drop put(s, "}");
+    }
+    else if (n == 1i64 && !(raw has_clause(d, Of.Linear)) && !(raw has_clause(d, Of.Ordered))) {
+        // As the program wrote it, so that LLVM sees what it's about.
+        Head:h = d.loops[0i64];
+        drop put_variable(s, d, 0i64);
+        drop put(s, " = " + raw value_at(d, 0i64, "__omp_lo_" + k) + `; __typeof__(__omp_a_&{k}_0) __omp_e_&{k} = ` + raw value_at(d, 0i64, "__omp_hi_" + k) + ";");
+        string:compare = is (h.how == Tok.NotEq) : " != " : (is (h.how == Tok.Lt || h.how == Tok.Le) : " < " : " > ");
+        drop put_around(s, "for (; ", h.name, `&{compare}__omp_e_&{k}; `);
+        drop put_around(s, "", h.name, (is (h.down) : " -= " : " += ") + `__omp_s_&{k}_0) {`);
+        relay put_turn(s, d);
+        drop put(s, "}");
+    }
+    else {
+        // How often each has gone round, the innermost one first.
+        drop put(s, `unsigned long long __omp_it_&{k} = __omp_lo_&{k}, __omp_c_&{k} = __omp_lo_&{k};`);
+        int64:i = n;
+        while (i > 0i64) decreases i {
+            i -= 1i64;
+            if (i > 0i64) { drop put(s, `unsigned long long __omp_c_&{k}_&{i} = __omp_c_&{k} % __omp_n_&{k}_&{i}; __omp_c_&{k} /= __omp_n_&{k}_&{i};`); }
+            else { drop put(s, `unsigned long long __omp_c_&{k}_0 = __omp_c_&{k};`); }
+        }
+        for (int64:j in 0i64...n) { drop put_variable(s, d, j); drop put(s, " = " + raw value_at(d, j, `__omp_c_&{k}_&{j}`) + ";"); }
+        drop put(s, `for (; __omp_it_&{k} < __omp_hi_&{k}; __omp_it_&{k}++, `);
+        for (int64:j in 0i64...n) {
+            int64:m = n - 1i64 - j;                             // the innermost one goes on first
+            if (m > 0i64) { drop put(s, `(++__omp_c_&{k}_&{m} < __omp_n_&{k}_&{m}) ? (void) (`); } else { drop put(s, "(void) ("); }
+            drop put_name(s, d.loops[m].name);
+            drop put(s, (is (d.loops[m].down) : " -= " : " += ") + `__omp_s_&{k}_&{m})`);
+            if (m > 0i64) { drop put(s, `: (void) (__omp_c_&{k}_&{m} = 0, `); drop put_name(s, d.loops[m].name); drop put(s, ` = __omp_a_&{k}_&{m}, `); }
+        }
+        for (int64:j in 1i64...n) { drop put(s, ")"); }
+        drop put(s, ") {");
+        relay put_linear(s, d, 1i64);
+        relay put_turn(s, d);
+        drop put(s, "}");
+    }
+    bool:last = raw has_clause(d, Of.Last);
+    bool:leaves = false;                                        // what `simd` is about leaves its variables as the loop would
+    if ((d.parts & SIMD) != 0i64) { for (int64:j in 0i64...n) { if (raw is_left(s, d, j)) { leaves = true; } } }
+    if (last || leaves || raw has_clause(d, Of.Linear)) {
+        drop put(s, `if (__omp_hi_&{k} == __omp_n_&{k}) {`);
+        if (last) { relay put_last(s, d, 2i64); }
+        for (int64:j in 0i64...(is (leaves) : n : 0i64)) { if (raw is_left(s, d, j)) { drop put(s, `*__omp_var_&{k}_&{j} = ` + raw value_at(d, j, `__omp_n_&{k}_&{j}`) + ";"); } }
+        relay put_linear(s, d, 2i64);
+        drop put(s, "}");
+    }
+    pass raw put(s, "}");
+};
+
+// How the turns are shared out: the `(kind, how many at once)` of a clause.
+#[derive(Copy)]
+pub enum:Share = { Even; Chunks; Dynamic; Guided; Runtime; };
+
+pub func:share_of = Share(Session->:s, Directive->:d, Of:of, int64->:chunk, int64->:chunk_count) {
+    <-chunk_count = 0i64;
+    int64:i = raw clause_at(d, of);
+    if (i < 0i64) { pass Share.Even; }
+    int64:order = raw clause_at(d, Of.Order);
+    bool:same_again = order >= 0i64 && raw reads(s, d.clauses[order].first, d.clauses[order].first + d.clauses[order].count, "reproducible");           // so nothing may depend on who's first
+    Clause:c = d.clauses[i];
+    int64:stop = c.first + c.count;
+    int64:colon = raw next_of(s, c.first, stop, Tok.Colon);             // `monotonic:` and its like only allow more, or less
+    int64:from = is (colon < stop) : colon + 1i64 : c.first;
+    int64:comma = raw next_of(s, from, stop, Tok.Comma);
+    if (comma + 1i64 < stop) { <-chunk = comma + 1i64; <-chunk_count = stop - comma - 1i64; }
+    if (raw reads(s, from, stop, "static")) { pass is (comma < stop) : Share.Chunks : Share.Even; }
+    if (of == Of.Schedule) {
+        if (same_again) { pass is (comma < stop) : Share.Chunks : Share.Even; }
+        if (raw reads(s, from, stop, "dynamic")) { pass Share.Dynamic; }
+        if (raw reads(s, from, stop, "guided")) { pass Share.Guided; }
+        if (raw reads(s, from, stop, "runtime")) { pass Share.Runtime; }
+        if (raw reads(s, from, stop, "auto")) { pass Share.Even; }
+    }
+    drop err(s, c.loc, SYN + 111i64, is (of == Of.Schedule) : "a schedule is static, dynamic, guided, auto or runtime" : "a dist_schedule is static");
+    fail Syntax;
+};
+
+pub func:put_chunk = NIL(Session->:s, int64:first, int64:count) never fails {
+    if (count == 0i64) { pass raw put(s, "1"); }
+    drop put(s, "(");
+    drop put_own(s, first, count);
+    pass raw put(s, ")");
+};
+
+pub fixed string:THREADS = "extern int omp_get_num_threads(void); extern int omp_get_thread_num(void);";
+
+// The turns between __omp_f and __omp_t for one of `many`, in one piece or in some, and `inner` makes what's done with one: `lo` to `hi`.
+pub func:begin_even = NIL(Session->:s, string:k, Share:how, int64:chunk, int64:count, string:many, string:who, string:f, string:t, string:lo, string:hi) never fails {
+    drop put(s, `unsigned long long __omp_of_&{k} = &{many}, __omp_me_&{k} = &{who};`);
+    if (how == Share.Chunks) {
+        drop put(s, `unsigned long long __omp_chunk_&{k} = `);
+        drop put_chunk(s, chunk, count);
+        drop put(s, `; for (unsigned long long __omp_at_&{k} = &{f} + __omp_me_&{k} * __omp_chunk_&{k}; __omp_at_&{k} < &{t}; __omp_at_&{k} += __omp_of_&{k} * __omp_chunk_&{k}) {`);
+        pass raw put(s, `unsigned long long &{lo} = __omp_at_&{k}, &{hi} = &{t} - __omp_at_&{k} > __omp_chunk_&{k} ? __omp_at_&{k} + __omp_chunk_&{k} : &{t};`);
+    }
+    drop put(s, `unsigned long long __omp_q_&{k} = (&{t} - &{f}) / __omp_of_&{k}, __omp_r_&{k} = (&{t} - &{f}) % __omp_of_&{k};`);
+    drop put(s, `if (__omp_me_&{k} < __omp_r_&{k}) { __omp_q_&{k}++; __omp_r_&{k} = 0; }`);
+    drop put(s, `unsigned long long &{lo} = &{f} + __omp_q_&{k} * __omp_me_&{k} + __omp_r_&{k}, &{hi} = &{lo} + __omp_q_&{k};`);
+    pass raw put(s, `if (&{lo} < &{hi}) {`);
+};
+
+pub func:put_barrier = NIL(Session->:s) never fails { pass raw put_waiting(s, "GOMP_barrier"); };
+
+// Does the program's own reduction look at what everybody's was? Then nobody may add to that before all have.
+pub func:looks_back = bool(Session->:s, Reduced:r) never fails {
+    if (r.reducer < 0i64) { pass false; }
+    Reducer:by = s.reducers[r.reducer];
+    for (int64:i in by.init...by.init + by.init_count) { if (raw reads(s, i, by.init + by.init_count, "omp_orig")) { pass true; } }
+    pass false;
+};
+
+// The thread's own ones, all of them. With `reduction(task, ...)` tasks take part. Then each thread has a group for its tasks, and is one of those that add to that.
+pub func:begin_all = NIL(Session->:s, List<Reduced>->:all) never fails {
+    bool:back = false;
+    for (int64:i in 0i64...all.count) {
+        Reduced:r = (<-all)[i];
+        back = back || raw looks_back(s, r);
+        if (!r.tasks) { drop begin_reduced(s, r); }
+    }
+    List<Reduced>:shared = raw of_tasks(all);
+    if (shared.count > 0i64) { drop begin_group(s, `t&{shared[0i64].n}`, @shared); drop put(s, "{"); drop join_group(s, `u&{shared[0i64].n}`, @shared); }
+    if (back) { drop put_barrier(s); }
+    pass NIL;
+};
+
+pub func:of_tasks = List<Reduced>(List<Reduced>->:all) never fails {
+    List<Reduced>:some = raw list_init::<Reduced>(2i64);
+    for (int64:i in 0i64...all.count) { if ((<-all)[i].tasks) { drop list_push(@some, (<-all)[i]); } }
+    pass some;
+};
+
+pub func:put_reduced = NIL(Session->:s, List<Reduced>->:all) never fails {
+    if (all.count == 0i64) { pass NIL; }
+    List<Reduced>:shared = raw of_tasks(all);
+    if (shared.count > 0i64) { drop put(s, "}"); drop end_group(s, `t&{shared[0i64].n}`, @shared); }
+    if (shared.count == all.count) { pass NIL; }
+    drop put(s, "{ extern void GOMP_atomic_start(void); extern void GOMP_atomic_end(void); GOMP_atomic_start();");
+    for (int64:i in 0i64...all.count) { if (!(<-all)[i].tasks) { drop end_reduced(s, (<-all)[i]); } }
+    pass raw put(s, "GOMP_atomic_end(); }");
+};
+
+pub func:all_reduced = NIL(Session->:s, Directive->:d, List<Reduced>->:to) { pass relay all_with(s, d, to, Of.Reduction, false); };
+
+// With `scans`, only those that a `scan` is about, and otherwise the rest.
+pub func:all_with = NIL(Session->:s, Directive->:d, List<Reduced>->:to, Of:of, bool:scans) {
+    List<Reduced>:some = raw list_init::<Reduced>(2i64);
+    for (int64:i in 0i64...d.clauses.count) { if (d.clauses[i].of == of) { relay read_reduction(s, d.clauses[i], @some); } }
+    for (int64:i in 0i64...some.count) {
+        Reduced:r = some[i];
+        if (r.scans != scans) { continue; }
+        // A task's own ones are where libgomp has room for them, and so is what a scan goes on with.
+        if (of != Of.Reduction || (d.parts & TASKLOOP) != 0i64 || scans || r.tasks) { r.many = true; }
+        drop list_push(to, r);
+    }
+    pass NIL;
+};

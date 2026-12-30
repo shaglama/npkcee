@@ -138,6 +138,8 @@ pub func:said_by_options = Said(Session->:s, string:names, Said:usual) never fai
 
 // How to say a warning with these names at `loc`: as the last #pragma GCC diagnostic before it has it, or the options, or else as `usual`.
 pub func:said_of = Said(Session->:s, Loc:loc, string:names, Said:usual) never fails {
+    // What npkcee makes for a #pragma omp isn't the program's.
+    if (usual != Said.Error) { for (int64:i in 0i64...s.omp_locs.count) { if (s.omp_locs[i].v == loc.v) { pass Said.Off; } } }
     int64:i = s.changes.count;
     int64:token = is (i > 0i64) : raw token_at(s, loc) : 0i64;
     while (i > 0i64) unbounded {                // each turn goes back

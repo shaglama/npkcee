@@ -13,6 +13,7 @@ use "../lex/literals.npk".*;
 use "../lower/copies.npk".*;
 use "../sema/complex_ops.npk".*;
 use "../sema/convert.npk".*;
+use "../sema/decimal.npk".*;
 use "../sema/called.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/room.npk".*;
@@ -30,6 +31,7 @@ use "./builtins.npk".*;
 use "./declarator.npk".*;
 use "./specifiers.npk".*;
 use "./initializer.npk".*;
+use "./openmp.npk".*;
 use "./scope.npk".*;
 use "./statement.npk".*;
 use "./strings.npk".*;
@@ -55,7 +57,7 @@ func:int_literal = ExprId(Session->:s, Token:t) never fails {
         int64:bits = raw wide_digits(s, t.at + (is (other) : 2i64 : 0i64), t.at + t.len, n.base, @w);
         if (bits == 0i64) { bits = 1i64; }
         bits += is (n.uns) : 0i64 : 1i64;
-        if (bits >= 4096i64) { drop err(s, t.loc, LEX + 41i64, "this number is too large for npkcee's _BitInt"); bits = 4095i64; }
+        if (bits > 65535i64) { drop err(s, t.loc, LEX + 41i64, "this number is too large for a _BitInt"); bits = 65535i64; }
         pass raw wide_expr(s, w, raw bit_int(s, bits, n.uns), t.loc);
     }
     // The first of these that it fits in: C17 6.4.4.1p5.
@@ -84,6 +86,33 @@ func:float_named = TypeId(Session->:s, int64:at, int64:len) never fails {
     pass NO_TYPE;
 };
 
+// 1.5df, 1.5dd and 1.5dl, and 1.5d32 and its like. No type if it's none of these. (0xdd is a number in base 16.)
+func:decimal_named = TypeId(Session->:s, Token:t) never fails {
+    if (t.len > 1i64 && s.text[t.at] == 48u8 && ((s.text[t.at + 1i64] | 32u8) == 120u8 || (s.text[t.at + 1i64] | 32u8) == 98u8)) { pass NO_TYPE; }
+    string[7]:names = [ "df", "dd", "dl", "d32", "d64", "d128", "d64x" ];
+    TypeId[7]:types = [ T_DEC32, T_DEC64, T_DEC128, T_DEC32, T_DEC64, T_DEC128, T_DEC128 ];
+    for (int64:i in 0i64...7i64) {
+        int64:n = names[i].len;
+        bool:same = t.len > n;
+        for (int64:k in 0i64...n) { if (same && (s.text[t.at + t.len - n + k] | 32u8) != names[i].ptr[k]) { same = false; } }
+        // The letters before are digits, or the point.
+        if (same && (s.text[t.at + t.len - n - 1i64] == 46u8 || s.text[t.at + t.len - n - 1i64] >= 48u8 && s.text[t.at + t.len - n - 1i64] <= 57u8)) { pass types[i]; }
+    }
+    pass NO_TYPE;
+};
+
+// Has it a point or an exponent, and no suffix?
+func:is_plain_float = bool(Session->:s, Token:t) never fails {
+    bool:floats = false;
+    if (t.len > 1i64 && (s.text[t.at + 1i64] | 32u8) == 120u8) { pass false; }
+    for (int64:i in 0i64...t.len) {
+        uint8:c = s.text[t.at + i];
+        if (c == 46u8 || (c | 32u8) == 101u8) { floats = true; }
+        else if (!(c >= 48u8 && c <= 57u8) && c != 39u8 && c != 43u8 && c != 45u8) { pass false; }
+    }
+    pass floats;
+};
+
 func:number = ExprId(Session->:s, Token:t) never fails {
     for (int64:i in 1i64...t.len) {
         uint8:c = s.text[t.at + i] | 32u8;
@@ -99,6 +128,16 @@ func:number = ExprId(Session->:s, Token:t) never fails {
         if (raw is_float(s, ty)) { drop tell_newer(s, 26i64, t.loc, LEX + 63i64, "the `i` for an imaginary number"); }
         else { drop tell_extension(s, t.loc, LEX + 63i64, "only GNU C has whole numbers that are imaginary"); }
         pass raw pair(s, raw cast_to(s, raw int_of(s, 0i64, T_INT, t.loc), ty), v, raw complex_of(s, ty), t.loc);
+    }
+    TypeId:decimal = raw decimal_named(s, t);
+    if (s.tens && decimal.i == 0i64 && raw is_plain_float(s, t)) { decimal = T_DEC64; }
+    if (decimal.i != 0i64) {
+        DecRead:d = raw read_dec(s.text[t.at...t.at + t.len], raw kind_of(s, raw plain(decimal)));
+        int64:ending = t.len - d.used;                  // `df` and `DF`, and no mixture
+        bool:mixed = ending == 2i64 && (s.text[t.at + d.used] & 32u8) != (s.text[t.at + d.used + 1i64] & 32u8);
+        if (!d.fine || mixed || ending != 0i64 && d.used + 2i64 != t.len && !(d.used + 4i64 == t.len) && !(d.used + 3i64 == t.len)) { drop err(s, t.loc, LEX + 40i64, `"&{raw spelling(s, t)}" isn't a number that C knows`); }
+        drop tell_newer(s, 23i64, t.loc, LEX + 63i64, "a decimal floating-point number");
+        pass raw dec_expr(s, d.value, raw plain(decimal), t.loc);
     }
     bool:hex = t.len > 1i64 && s.text[t.at] == 48u8 && (s.text[t.at + 1i64] | 32u8) == 120u8;
     bool:floats = false;
@@ -186,6 +225,14 @@ pub func:implicit_function = DeclId(Session->:s, SymId:name, Loc:loc) never fail
 // It can't be a function: it works on the stack of the one that calls it.
 func:is_alloca = bool(Session->:s, SymId:name) never fails { pass !s.opt.no_builtin && raw sym_reads(s, name, "alloca"); };
 
+// signbit and its like are macros, and no library has functions with these names. GCC takes a function that's declared so for its own.
+func:is_signbit = Builtin(Session->:s, SymId:name) never fails {
+    string[6]:names = [ "signbit", "signbitf", "signbitl", "signbitd32", "signbitd64", "signbitd128" ];
+    if (s.opt.no_builtin) { pass Builtin.None; }
+    for (int64:i in 0i64...6i64) { if (raw sym_reads(s, name, names[i])) { pass s.syms[(raw intern(s, "__builtin_" + names[i])).i].builtin; } }
+    pass Builtin.None;
+};
+
 func:named = ExprId(Session->:s, Token:t) {
     DeclId:d = s.syms[t.sym.i].decl;
     if (d.i == 0i64) {
@@ -229,10 +276,16 @@ func:named = ExprId(Session->:s, Token:t) {
             // A declaration says nothing new of a builtin. With <alloca.h>, a program's own `extern void *alloca(size_t);` is one of __builtin_alloca.
             if (s.syms[t.sym.i].builtin != Builtin.None && !x.defined && x.linkage != Linkage.Internal) { pass relay builtin_name(s, t); }
             if (raw at(s, Tok.LParen) && !x.defined && raw is_alloca(s, t.sym)) { pass relay builtin_name(s, t); }
+            if (raw at(s, Tok.LParen) && !x.defined && x.linkage == Linkage.External && raw is_signbit(s, t.sym) != Builtin.None) {
+                Token:own = t;
+                own.sym = raw intern(s, "__builtin_" + raw name_of(s, t.sym));
+                pass relay builtin_name(s, own);
+            }
             pass raw function_node(s, d, t.loc);
         },
         (DKind.Var) {
             if (raw is_bad(x.ty)) { pass raw bad_expr(s, t.loc); }
+            if (s.regions.count > 1i64) { drop check_named(s, d, t); }
             pass raw variable(s, d, t.loc);
         },
         (DKind.Typedef, DKind.None) { relay wrong(s, 30i64, `"&{raw name_of(s, t.sym)}" is a type, and there should be a value here`); }
@@ -243,7 +296,9 @@ func:named = ExprId(Session->:s, Token:t) {
 func:function_name = ExprId(Session->:s, Token:t) never fails {
     if (s.fun.i == 0i64) { drop warn(s, t.loc, TYP + 102i64, `"&{raw spelling(s, t)}" is empty outside of a function`); }
     int64:at = s.bytes.count;
-    SymId:name = s.decls[s.fun.i].name;
+    int64:of = s.fun.i;
+    while (s.decls[of].region != 0i64) unbounded { of = s.decls[of].home; }         // a region of OpenMP is part of the function around it
+    SymId:name = s.decls[of].name;
     int64:p = s.syms[name.i].at;
     int64:stop = p + s.syms[name.i].len;
     while (p < stop) decreases stop - p {

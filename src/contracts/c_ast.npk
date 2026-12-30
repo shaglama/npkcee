@@ -165,6 +165,7 @@ pub struct:Reach = {
     int64:scope;        // it ends with this scope
     bool:in_expression;
     bool:by_defer;      // it begins with a `defer`, and not with something of variable size
+    bool:by_omp;        // it's what a directive of OpenMP is about: there's no jumping out either
 };
 
 // A goto, seen before its label may have been.
@@ -195,6 +196,56 @@ pub struct:StrLit = {
     int64:width;        // of one element, in bytes
     bool:used;
 };
+
+// --- OpenMP: parse/openmp.npk and lower/regions.npk ---------------------------------------------
+
+// Who runs the body of a region: some threads at once, somebody at some time, or the one that comes to it.
+#[derive(Copy)]
+pub enum:RegionKind = { None; Parallel; Teams; Task; Taskloop; Target; };
+
+// What's said of the variables that no clause names.
+#[derive(Copy)]
+pub enum:Unnamed = { Usual; Shared; None; Copied; Fresh; };
+
+// A part of a function that's a function of its own, inside that one.
+#[derive(Copy)]
+pub struct:Region = {
+    RegionKind:kind;
+    int64:fun;          // its declaration
+    Unnamed:rest;
+    int64:first_decl;   // what's declared from here on is its own
+    int64:told;         // the last variable that a message has been about
+    bool:has_numbers;   // of a loop's tasks: which part of the loop it is comes in its first 16 bytes
+    int64:event;        // the variable of a `detach`, which comes first in those
+    int64:size;         // of the bytes that a task is given, once they're counted
+    int64:align;
+    Loc:loc;
+};
+
+pub fixed Region:BLANK_REGION = Region{ kind: RegionKind.None, fun: 0i64, rest: Unnamed.Usual, first_decl: 0i64, told: 0i64, has_numbers: false, event: 0i64, size: 0i64, align: 8i64, loc: NO_LOC };
+
+// What a clause says of the variable `decl` in a region: it's everybody's, or each has a copy.
+#[derive(Copy)]
+pub struct:Named = { int64:region; int64:decl; bool:copied; };
+
+// And the copy that a region has.
+#[derive(Copy)]
+pub struct:Caught = { int64:region; int64:outer; bool:through; int64:inner; bool:by_address; int64:at; bool:filled; };          // `through`: `outer` has only the address
+
+// Of a statement of the program's that comes in the middle of what npkcee made: how many tokens of that follow in `omp_rest`, from `first` on, how many
+// braces are still open, and what `break` would leave. The first `own` tokens after it are the statement, if it has been read before.
+// `what` is libgomp's number for what a `cancel` can end: 1 for the threads, 2 for a loop, 4 for sections and 8 for a task, or 0. Then `k` is the directive's
+// number, and `heads` says where its loops are in `omp_heads`, if some turns wait for others. `kind` has the parts of the directive, and `name` that of a critical one.
+#[derive(Copy)]
+pub struct:OmpBody = { int64:first; int64:count; int64:own; int64:braces; bool:is_loop; int64:what; int64:k; int64:heads; int64:head_count; int64:together; int64:kind; SymId:name; };
+#[derive(Copy)]
+pub struct:OmpHead = { SymId:name; bool:down; bool:points; };
+#[derive(Copy)]
+pub struct:OmpOpen = { int64:body; int64:fun; };
+
+// `#pragma omp declare reduction`
+#[derive(Copy)]
+pub struct:Reducer = { Tok:op; SymId:name; QT:ty; int64:first; int64:count; int64:init; int64:init_count; int64:scope; Loc:loc; };
 
 // --- declarations -----------------------------------------------------------------------------
 
@@ -306,6 +357,9 @@ pub struct:Decl = {
     int64:alone;        // which parameters are `restrict`: a bit for each of the first 62
     int64:promises;     // the last of its attributes with numbers, in the session's list, or -1
     bool:deferred;      // it's what a `defer` has to do
+    int64:placed_by;    // it's where this variable points, and has no place of its own: one of those that a task adds to
+    bool:threadprivate; // OpenMP's, which makes it `tls`
+    int64:region;       // it's what a region of OpenMP has to do: a place in the session's `regions`
     bool:frees;         // another function has the attribute malloc(NAME) with this one's
     int64:room_by;      // alloc_size: which parameter, from 1, says how many bytes there are where the returned pointer points. And
     int64:room_times;   // which one, if there's one, how many times that
@@ -367,7 +421,7 @@ pub fixed Decl:BLANK_DECL = Decl{
     tentative: false, tls: false, param: false, changed: false, is_register: false, in_rsp: false, is_inline: false, is_extern: false, only_inline: false, gnu_inline: false, unavailable: false, deprecated: false, advice: NO_SYM, must_use: false, format: 0i64, format_arg: 0i64, nonnull: 0i64, no_string: false, was_array: false, ahead: false, sentinel: 0i64, inline_alone: false, by_gnu: false, copy_only: false, scope: 0i64, written: 0i64, owner: 0i64, home: 0i64, framed: 0i64, frame: 0i64, chained: 0i64, chosen: false, naked: false, symver: NO_SYM, not_called: NO_SYM, disliked: false, unprotected: false, guarded: false, unwatched: false, nothrow: false, cpu: 0i64, padded: 0i64, padded_before: 0i64, uncounted: false, unchecked: 0i64, says_signed: false, gives_place: false, gives_aligned: 0i64, hints: 0i64, tls_model: 0i64, left_alone: false, clears: NO_SYM, weakref: false, strongly: false, beside: 0i64, same: 0i64, implied: false, old_style: false,
     noreturn: false, inline_always: false, inline_never: false, used: false, seen: false, read: false, unused: false, weak: false, returns_twice: false, nocommon: false, common: false, transparent: false,
     needed: false, known: false, given: false, is_constexpr: false, ctor: 0i64, dtor: 0i64, visibility: Visibility.Unsaid, align: 0i64, v: 0u128, link_name: NO_SYM, section: NO_SYM,
-    alias: NO_SYM, cleanup: NO_DECL, slot: 0i64, slot_of: 0i64, room: 0i64, attrs: 0i64, attrs_too: 0i64, asks: 0i64, asks_for_all: false, asks_by: 0i64, alone: 0i64, promises: -1i64, deferred: false, frees: false, room_by: 0i64, room_times: 0i64, measured: false, counts: false, in_all: 0i64, rooms: 0i64, counted: 0i64, asked: false, tree: 0i64, copy_of: 0i64, init: 0i64, image: 0i64, body: 0i64
+    alias: NO_SYM, cleanup: NO_DECL, slot: 0i64, slot_of: 0i64, room: 0i64, attrs: 0i64, attrs_too: 0i64, asks: 0i64, asks_for_all: false, asks_by: 0i64, alone: 0i64, promises: -1i64, deferred: false, placed_by: 0i64, threadprivate: false, region: 0i64, frees: false, room_by: 0i64, room_times: 0i64, measured: false, counts: false, in_all: 0i64, rooms: 0i64, counted: 0i64, asked: false, tree: 0i64, copy_of: 0i64, init: 0i64, image: 0i64, body: 0i64
 };
 
 // What #pragma weak and #pragma redefine_extname say of a name that isn't declared yet.
