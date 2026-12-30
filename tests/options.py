@@ -21,8 +21,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NPKCEE = ROOT + "/build/npkcee"
-# What Ubuntu's GCC does without being asked, and npkcee doesn't.
-LIKE_NPKCEE = ["-fno-stack-protector", "-fcf-protection=none", "-U_FORTIFY_SOURCE", "-fno-stack-clash-protection"]
+# What Ubuntu's GCC does without being asked, and npkcee doesn't. On some machines, GitHub's among them, it's one that makes code for x86-64-v3.
+LIKE_NPKCEE = ["-fno-stack-protector", "-fcf-protection=none", "-U_FORTIFY_SOURCE", "-fno-stack-clash-protection", "-march=x86-64"]
 wrong = []
 
 
