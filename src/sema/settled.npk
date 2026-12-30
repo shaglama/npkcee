@@ -40,7 +40,7 @@ func:place = Fixed(Session->:s, ExprId:e, bool:reading) never fails {
             if ((!d.lasting || d.tls) && !(reading && d.image != 0i64)) { pass NOT_FIXED; }
             pass raw standing_on(Base.Decl, x.n);
         },
-        (EOp.Fun) { pass raw standing_on(Base.Decl, x.n); },
+        (EOp.Fun) { pass is (s.decls[x.n].home != 0i64) : NOT_FIXED : raw standing_on(Base.Decl, x.n); },
         (EOp.Str) { pass raw standing_on(Base.Str, x.n); },
         (EOp.Member) { pass raw further(raw place(s, x.a, reading), s.members[x.n].offset); },
         (EOp.Part) { pass raw further(raw place(s, x.a, reading), x.n * raw size_of(s, x.ty)); },
@@ -59,7 +59,7 @@ func:fixed_from = Fixed(Session->:s, ExprId:e, bool:reading) never fails {
     pick (x.op) {
         (EOp.Int) { pass raw further(raw standing_on(Base.Nothing, 0i64), x.v =>! int64); },
         (EOp.AddrOf) { pass raw place(s, x.a, reading); },
-        (EOp.LabelAddr) { pass raw standing_on(Base.Label, x.n); },
+        (EOp.LabelAddr) { pass is (s.labels[x.n].fun != s.fun.i) : NOT_FIXED : raw standing_on(Base.Label, x.n); },
         (EOp.Cast) {
             Fixed:f = raw fixed_from(s, x.a, reading);
             if (f.fine && f.base == Base.Nothing && raw is_integer(s, x.ty)) {

@@ -184,6 +184,7 @@ pub struct:Options = {
     bool:never_inline;          // -fno-inline
     int64:align_functions;      // -falign-functions=, or 0
     bool:interposed;            // -fsemantic-interposition: a function that others can see may be another one when the program runs
+    bool:heap_ways;             // -ftrampoline-impl=heap: the address of a function inside another is one on the heap, which libgcc looks after
     bool:no_plt;                // -fno-plt: functions of other files are called by where they are, and not through a table of jumps
     int64:tls_model;            // -ftls-model=, as in Decl
     bool:null_is_place;         // -fno-delete-null-pointer-checks: there can be something at address 0
@@ -241,6 +242,8 @@ pub struct:Session = {
     int64:extent;               // where the values of the last initializer end
     bool:defect;                // the mistake is in npkcee
     bool:big_atomics;           // something needs libatomic's functions for any size
+    bool:uses_heap;             // libgcc's functions for -ftrampoline-impl=heap are called
+    bool:runs_stack;            // instructions on the stack are run: see lower/nested.npk
     bool:unwinds;               // a function has something to undo when a call in it doesn't come back
     bool:careful_registers;     // LLVM has to give them out with care at -O0 too: see lower/asm.npk
     Loc:first_bad;              // the first expression that has no meaning
@@ -343,6 +346,7 @@ pub struct:Session = {
     List<Stmt>:stmts;
     List<Case>:cases;
     List<Label>:labels;
+    List<Link>:links;           // what functions inside others ask those for
     List<Reach>:reaches;        // of this function
     List<Jump>:jumps;
     int64:reach;                // the innermost of `reaches` that's open
@@ -418,7 +422,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, no_headers: false, nameless: false, cpu: 0i64, no_tables: false, exceptions: false, no_cfi: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), comment_level: 3i64, const_strings: false, of_system: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, small_pic: false, optimize: false,
-        wrapv: false, trapv: false, c94: false, c89: false, gnu_inline: false, hides: false, protects_names: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, files_in: Charset.Utf8, strings_in: Charset.Utf8, strings_named: "UTF-8", bits_unsigned: false, comments: false, no_sse: false, no_sse2: false, no_x87: false, features: "", more_words: "", more_flags: raw list_init::<string>(2i64), padded: 0i64, padded_before: 0i64, no_dollars: false, all_in_memory: false, null_is_place: false, pedantic_errors: false, no_plt: false, tls_model: 0i64, fast: 0i64, fused: 0i64, no_errno: false, no_trap: false, unsafe: false, limited: false, never_inline: false, align_functions: 0i64, interposed: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, gcov: "", notes_to: "", counts_to: "", gcov_atomic: false, watched: "", unwatched: "", unwatched_files: "", sanitize: 0i64, goes_on: 0i64, traps: 0i64, minimal: false, scopes: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
+        wrapv: false, trapv: false, heap_ways: false, c94: false, c89: false, gnu_inline: false, hides: false, protects_names: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, files_in: Charset.Utf8, strings_in: Charset.Utf8, strings_named: "UTF-8", bits_unsigned: false, comments: false, no_sse: false, no_sse2: false, no_x87: false, features: "", more_words: "", more_flags: raw list_init::<string>(2i64), padded: 0i64, padded_before: 0i64, no_dollars: false, all_in_memory: false, null_is_place: false, pedantic_errors: false, no_plt: false, tls_model: 0i64, fast: 0i64, fused: 0i64, no_errno: false, no_trap: false, unsafe: false, limited: false, never_inline: false, align_functions: 0i64, interposed: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, gcov: "", notes_to: "", counts_to: "", gcov_atomic: false, watched: "", unwatched: "", unwatched_files: "", sanitize: 0i64, goes_on: 0i64, traps: 0i64, minimal: false, scopes: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
     };
 };
 
@@ -429,7 +433,7 @@ pub func:fresh_tree = NIL(Session->:s) never fails {
     drop list_clear(@s.exprs); drop list_push(@s.exprs, BLANK_EXPR);
     drop list_clear(@s.stmts); drop list_push(@s.stmts, BLANK_STMT);
     drop list_clear(@s.cases); drop list_push(@s.cases, Case{ low: 0u128, high: 0u128, first: NO_EXPR, last: NO_EXPR, label: NO_LABEL, next: 0i64, loc: NO_LOC });
-    drop list_clear(@s.labels); drop list_push(@s.labels, Label{ name: NO_SYM, placed: false, taken: false, spared: false, falls: false, own: 0i64, gone: false, block: 0i64, scope: 0i64, reach: 0i64, loc: NO_LOC });
+    drop list_clear(@s.labels); drop list_push(@s.labels, Label{ name: NO_SYM, placed: false, taken: false, spared: false, falls: false, own: 0i64, gone: false, block: 0i64, scope: 0i64, reach: 0i64, loc: NO_LOC, fun: 0i64, far: false, framed: 0i64, words: 0i64, told: 0i64 }); drop list_clear(@s.links);
     drop list_clear(@s.reaches); drop list_push(@s.reaches, Reach{ outer: 0i64, scope: 0i64, in_expression: false }); drop list_clear(@s.jumps); s.reach = 0i64; s.switch_reach = 0i64;
     drop list_clear(@s.items); drop list_push(@s.items, Item{ offset: 0i64, ty: NO_QT, bit: 0i64, width: 0i64, e: NO_EXPR, next: 0i64 });
     drop list_clear(@s.elist); drop list_clear(@s.sized); drop list_push(@s.sized, Sized{ e: NO_EXPR, ty: NO_QT }); drop list_clear(@s.dops); drop list_clear(@s.pdecls); drop list_clear(@s.sizes); drop list_clear(@s.param_sizes);
@@ -448,7 +452,7 @@ pub func:blank_tree = Tree(int64:of, StmtId:body) never fails {
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
-        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, endless: false, broken_output: false, defect: false, careful_registers: false, big_atomics: false, unwinds: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, endless: false, broken_output: false, defect: false, careful_registers: false, big_atomics: false, unwinds: false, runs_stack: false, uses_heap: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64), embedded: raw list_init::<Embedded>(4i64),
         lines: raw list_init::<int64>(16384i64), roots: raw list_init::<Root>(8i64),
@@ -468,7 +472,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         records: raw list_init::<Record>(64i64), members: raw list_init::<Member>(256i64), decls: raw list_init::<Decl>(1024i64),
         bindings: raw list_init::<Binding>(64i64), kept: raw list_init::<Binding>(4i64), foretold: raw list_init::<Foretold>(4i64), renamed: raw list_init::<Renamed>(4i64), scope: 0i64,
         exprs: raw list_init::<Expr>(1024i64), stmts: raw list_init::<Stmt>(256i64), cases: raw list_init::<Case>(32i64),
-        labels: raw list_init::<Label>(32i64), reaches: raw list_init::<Reach>(8i64), jumps: raw list_init::<Jump>(16i64), reach: 0i64, switch_reach: 0i64, items: raw list_init::<Item>(256i64), sized: raw list_init::<Sized>(16i64), elist: raw list_init::<ExprId>(256i64),
+        labels: raw list_init::<Label>(32i64), links: raw list_init::<Link>(8i64), reaches: raw list_init::<Reach>(8i64), jumps: raw list_init::<Jump>(16i64), reach: 0i64, switch_reach: 0i64, items: raw list_init::<Item>(256i64), sized: raw list_init::<Sized>(16i64), elist: raw list_init::<ExprId>(256i64),
         asms: raw list_init::<AsmStmt>(4i64), asm_operands: raw list_init::<AsmOperand>(4i64), asm_clobbers: raw list_init::<SymId>(4i64),
         asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, tail_wanted: false, in_list: false, switches: 0i64, loops: 0i64, breaks: 0i64,
         dops: raw list_init::<DOp>(32i64), pdecls: raw list_init::<DeclId>(64i64), sizes: raw list_init::<StmtId>(4i64), param_sizes: raw list_init::<StmtId>(4i64),
@@ -494,9 +498,9 @@ pub func:new_session = Session(move Options:opt) never fails {
     drop list_push(@s.params, NO_QT);
     drop list_push(@s.records, Record{
         tag: NO_SYM, ty: NO_TYPE, is_union: false, is_enum: false, complete: false, packed: false, flexible: false, transparent: false,
-        first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64 });
+        first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, varies: false, modified: false, size_in: NO_DECL });
     drop list_push(@s.members, Member{
-        name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC });
+        name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
     drop list_push(@s.decls, BLANK_DECL);
     drop list_push(@s.foretold, Foretold{ name: NO_SYM, weak: false, alias: NO_SYM, link_name: NO_SYM, loc: NO_LOC });
     drop list_push(@s.strs, StrLit{ at: 0i64, len: 0i64, width: 1i64, used: false });

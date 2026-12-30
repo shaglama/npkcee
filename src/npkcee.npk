@@ -17,6 +17,7 @@ use "./driver/machine.npk".*;
 use "./driver/profiles.npk".*;
 use "./driver/running.npk".*;
 use "./driver/sanitizers.npk".*;
+use "./driver/stacks.npk".*;
 use "./driver/usage.npk".*;
 use "./driver/writing.npk".*;
 use "./source/clock.npk".seconds_now;
@@ -1386,6 +1387,29 @@ func:link_checks = bool(Work->:w, string:gcc, List<string>->:words) {
     pass true;
 };
 
+// Functions inside others need a stack that instructions can be run on, where their addresses are taken. GNU's linker sees to that, and says so.
+func:choose_stack = NIL(Work->:w, List<string>->:made, List<string>->:words) never fails {
+    string:who = "";
+    for (int64:i in 0i64...w.link.count) { if (raw stops(w.link[i], "execstack")) { pass NIL; } }           // the command says how it's to be, one way or the other
+    for (int64:i in 0i64...made.count) { if (who.len == 0i64 && raw asks_for_stack((<-made)[i])) { who = (is (i < w.files.count) : w.files[i] + "" : (<-made)[i] + ""); } }
+    // And the libraries in the command's own folders, where they're archives.
+    for (int64:i in 0i64...w.link.count) {
+        if (who.len > 0i64 || !(raw starts(w.link[i], "-l"))) { continue; }
+        string:name = "/lib" + raw part(w.link[i], 2i64, w.link[i].len);
+        for (int64:k in 0i64...w.link.count) {
+            if (!(raw starts(w.link[k], "-L"))) { continue; }
+            string:here = raw part(w.link[k], 2i64, w.link[k].len) + name;
+            if (!w.is_static && raw exists(here + ".so")) { break; }
+            if (raw exists(here + ".a")) { if (raw asks_for_stack(here + ".a")) { who = here + ".a"; } break; }
+        }
+    }
+    if (who.len == 0i64) { pass NIL; }
+    if (!w.quiet) { drop say(`npkcee: warning: "&{who}" takes the address of a function inside another, so the program gets a stack that instructions can be run on`); }
+    drop list_push(words, "-z");
+    drop list_push(words, "execstack");
+    pass NIL;
+};
+
 func:link = NIL(Work->:w, List<string>->:made) {
     string:exe = relay linker(w);
     string:gcc = raw gcc_folder(w);
@@ -1418,6 +1442,7 @@ func:link = NIL(Work->:w, List<string>->:made) {
         drop list_push(@words, is (w.musl) : "/lib/ld-musl-x86_64.so.1" : "/lib64/ld-linux-x86-64.so.2");
     }
     if (w.hardened && !w.only_joined) { drop harden(w, @words); }
+    if (is_lld && !w.only_joined) { drop choose_stack(w, made, @words); }
     if (w.debug.pressed.len > 0i64) { drop list_push(@words, "--compress-debug-sections=" + w.debug.pressed); }
     if (w.sysroot.len > 0i64) { drop list_push(@words, "--sysroot=" + w.sysroot); }
     drop list_push(@words, "-o");

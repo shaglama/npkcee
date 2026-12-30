@@ -22,7 +22,7 @@ int f17[n];                     //~ error TYP-084
 int f18(void) { int x __attribute__((cleanup(none))); return 0; } //~ error TYP-146
 int f19(void) { int x __attribute__((section("here"))); return 0; } //~ warning TYP-145
 const char *outside = __func__; //~ warning TYP-102
-struct vla { int a; } f20(int k) { struct { int a[k]; } s; return (struct vla){ 0 }; } //~ error TYP-061
+struct vla { int a; } f20(int k) { struct { int a[k]; } s; return (struct vla){ 0 }; }
 typedef union { int *i; char *c; } any __attribute__((transparent_union)); int f21(any);
 int f22(double *d) { return f21(d); } //~ error TYP-002
 int f23(int i) { return f21(i); } //~ error TYP-002

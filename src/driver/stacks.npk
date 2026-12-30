@@ -1,0 +1,82 @@
+// Which files ask for a stack that instructions can be run on: see lower/nested.npk.
+//
+// A compiler says so with a section `.note.GNU-stack` that has instructions, as far as its flags go. GNU's linker sees to it by itself, and LLVM's
+// leaves it to whoever calls it.
+
+mod:stacks;
+
+use "../../.nitpick/lib/nfs.npk".*;
+
+fixed int64:SYS_PREAD = 17i64;
+
+func:number_at = int64(wild uint8->:p, int64:at, int64:bytes) never fails {
+    int64:v = 0i64;
+    for (int64:i in 0i64...bytes) { v = v | ((p[at + i] => int64) << (i * 8i64)); }
+    pass v;
+};
+
+// Reads `len` bytes from `from` on. False if they aren't all there.
+func:read_from = bool(int64:file, wild uint8->:to, int64:from, int64:len) never fails {
+    int64:done = 0i64;
+    while (done < len) unbounded {              // each turn reads some, or ends it
+        Result<int64>:r = sys(SYS_PREAD, file, #ptr_add<uint8>(to, done), len - done, from + done);
+        if (r.is_error) { pass false; }
+        if (r.value <= 0i64) { pass false; }
+        done += r.value;
+    }
+    pass true;
+};
+
+// The names of sections end with a 0.
+func:is_note = bool(wild uint8->:names, int64:at, int64:len) never fails {
+    string:name = ".note.GNU-stack";
+    if (at < 0i64 || at + name.len >= len || names[at + name.len] != 0u8) { pass false; }
+    string:here = string_from_bytes(#ptr_add<int8>(names =>! wild int8->, at), name.len);
+    pass raw here.eq(name);
+};
+
+// The object file that begins at `base` of the file.
+func:object_asks = bool(int64:file, int64:base) never fails {
+    wild uint8->:head = alloc(64i64) =>! wild uint8->;
+    defer { dalloc(head =>! wild int8->); }
+    if (!(raw read_from(file, head, base, 64i64)) || raw number_at(head, 0i64, 4i64) != 1179403647i64 || head[4i64] != 2u8) { pass false; }          // 0x7f, "ELF", and 64 bits
+    int64:at = raw number_at(head, 40i64, 8i64);
+    int64:count = raw number_at(head, 60i64, 2i64);
+    int64:names = raw number_at(head, 62i64, 2i64);
+    if (at <= 0i64 || count <= 0i64 || names >= count) { pass false; }
+    wild uint8->:all = alloc(count * 64i64) =>! wild uint8->;
+    defer { dalloc(all =>! wild int8->); }
+    if (!(raw read_from(file, all, base + at, count * 64i64))) { pass false; }
+    int64:len = raw number_at(all, names * 64i64 + 32i64, 8i64);
+    if (len <= 0i64 || len > 1073741824i64) { pass false; }
+    wild uint8->:text = alloc(len) =>! wild uint8->;
+    defer { dalloc(text =>! wild int8->); }
+    if (!(raw read_from(file, text, base + (raw number_at(all, names * 64i64 + 24i64, 8i64)), len))) { pass false; }
+    for (int64:i in 0i64...count) {
+        if (raw is_note(text, raw number_at(all, i * 64i64, 4i64), len)) { pass (raw number_at(all, i * 64i64 + 8i64, 8i64) & 4i64) != 0i64; }
+    }
+    pass false;
+};
+
+// An object file, or an archive with one in it that does.
+pub func:asks_for_stack = bool(string:path) never fails {
+    Result<cstring>:c = to_cstring(path);
+    if (c.is_error) { pass false; }
+    Result<fd>:f = open(c.value, (O_RDONLY => int32) => int64, 0i64);
+    if (f.is_error) { pass false; }
+    fd:open_one = f.value;
+    defer { discard(close(open_one) ?| NIL); }
+    int64:file = (open_one => int32) => int64;
+    wild uint8->:head = alloc(64i64) =>! wild uint8->;
+    defer { dalloc(head =>! wild int8->); }
+    if (!(raw read_from(file, head, 0i64, 8i64))) { pass false; }
+    if (raw number_at(head, 0i64, 8i64) != 738142165265366049i64) { pass raw object_asks(file, 0i64); }              // "!<arch>\n"
+    int64:at = 8i64;
+    while (raw read_from(file, head, at, 60i64)) unbounded {            // each turn goes to the next file in it
+        int64:size = 0i64;
+        for (int64:i in 48i64...58i64) { if (head[i] >= 48u8 && head[i] <= 57u8) { size = size * 10i64 + (head[i] => int64) - 48i64; } }
+        if (raw object_asks(file, at + 60i64)) { pass true; }
+        at = at + 60i64 + size + (size & 1i64);
+    }
+    pass false;
+};

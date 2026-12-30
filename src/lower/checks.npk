@@ -17,6 +17,7 @@ use "../sema/operators.npk".*;
 use "../sema/room.npk".*;
 use "../sema/types.npk".*;
 use "./build.npk".*;
+use "./nested.npk".*;
 use "./calls.npk".*;
 use "./values.npk".*;
 
@@ -243,7 +244,7 @@ func:length_at = int64(Session->:s, ExprId:e, QT->:whole) never fails {
     if (raw is_variable(s, <-whole)) {
         int64:keeper = raw length_of_array(s, <-whole);
         if (keeper == 0i64) { pass 0i64; }
-        pass raw load_m(s, M_I64, raw slot_address(s, raw slot_for(s, keeper)), 8i64, false);
+        pass raw load_m(s, M_I64, raw variable_slot(s, keeper), 8i64, false);
     }
     if (len < 0i64) { pass 0i64; }
     if (!inner && raw may_be_longer(s, <-whole, s.opt.strict_ends) && raw may_go_on(s, v)) { pass 0i64; }
@@ -258,6 +259,7 @@ func:length_of_array = int64(Session->:s, QT:ty) never fails {
 
 // The step `x` goes `by` elements on from `p`. If `reached`, there has to be one there.
 pub func:check_moved = NIL(Session->:s, Expr:x, int64:p, int64:by, bool:reached) never fails {
+    if (x.loc.v == 0i64) { pass NIL; }              // npkcee's own way to a member: see far_member in sema/operators.npk
     s.cir.doing = x.loc;
     if (raw wants(s, SAN_BOUNDS)) {
         QT:whole = NO_QT;

@@ -145,6 +145,7 @@ pub func:size_expr = ExprId(Session->:s, QT:ty, Loc:loc) never fails {
     TypeDesc:d = raw desc(s, ty);
     if (!(raw is_variable(s, ty))) { pass raw int_of(s, raw size_of(s, ty), T_ULONG, loc); }
     if (d.len == VLA_LEN) { pass raw value_of(s, raw variable(s, d.vla, loc)); }
+    if (d.kind == TKind.Record) { pass raw value_of(s, raw variable(s, s.records[d.rec.i].size_in, loc)); }
     ExprId:one = raw size_expr(s, d.elem, loc);
     pass raw made(s, EOp.Mul, raw int_of(s, d.len, T_ULONG, loc), one, raw plain(T_ULONG), loc);
 };
@@ -661,9 +662,30 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
 pub func:member_node = ExprId(Session->:s, ExprId:of, MemberId:m, Loc:loc) never fails {
     Expr:r = s.exprs[of.i];
     QT:ty = raw qualified(s, s.members[m.i].ty, r.ty.q & ~Q_ATOMIC & ~Q_ALIGN);
+    if (s.members[m.i].at_in.i != 0i64) { pass raw far_member(s, of, m, ty, loc); }
     Expr:e = raw node(EOp.Member, ty, of, NO_EXPR, loc);
     e.n = m.i;
     e.lval = r.lval;
+    pass raw add_expr(s, e);
+};
+
+// One whose place is only known when the program runs: `*(T *)((char *)&of + at_in)`, and from there on it's as if it were the first member of a
+// struct of its own.
+func:far_member = ExprId(Session->:s, ExprId:of, MemberId:m, QT:ty, Loc:loc) never fails {
+    Member:x = s.members[m.i];
+    QT:bytes = raw pointer_to(s, raw plain(T_CHAR));
+    Expr:start = raw node(EOp.AddrOf, raw pointer_to(s, raw type_of(s, of)), of, NO_EXPR, loc);
+    ExprId:p = raw cast_to(s, raw add_expr(s, start), bytes);
+    // These aren't the program's own steps, so they have no place in it.
+    p = raw binary(s, EOp.Add, p, raw value_of(s, raw variable(s, x.at_in, NO_LOC)), NO_LOC);
+    if (!x.is_bits) {
+        p = raw binary(s, EOp.Add, p, raw int_of(s, x.offset, T_ULONG, NO_LOC), NO_LOC);
+        QT:there = is (x.align < raw align_of(s, ty)) : raw aligned_as(s, ty, x.align) : ty;
+        pass raw target(s, raw cast_to(s, p, raw pointer_to(s, there)), loc);
+    }
+    Expr:e = raw node(EOp.Member, ty, raw target(s, p, loc), NO_EXPR, loc);
+    e.n = m.i;
+    e.lval = true;
     pass raw add_expr(s, e);
 };
 

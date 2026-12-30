@@ -29,6 +29,7 @@ func:tell_of = NIL(Session->:s, Decl:d) never fails {
         if (!d.seen) { drop say_unused(s, d.loc, " unused-local-typedefs unused-local-typedef unused all ", d.name, "is a type that nobody uses here"); }
         pass NIL;
     }
+    if (d.kind == DKind.Func && d.home != 0i64 && !d.seen && !d.is_inline) { drop say_unused(s, d.loc, " unused-function unused all ", d.name, "is a function that nobody uses"); }
     if (d.kind != DKind.Var || d.read) { pass NIL; }
     if (d.param) {
         if (!d.seen) { pass raw say_unused(s, d.loc, " unused-parameter unused-extra ", d.name, "is a parameter that nobody uses"); }
@@ -64,7 +65,7 @@ pub func:tell_unused_labels = NIL(Session->:s) never fails {
     if (raw nobody_asks(s)) { pass NIL; }
     for (int64:i in 1i64...s.labels.count) {
         Label:l = s.labels[i];
-        bool:wanted = l.taken || l.spared || l.name.i == 0i64 || !l.placed;
+        bool:wanted = l.fun != s.fun.i || l.far || l.taken || l.spared || l.name.i == 0i64 || !l.placed;
         for (int64:k in 0i64...s.jumps.count) { if (s.jumps[k].label.i == i) { wanted = true; break; } }
         if (!wanted) { drop say_unused(s, l.loc, " unused-label unused all ", l.name, "is a label that nothing jumps to"); }
     }

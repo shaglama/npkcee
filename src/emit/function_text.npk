@@ -185,17 +185,24 @@ func:ext_name = string(int64:ext) never fails {
 
 pub func:pass_text = string(Pass:p) never fails {
     if (p.byval > 0i64) { pass `ptr byval([&{p.byval} x i8]) align &{p.align}`; }
+    if (p.chain) { pass "ptr nest"; }
     if (p.sret > 0i64) { pass `ptr sret([&{p.sret} x i8]) align &{p.align}`; }
     if (p.ext != 0i64) { pass raw machine_name(p.ty) + (is (p.ext == 1i64) : " zeroext" : " signext"); }
     pass raw machine_name(p.ty) + (is (p.solid) : " nonnull" : "");
 };
 
+// Is this the frame of the function around the one that's called, which has no use for it?
+func:is_spare = bool(Session->:s, Ins:x, Pass:p) never fails { pass p.chain && s.decls[s.cir.ins[x.a].n].chained == 2i64; };
+
 func:put_arguments = NIL(Session->:s, Ins:x) never fails {
+    bool:some = false;
     for (int64:i in 0i64...x.count) {
         Pass:p = s.cir.args[x.n + i];
-        drop put_code(s, (is (i > 0i64) : ", " : "(") + raw pass_text(p) + " " + raw operand(s, p.val));
+        if (raw is_spare(s, x, p)) { continue; }
+        drop put_code(s, (is (some) : ", " : "(") + raw pass_text(p) + " " + raw operand(s, p.val));
+        some = true;
     }
-    pass raw put_code(s, is (x.count > 0i64) : ")" : "()");
+    pass raw put_code(s, is (some) : ")" : "()");
 };
 
 // What can be long is written as it comes, and a string is made of the rest.
@@ -204,7 +211,7 @@ func:call_text = string(Session->:s, Ins:x) never fails {
     string:t = is (x.op == IOp.Invoke) : "invoke " + ret + " " : (is (x.sig.tail) : "musttail call " : "call ") + ret + " ";
     if (x.sig.variadic) {
         t = t + "(";
-        for (int64:i in 0i64...x.sig.fixed_count) { t = t + raw machine_name(s.cir.args[x.n + i].ty) + ", "; }
+        for (int64:i in 0i64...x.sig.fixed_count) { if (!(raw is_spare(s, x, s.cir.args[x.n + i]))) { t = t + raw machine_name(s.cir.args[x.n + i].ty) + ", "; } }
         t = t + "...) ";
     }
     Ins:whom = s.cir.ins[x.a];
@@ -301,6 +308,13 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
         (Intrin.IsConstant) { pass `call i1 @llvm.is.constant.&{is (raw is_float_m(s.cir.ins[x.a].ty)) : raw float_suffix(s.cir.ins[x.a].ty) : (is (s.cir.ins[x.a].ty == M_PTR) : "p0" : raw machine_name(s.cir.ins[x.a].ty))}(&{a})`; },
         (Intrin.Setjmp) { pass `call i32 @llvm.eh.sjlj.setjmp(&{a}) returns_twice`; },
         (Intrin.Longjmp) { pass `call void @llvm.eh.sjlj.longjmp(&{a})`; },
+        (Intrin.ReadTop) { pass `call i64 @llvm.read_volatile_register.i64(metadata !{!"rsp"})`; },
+        (Intrin.WriteTop) { pass `call void @llvm.write_register.i64(metadata !{!"rsp"}, &{a})`; },
+        (Intrin.MakeWay) {
+            if (x.n == 1i64) { pass `call void @__gcc_nested_func_ptr_created(&{raw typed(s, x.c)}, &{raw typed(s, x.b)}, &{a})`; }
+            pass `call void @llvm.init.trampoline(&{a}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)})`;
+        },
+        (Intrin.Way) { pass `call ptr @llvm.adjust.trampoline(&{a})`; },
         (Intrin.Trap) { pass "call void @llvm.trap()"; },
         (Intrin.Abort) { pass `call void @llvm.trap() "trap-func-name"="abort"`; },          // which is a call of that
         (Intrin.DebugTrap) { pass "call void @llvm.debugtrap()"; },
@@ -436,6 +450,7 @@ func:rounded_text = string(Session->:s, Ins:x) never fails {
 
 func:write_step = NIL(Session->:s, int64:n) never fails {
     Ins:x = s.cir.ins[n];
+    x.is_volatile = x.is_volatile || s.cir.lands;            // whoever jumps here from another function finds the variables as they are
     string:vol = is (x.is_volatile) : "volatile " : "";
     string:made = "  ";
     if (x.ty != M_NONE) { made = `  %v&{n} = `; }
@@ -461,9 +476,9 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
             if (s.opt.direct && x.b == 0i64 && x.n <= 64i64 && !x.is_volatile) { t = raw clear_directly(s, n, x); }
         },
         (IOp.LibCopy, IOp.LibMove) {
-            t = `call void @llvm.&{is (x.op == IOp.LibCopy) : "memcpy" : "memmove"}.p0.p0.i64(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i1 false)`;
+            t = `call void @llvm.&{is (x.op == IOp.LibCopy) : "memcpy" : "memmove"}.p0.p0.i64(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i1 &{x.is_volatile})`;
         },
-        (IOp.LibFill) { t = `call void @llvm.memset.p0.i64(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i1 false)`; },
+        (IOp.LibFill) { t = `call void @llvm.memset.p0.i64(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i1 &{x.is_volatile})`; },
         (IOp.Alloca) { t = `alloca i8, &{raw typed(s, x.a)}, align &{x.n}`; },
         (IOp.StackSave) { t = "call ptr @llvm.stacksave.p0()"; },
         (IOp.StackRestore) { t = `call void @llvm.stackrestore.p0(&{raw typed(s, x.a)})`; },
@@ -518,6 +533,7 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         },
         (IOp.Ret) {
             if (x.n == 1i64 && x.ty2 != M_NONE) { pass raw put_code(s, `  ret &{raw pair_name(x.ty, x.ty2)} &{raw operand(s, x.a)}` + "\n"); }           // what a call gave, as it came
+            for (int64:i in 0i64...s.cir.heap_ways) { drop put_code(s, "  call void @__gcc_nested_func_ptr_deleted()\n"); }
             if (s.cir.clears && x.n == 0i64) { drop put_code(s, raw clearing()); }
             if (x.ty2 != M_NONE) {
                 string:both = raw pair_name(x.ty, x.ty2);
@@ -660,6 +676,7 @@ func:grows = bool(Session->:s) never fails {
 pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (raw is_beside(s, f.i)) { s.decls[f.i].beside = 1i64; }
     else if (s.decls[f.i].beside != 0i64) { s.decls[f.i].beside = 2i64; }
+    if (s.decls[f.i].home != 0i64 && s.decls[f.i].chained == 0i64) { s.decls[f.i].chained = 2i64; }
     Decl:d = s.decls[f.i];
     int64:covered = raw cover(s, f);
     int64:counters = s.covered[covered].counters;
@@ -667,8 +684,13 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     int64:at = s.code.count;
     int64:first = s.refs.count;
     drop put_code(s, `&{raw return_words(s, d)}&{raw ext_name(s.cir.ret_ext)}&{raw pair_name(s.cir.ret, s.cir.ret2)} &{raw body_name(s, f.i)}(`);
-    for (int64:i in 0i64...s.cir.params.count) { drop put_code(s, `&{is (i > 0i64) : ", " : ""}&{raw pass_text(s.cir.params[i])} %p&{i}`); }
-    if ((raw desc(s, d.ty)).proto == Proto.Variadic) { drop put_code(s, is (s.cir.params.count > 0i64) : ", ..." : "..."); }
+    bool:some = false;
+    for (int64:i in 0i64...s.cir.params.count) {
+        if (s.cir.params[i].chain && d.chained == 2i64) { continue; }
+        drop put_code(s, `&{is (some) : ", " : ""}&{raw pass_text(s.cir.params[i])} %p&{i}`);
+        some = true;
+    }
+    if ((raw desc(s, d.ty)).proto == Proto.Variadic) { drop put_code(s, is (some) : ", ..." : "..."); }
     drop put_code(s, ")");
     if (d.inline_always && !d.naked) { drop put_code(s, " alwaysinline"); }
     if ((d.inline_never || s.opt.never_inline || (d.hints & (HINT_ALONE | HINT_NO_OPT)) != 0i64) && !d.inline_always || d.naked) { drop put_code(s, " noinline"); }

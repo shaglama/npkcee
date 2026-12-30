@@ -446,6 +446,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-mred-zone")) { s.opt.no_red_zone = false; }
         else if (raw a.eq("-fms-extensions") || raw a.eq("-fplan9-extensions")) { s.opt.ms = true; }
         else if (raw a.eq("-fcommon")) { s.opt.common = true; }
+        else if (raw a.eq("-ftrampoline-impl=heap")) { s.opt.heap_ways = true; }
+        else if (raw a.eq("-ftrampoline-impl=stack")) { s.opt.heap_ways = false; }
         else if (raw a.eq("-fno-plt")) { s.opt.no_plt = true; }
         else if (raw a.eq("-fplt")) { s.opt.no_plt = false; }
         else if (raw starts(a, "-ftls-model=") && (raw tls_model(string_slice(a, 12i64, a.len) ?| "")) != 0i64) { s.opt.tls_model = raw tls_model(string_slice(a, 12i64, a.len) ?| ""); }

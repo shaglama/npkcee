@@ -16,6 +16,7 @@ use "../emit/debug.npk".*;
 use "./asm.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
+use "./nested.npk".*;
 use "./values.npk".*;
 
 pub func:block_of = int64(Session->:s, int64:label) never fails {
@@ -45,6 +46,7 @@ func:undo_one = NIL(Session->:s, int64:u) never fails {
     if (raw is_variable(s, s.decls[d].ty)) {
         int64:saved = raw load_m(s, M_PTR, raw slot_address(s, s.decls[d].init), 8i64, false);
         discard(raw op2(s, IOp.StackRestore, M_NONE, saved, 0i64));
+        drop note_top(s);
         pass NIL;
     }
     if (s.decls[d].cleanup.i != 0i64) { drop call_with_address(s, s.decls[d].cleanup, raw slot_address(s, raw slot_for(s, d))); }
@@ -75,6 +77,7 @@ pub func:shared_undo = int64(Session->:s, int64:a, int64:b) never fails {
 
 // A goto.
 pub func:jump_to = NIL(Session->:s, int64:label) never fails {
+    if (!(raw is_home(s, s.labels[label].fun))) { pass raw jump_out(s, label); }
     drop undo_to(s, raw shared_undo(s, s.cir.undo_now, s.labels[label].scope));
     pass raw go_to(s, raw block_of(s, label));
 };
@@ -145,7 +148,7 @@ func:may_end = bool(Session->:s, Decl:v) never fails {
 };
 
 func:choose_ends = NIL(Session->:s, StmtId:body) never fails {
-    bool:some = s.opt.optimize || s.opt.scopes;
+    bool:some = (s.opt.optimize || s.opt.scopes) && !s.cir.lands;
     bool:any_goto = false;
     int64:locals = 0i64;
     for (int64:i in 1i64...s.stmts.count) {
@@ -233,7 +236,9 @@ func:local = NIL(Session->:s, Stmt:st) never fails {
         ExprId:size = raw size_expr(s, d.ty, d.loc);
         Ins:a = raw step(IOp.Alloca, M_PTR, raw value(s, size), 0i64);
         a.n = is (d.align > 16i64) : d.align : 16i64;
+        if (raw align_of(s, d.ty) > a.n) { a.n = raw align_of(s, d.ty); }
         drop store_m(s, raw slot_address(s, slot), raw add(s, a), 8i64, false);
+        drop note_top(s);
         if (st.item == -1i64) {
             Ins:z = raw step(IOp.Clear, M_NONE, raw load_m(s, M_PTR, raw slot_address(s, slot), 8i64, false), raw value(s, size));
             z.m = a.n;

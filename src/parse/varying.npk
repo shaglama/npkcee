@@ -1,0 +1,118 @@
+// GNU's structs and unions with a member whose length isn't constant:
+//
+//     void f(int n) { struct { int count; char text[n]; double last; } s; ... }
+//
+// The places of what comes after such a member, and the size of it all, are only known when the program runs. They're worked out where the struct is
+// written, as the size of an array is, and kept in variables that nothing names: a member's place is `at_in`, if it has one, and `offset` more bytes.
+
+mod:varying;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/layout.npk".*;
+use "../sema/operators.npk".*;
+use "../sema/types.npk".*;
+use "./declarator.npk".*;
+use "./scope.npk".*;
+
+// So many bits from the start, and what the variable `base` has in bytes, if there is one. That's a multiple of `known`.
+#[derive(Copy)]
+struct:Far = { DeclId:base; int64:bits; int64:known; };
+
+func:in_bytes = ExprId(Session->:s, Far:f, Loc:loc) never fails {
+    ExprId:more = raw int_of(s, f.bits / 8i64, T_ULONG, loc);
+    pass is (f.base.i == 0i64) : more : raw binary(s, EOp.Add, raw value_of(s, raw variable(s, f.base, loc)), more, loc);
+};
+
+func:put_away = DeclId(Session->:s, ExprId:e, Loc:loc) never fails {
+    DeclId:d = raw hidden_variable(s, raw plain(T_ULONG), loc);
+    drop kept(s, d, raw cast_to(s, e, raw plain(T_ULONG)), loc);
+    pass d;
+};
+
+// On to the next multiple of `align` bytes.
+func:onward = Far(Session->:s, Far:f, int64:align, Loc:loc) never fails {
+    Far:r = f;
+    r.bits = raw up_to(f.bits, 8i64);
+    if (f.base.i == 0i64 || f.known % align == 0i64) { r.bits = raw up_to(r.bits, align * 8i64); pass r; }
+    r.bits += (align - 1i64) * 8i64;
+    ExprId:up = raw binary(s, EOp.BitAnd, raw in_bytes(s, r, loc), raw int_of(s, 0i64 - align, T_ULONG, loc), loc);
+    r.base = raw put_away(s, up, loc);
+    r.bits = 0i64;
+    r.known = align;
+    pass r;
+};
+
+pub func:some_vary = bool(Session->:s, List<Field>->:fields) never fails {
+    for (int64:i in 0i64...fields.count) { if (raw is_variable(s, (<-fields)[i].m.ty)) { pass true; } }
+    pass false;
+};
+
+// The same as lay_out in sema/layout.npk, for a record in which some member's size varies.
+pub func:lay_out_varying = NIL(Session->:s, RecordId:r, List<Field>->:fields, bool:packed, int64:asked, int64:pack, Loc:loc) never fails {
+    bool:is_union = s.records[r.i].is_union;
+    int64:first = s.members.count;
+    Far:start = Far{ base: NO_DECL, bits: 0i64, known: 1i64 };
+    Far:at = start;
+    Far:largest = start;                    // of a union's
+    int64:align = 1i64;
+    for (int64:i in 0i64...fields.count) {
+        Field:f = (<-fields)[i];
+        Member:m = f.m;
+        if (is_union) { at = start; }
+        int64:own = raw align_of(s, m.ty);
+        int64:a = is (packed || f.packed) : 1i64 : own;
+        if (f.asked > a) { a = f.asked; }
+        a = raw capped(a, pack);
+        if (m.is_bits) {
+            if (at.base.i != 0i64 && at.known < own) { at = raw onward(s, at, own, f.loc); }
+            int64:box = raw size_of(s, m.ty) * 8i64;
+            if (m.width == 0i64) { at = raw onward(s, at, own, f.loc); a = 1i64; }
+            else if (!packed && !f.packed && at.bits % (own * 8i64) + m.width > box) { at.bits = raw up_to(at.bits, own * 8i64); }
+            m.offset = at.bits / 8i64;
+            m.bit = at.bits % 8i64;
+            if (m.name.i == 0i64) { a = 1i64; }
+        }
+        else { at = raw onward(s, at, a, f.loc); m.offset = at.bits / 8i64; m.align = a; }
+        if (a > align) { align = a; }
+        m.at_in = at.base;
+        if (m.is_bits) { at.bits += m.width; }
+        else if (raw is_variable(s, m.ty)) {
+            at.base = raw put_away(s, raw binary(s, EOp.Add, raw in_bytes(s, at, f.loc), raw size_expr(s, m.ty, f.loc), f.loc), f.loc);
+            at.bits = 0i64;
+            at.known = raw least_of(a, own);
+        }
+        else { at.bits += raw size_of(s, m.ty) * 8i64; if (raw is_array(s, m.ty) && !(raw is_complete(s, m.ty))) { s.records[r.i].flexible = true; } }
+        if (is_union) {
+            if (at.base.i == 0i64 && largest.base.i == 0i64) { if (at.bits > largest.bits) { largest = at; } }
+            else {
+                DeclId:one = raw put_away(s, raw in_bytes(s, raw onward(s, at, 1i64, f.loc), f.loc), f.loc);
+                DeclId:other = raw put_away(s, raw in_bytes(s, raw onward(s, largest, 1i64, f.loc), f.loc), f.loc);
+                ExprId:p = raw value_of(s, raw variable(s, one, f.loc));
+                ExprId:q = raw value_of(s, raw variable(s, other, f.loc));
+                largest = Far{ base: raw put_away(s, raw choice(s, raw binary(s, EOp.Gt, p, q, f.loc), p, q, f.loc), f.loc), bits: 0i64, known: 1i64 };
+            }
+        }
+        drop list_push(@s.members, m);
+    }
+    if (asked > align) { align = asked; }
+    Far:all = raw onward(s, is (is_union) : largest : at, align, loc);
+    s.records[r.i].first = first;
+    s.records[r.i].count = fields.count;
+    s.records[r.i].complete = true;
+    s.records[r.i].packed = packed;
+    s.records[r.i].varies = true;
+    DeclId:size = raw put_away(s, raw in_bytes(s, all, loc), loc);
+    s.records[r.i].size_in = size;
+    int64:t = s.records[r.i].ty.i;
+    s.types[t].size = 0i64;
+    s.types[t].align = align;
+    s.types[t].complete = true;
+    pass NIL;
+};
+
+func:least_of = int64(int64:a, int64:b) pure never fails { pass is (a < b) : a : b; };

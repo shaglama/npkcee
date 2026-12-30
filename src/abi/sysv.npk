@@ -197,6 +197,11 @@ pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
         }
         pass h;
     }
+    // GNU's struct of variable size: only a function inside another can have one, so nobody else has to agree. Where it is goes for it.
+    if (raw is_variable(s, ty)) {
+        if (returned) { h.way = Way.Memory; h.t1 = M_NONE; } else { h.t1 = M_PTR; h.whole = 1i64; }
+        pass h;
+    }
     bool:cplx = raw is_complex(s, ty);
     if (!cplx && !(raw is_record(s, ty))) {
         if (raw is_void(s, ty)) { h.way = Way.Nothing; h.size = 0i64; pass h; }

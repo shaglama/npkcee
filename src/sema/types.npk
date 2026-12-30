@@ -223,7 +223,7 @@ pub func:new_record = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_en
     drop list_push(@s.types, d);
     drop list_push(@s.records, Record{
         tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false,
-        flexible: false, transparent: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64 });
+        flexible: false, transparent: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, varies: false, modified: false, size_in: NO_DECL });
     pass RecordId{ i: r };
 };
 
@@ -257,6 +257,7 @@ pub func:innermost = QT(Session->:s, QT:t) never fails {
 
 pub func:is_variable = bool(Session->:s, QT:t) never fails {
     TypeDesc:d = s.types[t.t.i];
+    if (d.kind == TKind.Record) { pass s.records[d.rec.i].varies; }
     if (d.kind != TKind.Array) { pass false; }
     pass d.len == VLA_LEN || raw is_variable(s, d.elem);
 };
@@ -267,6 +268,7 @@ pub func:is_modified = bool(Session->:s, QT:t) never fails {
     pick (d.kind) {
         (TKind.Array) { pass d.len == VLA_LEN || raw is_modified(s, d.elem); },
         (TKind.Pointer, TKind.Function) { pass raw is_modified(s, d.elem); },
+        (TKind.Record) { pass s.records[d.rec.i].modified; },
         (*) { pass false; }
     }
 };
@@ -362,7 +364,8 @@ pub func:same_records = bool(Session->:s, RecordId:a, RecordId:b) never fails {
         }
         pass true;
     }
-    if (s.types[x.ty.i].align != s.types[y.ty.i].align || s.types[x.ty.i].size != s.types[y.ty.i].size) { pass false; }
+    bool:varies = x.varies || y.varies;             // then an array with a constant length goes with one that has another
+    if (s.types[x.ty.i].align != s.types[y.ty.i].align || s.types[x.ty.i].size != s.types[y.ty.i].size && !varies) { pass false; }
     // One that points to itself is asked about again on the way.
     for (int64:i in 0i64...s.beside.count / 2i64) { if (s.beside[2i64 * i] == a.i && s.beside[2i64 * i + 1i64] == b.i) { pass true; } }
     drop list_push(@s.beside, a.i);
@@ -375,7 +378,7 @@ pub func:same_records = bool(Session->:s, RecordId:a, RecordId:b) never fails {
             // A union's members can be in another order.
             for (int64:k in 0i64...y.count) { if (s.members[y.first + k].name.i == m.name.i) { n = s.members[y.first + k]; } }
         }
-        alike = m.name.i == n.name.i && m.is_bits == n.is_bits && m.width == n.width && m.offset == n.offset && m.bit == n.bit;
+        alike = m.name.i == n.name.i && m.is_bits == n.is_bits && m.width == n.width && (varies || m.offset == n.offset && m.bit == n.bit);
         if (alike) {
             bool:inner = m.name.i == 0i64 && !m.is_bits && s.types[m.ty.t.i].kind == TKind.Record && s.types[n.ty.t.i].kind == TKind.Record;
             alike = is (inner) : raw same_records(s, s.types[m.ty.t.i].rec, s.types[n.ty.t.i].rec) : raw compatible(s, m.ty, n.ty);

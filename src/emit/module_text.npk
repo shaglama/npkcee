@@ -330,7 +330,7 @@ func:passed_on = string(Session->:s, int64:n, string:own) never fails {
     pass t + `  ret &{ret}&{is (nothing) : "" : " %r"}` + "\n}\n";
 };
 
-func:plain_pass = Pass(int64:ty) never fails { pass Pass{ val: 0i64, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false }; };
+func:plain_pass = Pass(int64:ty) never fails { pass Pass{ val: 0i64, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false, chain: false }; };
 
 func:write_pool = NIL(NioW->:out, List<uint8>->:pool, int64:from, int64:len) {
     int64:at = from;
@@ -444,6 +444,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     relay nio_put(out, `source_filename = "&{raw quoted(raw mapped(@s.opt.debug_paths, raw name_of(s, s.files[s.main_file.i].name)))}"` + "\n");
     relay nio_put(out, `target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"` + "\n");
     relay nio_put(out, `target triple = "x86_64-unknown-linux-gnu"` + "\n\n");
+    if (s.runs_stack) { relay nio_put(out, `module asm "&{raw quoted(".section .note.GNU-stack,\"x\",@progbits")}"` + "\n"); }
     for (int64:i in 0i64...s.file_asm.count) { relay nio_put(out, `module asm "&{raw quoted(raw name_of(s, s.file_asm[i]))}"` + "\n"); }
     for (int64:i in 0i64...s.globals.count) {
         Decl:d = s.decls[s.globals[i].i];
@@ -519,6 +520,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         if (s.opt.counts_to.len > 0i64) { relay nio_put(out, raw coverage_text(s, @covered, stamp)); }
     }
     if (s.tells.count > 0i64) { relay nio_put(out, raw tells_text(s)); }
+    if (s.uses_heap) { relay nio_put(out, "\ndeclare void @__gcc_nested_func_ptr_created(ptr, ptr, ptr)\ndeclare void @__gcc_nested_func_ptr_deleted()\n"); }
     if (s.unwinds) { relay nio_put(out, "\ndeclare i32 @__gcc_personality_v0(...)\n"); }
     string:asks = (is (s.opt.null_is_place) : " null_pointer_is_valid" : "") + (is (s.opt.small == 2i64) : " minsize optsize" : (is (s.opt.small == 1i64) : " optsize" : ""));
     if (s.opt.realigns) { asks = asks + ` "stackrealign"`; }

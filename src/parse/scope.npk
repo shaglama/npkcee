@@ -110,6 +110,7 @@ pub func:hidden_variable = DeclId(Session->:s, QT:ty, Loc:loc) never fails {
     d.loc = loc;
     d.depth = s.scope;
     d.defined = true;
+    d.home = s.fun.i;
     pass raw add_decl(s, d);
 };
 
@@ -174,8 +175,39 @@ pub func:declare_here = DeclId(Session->:s, Decl:new) never fails {
     }
     Decl:d = new;
     d.depth = s.scope;
+    if (d.kind == DKind.Var && !d.lasting) { d.home = s.fun.i; }
     DeclId:id = raw add_decl(s, d);
     drop bind(s, new.name, id);
+    pass id;
+};
+
+// The function that `auto int name(int);` has announced in this block, or that has its body here, or none.
+pub func:inner_here = DeclId(Session->:s, SymId:name) never fails {
+    DeclId:d = raw here_already(s, name);
+    pass is (d.i != 0i64 && s.decls[d.i].kind == DKind.Func && s.decls[d.i].home != 0i64) : d : NO_DECL;
+};
+
+// A function that's written inside this one. Only the block that it's in knows it.
+pub func:declare_inner = DeclId(Session->:s, Decl:new) never fails {
+    DeclId:was = raw inner_here(s, new.name);
+    if (was.i != 0i64) {
+        QT:ty = s.decls[was.i].ty;
+        if (!(raw compatible(s, ty, new.ty))) {
+            drop err(s, new.loc, TYP + 43i64, `"&{raw name_of(s, new.name)}" was a "&{raw type_text(s, ty)}", and here it's a "&{raw type_text(s, new.ty)}"`);
+            drop note_first(s, was);
+            s.decls[was.i].ty = new.ty;
+        }
+        else { QT:one = raw composite(s, ty, new.ty); s.decls[was.i].ty = one; }
+        s.decls[was.i].written = new.written;
+        drop keep(s, @s.decls[was.i], new);
+        pass was;
+    }
+    Decl:d = new;
+    d.linkage = Linkage.Internal;
+    d.link_name = raw unique_name(s, new.name, ".");
+    d.home = s.fun.i;
+    DeclId:id = raw declare_here(s, d);
+    drop list_push(@s.globals, id);
     pass id;
 };
 

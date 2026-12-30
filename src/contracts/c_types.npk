@@ -106,6 +106,7 @@ pub struct:Member = {
     SymId:advice;
     SymId:counted;      // the member that says how many elements this one has: `counted_by`
     Loc:counted_at;
+    DeclId:at_in;       // the variable with where `offset` counts from, or none: see parse/varying.npk
 };
 
 pub struct:Record = {
@@ -126,6 +127,9 @@ pub struct:Record = {
     SymId:advice;
     bool:open;          // its members are being read
     int64:hints;        // HINT_NAMED_ONLY for a struct, and HINT_FLAGS for an enum
+    bool:modified;      // some member's type depends on a variable
+    bool:varies;        // and with that its size, which
+    DeclId:size_in;     // this variable has
 };
 
 pub func:is_integer_kind = bool(TKind:k) pure never fails {

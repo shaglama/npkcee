@@ -118,7 +118,7 @@ func:no_bare_names = NIL(Session->:s, int64:at) never fails {
 pub func:no_words = NIL(Session->:s, int64:from, int64:count) never fails {
     for (int64:i in from...from + count) {
         // `f(a, b)` only belongs where a function's body, or what its parameters are, comes next.
-        bool:defines = s.scope == 0i64 && i == from && (raw at(s, Tok.LBrace) || raw starts_declaration(s, s.tok));
+        bool:defines = i == from && (raw at(s, Tok.LBrace) || raw starts_declaration(s, s.tok));
         if (!defines) { drop no_bare_names(s, i); }
         if (s.dops[i].kind == DOpKind.Array && s.dops[i].worded) {
             drop err(s, s.dops[i].loc, SYN + 25i64, `"static" and "const" and such in brackets are for the outermost ones of a parameter`);
@@ -182,11 +182,26 @@ func:parameter = DeclId(Session->:s) {
         v.depth = s.scope;
         pass raw add_decl(s, v);
     }
-    pass raw declare_here(s, v);
+    DeclId:told = raw here_already(s, v.name);
+    if (told.i == 0i64 || !s.decls[told.i].ahead) { pass raw declare_here(s, v); }
+    // What was told of it goes by its declaration, so this has to be that one.
+    if (!(raw same(s.decls[told.i].ty, v.ty)) && !(raw compatible(s, s.decls[told.i].ty, v.ty))) {
+        drop err(s, v.loc, TYP + 43i64, `"&{raw name_of(s, v.name)}" was a "&{raw type_text(s, s.decls[told.i].ty)}", and here it's a "&{raw type_text(s, v.ty)}"`);
+        drop note_first(s, told);
+    }
+    v.depth = s.scope;
+    v.seen = s.decls[told.i].seen;
+    v.read = s.decls[told.i].read;
+    s.decls[told.i] = v;
+    pass told;
 };
 
 // `int f(struct new *p);` makes a type that only this list knows: nobody can call f with one.
-func:tell_hidden_tags = NIL(Session->:s, int64:mark) never fails {
+func:tell_hidden_tags = NIL(Session->:s, int64:mark, int64:records) never fails {
+    for (int64:i in records...s.records.count) {
+        Record:r = s.records[i];
+        if (r.tag.i == 0i64 && r.complete && !r.is_union && r.depth == s.scope) { drop warn_as(s, r.loc, " visibility ", TYP + 325i64, `this &{is (r.is_enum) : "enum" : "struct"} is new, and only known in this list of parameters`); }
+    }
     for (int64:i in mark...s.bindings.count) {
         Binding:b = s.bindings[i];
         if (!b.is_tag || b.scope != s.scope) { continue; }
@@ -205,8 +220,9 @@ func:function_suffix = NIL(Session->:s) {
     List<DeclId>:mine = raw list_init::<DeclId>(8i64);
     int64:sizes = s.sizes.count;
     int64:mark = raw open_scope(s);
+    int64:records = s.records.count;
     Result<NIL>:r = parameter_list(s, @op, @mine);
-    if (!r.is_error) { drop tell_hidden_tags(s, mark); }
+    if (!r.is_error) { drop tell_hidden_tags(s, mark, records); }
     // After the ones of any function in there.
     op.kept = s.kept.count;
     drop keep_for_body(s, mark);
@@ -254,6 +270,7 @@ func:parameter_list = NIL(Session->:s, DOp->:op, List<DeclId>->:mine) {
         }
         pass relay expect(s, Tok.RParen, `"," or ")"`);
     }
+    List<DeclId>:told = raw list_init::<DeclId>(1i64);
     while (true) unbounded {                    // each turn reads a parameter
         if (raw at(s, Tok.Ellipsis)) {
             if (mine.count == 0i64 && s.opt.std < 23i64 && raw is_asked(s, s.tok.loc, " pedantic ")) { drop warn_as(s, s.tok.loc, " pedantic ", SYN + 44i64, `C17 wants a parameter before "..."`); }
@@ -262,7 +279,20 @@ func:parameter_list = NIL(Session->:s, DOp->:op, List<DeclId>->:mine) {
             break;
         }
         drop list_push(mine, relay parameter(s));
+        if (raw at(s, Tok.Semi)) {
+            // GNU's: those so far are only told of, and come once more.
+            if (told.count == 0i64 && raw is_asked(s, s.tok.loc, " pedantic ")) { drop warn_as(s, s.tok.loc, " pedantic ", SYN + 100i64, "only GNU C lets a parameter be told of before it's declared"); }
+            drop advance(s);
+            for (int64:i in 0i64...mine.count) { s.decls[(<-mine)[i].i].ahead = true; drop list_push(@told, (<-mine)[i]); }
+            drop list_truncate(mine, 0i64);
+            continue;
+        }
         if (!(raw accept(s, Tok.Comma))) { break; }
+    }
+    for (int64:i in 0i64...told.count) {
+        Decl:v = s.decls[told[i].i];
+        if (v.ahead) { drop err(s, v.loc, TYP + 350i64, `&{is (v.name.i != 0i64) : "\"" + raw name_of(s, v.name) + "\"" : "this"} is only told of here, and there's no such parameter`); }
+        s.decls[told[i].i].ahead = false;
     }
     // One `void` without a name means that there are none, even when a typedef says it.
     if (mine.count == 1i64 && op.proto == Proto.Fixed && raw is_void(s, s.decls[(<-mine)[0i64].i].ty) && s.decls[(<-mine)[0i64].i].ty.q == 0i64) { drop list_truncate(mine, 0i64); }
@@ -319,7 +349,7 @@ func:steps_of = NIL(Session->:s, Declared->:d, bool:named, Attrs->:a) {
     pass NIL;
 };
 
-func:kept = NIL(Session->:s, DeclId:in_what, ExprId:e, Loc:loc) never fails {
+pub func:kept = NIL(Session->:s, DeclId:in_what, ExprId:e, Loc:loc) never fails {
     Stmt:st = BLANK_STMT;
     st.op = SOp.VlaSize;
     st.n = in_what.i;
