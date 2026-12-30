@@ -191,6 +191,7 @@ func:tell_hidden_tags = NIL(Session->:s, int64:mark) never fails {
         Binding:b = s.bindings[i];
         if (!b.is_tag || b.scope != s.scope) { continue; }
         Record:r = s.records[s.syms[b.sym.i].tag.i];
+        if (r.complete && r.tag.i != 0i64 && s.opt.std >= 23i64) { continue; }          // another one with the same in it does as well
         drop warn_as(s, r.loc, " visibility ", TYP + 325i64, `"&{raw type_text(s, raw plain(r.ty))}" is new, and only known in this list of parameters`);
     }
     pass NIL;

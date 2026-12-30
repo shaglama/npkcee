@@ -297,6 +297,14 @@ pub struct:Session = {
     Visibility:shown;
     List<Visibility>:shown_stack;
     bool:rounds;                // the rounding can be changed here, and someone asks for errors: FENV_ACCESS is on
+    // C2y's names for loops: `outer: for (...) ... break outer;`
+    List<SymId>:named;          // the labels that were read, and
+    int64:tags_here;            // how many of the last ones stand right before the next statement
+    List<Round>:rounds_open;    // the loops and switches that this is in, or in the head of
+    int64:rounds_from;          // the first of them that this function has
+    ExprId:head_value;          // what the head of an `if` declares, where that's the condition
+    bool:one_type;              // two structs or enums that only have the same in them don't count as one now
+    List<int64>:beside;         // pairs of structs that are being compared: see same_records
     string:fast_words;          // what LLVM may do to a floating-point step
     string:unfused_words;       // and where FP_CONTRACT is off
     bool:no_fusing;             // #pragma STDC FP_CONTRACT OFF is in force
@@ -453,7 +461,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         pool: raw list_init::<Token>(256i64), out: raw list_init::<Token>(256i64), args: raw list_init::<Arg>(32i64),
         has_unread: false, unread: NO_TOKEN, hold: 0i64, collecting: 0i64, carry: 0i64, depth: 0i64, steps: 0i64,
         outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64), blob_at: 0i64, blob_stop: 0i64, blob_comma: false, blob_loc: NO_LOC, digits: 0i64,
-        pack: 0i64, pack_stack: raw list_init::<PushedPack>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64), rounds: false, rounds_somewhere: false, fast_words: "", unfused_words: "", no_fusing: false, no_fusing_here: false,
+        pack: 0i64, pack_stack: raw list_init::<PushedPack>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64), rounds: false, rounds_somewhere: false, named: raw list_init::<SymId>(4i64), tags_here: 0i64, rounds_open: raw list_init::<Round>(4i64), rounds_from: 0i64, head_value: NO_EXPR, one_type: false, beside: raw list_init::<int64>(4i64), fast_words: "", unfused_words: "", no_fusing: false, no_fusing_here: false,
         changes: raw list_init::<Change>(4i64), change_stack: raw list_init::<int64>(4i64), unheard: raw list_init::<SymId>(4i64),
         tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), parsing: false, had: raw list_init::<Loc>(4i64), nest: 0i64, no_string: false, has_else: false, spares: false, aside: 0i64,
         types: raw list_init::<TypeDesc>(512i64), type_slots: raw list_init::<int64>(1024i64), params: raw list_init::<QT>(512i64),
@@ -486,7 +494,7 @@ pub func:new_session = Session(move Options:opt) never fails {
     drop list_push(@s.params, NO_QT);
     drop list_push(@s.records, Record{
         tag: NO_SYM, ty: NO_TYPE, is_union: false, is_enum: false, complete: false, packed: false, flexible: false, transparent: false,
-        first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, hints: 0i64 });
+        first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64 });
     drop list_push(@s.members, Member{
         name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC });
     drop list_push(@s.decls, BLANK_DECL);

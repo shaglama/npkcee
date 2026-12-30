@@ -221,7 +221,7 @@ pub func:new_record = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_en
     drop list_push(@s.types, d);
     drop list_push(@s.records, Record{
         tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false,
-        flexible: false, transparent: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, hints: 0i64 });
+        flexible: false, transparent: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64 });
     pass RecordId{ i: r };
 };
 
@@ -344,6 +344,47 @@ func:one_of = bool(Session->:s, QT:u, QT:t) never fails {
     pass false;
 };
 
+// Do two structs, unions or enums with the same tag, or without one, have the same in them? C23 6.2.7.
+pub func:same_records = bool(Session->:s, RecordId:a, RecordId:b) never fails {
+    if (a.i == b.i) { pass true; }
+    Record:x = s.records[a.i];
+    Record:y = s.records[b.i];
+    if (x.tag.i != y.tag.i || x.is_union != y.is_union || x.is_enum != y.is_enum) { pass false; }
+    if (!x.complete || !y.complete || x.count != y.count) { pass false; }
+    if (x.is_enum) {
+        if (!(raw same(s.types[x.ty.i].elem, s.types[y.ty.i].elem))) { pass false; }
+        for (int64:i in x.first...x.first + x.count) {
+            bool:there = false;
+            for (int64:k in y.first...y.first + y.count) { if (s.decls[i].name.i == s.decls[k].name.i && s.decls[i].v == s.decls[k].v) { there = true; break; } }
+            if (!there) { pass false; }
+        }
+        pass true;
+    }
+    if (s.types[x.ty.i].align != s.types[y.ty.i].align || s.types[x.ty.i].size != s.types[y.ty.i].size) { pass false; }
+    // One that points to itself is asked about again on the way.
+    for (int64:i in 0i64...s.beside.count / 2i64) { if (s.beside[2i64 * i] == a.i && s.beside[2i64 * i + 1i64] == b.i) { pass true; } }
+    drop list_push(@s.beside, a.i);
+    drop list_push(@s.beside, b.i);
+    bool:alike = true;
+    for (int64:i in 0i64...x.count) {
+        Member:m = s.members[x.first + i];
+        Member:n = s.members[y.first + i];
+        if (x.is_union && m.name.i != 0i64 && !s.one_type) {
+            // A union's members can be in another order.
+            for (int64:k in 0i64...y.count) { if (s.members[y.first + k].name.i == m.name.i) { n = s.members[y.first + k]; } }
+        }
+        alike = m.name.i == n.name.i && m.is_bits == n.is_bits && m.width == n.width && m.offset == n.offset && m.bit == n.bit;
+        if (alike) {
+            bool:inner = m.name.i == 0i64 && !m.is_bits && s.types[m.ty.t.i].kind == TKind.Record && s.types[n.ty.t.i].kind == TKind.Record;
+            alike = is (inner) : raw same_records(s, s.types[m.ty.t.i].rec, s.types[n.ty.t.i].rec) : raw compatible(s, m.ty, n.ty);
+        }
+        if (!alike) { break; }
+    }
+    discard(raw list_pop(@s.beside));
+    discard(raw list_pop(@s.beside));
+    pass alike;
+};
+
 pub func:compatible = bool(Session->:s, QT:a, QT:b) never fails {
     if ((a.q & ~Q_ALIGN) != (b.q & ~Q_ALIGN)) { pass false; }
     if (a.t.i == b.t.i) { pass true; }
@@ -352,6 +393,8 @@ pub func:compatible = bool(Session->:s, QT:a, QT:b) never fails {
     if (x.kind == TKind.Enum && y.kind != TKind.Enum && x.complete) { pass x.elem.t.i == b.t.i; }
     if (y.kind == TKind.Enum && x.kind != TKind.Enum && y.complete) { pass y.elem.t.i == a.t.i; }
     if (x.kind != y.kind) { pass false; }
+    // C23 goes by what's in them, where the tag is the same.
+    if ((x.kind == TKind.Record || x.kind == TKind.Enum) && s.opt.std >= 23i64) { pass !s.one_type && s.records[x.rec.i].tag.i != 0i64 && raw same_records(s, x.rec, y.rec); }
     if (x.kind == TKind.Pointer) { pass raw compatible(s, x.elem, y.elem); }
     if (x.kind == TKind.Array) {
         if (x.len >= 0i64 && y.len >= 0i64 && x.len != y.len) { pass false; }
@@ -380,6 +423,43 @@ pub func:compatible = bool(Session->:s, QT:a, QT:b) never fails {
     pass false;
 };
 
+// Two structs with the same tag and content, as one that has what either says of its members: C23 6.2.7p3. It's the first of them if that says it all.
+func:joined_record = QT(Session->:s, QT:a, RecordId:p, RecordId:q) never fails {
+    Record:x = s.records[p.i];
+    Record:y = s.records[q.i];
+    if (p.i == q.i || !x.complete || !y.complete || x.count != y.count) { pass a; }
+    for (int64:i in 0i64...s.beside.count / 2i64) { if (s.beside[2i64 * i] == p.i && s.beside[2i64 * i + 1i64] == q.i) { pass a; } }
+    drop list_push(@s.beside, p.i);
+    drop list_push(@s.beside, q.i);
+    List<QT>:types = raw list_init::<QT>(8i64);
+    bool:more = false;
+    for (int64:i in 0i64...x.count) {
+        QT:one = s.members[x.first + i].ty;
+        QT:both = is (s.members[y.first + i].name.i == s.members[x.first + i].name.i) : raw composite(s, one, s.members[y.first + i].ty) : one;
+        if (both.t.i != one.t.i) { more = true; }
+        drop list_push(@types, both);
+    }
+    discard(raw list_pop(@s.beside));
+    discard(raw list_pop(@s.beside));
+    if (!more) { pass a; }
+    RecordId:r = raw new_record(s, x.tag, x.is_union, false, x.loc);
+    int64:first = s.members.count;
+    for (int64:i in 0i64...x.count) {
+        Member:m = s.members[x.first + i];
+        m.ty = types[i];
+        drop list_push(@s.members, m);
+    }
+    TypeId:ty = s.records[r.i].ty;
+    Record:made = x;
+    made.ty = ty;
+    made.first = first;
+    s.records[r.i] = made;
+    TypeDesc:d = s.types[x.ty.i];
+    d.rec = r;
+    s.types[ty.i] = d;
+    pass QT{ t: ty, q: a.q };
+};
+
 // Of two types that are compatible, one with all that either says.
 pub func:composite = QT(Session->:s, QT:a, QT:b) never fails {
     if (a.t.i == b.t.i) { pass a; }
@@ -396,6 +476,7 @@ pub func:composite = QT(Session->:s, QT:a, QT:b) never fails {
         if (x.len >= 0i64 || y.len == UNKNOWN_LEN || y.len == VLA_LEN && x.len == VLA_LEN) { pass raw make_array(s, elem, x.len, x.vla); }
         pass raw make_array(s, elem, y.len, y.vla);
     }
+    if (x.kind == TKind.Record && s.opt.std >= 23i64) { pass raw joined_record(s, a, x.rec, y.rec); }
     if (x.kind == TKind.Function) {
         QT:ret = raw composite(s, x.elem, y.elem);
         if (y.proto == Proto.Open && x.proto != Proto.Open) { y = x; }

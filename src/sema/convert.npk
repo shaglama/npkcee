@@ -462,6 +462,12 @@ pub func:both = string(Session->:s, QT:from, QT:to) never fails {
 };
 
 // The value `e` as a `to`, which it's being given to. `what` says where, for a message: "an argument".
+// A struct as another type with the same in it, which C23 lets it be.
+pub func:as_twin = ExprId(Session->:s, ExprId:e, QT:to) never fails {
+    if ((raw type_of(s, e)).t.i == to.t.i) { pass e; }
+    pass raw add_expr(s, raw node(EOp.Cast, raw unqual(to), e, NO_EXPR, s.exprs[e.i].loc));
+};
+
 pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never fails {
     QT:to = raw unqual(want);
     Expr:x = s.exprs[e.i];
@@ -480,6 +486,7 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
     }
     if (t == TKind.Record) {
         if (raw kind_of(s, x.ty) == TKind.Record && (raw desc(s, x.ty)).rec.i == (raw desc(s, to)).rec.i) { pass e; }
+        if (raw kind_of(s, x.ty) == TKind.Record && raw compatible(s, raw unqual(x.ty), to)) { pass raw as_twin(s, e, to); }
         drop err(s, x.loc, TYP + 2i64, `&{what} can't go &{raw both(s, x.ty, to)}`);
         pass raw bad_expr(s, x.loc);
     }
@@ -522,8 +529,22 @@ pub func:same_target = bool(Session->:s, QT:p, QT:q) never fails {
 
 // `char *` and `unsigned char *`, say: compilers only speak of these when they're asked to.
 func:differ_in_sign = bool(Session->:s, QT:a, QT:b) never fails {
-    pass raw is_integer(s, a) && raw is_integer(s, b) && raw size_of(s, a) == raw size_of(s, b)
-        && raw number_kind(s, a) != TKind.Bool && raw number_kind(s, b) != TKind.Bool;
+    int64:k = raw without_sign(raw kind_of(s, a));
+    pass k > 0i64 && k == raw without_sign(raw kind_of(s, b)) && (k < 7i64 || raw bits_of(s, a) == raw bits_of(s, b));
+};
+
+// The same number for types that only differ in having a sign, and 0 for those that have no such brother: long and long long aren't, nor is an enum.
+func:without_sign = int64(TKind:k) never fails {
+    pick (k) {
+        (TKind.Char, TKind.SChar, TKind.UChar) { pass 1i64; },
+        (TKind.Short, TKind.UShort) { pass 2i64; },
+        (TKind.Int, TKind.UInt) { pass 3i64; },
+        (TKind.Long, TKind.ULong) { pass 4i64; },
+        (TKind.LLong, TKind.ULLong) { pass 5i64; },
+        (TKind.Int128, TKind.UInt128) { pass 6i64; },
+        (TKind.BitInt) { pass 7i64; },
+        (*) { pass 0i64; }
+    }
 };
 
 // What an argument becomes when no parameter says what it should be.

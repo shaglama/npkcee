@@ -28,7 +28,7 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | `--elide` | needs `npkg`, which can't build npkcee ([WORKSPACE.md](../WORKSPACE.md)) |
 | `_BitInt` above 4096 bits, where GCC has 65,535, decimal floating point, `__float128` and the `_FloatN` types | not begun |
 | Functions inside functions, members with a variable length, declarations of parameters ahead of the list | GNU's, and not begun |
-| C2y's additions but for the few that are there | not begun |
+| C2y's additions but for `if` with a declaration, named loops, `0o17` and a few more | not begun |
 | Variables of the whole program that are a register: `register long sp asm("rsp");` | not begun |
 | AVX-512 and later | not begun. MMX, SSE to SSE4.2, AES, BMI, AVX, AVX2, FMA and F16C are there. As with Clang, a vector of 32 bytes that's a named parameter of a function with `...` isn't passed as GCC does it |
 | `-Wpedantic` and `-pedantic-errors` | *quiet*: they tell of some extensions, and most are taken without a word |

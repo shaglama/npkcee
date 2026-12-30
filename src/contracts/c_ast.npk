@@ -121,6 +121,9 @@ pub fixed Stmt:BLANK_STMT = Stmt{
 
 // One value of a switch, or a range of them.
 #[derive(Copy)]
+pub struct:Round = { int64:first; int64:count; bool:loops; bool:inside; };          // its names, in the session's `named`, and whether this is in its body
+
+#[derive(Copy)]
 pub struct:Case = {
     uint128:low; uint128:high;
     ExprId:first; ExprId:last;      // where the switch is on more than 128 bits, they are these

@@ -254,13 +254,31 @@ func:record_specifier = QT(Session->:s, Attrs->:_~outer) {
     if (!has_body && tag.i == 0i64) { relay wrong(s, 5i64, `there should be a tag or "{" here, and not "&{raw spelling(s, s.tok)}"`); }
     RecordId:r = raw tagged(s, tag, is_union, false, has_body || raw at(s, Tok.Semi), loc);
     if (has_body) {
-        if (s.records[r.i].complete) {
-            drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" has its members already`);
+        RecordId:was = r;
+        bool:again = s.records[r.i].complete;
+        if (again) {
+            if (s.opt.std < 23i64) { drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" has its members already`); }
             r = raw new_record(s, tag, is_union, false, loc);
         }
+        if (s.records[was.i].open) { drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" is in the middle of getting its members, and here it gets some again`); r = raw new_record(s, tag, is_union, false, loc); }
         s.records[r.i].loc = loc;
         drop advance(s);
-        relay members(s, r, @a);
+        s.records[was.i].open = true;
+        Result<NIL>:read = members(s, r, @a);
+        s.records[was.i].open = false;
+        if (read.is_error) { fail Syntax; }
+        if (again && s.opt.std >= 23i64) {
+            // In the same block they have to be just the same.
+            s.one_type = true;
+            bool:alike = raw same_records(s, was, r);
+            s.one_type = false;
+            if (alike) { r = was; }
+            else {
+                drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" has other members already`);
+                drop note(s, s.records[was.i].loc, "that's here");
+                s.syms[tag.i].tag = r;
+            }
+        }
     }
     pass raw plain(s.records[r.i].ty);
 };
@@ -296,14 +314,21 @@ func:enum_specifier = QT(Session->:s) {
     }
     if (stated.t.i != 0i64) { drop complete_enum(s, t, stated); }
     if (!has_body) { pass raw plain(TypeId{ i: t }); }          // GNU lets one be named before it's written out
-    if (s.records[r.i].complete) {
-        drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" has its constants already`);
+    RecordId:was = r;
+    bool:again = s.records[r.i].complete;
+    if (again) {
+        if (s.opt.std < 23i64) { drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" has its constants already`); }
+    }
+    if (s.records[was.i].open) { drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" is in the middle of getting its constants, and here it gets some again`); }
+    if (again || s.records[was.i].open) {
         r = raw new_record(s, tag, false, true, loc);
         t = s.records[r.i].ty.i;
+        if (stated.t.i != 0i64) { drop complete_enum(s, t, stated); }
     }
     s.records[r.i].loc = loc;
     drop advance(s);
     s.records[r.i].first = s.decls.count;
+    s.records[was.i].open = true;
     uint128:next = 0u128;
     bool:negative_one = false;          // some constant is below 0
     uint128:largest = 0u128;
@@ -358,12 +383,16 @@ func:enum_specifier = QT(Session->:s) {
         d.deprecated = mine.d.deprecated;
         d.unavailable = mine.d.unavailable;
         d.advice = mine.d.advice;
-        discard(raw declare_here(s, d));
+        // Where it's written out again, C23 has the same constants once more.
+        DeclId:before = s.syms[name.i].decl;
+        bool:known = again && s.opt.std >= 23i64 && s.decls[before.i].kind == DKind.EnumConst && s.decls[before.i].same == was.i && s.decls[before.i].v == next;
+        if (known) { discard(raw add_decl(s, d)); } else { discard(raw declare_here(s, d)); }
         next = next +% 1u128;
         below = neg;
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
     if (s.decls.count == s.records[r.i].first && raw at(s, Tok.RBrace)) { drop err(s, s.tok.loc, SYN + 2i64, "an enum has one constant at least"); }
+    s.records[was.i].open = false;
     relay expect(s, Tok.RBrace, `"," or "}"`);
     s.records[r.i].count = s.decls.count - s.records[r.i].first;
     relay attributes(s, @a);
@@ -392,6 +421,12 @@ func:enum_specifier = QT(Session->:s) {
     s.records[r.i].shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
     s.records[r.i].advice = a.d.advice;
     s.records[r.i].hints = a.d.hints;
+    if (again && s.opt.std >= 23i64) {
+        if (raw same_records(s, was, r)) { pass raw plain(s.records[was.i].ty); }
+        drop err(s, loc, TYP + 71i64, `"&{raw name_of(s, tag)}" has other constants already`);
+        drop note(s, s.records[was.i].loc, "that's here");
+        s.syms[tag.i].tag = r;
+    }
     pass raw plain(TypeId{ i: t });
 };
 
