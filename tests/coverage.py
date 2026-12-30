@@ -23,7 +23,8 @@ def run(words, folder, **more):
 def counts(compiler, path, folder, *options):
     os.mkdir(folder)
     name = os.path.basename(path)
-    r = run([compiler, "-w", "--coverage", "-std=gnu17", *options, path, "-o", "p", "-lm"], folder)
+    # On some machines, GitHub's among them, it's a GCC that makes code for x86-64-v3 without being asked.
+    r = run([compiler, "-w", "--coverage", "-std=gnu17", "-march=x86-64", *options, path, "-o", "p", "-lm"], folder)
     if r.returncode:
         return "doesn't compile"
     try:
