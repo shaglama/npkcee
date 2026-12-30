@@ -355,7 +355,8 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     pass NIL;
 };
 
-pub func:local_declaration = NIL(Session->:s, Chain->:c, bool:in_for, Spec:before) {
+// `head` is 1 in the head of a `for`, and 2 in that of an `if` or a switch, where the value of what's declared can be the condition.
+pub func:local_declaration = NIL(Session->:s, Chain->:c, int64:head, Spec:before) {
     if (raw at(s, Tok.KwStaticAssert)) { pass relay static_assertion(s); }
     int64:sizes = s.sizes.count;
     Spec:p = relay specifiers_after(s, before, true);
@@ -366,6 +367,7 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c, bool:in_for, Spec:befor
         drop link(s, c, raw add_stmt(s, goes));
     }
     if (!p.infer && raw accept(s, Tok.Semi)) { pass raw nameless(s, @p); }
+    bool:alone = true;
     while (true) unbounded {                    // each turn reads a declarator
         Attrs:a = raw no_attrs();
         Declared:d = is (p.infer) : relay bare_name(s, @a) : relay declarator(s, p.ty, p.written, true, @a);
@@ -375,16 +377,26 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c, bool:in_for, Spec:befor
         relay attributes(s, @a);
         ExprId:ready = is (p.infer) : relay value_for(s, @p, @d) : NO_EXPR;
         Decl:v = raw draft(s, @p, d, @a);
+        bool:had_value = ready.i != 0i64 || raw at(s, Tok.Eq);
         if (raw is_modified(s, v.ty)) { drop open_reach(s, s.scope, false); }
         if (v.kind == DKind.Typedef) { drop declare_typedef(s, v); }
         else if (v.kind == DKind.Func) {
-            if (in_for && raw is_asked(s, v.loc, " pedantic ")) { drop warn_as(s, v.loc, " pedantic ", SYN + 56i64, "a loop has variables of its own, but no functions"); }
+            if (head == 1i64 && raw is_asked(s, v.loc, " pedantic ")) { drop warn_as(s, v.loc, " pedantic ", SYN + 56i64, "a loop has variables of its own, but no functions"); }
             if (raw is_asked(s, v.loc, " nested-externs ")) { drop warn_as(s, v.loc, " nested-externs ", TYP + 279i64, `"&{raw name_of(s, v.name)}" isn't this function's, and is declared in here`); }
             discard(raw declare_function(s, @p, v));
             if (raw at(s, Tok.LBrace)) { relay wrong(s, 61i64, "a function can't be written inside another"); }
         }
         else { relay local_variable(s, @p, v, @a, c, ready); }
         drop link_sizes(s, c, sizes);
+        if (head == 2i64 && alone && v.kind == DKind.Var && raw at(s, Tok.RParen)) {
+            DeclId:it = s.syms[v.name.i].decl;
+            if (!had_value) { drop err(s, v.loc, SYN + 99i64, `"&{raw name_of(s, v.name)}" has no value here, and that would be the condition`); }
+            s.decls[it.i].seen = true;
+            s.head_value = raw variable(s, it, v.loc);
+            drop mark_read(s, s.head_value);
+            pass NIL;
+        }
+        alone = false;
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
     pass relay expect(s, Tok.Semi, `"," or ";"`);
@@ -671,6 +683,10 @@ pub func:translation_unit = NIL(Session->:s) never fails {
             s.switches = 0i64;
             s.loops = 0i64;
             s.breaks = 0i64;
+            s.rounds_from = 0i64;
+            drop list_clear(@s.rounds_open);
+            drop list_clear(@s.named);
+            s.tags_here = 0i64;
             drop skip_statement(s);
             if (raw at(s, Tok.RBrace)) { drop advance(s); }
         }

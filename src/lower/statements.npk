@@ -488,7 +488,7 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
         },
         (SOp.GotoValue) { drop end_with(s, raw step(IOp.IndirectBr, M_NONE, raw value(s, st.a), 0i64)); },
         (SOp.Break, SOp.Continue) {
-            int64:n = s.cir.leaves.count - (is (st.op == SOp.Break) : 4i64 : 2i64);
+            int64:n = s.cir.leaves.count - 4i64 * st.n - (is (st.op == SOp.Break) : 4i64 : 2i64);
             drop undo_to(s, s.cir.leaves[n + 1i64]);
             drop go_to(s, s.cir.leaves[n]);
             drop it_is_meant(s);

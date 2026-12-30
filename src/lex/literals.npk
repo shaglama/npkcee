@@ -70,6 +70,7 @@ pub func:read_integer = IntText(Session->:s, int64:at, int64:len) never fails {
         uint8:c = raw lower(s.text[at + 1i64]);
         if (c == 120u8) { pass raw digits(s, at + 2i64, stop, 16i64); }
         if (c == 98u8) { pass raw digits(s, at + 2i64, stop, 2i64); }
+        if (c == 111u8) { pass raw digits(s, at + 2i64, stop, 8i64); }              // C2y's
         pass raw digits(s, at, stop, 8i64);
     }
     pass raw digits(s, at, stop, 10i64);

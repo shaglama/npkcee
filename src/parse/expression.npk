@@ -45,7 +45,7 @@ func:int_literal = ExprId(Session->:s, Token:t) never fails {
     uint128:v = n.value => uint128;
     if (n.bits) {
         Wide:w = raw wide_of(0u128, true);
-        bool:other = n.base == 16i64 || n.base == 2i64;             // 0x or 0b comes first
+        bool:other = n.base == 16i64 || n.base == 2i64 || n.base == 8i64 && t.len > 1i64 && (s.text[t.at + 1i64] | 32u8) == 111u8;           // 0x, 0b or 0o comes first
         int64:bits = raw wide_digits(s, t.at + (is (other) : 2i64 : 0i64), t.at + t.len, n.base, @w);
         if (bits == 0i64) { bits = 1i64; }
         bits += is (n.uns) : 0i64 : 1i64;

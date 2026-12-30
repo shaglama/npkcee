@@ -242,6 +242,7 @@ func:put_value = NIL(Session->:s, Fill->:f, List<Step>->:steps, Spot:first, Expr
         if (is_string && raw string_for(s, at.ty, e)) { pass raw put_string(s, f, @at, e); }
         if (!(raw is_aggregate(s, at.ty))) { break; }
         if (raw is_record(s, at.ty) && at.ty.t.i == s.exprs[e.i].ty.t.i) { pass raw put_item(s, f, @at, raw value_of(s, e)); }
+        if (raw is_record(s, at.ty) && raw is_record(s, s.exprs[e.i].ty) && raw compatible(s, raw unqual(at.ty), raw unqual(s.exprs[e.i].ty))) { pass raw put_item(s, f, @at, raw as_twin(s, raw value_of(s, e), at.ty)); }
         if (raw is_vector(s, at.ty) && raw is_vector(s, s.exprs[e.i].ty)) { break; }
         Step:into = raw step_into(s, at.ty, at.offset);
         drop open_ended(s, f, at.ty, at.offset, s.exprs[e.i].loc);

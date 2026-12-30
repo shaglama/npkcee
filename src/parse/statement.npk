@@ -82,6 +82,7 @@ func:labeled = StmtId(Session->:s, LabelId:l, bool:in_list, Loc:loc) {
     Stmt:st = raw new_stmt(SOp.Labeled, loc);
     st.label = l;
     s.labels[l.i].placed = true;
+    if (s.labels[l.i].name.i != 0i64) { drop list_push(@s.named, s.labels[l.i].name); s.tags_here += 1i64; }
     s.labels[l.i].reach = s.reach;
     Attrs:a = raw no_attrs();
     if (raw at(s, Tok.KwAttribute)) { relay attributes(s, @a); }            // GNU's are the label's. `[[ ]]` belongs to what follows
@@ -182,10 +183,8 @@ func:check_cases = NIL(Session->:s, int64:first, bool:uns) never fails {
 };
 
 func:switch_statement = StmtId(Session->:s, Loc:loc) {
-    relay expect(s, Tok.LParen, `"("`);
-    ExprId:e = raw value_of(s, relay expression(s));
-    drop doubt_order(s, e);
-    relay expect(s, Tok.RParen, `")"`);
+    Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
+    ExprId:e = relay head(s, @c, false);
     if (!(raw is_bad_expr(s, e)) && !(raw is_integer(s, raw type_of(s, e)))) {
         drop err(s, loc, TYP + 133i64, `a switch is about an integer, and this is a "&{raw type_text(s, raw type_of(s, e))}"`);
         e = raw int_of(s, 0i64, T_INT, loc);
@@ -198,6 +197,7 @@ func:switch_statement = StmtId(Session->:s, Loc:loc) {
     s.switches = id.i;
     s.switch_reach = s.reach;
     s.breaks += 1i64;
+    drop go_inside(s, false);
     Result<StmtId>:body = inner_statement(s);
     s.switches = outer;
     s.switch_reach = outer_reach;
@@ -206,7 +206,57 @@ func:switch_statement = StmtId(Session->:s, Loc:loc) {
     s.stmts[id.i].s1 = body ?! Syntax;
     drop check_cases(s, s.stmts[id.i].n, raw is_unsigned(s, raw type_of(s, st.a)));
     if (raw is_sound(s)) { drop doubt_switch(s, id); }
-    pass id;
+    pass raw with_head(s, @c, id, loc);
+};
+
+// The statement `id`, in a block with what its head declares.
+func:with_head = StmtId(Session->:s, Chain->:c, StmtId:id, Loc:loc) never fails {
+    if (c.first.i == 0i64) { pass id; }
+    drop link(s, c, id);
+    Stmt:st = raw new_stmt(SOp.Block, loc);
+    st.s1 = c.first;
+    pass raw add_stmt(s, st);
+};
+
+// What stands in the brackets of an `if` or a switch: C2y lets it declare something first, and take what that has for the condition.
+func:head = ExprId(Session->:s, Chain->:c, bool:truth) {
+    relay expect(s, Tok.LParen, `"("`);
+    ExprId:e = NO_EXPR;
+    Spec:before = raw no_spec(s.tok.loc);
+    if (raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) { relay attributes(s, @before.at); }
+    if (raw starts_declaration(s, s.tok)) {
+        if (s.opt.std < 26i64 && raw is_asked(s, s.tok.loc, " pedantic c2y-extensions ")) { drop warn_as(s, s.tok.loc, " pedantic c2y-extensions ", SYN + 97i64, "a declaration in the head of an \"if\" or a switch is C2y's"); }
+        s.head_value = NO_EXPR;
+        relay local_declaration(s, c, 2i64, before);
+        e = s.head_value;
+        s.head_value = NO_EXPR;
+    }
+    if (e.i == 0i64) { e = relay expression(s); }
+    e = is (truth) : raw condition(s, e) : raw value_of(s, e);
+    drop doubt_order(s, e);
+    relay expect(s, Tok.RParen, `")"`);
+    pass e;
+};
+
+// The body of the loop or switch that was begun last comes now. How many of those there are on the way out is how a `break` with a name is kept.
+func:go_inside = NIL(Session->:s, bool:loops) never fails {
+    int64:n = s.rounds_open.count - 1i64;
+    if (n >= 0i64) { s.rounds_open[n].inside = true; s.rounds_open[n].loops = loops; }
+    pass NIL;
+};
+
+// How far out the one with this name is, from 0 on. -1 if there's none, and -2 if it's a switch, and none to go on with.
+func:round_called = int64(Session->:s, SymId:name, bool:leaves) never fails {
+    int64:up = 0i64;
+    int64:i = s.rounds_open.count;
+    while (i > s.rounds_from) decreases i {
+        i -= 1i64;
+        Round:r = s.rounds_open[i];
+        if (!r.inside) { continue; }
+        for (int64:k in r.first...r.first + r.count) { if (s.named[k].i == name.i) { s.labels[(raw label_called(s, name, NO_LOC)).i].spared = true; pass is (leaves || r.loops) : up : -2i64; } }
+        up += 1i64;
+    }
+    pass -1i64;
 };
 
 // --- loops --------------------------------------------------------------------------------------------------------
@@ -214,6 +264,7 @@ func:switch_statement = StmtId(Session->:s, Loc:loc) {
 func:loop_body = StmtId(Session->:s, string:word, Loc:loc) {
     s.loops += 1i64;
     s.breaks += 1i64;
+    drop go_inside(s, true);
     Token:body = s.tok;
     Result<StmtId>:r = inner_statement(s);
     if (!r.is_error && word.len > 2i64) { drop doubt_indent(s, word, loc, body); }
@@ -247,7 +298,7 @@ func:rest_of_for = StmtId(Session->:s, Loc:loc) {
     if (raw starts_declaration(s, s.tok)) {
         if (raw at(s, Tok.KwStatic) || raw at(s, Tok.KwExtern) || raw at(s, Tok.KwTypedef)) { drop err(s, s.tok.loc, SYN + 56i64, "a loop's own variables are only there while it runs"); }
         Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
-        relay local_declaration(s, @c, true, before);
+        relay local_declaration(s, @c, 1i64, before);
         st.s1 = c.first;
     }
     else if (!(raw accept(s, Tok.Semi))) {
@@ -438,7 +489,7 @@ func:block_item = NIL(Session->:s, Chain->:c) {
     if (!is_label && c.last.i != 0i64 && raw starts_declaration(s, s.tok) && !(raw at(s, Tok.KwStaticAssert)) && !(raw at(s, Tok.KwAttribute)) && raw after_code(s, c) && raw is_asked(s, s.tok.loc, LATE)) {
         drop warn_as(s, s.tok.loc, LATE, TYP + 281i64, "this is declared after a statement, where C89 has no room for it");
     }
-    if (!is_label && raw starts_declaration(s, s.tok)) { pass relay local_declaration(s, c, false, before); }
+    if (!is_label && raw starts_declaration(s, s.tok)) { s.tags_here = 0i64; pass relay local_declaration(s, c, 0i64, before); }
     s.spares = is_label && before.at.d.unused;
     if ((before.at.falls || before.at.assumed.i != 0i64) && raw at(s, Tok.Semi)) {
         Stmt:goes = raw new_stmt(is (before.at.assumed.i != 0i64) : SOp.Expr : SOp.Empty, s.tok.loc);
@@ -465,8 +516,10 @@ pub func:block_items = StmtId(Session->:s) {
         int64:switches = s.switches;
         int64:mark = s.bindings.count;
         int64:depth = s.scope;
+        int64:rounds = s.rounds_open.count;
         Result<NIL>:r = block_item(s, @c);
         if (r.is_error) {
+            drop list_truncate(@s.rounds_open, rounds);
             s.nest = nest;
             s.aside = aside;
             s.switches = switches;
@@ -485,8 +538,11 @@ pub func:block = StmtId(Session->:s) {
     relay expect(s, Tok.LBrace, `"{"`);
     int64:mark = raw open_scope(s);
     int64:labels = s.labels.count;
+    int64:named = s.named.count;
     bool:own = raw at(s, Tok.KwLabel);
     Result<StmtId>:r = block_items(s);
+    drop list_truncate(@s.named, named);
+    s.tags_here = 0i64;
     drop close_scope(s, mark);
     if (r.is_error) { fail Syntax; }
     st.s1 = r ?! Syntax;
@@ -508,7 +564,15 @@ pub func:statement = StmtId(Session->:s) {
     int64:mark = s.bindings.count;
     if (own) { mark = raw open_scope(s); }
     s.has_else = false;
+    int64:tags = s.tags_here;
+    // The names of a loop can have a `case` between them and it.
+    if (t.kind != Tok.KwCase && t.kind != Tok.KwDefault && !(t.kind == Tok.Ident && (raw peek(s)).kind == Tok.Colon)) { s.tags_here = 0i64; }
+    int64:rounds = s.rounds_open.count;
+    if (t.kind == Tok.KwFor || t.kind == Tok.KwWhile || t.kind == Tok.KwDo || t.kind == Tok.KwSwitch) {
+        drop list_push(@s.rounds_open, Round{ first: s.named.count - tags, count: tags, loops: false, inside: false });
+    }
     StmtId:id = relay one_statement(s, t, in_list);
+    drop list_truncate(@s.rounds_open, rounds);
     SOp:kind = s.stmts[id.i].op;
     if (kind != SOp.If && kind != SOp.For && kind != SOp.While && kind != SOp.Switch && kind != SOp.Labeled) { s.has_else = false; }
     if (own) { drop close_scope(s, mark); }
@@ -531,7 +595,8 @@ func:if_statement = StmtId(Session->:s) {
         Stmt:st = raw new_stmt(SOp.If, s.tok.loc);
         drop advance(s);
         if (!s.opt.c89) { discard(raw open_scope(s)); }
-        st.a = relay bracketed_condition(s);
+        Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
+        st.a = relay head(s, @c, true);
         if (raw is_asked(s, st.loc, " duplicated-cond ")) {
             for (int64:i in 0i64...asked.count) { if (raw same_expression(s, asked[i], st.a)) { drop warn_as(s, st.loc, " duplicated-cond ", TYP + 323i64, `an "if" before this one asked just the same, so this is never done`); break; } }
         }
@@ -544,7 +609,8 @@ func:if_statement = StmtId(Session->:s) {
         if (body.kind == Tok.Semi && !(raw at(s, Tok.KwElse))) { drop doubt_empty(s, "if", body.loc); }
         if (hanging && !(raw at(s, Tok.KwElse))) { drop doubt_hanging(s, st.loc); }
         StmtId:id = raw add_stmt(s, st);
-        if (first.i == 0i64) { first = id; } else { s.stmts[last.i].s2 = id; }
+        StmtId:whole = raw with_head(s, @c, id, st.loc);
+        if (first.i == 0i64) { first = whole; } else { s.stmts[last.i].s2 = whole; }
         last = id;
         has_else = raw at(s, Tok.KwElse);
         word = s.tok.loc;
@@ -642,12 +708,21 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
         },
         (Tok.KwBreak, Tok.KwContinue) {
             bool:leaves = t.kind == Tok.KwBreak;
-            if ((is (leaves) : s.breaks : s.loops) == 0i64) {
+            if ((is (leaves) : s.breaks : s.loops) == 0i64 && (raw peek(s)).kind != Tok.Ident) {
                 drop err(s, loc, SYN + 52i64, is (leaves) : `there's no loop or switch here for "break" to leave` : `there's no loop here for "continue" to go on with`);
             }
             drop advance(s);
+            Stmt:st = raw new_stmt(is (leaves) : SOp.Break : SOp.Continue, loc);
+            if (raw at(s, Tok.Ident)) {
+                Loc:at_name = s.tok.loc;
+                if (s.opt.std < 26i64 && raw is_asked(s, loc, " pedantic c2y-extensions ")) { drop warn_as(s, loc, " pedantic c2y-extensions ", SYN + 98i64, `"&{is (leaves) : "break" : "continue"}" with the name of a loop is C2y's`); }
+                SymId:name = relay expect_name(s, "a label");
+                int64:up = raw round_called(s, name, leaves);
+                if (up < 0i64) { drop err(s, at_name, SYN + 52i64, is (up == -2i64) : `"&{raw name_of(s, name)}" is a switch, and has nothing to go on with` : `this is in no loop&{is (leaves) : " or switch" : ""} called "&{raw name_of(s, name)}"`); up = 0i64; }
+                st.n = up;
+            }
             relay expect(s, Tok.Semi, `";"`);
-            pass raw add_stmt(s, raw new_stmt(is (leaves) : SOp.Break : SOp.Continue, loc));
+            pass raw add_stmt(s, st);
         },
         (Tok.KwReturn) { drop advance(s); pass relay return_statement(s, loc); },
         (Tok.KwAsm) { drop advance(s); pass relay asm_statement(s, loc); },

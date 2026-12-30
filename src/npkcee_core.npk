@@ -90,13 +90,14 @@ func:set_standard = NIL(Session->:s, string:name) never fails {
     s.opt.c89 = false;
     s.opt.c94 = raw name.eq("iso9899:199409");
     s.opt.gnu_inline = s.opt.old_inline;
-    if (raw name.eq("c23") || raw name.eq("c2x") || raw name.eq("gnu23") || raw name.eq("gnu2x") || raw name.eq("c2y") || raw name.eq("gnu2y")) { s.opt.std = 23i64; s.opt.trigraphs = false; }
+    if (raw name.eq("c23") || raw name.eq("c2x") || raw name.eq("gnu23") || raw name.eq("gnu2x") || raw name.eq("iso9899:2024")) { s.opt.std = 23i64; s.opt.trigraphs = false; }
+    else if (raw name.eq("c2y") || raw name.eq("gnu2y")) { s.opt.std = 26i64; s.opt.trigraphs = false; }
     else if (raw name.eq("c17") || raw name.eq("c18") || raw name.eq("gnu17") || raw name.eq("gnu18") || raw name.eq("iso9899:2017") || raw name.eq("iso9899:2018")) { s.opt.std = 17i64; }
     else if (raw name.eq("c11") || raw name.eq("c1x") || raw name.eq("gnu11") || raw name.eq("gnu1x") || raw name.eq("iso9899:2011")) { s.opt.std = 11i64; }
     else if (raw name.eq("c99") || raw name.eq("c9x") || raw name.eq("gnu99") || raw name.eq("gnu9x") || raw name.eq("iso9899:199x") || raw name.eq("iso9899:1999")) { s.opt.std = 9i64; }
     // Older ones are read as C99 with GNU's additions: nothing they have is missing from it but `int` that isn't written.
     else if (raw name.eq("c89") || raw name.eq("c90") || raw name.eq("gnu89") || raw name.eq("gnu90") || raw name.eq("ansi") || raw name.eq("iso9899:1990") || raw name.eq("iso9899:199409")) { s.opt.std = 9i64; s.opt.c89 = true; s.opt.gnu_inline = true; }
-    else { drop complain(s, `npkcee knows C17 and C23, and not "-std=&{name}"`); }
+    else { drop complain(s, `npkcee knows C89 to C23 and what's there of C2y, and not "-std=&{name}"`); }
     pass NIL;
 };
 
