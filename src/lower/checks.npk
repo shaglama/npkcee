@@ -150,7 +150,8 @@ pub func:check_float_cast = NIL(Session->:s, int64:v, QT:from, QT:to) never fail
     int64:bits = raw bits_of(s, to);
     bool:uns = raw is_unsigned(s, to);
     if (bits > 128i64) { pass NIL; }               // no float is larger
-    int64:digits = is (m == M_F32) : 24i64 : (is (m == M_F64) : 53i64 : 64i64);
+    int64:digits = is (m == M_F32) : 24i64 : (is (m == M_F64) : 53i64 : (is (m == M_F16) : 11i64 : (is (m == M_F128) : 113i64 : 64i64)));
+    if (m == M_F16 && bits > 16i64) { pass NIL; }              // there's room for all that it has
     // From whole numbers that LLVM turns into the right constants. 2 to the power of `bits` is one more than the largest, and is there exactly.
     int64:top = is (uns) : bits : bits - 1i64;
     int64:half = raw op2(s, IOp.UToF, m, raw const_m(s, M_I128, 1u128 << ((top - 1i64) =>! uint128)), 0i64);

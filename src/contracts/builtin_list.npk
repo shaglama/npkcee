@@ -26,5 +26,6 @@ pub enum:Builtin = {
     LeadingZeros; LeadingOnes; TrailingZeros; TrailingOnes; FirstLeadingZero; FirstLeadingOne; FirstTrailingZero; FirstTrailingOne; CountZeros; CountOnes;
     HasSingleBit; BitWidth; BitFloor; BitCeil; RotateLeft; RotateRight;
     Bswap128; AddCarry; SubCarry; Magnitude; Crc; RevCrc; SafeValue; KeptApart; ClearPadding; Assume; CountedByRef; ToWhole; AllocaLimited; StackAddress;
+    InfOf; NanOf; NansOf; FabsOf; CopysignOf;           // of the type that the end of the name says: f128, f16, q
     Library;            // __builtin_memcpy and its like: the library's function without the prefix
 };

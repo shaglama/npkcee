@@ -211,7 +211,7 @@ func:number_token = Token(Session->:s, int64:flags, int64:at) never fails {
         if (raw in_name(c) || c == 46u8) {
             p += 1i64;
             uint8:sign = s.text[p];
-            if ((c == 101u8 || c == 69u8 || c == 112u8 || c == 80u8) && (sign == 43u8 || sign == 45u8)) { p += 1i64; }
+            if ((c == 101u8 || c == 69u8 || (c == 112u8 || c == 80u8) && (!s.opt.c89 || s.opt.gnu)) && (sign == 43u8 || sign == 45u8)) { p += 1i64; }
             continue;
         }
         if (c == 39u8 && s.opt.std >= 23i64 && raw in_name(s.text[p + 1i64])) { p += 2i64; continue; }

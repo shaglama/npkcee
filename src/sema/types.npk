@@ -46,6 +46,8 @@ pub func:fill_types = NIL(Session->:s) never fails {
     drop basic(s, TKind.Double, 8i64, false);
     drop basic(s, TKind.LDouble, 16i64, false);
     drop basic(s, TKind.Nullptr, 8i64, true);
+    drop basic(s, TKind.Half, 2i64, false);
+    drop basic(s, TKind.Quad, 16i64, false);
     drop basic(s, TKind.Bad, 4i64, false);
     pass NIL;
 };
@@ -565,6 +567,7 @@ func:basic_name = string(TKind:k) never fails {
         (TKind.Long) { pass "long"; }, (TKind.ULong) { pass "unsigned long"; }, (TKind.LLong) { pass "long long"; },
         (TKind.ULLong) { pass "unsigned long long"; }, (TKind.Int128) { pass "__int128"; }, (TKind.UInt128) { pass "unsigned __int128"; },
         (TKind.Float) { pass "float"; }, (TKind.Double) { pass "double"; }, (TKind.LDouble) { pass "long double"; },
+        (TKind.Half) { pass "_Float16"; }, (TKind.Quad) { pass "__float128"; },
         (TKind.Nullptr) { pass "nullptr_t"; }, (*) { pass "an unknown type"; }
     }
 };

@@ -26,7 +26,7 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | Adding, multiplying, dividing and rounding constants | tested with 1.2 million numbers and by `tests/softfloat.py`, and not proved: Z3 doesn't come to an end |
 | The independent audit (WP-47) | done on 26 December for commit `269c5d5`, with [this brief](AUDIT.md). It found seven things, six of them *quiet* wrong results, which are corrected: [the answers](AUDIT-ANSWERS.md). The rebuild has yet to be done again by the auditor |
 | `--elide` | needs `npkg`, which can't build npkcee ([WORKSPACE.md](../WORKSPACE.md)) |
-| `_BitInt` above 4096 bits, where GCC has 65,535, decimal floating point, `__float128` and the `_FloatN` types | not begun |
+| `_BitInt` above 4096 bits, where GCC has 65,535, and decimal floating point | not begun |
 | Functions inside functions, members with a variable length, declarations of parameters ahead of the list | GNU's, and not begun |
 | C2y's additions but for `if` with a declaration, named loops, `0o17` and a few more | not begun |
 | Variables of the whole program that are a register: `register long sp asm("rsp");` | not begun |

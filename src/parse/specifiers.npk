@@ -445,7 +445,7 @@ func:complete_enum = NIL(Session->:s, int64:t, QT:as_type) never fails {
 // The type with the size that a mode asks for, of the same sort.
 pub func:of_mode = QT(Session->:s, QT:ty, int64:bytes) never fails {
     if (raw is_complex(s, ty)) { pass raw complex_of(s, raw of_mode(s, raw elem_of(s, ty), bytes)); }
-    if (raw is_float(s, ty)) { pass raw plain(is (bytes == 4i64) : T_FLOAT : (is (bytes == 8i64) : T_DOUBLE : T_LDOUBLE)); }
+    if (raw is_float(s, ty)) { pass raw plain(is (bytes == 4i64) : T_FLOAT : (is (bytes == 8i64) : T_DOUBLE : (is (bytes == 2i64) : T_HALF : (is (bytes == 17i64) : T_QUAD : T_LDOUBLE)))); }
     if (!(raw is_integer(s, ty))) { pass ty; }
     bool:uns = raw is_unsigned(s, ty);
     TypeId:t = T_INT;
@@ -597,7 +597,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
             },
             (Tok.KwComplex) { w.cplx = true; worded = true; },
             (Tok.KwImaginary) { relay wrong(s, 13i64, "npkcee has no imaginary types: a _Complex has both parts"); },
-            (Tok.KwFloat128) { relay wrong(s, 14i64, "npkcee has no __float128"); },
+            (Tok.KwFloat128) { base = T_QUAD; },
             (Tok.KwStruct, Tok.KwUnion, Tok.KwEnum, Tok.KwTypeof, Tok.KwTypeofUnqual, Tok.KwAutoType) {
                 if (worded || p.ty.t.i != 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }
                 if (t.kind == Tok.KwAutoType) { p.infer = true; drop advance(s); worded = true; continue; }
@@ -610,8 +610,11 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
             },
             (Tok.Ident) {
                 // Only the first can be a typedef's: in `T T;` the second is a new name.
-                if (worded || p.ty.t.i != 0i64 || p.infer || !(raw is_type_name(s, t))) { break words; }
                 Decl:d = s.decls[s.syms[t.sym.i].decl.i];
+                // _Float32 and its like are words as `float` is one: there's a `_Complex _Float32`.
+                bool:is_word = d.kind == DKind.Typedef && d.implied && w.base.i == 0i64;
+                if (worded && !(is_word && w.cplx) || p.ty.t.i != 0i64 || p.infer || !(raw is_type_name(s, t))) { break words; }
+                if (is_word) { w.base = d.ty.t; worded = true; drop advance(s); continue; }
                 s.decls[s.syms[t.sym.i].decl.i].seen = true;
                 if (d.deprecated || d.unavailable) { p.shunned = s.syms[t.sym.i].decl; p.shunned_at = t.loc; }
                 // What a function's type says of its parameters goes with the typedef.

@@ -132,6 +132,23 @@ pub func:note_first = NIL(Session->:s, DeclId:d) never fails {
     pass NIL;
 };
 
+// The names of floating types that GCC has. Those with as many bits as `float` and `double` are the same types here, as glibc has it for a compiler
+// that doesn't know them.
+pub func:declare_floats = NIL(Session->:s) never fails {
+    string[7]:names = [ "_Float16", "_Float32", "_Float64", "_Float128", "_Float32x", "_Float64x", "__float80" ];
+    TypeId[7]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_LDOUBLE ];
+    for (int64:i in 0i64...7i64) {
+        Decl:d = BLANK_DECL;
+        d.kind = DKind.Typedef;
+        d.name = raw intern(s, names[i]);
+        d.ty = raw plain(types[i]);
+        d.implied = true;
+        DeclId:id = raw add_decl(s, d);
+        s.syms[d.name.i].decl = id;
+    }
+    pass NIL;
+};
+
 // A typedef, an enum constant, or a variable that only this scope knows.
 pub func:declare_here = DeclId(Session->:s, Decl:new) never fails {
     DeclId:was = raw here_already(s, new.name);
@@ -139,6 +156,7 @@ pub func:declare_here = DeclId(Session->:s, Decl:new) never fails {
         drop err(s, new.loc, TYP + 41i64, `"&{raw name_of(s, new.name)}" is declared twice`);
         drop note_first(s, s.syms[new.name.i].decl);
     }
+    if (was.i != 0i64 && s.decls[was.i].implied && s.decls[was.i].kind == DKind.Typedef && !(raw same(s.decls[was.i].ty, new.ty))) { was = NO_DECL; }              // _Float32, which a program can have for itself
     if (was.i != 0i64 && !(raw is_bad(s.decls[was.i].ty))) {        // a bad one has been told of
         Decl:o = s.decls[was.i];
         if (o.kind == DKind.Typedef && new.kind == DKind.Typedef) {

@@ -1,5 +1,0 @@
-graph: { title: "/tmp/claude-1000/-home-randy-Workspace-REPOS-npkcee/fa72a58a-8703-474d-9bb0-80fe050ee040/scratchpad/gcc15/gcc/testsuite/gcc.dg/callgraph-info-1.c"
-node: { title: "f" label: "f\n/tmp/claude-1000/-home-randy-Workspace-REPOS-npkcee/fa72a58a-8703-474d-9bb0-80fe050ee040/scratchpad/gcc15/gcc/testsuite/gcc.dg/callgraph-info-1.c:4:6" }
-node: { title: "g" label: "g\n/tmp/claude-1000/-home-randy-Workspace-REPOS-npkcee/fa72a58a-8703-474d-9bb0-80fe050ee040/scratchpad/gcc15/gcc/testsuite/gcc.dg/callgraph-info-1.c:5:6" shape : triangle }
-edge: { sourcename: "g" targetname: "f" label: "/tmp/claude-1000/-home-randy-Workspace-REPOS-npkcee/fa72a58a-8703-474d-9bb0-80fe050ee040/scratchpad/gcc15/gcc/testsuite/gcc.dg/callgraph-info-1.c:5:6" }
-}
