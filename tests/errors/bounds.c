@@ -14,7 +14,7 @@ int f(int i, struct F *f, struct H *h, struct K *k) { int a[4]; int b[2][3]; str
  if (0) a[9] = 1;
  int *p = &a[4];
  a[4]++; //~ warning TYP-320
- return *p + s.e[1] + sizeof(a[9]) + a[g(1)]; }
+ return *p + s.e[1] + sizeof(a[9]) + a[g(1)]; } //~ warning TYP-320
 int l1(int x) { return x && 4; } //~ warning TYP-322
 int l2(int x) { return x || 2; } int l3(int x) { return x == 1 && x == 1; } int l4(int x) { return x == 1 && x == 2; } int l5(int x) { return x != 1 || x != 2; } //~ warning TYP-322 TYP-322 TYP-322 TYP-322
 int d1(int x) { if (x == 1) return 1; else if (x == 2) return 2;

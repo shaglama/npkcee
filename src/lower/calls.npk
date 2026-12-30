@@ -9,6 +9,8 @@ use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/counted.npk".*;
 use "../sema/room.npk".*;
 use "../sema/types.npk".*;
 use "../source/intern.npk".*;
@@ -102,11 +104,27 @@ func:is_real = bool(Session->:s, ExprId:callee) never fails {
 // which has to say how large the member is that `to` points into. Only a call shows that, `strcpy(s.name, t)`, and LLVM doesn't know of
 // members when it puts the two together. So a call has the answer as one argument more. Clang wants it to be asked for, with an
 // attribute that glibc has for Clang alone.
-func:push_rooms = NIL(Session->:s, List<Pass>->:to, Expr:x, int64:asked) never fails {
+func:push_rooms = NIL(Session->:s, List<Pass>->:to, Expr:x, int64:whom) never fails {
+    int64:asked = s.decls[whom].rooms;
+    int64:counted = s.decls[whom].counted;
+    if ((asked | counted) == 0i64) { pass NIL; }
     for (int64:i in 0i64...x.count) {
-        if (i < 62i64 && ((asked >> i) & 1i64) == 1i64) { drop list_push(to, raw pass_of(raw number_m(s, M_I64, (raw room_at(s, s.elist[x.n + i])).part), M_I64)); }
+        if (i >= 62i64 || ((asked >> i) & 1i64) == 0i64) { continue; }
+        int64:has = s.decls[raw parameter_in(s, s.elist[x.n + i])].room;
+        drop list_push(to, raw pass_of(is (has != 0i64) : has : raw number_m(s, M_I64, (raw room_at(s, s.elist[x.n + i])).part), M_I64));
+    }
+    for (int64:i in 0i64...x.count) {
+        if (i >= 62i64 || ((counted >> i) & 1i64) == 0i64) { continue; }
+        int64:has = s.decls[raw parameter_in(s, s.elist[x.n + i])].in_all;
+        drop list_push(to, raw pass_of(is (has != 0i64) : has : raw count_at(s, s.elist[x.n + i], x.loc), M_I64));
     }
     pass NIL;
+};
+
+// What a `counted_by` says of the room there, or -1.
+func:count_at = int64(Session->:s, ExprId:e, Loc:loc) never fails {
+    ExprId:room = is (raw is_quiet(s, e)) : raw counted_room(s, e, loc) : NO_EXPR;
+    pass is (room.i == 0i64) : raw number_m(s, M_I64, -1i64) : raw value(s, room);
 };
 
 pub func:call = int64(Session->:s, Expr:x) never fails {
@@ -130,21 +148,24 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     Left:left = raw all_registers(back.way == Way.Memory);
     Ins:c = raw step(IOp.Call, back.t1, f, 0i64);
     c.sig.fixed_count = 0i64;
+    int64:filler = raw filler_of(s, x);
+    int64:writes_to = is (filler >= 0i64) : s.fillers[filler].to : -1i64;
+    int64:where_to = 0i64;
     for (int64:i in 0i64...x.count) {
         ExprId:e = s.elist[x.n + i];
         if (i == d.count) { c.sig.fixed_count = args.count; }
         int64:v = raw value(s, e);
+        if (i == writes_to) { where_to = v; }
         How:h = raw take(@left, raw how(s, s.exprs[e.i].ty, false));
         drop push_argument(s, @args, v, h);
     }
     c.sig.real = raw is_real(s, x.a);
     int64:whom = is (s.cir.ins[f].op == IOp.Global && !c.sig.real && s.cir.ins[f].n != s.fun.i) : s.cir.ins[f].n : 0i64;
     bool:has_own = whom != 0i64 && (s.decls[whom].beside == 1i64 || copy >= 0i64);         // it goes to a body that this file has for it
-    if (has_own) { drop push_rooms(s, @args, x, s.decls[whom].rooms); }
-    int64:filler = raw filler_of(s, x);
+    if (has_own) { drop push_rooms(s, @args, x, whom); }
     if (filler >= 0i64 && s.cir.now != 0i64) {
         bool:checked = has_own && ((s.decls[whom].rooms >> s.fillers[filler].to) & 1i64) == 1i64;
-        drop list_push(@s.fillings, Filling{ filler: filler, call: x, block: s.cir.now, checked: checked });
+        drop list_push(@s.fillings, Filling{ filler: filler, call: x, block: s.cir.now, checked: checked, to: where_to });
     }
     if (x.count <= d.count) { c.sig.fixed_count = args.count; }
     if (d.proto == Proto.Open) { c.sig.fixed_count = is (back.way == Way.Memory) : 1i64 : 0i64; }

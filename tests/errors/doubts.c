@@ -45,7 +45,7 @@ void f25(void) { int a[3] = {1,2,3,4}; char s[2] = "abc"; (void)a; (void)s; } //
 int f26(int x) { return !x == 3; } //~ warning TYP-212 TYP-214
 int f27(int x) { if (x == 1 && x == 2) return 1; if (x != 1 || x != 2) return 3; return x & 1 == 0; } //~ warning TYP-210
 int f28(float f) { return f == 0.1; }
-void f29(void *p) { p++; free(p); int *q = malloc(3); *q = 1; } //~ warning TYP-306
+void f29(void *p) { p++; free(p); int *q = malloc(3); *q = 1; } //~ warning TYP-306 TYP-320
 int f30(int a) { int a2 = a; { int a = 3; a2 += a; } return a2; }
 void f31(int a[10]) { printf("%zu\n", sizeof a); } //~ warning TYP-291
 int f32(int *p) { return *p++; }

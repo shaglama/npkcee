@@ -101,6 +101,8 @@ pub struct:Member = {
     int64:format;       // of a pointer to a function: see a Decl's
     int64:shunned;      // 1 for the attribute `deprecated`, 2 for `unavailable`
     SymId:advice;
+    SymId:counted;      // the member that says how many elements this one has: `counted_by`
+    Loc:counted_at;
 };
 
 pub struct:Record = {

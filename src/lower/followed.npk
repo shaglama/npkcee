@@ -1,0 +1,231 @@
+// Where a pointer points, when it isn't the expression itself that shows it but what the function did before:
+//
+//     char *p = malloc(4);
+//     strcpy(p, "hello");
+//
+// It goes from a step to what that's made of. For what's in a variable it looks at all that's put there in the whole function, whichever way leads to
+// it, and takes the largest room. So nothing is claimed that isn't so on some way, and what another function can change isn't known.
+
+mod:followed;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/called.npk".*;
+use "../sema/room.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+
+#[derive(Copy)]
+pub enum:Ground = { Unknown; Own; Lasting; Text; Heap; Several; };          // a function's own variable, one that stays, a string, what malloc gave
+
+#[derive(Copy)]
+pub struct:Aim = {
+    Ground:ground;
+    int64:size;             // of all that's there, in bytes, or -1
+    int64:offset;           // where in it the pointer points
+    bool:exact;             // that's known: v[i] isn't
+    bool:held;              // the pointer was in a variable in between, or a function gave it
+    int64:decl;             // the variable, if it's one
+};
+
+fixed Aim:NOWHERE = Aim{ ground: Ground.Unknown, size: -1i64, offset: 0i64, exact: false, held: false, decl: 0i64 };
+
+// What's put in each of the function's slots, and which ones anyone can write to who has their address.
+struct:Kept = { int64:slot; int64:value; };
+pub struct:Trail = { List<Kept>:kept; List<bool>:open; List<bool>:asked; };
+
+func:open_it = NIL(Session->:s, Trail->:t, int64:v) never fails {
+    int64:at = v;
+    while (at > 0i64 && (s.cir.ins[at].op == IOp.Offset || s.cir.ins[at].op == IOp.Index)) unbounded { at = s.cir.ins[at].a; }         // each is after what it's made of
+    if (s.cir.ins[at].op == IOp.SlotAddr) { t.open[s.cir.ins[at].n] = true; }
+    pass NIL;
+};
+
+// For the function that has just been lowered.
+pub func:new_trail = Trail(Session->:s) never fails {
+    Trail:t = Trail{ kept: raw list_init::<Kept>(16i64), open: raw list_init::<bool>(s.cir.slots.count), asked: raw list_init::<bool>(s.cir.slots.count) };
+    for (int64:i in 0i64...s.cir.slots.count) { drop list_push(@t.open, s.cir.slots[i].ty != M_PTR); drop list_push(@t.asked, false); }
+    for (int64:b in 1i64...s.cir.blocks.count) {
+        if (!s.cir.blocks[b].reached) { continue; }
+        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+            Ins:x = s.cir.ins[i];
+            pick (x.op) {
+                (IOp.SlotAddr, IOp.Offset, IOp.Index, IOp.Const, IOp.Load) { },
+                (IOp.Store) {
+                    if (s.cir.ins[x.a].op == IOp.SlotAddr) { drop list_push(@t.kept, Kept{ slot: s.cir.ins[x.a].n, value: x.b }); }
+                    else { drop open_it(s, @t, x.a); }
+                    drop open_it(s, @t, x.b);
+                },
+                (*) {
+                    drop open_it(s, @t, x.a);
+                    drop open_it(s, @t, x.b);
+                    drop open_it(s, @t, x.c);
+                    int64:from = is (x.op == IOp.Asm || x.op == IOp.AsmGoto) : x.m : x.n;
+                    if (x.op == IOp.Call || x.op == IOp.Invoke || x.op == IOp.Intrinsic || x.op == IOp.Asm || x.op == IOp.AsmGoto) { for (int64:k in 0i64...x.count) { drop open_it(s, @t, s.cir.args[from + k].val); } }
+                }
+            }
+        }
+    }
+    pass t;
+};
+
+func:is_known_number = bool(Session->:s, int64:v) never fails { pass s.cir.ins[v].op == IOp.Const && s.cir.ins[v].v <= 1073741824u128; };
+
+// What a call of malloc and the like gives, or a function that has the attribute alloc_size.
+func:made_room = Aim(Session->:s, Ins:c) never fails {
+    if (s.cir.ins[c.a].op != IOp.Global) { pass NOWHERE; }
+    int64:d = s.cir.ins[c.a].n;
+    int64:by = s.decls[d].room_by;
+    int64:times = s.decls[d].room_times;
+    bool:heap = false;
+    if (!s.opt.no_builtin && s.decls[d].linkage == Linkage.External) {
+        SymId:name = s.decls[d].name;
+        if (raw sym_reads(s, name, "malloc")) { by = 1i64; heap = true; }
+        if (raw sym_reads(s, name, "calloc")) { by = 1i64; times = 2i64; heap = true; }
+        if (raw sym_reads(s, name, "realloc") || raw sym_reads(s, name, "aligned_alloc")) { by = 2i64; heap = true; }
+    }
+    if (by == 0i64 || by > c.count || times > c.count) { pass NOWHERE; }
+    Aim:r = NOWHERE;
+    r.ground = is (heap) : Ground.Heap : Ground.Lasting;
+    r.exact = true;
+    r.held = true;
+    int64:n = s.cir.args[c.n + by - 1i64].val;
+    if (!(raw is_known_number(s, n)) || times > 0i64 && !(raw is_known_number(s, s.cir.args[c.n + times - 1i64].val))) { pass r; }
+    r.size = (s.cir.ins[n].v =>! int64) * (is (times > 0i64) : s.cir.ins[s.cir.args[c.n + (is (times > 0i64) : times - 1i64 : 0i64)].val].v =>! int64 : 1i64);
+    pass r;
+};
+
+func:left_at = int64(Aim:a) pure never fails {
+    if (a.size < 0i64) { pass -1i64; }
+    if (!a.exact) { pass a.size; }
+    pass is (a.offset < 0i64 || a.offset > a.size) : 0i64 : a.size - a.offset;
+};
+
+// The one with more room, for a pointer that can be either.
+func:either = Aim(Aim:a, Aim:b) pure never fails {
+    if (a.ground == Ground.Unknown || b.ground == Ground.Unknown) { pass NOWHERE; }
+    Aim:r = is (a.size < 0i64 || b.size >= 0i64 && raw left_at(a) >= raw left_at(b)) : a : b;
+    r.ground = is (a.ground == b.ground) : a.ground : Ground.Several;
+    r.exact = a.exact && b.exact && a.offset == b.offset && a.size == b.size;
+    if (!r.exact && r.size >= 0i64) { r.size = raw left_at(r); r.offset = 0i64; }
+    r.held = a.held || b.held;
+    if (a.decl != b.decl) { r.decl = 0i64; }
+    pass r;
+};
+
+pub func:aim_of = Aim(Session->:s, Trail->:t, int64:v) never fails {
+    if (v <= 0i64) { pass NOWHERE; }
+    Ins:x = s.cir.ins[v];
+    Aim:r = NOWHERE;
+    pick (x.op) {
+        (IOp.SlotAddr) {
+            int64:d = s.cir.slots[x.n].decl;
+            if (d == 0i64 || raw is_variable(s, s.decls[d].ty)) { pass NOWHERE; }
+            pass Aim{ ground: Ground.Own, size: s.cir.slots[x.n].size, offset: 0i64, exact: true, held: false, decl: d };
+        },
+        (IOp.Global) {
+            Decl:d = s.decls[x.n];
+            r.ground = Ground.Lasting;
+            r.exact = true;
+            r.decl = x.n;
+            if (d.kind == DKind.Var && raw is_complete(s, d.ty) && !d.weak && !(raw may_grow(s, x.n))) { r.size = raw size_of(s, d.ty); }
+            pass r;
+        },
+        (IOp.StrAddr) { pass Aim{ ground: Ground.Text, size: s.strs[x.n].len, offset: 0i64, exact: true, held: false, decl: 0i64 }; },
+        (IOp.Offset) {
+            r = raw aim_of(s, t, x.a);
+            r.offset = r.offset +% x.n;
+            pass r;
+        },
+        (IOp.Index) {
+            r = raw aim_of(s, t, x.a);
+            r.exact = false;
+            pass r;
+        },
+        (IOp.Choose) { pass raw either(raw aim_of(s, t, x.b), raw aim_of(s, t, x.c)); },
+        (IOp.Alloca) {
+            r.ground = Ground.Own;
+            r.exact = true;
+            r.held = true;
+            if (raw is_known_number(s, x.a)) { r.size = s.cir.ins[x.a].v =>! int64; }
+            pass r;
+        },
+        (IOp.Call, IOp.Invoke) { pass raw made_room(s, x); },
+        (IOp.Load) {
+            if (s.cir.ins[x.a].op != IOp.SlotAddr || x.is_volatile) { pass NOWHERE; }
+            int64:slot = s.cir.ins[x.a].n;
+            if (t.open[slot] || t.asked[slot]) { pass NOWHERE; }                    // p = p + 1
+            t.asked[slot] = true;
+            bool:some = false;
+            for (int64:i in 0i64...t.kept.count) {
+                if (t.kept[i].slot != slot) { continue; }
+                Ins:from = s.cir.ins[t.kept[i].value];
+                if (from.op == IOp.Null) { continue; }                              // nobody writes there
+                Aim:one = raw aim_of(s, t, t.kept[i].value);
+                r = is (some) : raw either(r, one) : one;
+                some = true;
+                if (r.ground == Ground.Unknown) { break; }
+            }
+            t.asked[slot] = false;
+            r.held = true;
+            pass is (some) : r : NOWHERE;
+        },
+        (*) { pass NOWHERE; }
+    }
+};
+
+// How much room there is where the step `v` points, or -1.
+pub func:room_behind = int64(Session->:s, Trail->:t, int64:v) never fails {
+    Aim:a = raw aim_of(s, t, v);
+    pass is (a.ground == Ground.Unknown) : -1i64 : raw left_at(a);
+};
+
+// --- what's said ------------------------------------------------------------------------------------------------------------------
+
+func:once = bool(Session->:s, Loc:loc) never fails {
+    for (int64:i in 0i64...s.told_there.count) { if (s.told_there[i].v == loc.v) { pass false; } }
+    drop list_push(@s.told_there, loc);
+    pass true;
+};
+
+// Steps that read or write past the end of what a pointer points at, `free` of what isn't from malloc, and the address of a function's own variable that's
+// returned.
+pub func:tell_followed = NIL(Session->:s, Trail->:t) never fails {
+    if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass NIL; }
+    for (int64:o in 0i64...s.cir.order.count) {
+        int64:b = s.cir.order[o];
+        if (!s.cir.blocks[b].reached) { continue; }
+        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+            Ins:x = s.cir.ins[i];
+            if (x.loc.v == 0i64) { continue; }
+            if (x.op == IOp.Load || x.op == IOp.Store) {
+                Aim:a = raw aim_of(s, t, x.a);
+                if (!a.held || !a.exact || a.size < 0i64) { continue; }
+                int64:bytes = raw m_bytes(is (x.op == IOp.Load) : x.ty : s.cir.ins[x.b].ty);
+                if (a.offset >= 0i64 && a.offset + bytes <= a.size || !(raw is_asked(s, x.loc, " array-bounds all ")) || !(raw once(s, x.loc))) { continue; }
+                string:what = is (x.op == IOp.Load) : "reads" + "" : "writes" + "";
+                drop warn_as(s, x.loc, " array-bounds all ", TYP + 320i64, is (a.offset < 0i64) : `this &{what} before the start of what the pointer points at` : `this &{what} bytes &{a.offset} to &{a.offset + bytes - 1i64} where the pointer points, and there are &{a.size}`);
+            }
+            if (x.op == IOp.Ret && x.a > 0i64 && x.ty == M_PTR && s.cir.ins[x.a].op == IOp.Load) {
+                Aim:a = raw aim_of(s, t, x.a);
+                if (a.ground != Ground.Own || a.decl == 0i64 || !(raw once(s, x.loc))) { continue; }
+                drop warn_as(s, x.loc, " return-local-addr return-stack-address ", TYP + 307i64, `this returns the address of "&{raw name_of(s, s.decls[a.decl].name)}", which is gone when the function ends`);
+            }
+            if ((x.op == IOp.Call || x.op == IOp.Invoke) && x.count == 1i64 && s.cir.ins[x.a].op == IOp.Global && raw sym_reads(s, s.decls[s.cir.ins[x.a].n].name, "free") && !s.opt.no_builtin && s.cir.ins[s.cir.args[x.n].val].op != IOp.SlotAddr) {
+                Aim:a = raw aim_of(s, t, s.cir.args[x.n].val);
+                if (!a.held) { continue; }
+                bool:wrong = a.ground == Ground.Own || a.ground == Ground.Text || a.ground == Ground.Lasting && a.decl != 0i64;
+                if (!wrong && !(a.ground == Ground.Heap && a.exact && a.offset != 0i64) || !(raw once(s, x.loc))) { continue; }
+                drop warn_as(s, x.loc, " free-nonheap-object ", TYP + 304i64, is (wrong) : `"free" is for what "malloc" gave, and this pointer points at something else` : `"free" wants the pointer that "malloc" gave, and this one is &{a.offset} byte&{is (a.offset == 1i64) : "" : "s"} further`);
+            }
+        }
+    }
+    pass NIL;
+};

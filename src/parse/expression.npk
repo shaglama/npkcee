@@ -15,6 +15,7 @@ use "../sema/complex_ops.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/called.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/room.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
@@ -437,6 +438,23 @@ pub func:misplaced_pack = NIL(Session->:s, Loc:loc) never fails {
     pass raw err(s, loc, TYP + 190i64, `__builtin_va_arg_pack() can only be the last argument of a call, and where the function takes "..."`);
 };
 
+// The function that's called asks its callers how much there is where its arguments point (see receive_rooms in lower/functions.npk). Where one is
+// just a parameter of this function, its callers are the ones who know.
+func:pass_sizes_on = NIL(Session->:s, Expr:call) never fails {
+    Expr:f = s.exprs[call.a.i];
+    if (f.op != EOp.AddrOf || s.exprs[f.a.i].op != EOp.Fun) { pass NIL; }
+    Decl:d = s.decls[s.exprs[f.a.i].n];
+    if ((d.rooms | d.counted) == 0i64) { pass NIL; }
+    for (int64:i in 0i64...call.count) {
+        if (i >= 62i64) { break; }
+        int64:p = raw parameter_in(s, s.elist[call.n + i]);
+        if (p == 0i64) { continue; }
+        if (((d.rooms >> i) & 1i64) == 1i64) { s.decls[p].measured = true; }
+        if (((d.counted >> i) & 1i64) == 1i64) { s.decls[p].counts = true; }
+    }
+    pass NIL;
+};
+
 pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc:loc) never fails {
     ExprId:f = raw value_of(s, callee);
     if (raw is_bad_expr(s, f)) { pass f; }
@@ -485,6 +503,7 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
     ExprId:c = raw add_expr(s, e);
     s.exprs[c.i].height = h + 1i64;
     if (h >= MAX_HEIGHT) { drop fatal(s, loc, SYN + 90i64, `an expression is more than &{MAX_HEIGHT} operators deep`); }
+    drop pass_sizes_on(s, s.exprs[c.i]);
     if (!s.opt.quiet && s.aside == 0i64) { drop doubt_call(s, c); }
     pass c;
 };

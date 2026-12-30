@@ -1,0 +1,79 @@
+// `char data[] __attribute__((counted_by(len)));`: the member `len` says how many elements `data` has. So there's an answer for
+// __builtin_dynamic_object_size where nobody else has one, and the checks of the C library go by it at level 3.
+
+mod:counted;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./convert.npk".*;
+use "./operators.npk".*;
+use "./types.npk".*;
+
+func:member_type = QT(Session->:s, QT:record, SymId:name) never fails {
+    Record:r = s.records[(raw desc(s, record)).rec.i];
+    for (int64:i in 0i64...r.count) {
+        Member:m = s.members[r.first + i];
+        if (m.name.i == name.i) { pass m.ty; }
+        if (m.name.i == 0i64 && raw is_record(s, m.ty) && raw has_member(s, m.ty, name)) { pass raw member_type(s, m.ty, name); }
+    }
+    pass NO_QT;
+};
+
+// All of a struct's members are known: do its counts make sense? One that doesn't counts nothing.
+pub func:check_counts = NIL(Session->:s, RecordId:r) never fails {
+    for (int64:i in s.records[r.i].first...s.records[r.i].first + s.records[r.i].count) {
+        Member:m = s.members[i];
+        if (m.counted.i == 0i64) { continue; }
+        string:why = "";
+        QT:by = raw member_type(s, raw plain(s.records[r.i].ty), m.counted);
+        bool:open = raw is_array(s, m.ty) && (raw desc(s, m.ty)).len == UNKNOWN_LEN;
+        if (!open && !(raw is_pointer(s, m.ty) && !(raw is_function(s, raw elem_of(s, m.ty))))) { why = "is about an array without a length, or a pointer" + ""; }
+        else if (by.t.i == 0i64) { why = `needs the name of a member of the same struct, and "&{raw name_of(s, m.counted)}" is none` + ""; }
+        else if (!(raw is_integer(s, by)) || raw number_kind(s, by) == TKind.Bool) { why = `needs a member that's a whole number, and "&{raw name_of(s, m.counted)}" is a "&{raw type_text(s, by)}"` + ""; }
+        if (why.len == 0i64) { continue; }
+        drop err(s, m.counted_at, TYP + 330i64, `counted_by &{why}`);
+        s.members[i].counted = NO_SYM;
+    }
+    pass NIL;
+};
+
+// How many bytes there are where `e` points, by such a count, as an `unsigned long` that's worked out when the program runs. None if there's no count.
+pub func:counted_room = ExprId(Session->:s, ExprId:e, Loc:loc) never fails {
+    ExprId:p = e;
+    ExprId:by = NO_EXPR;                        // how many bytes further than the first element it is
+    QT:ty = raw plain(T_LONG);
+    int64:left = s.exprs[e.i].height + 1i64;
+    while (left > 0i64) decreases left {
+        left -= 1i64;
+        Expr:x = s.exprs[p.i];
+        if (x.op == EOp.Cast && raw is_pointer(s, x.ty) && raw is_pointer(s, raw type_of(s, x.a))) { p = x.a; continue; }
+        if (x.op == EOp.PtrAdd && x.c.i == 0i64) {
+            ExprId:step = raw made(s, EOp.Mul, x.b, raw int_of(s, x.n, T_LONG, loc), ty, loc);
+            by = is (by.i == 0i64) : step : raw made(s, EOp.Add, by, step, ty, loc);
+            p = x.a;
+            continue;
+        }
+        break;
+    }
+    Expr:x = s.exprs[p.i];
+    if (x.op != EOp.AddrOf && x.op != EOp.Load || s.exprs[x.a.i].op != EOp.Member) { pass NO_EXPR; }
+    Expr:its = s.exprs[x.a.i];
+    Member:m = s.members[its.n];
+    if (m.counted.i == 0i64 || (x.op == EOp.AddrOf) != (raw is_array(s, m.ty))) { pass NO_EXPR; }
+    int64:size = is (raw is_void(s, raw elem_of(s, m.ty))) : 1i64 : raw size_of(s, raw elem_of(s, m.ty));
+    ExprId:n = raw cast_to(s, raw value_of(s, raw find_member(s, its.a, m.counted, loc)), ty);
+    ExprId:zero = raw int_of(s, 0i64, T_LONG, loc);
+    ExprId:room = raw made(s, EOp.Mul, n, raw int_of(s, size, T_LONG, loc), ty, loc);
+    ExprId:fine = raw made(s, EOp.Gt, n, zero, raw plain(T_INT), loc);
+    if (by.i != 0i64) {
+        room = raw made(s, EOp.Sub, room, by, ty, loc);
+        fine = raw logical(s, EOp.LogAnd, fine, raw logical(s, EOp.LogAnd, raw made(s, EOp.Ge, by, zero, raw plain(T_INT), loc), raw made(s, EOp.Gt, room, zero, raw plain(T_INT), loc), loc), loc);
+    }
+    pass raw cast_to(s, raw choice(s, fine, room, zero, loc), raw plain(T_ULONG));
+};

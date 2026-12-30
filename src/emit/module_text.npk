@@ -320,7 +320,8 @@ func:passed_on = string(Session->:s, int64:n, string:own) never fails {
     bool:nothing = raw ret.eq("void");
     string:more = "";
     for (int64:i in 0i64...62i64) { if (((d.rooms >> i) & 1i64) == 1i64) { more = more + ", i64 -1"; } }
-    string:t = `define &{is (d.weak) : "weak " : ""}&{raw look(s, d, true)}&{raw signature(s, n, raw global_name(s, n), true, "")} #0&{raw place_words(s, d)} {` + "\n";
+    for (int64:i in 0i64...62i64) { if (((d.counted >> i) & 1i64) == 1i64) { more = more + ", i64 -1"; } }
+    string:t = `define &{is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "")}&{raw look(s, d, true)}&{raw signature(s, n, raw global_name(s, n), true, "")} #0&{raw place_words(s, d)} {` + "\n";
     t = t + `  &{is (nothing) : "" : "%r = "}call &{raw signature(s, n, own, true, more)}` + "\n";
     pass t + `  ret &{ret}&{is (nothing) : "" : " %r"}` + "\n}\n";
 };
@@ -452,7 +453,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
             }
             // It was only for this file when its body or a call to it was written, and since then a declaration or another body has come.
             if (d.beside == 1i64) {
-                relay nio_put(out, "\n" + (is (d.rooms != 0i64) : raw passed_on(s, n, own) : `&{raw global_name(s, n)} = &{is (d.weak) : "weak " : ""}&{raw look(s, d, true)}alias void (), ptr &{own}` + "\n") + "\ndefine internal ");
+                relay nio_put(out, "\n" + (is ((d.rooms | d.counted) != 0i64) : raw passed_on(s, n, own) : `&{raw global_name(s, n)} = &{is (d.weak) : "weak " : ""}&{raw look(s, d, true)}alias void (), ptr &{own}` + "\n") + "\ndefine internal ");
                 relay write_code(s, out, s.bodies[d.body]);
                 continue;
             }

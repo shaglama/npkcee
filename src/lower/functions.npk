@@ -16,6 +16,7 @@ use "../sema/types.npk".*;
 use "../source/intern.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
+use "./followed.npk".*;
 use "./overflows.npk".*;
 use "./statements.npk".*;
 use "./values.npk".*;
@@ -80,14 +81,22 @@ func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fai
 // only for a body that's this file's alone. If the function is there for other files in the end, that goes by another one (emit/module_text.npk).
 func:receive_rooms = NIL(Session->:s, int64:f) never fails {
     s.decls[f].rooms = 0i64;
+    s.decls[f].counted = 0i64;
     Decl:d = s.decls[f];
-    if (d.copy_of == 0i64 && (!d.inline_always || !(raw only_here_too(s, d))) || (raw desc(s, d.ty)).proto != Proto.Fixed) { pass NIL; }
+    if (d.copy_of == 0i64 && (!d.inline_always || d.linkage != Linkage.Internal && !(raw only_here_too(s, d))) || (raw desc(s, d.ty)).proto != Proto.Fixed) { pass NIL; }
     for (int64:i in 0i64...s.param_count) {
         int64:p = s.pdecls[s.first_param + i].i;
         if (i >= 62i64 || !s.decls[p].measured || !(raw stays(s, p))) { continue; }
         int64:room = raw new_param(s, M_I64);
         s.decls[p].room = room;
         s.decls[f].rooms = s.decls[f].rooms | (1i64 << i);
+    }
+    for (int64:i in 0i64...s.param_count) {
+        int64:p = s.pdecls[s.first_param + i].i;
+        if (i >= 62i64 || !s.decls[p].counts || !(raw stays(s, p))) { continue; }
+        int64:room = raw new_param(s, M_I64);
+        s.decls[p].in_all = room;
+        s.decls[f].counted = s.decls[f].counted | (1i64 << i);
     }
     pass NIL;
 };
@@ -162,7 +171,11 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64));
     }
     drop find_reached(s);
-    drop tell_overflows(s);
+    if (!s.opt.quiet) {
+        Trail:trail = raw new_trail(s);
+        drop tell_overflows(s, @trail);
+        drop tell_followed(s, @trail);
+    }
     drop tell_of_strays(s);
     if (raw asks_of_ways(s)) {
         drop tell_of_end(s, f, off, s.cir.here);

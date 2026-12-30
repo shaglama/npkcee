@@ -9,8 +9,9 @@
 #define UM2 2
 #define UM3(x) x
 int a = UM2; /* a /* b */ //~ warning LEX-060
-// c \ //~ warning LEX-061
- d
+int before; // this goes on \
+ on the next line
+int after; //~@12 warning LEX-061
 /* x // y */ // z /* w
 #undef UM1
 #define UM4 4

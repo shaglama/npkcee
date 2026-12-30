@@ -56,6 +56,9 @@ func:is_signaling = int64(Session->:s, int64:a, int64:m) never fails {
     pass raw op2(s, IOp.And, M_I1, top, raw compare_m(s, Test.Ne, below, raw number_m(s, w, 0i64)));
 };
 
+// The smaller of two sizes, or the first if there's no second.
+func:smaller = int64(Session->:s, int64:a, int64:b) never fails { pass is (b == 0i64) : a : raw select_m(s, raw compare_m(s, Test.Ult, a, b), a, b); };
+
 func:float_question = int64(Session->:s, Expr:x) never fails {
     if (x.bi == Builtin.FpClassify) {
         // nan, infinite, normal, subnormal, zero
@@ -500,10 +503,11 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
             i.n = is (which == 2i64) : 1i64 : 0i64;
             i.m = is (x.bi == Builtin.DynamicObjectSize) : 1i64 : 0i64;
             int64:all = raw add(s, i);
-            int64:d = is (which == 1i64) : raw parameter_in(s, s.elist[x.n]) : 0i64;
-            if (d == 0i64 || s.decls[d].room == 0i64) { pass all; }
+            int64:d = is (which < 2i64) : raw parameter_in(s, s.elist[x.n]) : 0i64;
+            if (d == 0i64) { pass all; }
             // Up to the end of the member, which the caller knows, or of it all if that's nearer.
-            pass raw select_m(s, raw compare_m(s, Test.Ult, all, s.decls[d].room), all, s.decls[d].room);
+            if (which == 1i64) { all = raw smaller(s, all, s.decls[d].room); }
+            pass is (x.bi == Builtin.DynamicObjectSize) : raw smaller(s, all, s.decls[d].in_all) : all;
         },
         (Builtin.ConstantP) { pass raw as_int(s, raw intrinsic(s, Intrin.IsConstant, M_I1, raw arg(s, x, 0i64), 0i64, 0i64), M_I32); },
         (Builtin.ShuffleVector) { pass raw shuffled(s, x, raw arg(s, x, 0i64), raw arg(s, x, 1i64)); },

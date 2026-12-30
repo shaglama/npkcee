@@ -95,8 +95,10 @@ pub func:only_here_too = bool(Session->:s, Decl:d) never fails {
 // so there the function would call itself for ever. The same happens when LLVM puts a call to
 // `strcpy` in place of the `__strcpy_chk` that this file's `strcpy` calls. So such a body gets a
 // name of its own. Calls go to it, and all else that says the name means the real one.
+// So does one that's only this file's anyway, if its calls say how large something is: a pointer to it is one to a function without that.
 func:is_beside = bool(Session->:s, int64:f) never fails {
     Decl:d = s.decls[f];
+    if (d.linkage == Linkage.Internal) { pass d.copy_of == 0i64 && (d.rooms | d.counted) != 0i64; }
     if (!(raw only_here_too(s, d)) || !(s.opt.optimize || d.inline_always)) { pass false; }
     if (d.inline_always) { pass true; }
     for (int64:i in 0i64...s.cir.ins.count) {

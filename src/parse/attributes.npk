@@ -33,11 +33,13 @@ pub struct:Attrs = {
     int64:vector;       // the bytes of a vector_size, or 0
     SymId:cleanup;
     bool:falls;         // `fallthrough`, which is a statement's
+    SymId:counted;      // counted_by(NAME)
+    Loc:counted_at;
     Loc:loc;
 };
 
 pub func:no_attrs = Attrs() never fails {
-    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, falls: false, loc: NO_LOC };
+    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, falls: false, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
 };
 
 // What -fzero-call-used-regs= and the attribute zero_call_used_regs take: the registers that a function clears before it goes back.
@@ -235,6 +237,12 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
         (Word.Fallthrough) { a.falls = true; },
         (Word.Nodiscard, Word.MustUse) { a.d.must_use = true; },
         (Word.NonString) { a.d.no_string = true; },
+        (Word.CountedBy) {
+            relay expect(s, Tok.LParen, `"("`);
+            a.counted_at = s.tok.loc;
+            a.counted = relay expect_name(s, "the name of a member");
+            pass relay expect(s, Tok.RParen, `")"`);
+        },
         (Word.Deprecated) {
             a.d.deprecated = true;
             if (raw at(s, Tok.LParen) && (raw peek(s)).kind == Tok.Str) { a.d.advice = relay string_argument(s); }
@@ -370,5 +378,6 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     if (from.mode != 0i64) { to.mode = from.mode; }
     if (from.vector != 0i64) { to.vector = from.vector; to.loc = from.loc; }
     if (from.cleanup.i != 0i64) { to.cleanup = from.cleanup; }
+    if (from.counted.i != 0i64) { to.counted = from.counted; to.counted_at = from.counted_at; }
     pass NIL;
 };

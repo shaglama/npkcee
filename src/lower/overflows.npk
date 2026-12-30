@@ -6,7 +6,7 @@
 //     fgets(d, 80, stdin);
 //
 // GCC has -Wstringop-overflow and -Wformat-overflow for them, and Clang -Wfortify-source. It's what the call itself shows that counts: how
-// much room there is (sema/room.npk), and a length, a text or a format that's known now. Nothing is said of a call that no way leads to.
+// much room there is (sema/room.npk), or else what the function did with the pointer before (followed.npk), and a length, a text or a format that's known now. Nothing is said of a call that no way leads to.
 
 mod:overflows;
 
@@ -22,6 +22,7 @@ use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
+use "./followed.npk".*;
 
 // --- which functions ----------------------------------------------------------------------------------------
 
@@ -287,7 +288,7 @@ fixed int128:MOST = 9223372036854775807i128;            // nothing has more byte
 // The smaller of two rooms. -1 is for one that isn't known.
 func:nearer = int64(int64:a, int64:b) pure never fails { pass is (a < 0i64 || b >= 0i64 && b < a) : b : a; };
 
-func:look_at = NIL(Session->:s, Filling:c) never fails {
+func:look_at = NIL(Session->:s, Trail->:t, Filling:c) never fails {
     Expr:x = c.call;
     Filler:w = s.fillers[c.filler];
     ExprId:to = s.elist[x.n + w.to];
@@ -323,6 +324,7 @@ func:look_at = NIL(Session->:s, Filling:c) never fails {
     Room:r = raw room_for(s, to, true);
     int64:room = is (w.member && r.part >= 0i64) : r.part : r.all;
     if (c.checked) { room = raw nearer(room, (raw room_at(s, to)).part); }
+    if (room < 0i64 && r.least < 0i64) { room = raw room_behind(s, t, c.to); }                // what the function did before may show it
     int128:said = is (w.room >= 0i64) : raw number_in(s, s.elist[x.n + w.room]) : -1i128;
     if (said <= MOST) { room = raw nearer(room, said =>! int64); }
     // A length of -1 is a huge one, which nothing has room for.
@@ -343,10 +345,10 @@ func:look_at = NIL(Session->:s, Filling:c) never fails {
 };
 
 // For the function that has just been lowered.
-pub func:tell_overflows = NIL(Session->:s) never fails {
+pub func:tell_overflows = NIL(Session->:s, Trail->:t) never fails {
     for (int64:i in 0i64...s.fillings.count) {
         Filling:c = s.fillings[i];
-        if (s.cir.blocks[c.block].reached) { drop look_at(s, c); }
+        if (s.cir.blocks[c.block].reached) { drop look_at(s, t, c); }
     }
     pass NIL;
 };
