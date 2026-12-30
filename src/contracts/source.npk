@@ -23,6 +23,7 @@ pub struct:Symbol = {
     DeclId:shared;      // what the linker, or the rest of the file, knows by this name
     int64:bound;        // which of the bindings was its last, in a function
     Loc:poisoned;       // where #pragma GCC poison says that nobody is to use it
+    int64:math;         // 1 for a function of the library that's about floating-point numbers alone, but for `errno`, and 2 where it never sets that
     int64:foretold;     // what a #pragma says of it before it's declared: a place in the session's list, or 0
 };
 

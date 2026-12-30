@@ -9,6 +9,7 @@ use "./contracts/diag_catalog.npk".*;
 use "./contracts/handles.npk".*;
 use "./contracts/session.npk".*;
 use "./contracts/source.npk".*;
+use "./driver/floating.npk".*;
 use "./driver/dependencies.npk".*;
 use "./driver/machine.npk".*;
 use "./driver/predefined.npk".*;
@@ -186,6 +187,16 @@ func:says = bool(cstring[]:argv, string:name) never fails {
     pass false;
 };
 
+// Is `level` the last of the options that begin with -O?
+func:last_level = bool(cstring[]:argv, string:level) never fails {
+    bool:is_it = false;
+    for (int64:i in 1i64...argv.len) {
+        string:a = string_from_bytes(argv[i].ptr, argv[i].len);
+        if (raw starts(a, "-O")) { is_it = raw a.eq(level); }
+    }
+    pass is_it;
+};
+
 // What the last -D or -U makes of a macro, and "" if there's none.
 func:given_as = string(string:setup, string:name) never fails {
     string:last = "";
@@ -237,8 +248,11 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     bool:keeps = false;                                             // -C, which is only for -E
     Sanitize:checks = raw no_sanitizers();
     Machine:machine = raw any_machine();
+    string:asked = "";                          // more attributes of LLVM's that options ask for
     bool:at_entry = false;                                          // -mfentry: before the function has done anything
     bool:without_leaves = false;                                    // -momit-leaf-frame-pointer
+    // -Ofast is -O3 -ffast-math, if no other -O comes after it. Whatever is said of its parts counts, wherever that is.
+    if (raw last_level(argv, "-Ofast")) { discard(raw read_floating(@s.opt, "-ffast-math")); }
     int64:i = 1i64;
     while (i < argv.len && !s.stopped) decreases argv.len - i {
         string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
@@ -319,7 +333,30 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-fdebug-prefix-map=")) { drop map_paths(s, a, @s.opt.debug_paths); }
         else if (raw a.eq("-ansi")) { drop set_standard(s, "ansi"); }
         else if (raw starts(a, "-std=") && !(raw is_for_others(a))) { drop set_standard(s, raw part(a, 5i64, a.len)); }
-        else if (raw starts(a, "-O")) { s.opt.optimize = !(raw a.eq("-O0")); s.opt.small = is (raw a.eq("-Os")) : 1i64 : (is (raw a.eq("-Oz")) : 2i64 : 0i64); }
+        else if (raw read_floating(@s.opt, a)) { }
+        else if (raw a.eq("-fno-inline") || raw a.eq("-finline")) { s.opt.never_inline = raw a.eq("-fno-inline"); }
+        else if (raw a.eq("-fno-jump-tables")) { asked = asked + ` "no-jump-tables"="true"`; }
+        else if (raw a.eq("-fno-optimize-sibling-calls")) { asked = asked + ` "disable-tail-calls"="true"`; }
+        else if (raw a.eq("-fjump-tables") || raw a.eq("-foptimize-sibling-calls")) { }
+        else if (raw a.eq("-fsemantic-interposition") || raw a.eq("-fno-semantic-interposition")) { s.opt.interposed = raw a.eq("-fsemantic-interposition"); }
+        else if (raw a.eq("-falign-functions") || raw a.eq("-fno-align-functions")) { s.opt.align_functions = is (raw a.eq("-falign-functions")) : 16i64 : 0i64; }
+        else if (raw starts(a, "-falign-functions=")) {
+            // n:m:n2:m2, of which the first is what counts here, up to the next power of 2
+            int64:n = 0i64;
+            for (int64:i in 18i64...a.len) { if (a.ptr[i] < 48u8 || a.ptr[i] > 57u8 || n > 65536i64) { break; } n = n * 10i64 + (a.ptr[i] => int64) - 48i64; }
+            int64:to = 1i64;
+            while (to < n && to < 65536i64) decreases 65536i64 - to { to = to * 2i64; }
+            s.opt.align_functions = is (to > 1i64) : to : 0i64;
+        }
+        else if (raw starts(a, "-mprefer-vector-width=")) {
+            string:width = raw part(a, 22i64, a.len);
+            if (raw width.eq("none")) { }
+            else if (raw width.eq("128") || raw width.eq("256") || raw width.eq("512")) { asked = asked + ` "prefer-vector-width"="&{width}"`; }
+            else { drop complain(s, `after -mprefer-vector-width= there can be none, 128, 256 or 512, and not "&{width}"`); }
+        }
+        else if (raw starts(a, "-O")) {
+            s.opt.optimize = !(raw a.eq("-O0")); s.opt.small = is (raw a.eq("-Os")) : 1i64 : (is (raw a.eq("-Oz")) : 2i64 : 0i64);
+        }
         // Of -fwrapv and -ftrapv the last one counts, as with GCC.
         else if (raw a.eq("-fwrapv") || raw a.eq("-fno-strict-overflow")) { s.opt.wrapv = true; s.opt.trapv = false; }
         else if (raw a.eq("-ftrapv")) { s.opt.trapv = true; s.opt.wrapv = false; }
@@ -479,7 +516,12 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.no_sse2 = machine.no_sse2;
     s.opt.no_x87 = machine.no_x87;
     s.opt.features = raw machine_features(@machine);
-    s.opt.more_words = machine.words + "";
+    s.opt.more_words = machine.words + asked + raw floating_words(@s.opt);
+    s.fast_words = raw flag_words(@s.opt);
+    int64:fused = s.opt.fused;
+    if (fused == 0i64) { s.opt.fused = 1i64; }
+    s.unfused_words = raw flag_words(@s.opt);
+    s.opt.fused = fused;
     for (int64:j in 0i64...machine.flags.count) { drop list_push(@s.opt.more_flags, machine.flags[j] + ""); }
     s.opt.padded = machine.padded;
     s.opt.padded_before = machine.padded_before;

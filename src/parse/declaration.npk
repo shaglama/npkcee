@@ -596,12 +596,15 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
     int64:nest = s.nest;
     bool:rounds = s.rounds;
     s.rounds_somewhere = rounds;
+    bool:no_fusing = s.no_fusing;
+    s.no_fusing_here = no_fusing;
     s.passes_on = false;
     s.packs = 0i64;
     s.decls[f.i].tree = 0i64;
     drop advance(s);
     Result<StmtId>:r = block_items(s);
     s.rounds = rounds;
+    s.no_fusing = no_fusing;
     drop close_scope(s, mark);
     if (!r.is_error) { drop tell_unused_parameters(s); drop tell_unused_labels(s); }
     if (!r.is_error) {

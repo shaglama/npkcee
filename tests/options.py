@@ -325,6 +325,51 @@ def notes(cc, options, folder):
     return said[max([0] + [i for i, l in enumerate(said) if l.startswith("# 1 ")]) + 1:] if "-P" not in options else [l for l in said if l]
 
 
+# What may be done to floating-point work: which macros say so, and what comes of it in the code.
+FLOATING = ["-ffast-math", "-fno-fast-math", "-ffinite-math-only", "-fno-finite-math-only", "-fno-signed-zeros", "-fsigned-zeros", "-fno-trapping-math", "-ftrapping-math", "-fassociative-math",
+            "-fno-associative-math", "-freciprocal-math", "-fno-reciprocal-math", "-fno-math-errno", "-fmath-errno", "-funsafe-math-optimizations", "-fno-unsafe-math-optimizations", "-Ofast", "-O2"]
+FAST = """#include <math.h>
+#include <complex.h>
+float sum(const float *p, int n) { float s = 0; for (int i = 0; i < n; i++) s += p[i]; return s; }
+double fused(double a, double b, double c) { return a * b + c; }
+double root(double x) { return sqrt(x); }
+double twice(double x) { return sin(x) + sin(x); }
+double complex product(double complex a, double complex b) { return a * b; }
+double complex quotient(double complex a, double complex b) { return a / b; }
+"""
+
+
+def floating_macros(cc, options, folder):
+    return sorted(re.findall(r"#define (__FAST_MATH__|__FINITE_MATH_ONLY__ .*|__NO_MATH_ERRNO__|__NO_TRAPPING_MATH__|__RECIPROCAL_MATH__|__NO_SIGNED_ZEROS__|__ASSOCIATIVE_MATH__)",
+                             run(cc, options + ["-dM", "-E", "-x", "c", "/dev/null"], folder).stdout))
+
+
+def floating_code(cc, options, folder):
+    said = {}
+    for f, body in re.findall(r"^(\w+):(.*?)^\s*\.size", run(cc, options + ["-S", "-o", "-", "fast.c"], folder).stdout, re.M | re.S):
+        said[f] = {"sum": lambda: bool(re.search(r"addps", body)), "fused": lambda: "vfm" in body, "root": lambda: bool(re.search(r"(callq?|jmp|j[ab]e?)\s+sqrt", body)),
+                   "twice": lambda: len(re.findall(r"(?:callq?|jmp)\s+sin", body))}.get(f, lambda: "dc3" in body)()
+    return sorted(said.items())
+
+
+# What the optimizer is to leave alone.
+KEPT = """extern int other(int);
+static int small(int x) { return x + 1; }
+int calls(int x) { return small(x) * 3; }
+int tail(int x) { return other(x + 1); }
+int choose(int x) { switch (x) { case 0: return other(9); case 1: return other(4); case 2: return other(7); case 3: return other(1); case 4: return other(8); case 5: return other(3); case 6: return x * 5; } return 0; }
+int seen(int x) { return x + 7; }
+int uses(int x) { return seen(x) * 5; }
+"""
+
+
+def left_alone(cc, options, folder):
+    text = run(cc, options + ["-S", "-o", "-", "kept.c"], folder).stdout
+    f = dict(re.findall(r"^(\w+):(.*?)^\s*\.size", text, re.M | re.S))
+    return {"calls": bool(re.search(r"callq?\s+small", f["calls"])), "tail": "jumps" if re.search(r"jmp\s+other", f["tail"]) else "calls", "table": bool(re.search(r"jmpq?\s+\*", f["choose"])),
+            "uses": bool(re.search(r"callq?\s+\*?seen", f["uses"])), "aligned": sorted(set(re.findall(r"\.p2align\s+(\d+)", text)))[-1:] if any("align" in o for o in options) else ""}
+
+
 # What npkcee refuses of all that GCC's own list has: it's for another machine, or would change what a program does.
 REFUSED = re.compile(r"""--(embed-dir|include-prefix|include-with-prefix|include-barrier|target-help|traditional-cpp|help)|-(A|J|fada-|fcallgraph-info|fchecking|fcilkplus|fcondition-coverage|fdirectives-only|fgimple
     |fgnu-tm|fhardcfr|fharden|fhelp|finstrument-functions-once|fleading-underscore|fopenacc|fopenmp$|fpath-coverage|fno-preprocessed|fprofile-info|fprofile-report|fsanitize-sections|fsearch-include-path|fsplit-stack
@@ -362,7 +407,7 @@ def main():
         mixes.append(m)
     with tempfile.TemporaryDirectory(prefix="npkcee-options-") as folder:
         folder = keep or folder
-        for name, text in {**HEADERS, "sizes.c": SIZES, "functions.c": FUNCTIONS, "at_once.c": AT_ONCE, "large.c": LARGE, "counted.c": COUNTED, "signs.c": SIGNS, "stacks.c": STACKS, "notes.c": NOTES, "powers.c": POWERS, "padded.c": PADDED, "apart.c": APART, "one.c": "int x;\n", **{f"name{i}.c": t + "\n" for i, t in enumerate(NAMES)}}.items():
+        for name, text in {**HEADERS, "sizes.c": SIZES, "functions.c": FUNCTIONS, "at_once.c": AT_ONCE, "large.c": LARGE, "counted.c": COUNTED, "signs.c": SIGNS, "stacks.c": STACKS, "notes.c": NOTES, "powers.c": POWERS, "padded.c": PADDED, "apart.c": APART, "fast.c": FAST, "kept.c": KEPT, "one.c": "int x;\n", **{f"name{i}.c": t + "\n" for i, t in enumerate(NAMES)}}.items():
             os.makedirs(os.path.dirname(f"{folder}/{name}"), exist_ok=True)
             open(f"{folder}/{name}", "w").write(text)
         jobs = [(beside, "instructions", folder, m, instructions) for m in mixes] + [(changed_macros, o.split(), folder) for o in ABOUT_MACROS]
@@ -376,10 +421,15 @@ def main():
         with open(folder + "/letters.c", "wb") as f: f.write(LETTERS)
         jobs += [(beside, "signs.c", folder, o.split(), ran("signs.c")) for o in ("", "-funsigned-bitfields", "-fno-signed-bitfields -funsigned-char", "-funsigned-bitfields -fsigned-bitfields", "-funsigned-char")]
         jobs += [(beside, "letters.c", folder, o.split(), ran("letters.c")) for o in ("-finput-charset=ISO-8859-1", "-finput-charset=latin1 -fexec-charset=ISO-8859-1", "-finput-charset=WINDOWS-1252 -fexec-charset=ISO-8859-15")]
-        jobs += [(beside, "powers.c", folder, o.split(), ran("powers.c")) for o in ("", "-mpc32", "-mpc64", "-mpc80", "-mdaz-ftz")] + [(beside, "stacks.c", folder, o.split(), stacks) for o in ("-O0", "-g")]
+        jobs += [(beside, "powers.c", folder, o.split(), ran("powers.c")) for o in ("", "-mpc32", "-mpc64", "-mpc80", "-mdaz-ftz", "-ffast-math", "-ffast-math -mno-daz-ftz", "-Ofast -fno-fast-math")] + [(beside, "stacks.c", folder, o.split(), stacks) for o in ("-O0", "-g")]
         jobs += [(beside, "padded.c", folder, o.split(), padding) for o in ("", "-fpatchable-function-entry=5", "-fpatchable-function-entry=16,11", "-fpatchable-function-entry=3,0")]
         jobs += [(beside, "apart.c", folder, o.split(), sections) for o in ("", "-ffunction-sections", "-fdata-sections", "-ffunction-sections -fdata-sections -O2", "-ffunction-sections -fno-function-sections")]
         jobs += [(beside, "notes.c", folder, o.split(), notes) for o in ("-C", "-C -P")]
+        jobs += [(beside, "fast.c", folder, [rnd.choice(FLOATING) for _ in range(rnd.randint(1, 4))], floating_macros) for _ in range(60)]
+        jobs += [(beside, "fast.c", folder, o.split(), floating_code) for o in ("-O3", "-O3 -ffast-math", "-O3 -mfma", "-O3 -mfma -std=c17", "-O3 -mfma -std=c17 -ffp-contract=fast", "-O3 -mfma -ffp-contract=off",
+                                                                             "-O2 -fno-math-errno", "-Ofast -mavx2 -mfma", "-O3 -fcx-limited-range")]
+        jobs += [(beside, "kept.c", folder, o.split(), left_alone) for o in ("-O2", "-O2 -fno-inline", "-O2 -fno-jump-tables", "-O2 -fno-optimize-sibling-calls", "-O2 -falign-functions=64", "-O2 -falign-functions=32:20",
+                                                                           "-O2 -fPIC -fsemantic-interposition", "-O2 -fPIC -fno-semantic-interposition")]
         change("gcc", [], folder); change(NPKCEE, [], folder)
         with ThreadPoolExecutor(max(2, min(6, os.cpu_count() // 2))) as pool:
             for job in [pool.submit(*j) for j in jobs]: job.result()

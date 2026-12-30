@@ -440,7 +440,12 @@ func:standard_pragma = NIL(Session->:s) never fails {
     Token:what = raw lex(s);
     if (what.kind != Tok.Ident || !(raw sym_reads(s, what.sym, "FENV_ACCESS"))) {
         string:name = raw spelling(s, what);
-        if (!(raw name.eq("FP_CONTRACT")) && !(raw name.eq("CX_LIMITED_RANGE"))) { drop unknown(s, `STDC &{name}`, what.loc); }
+        if (raw name.eq("FP_CONTRACT")) {
+            Token:how = raw lex(s);
+            s.no_fusing = how.kind == Tok.Ident && raw sym_reads(s, how.sym, "OFF");
+            if (s.no_fusing) { s.no_fusing_here = true; }
+        }
+        else if (!(raw name.eq("CX_LIMITED_RANGE"))) { drop unknown(s, `STDC &{name}`, what.loc); }
         pass NIL;
     }
     Token:how = raw lex(s);

@@ -49,7 +49,23 @@ func:library_as = NIL(Session->:s, string:name, string:there, string:kinds) neve
     drop name_it(s, name, Builtin.Library);
     SymId:sym = raw intern(s, "__builtin_" + name);
     drop list_push(@s.library, Library{ builtin: sym, name: there + "", kinds: kinds + "" });
+    bool:floats = false;
+    bool:others = false;
+    for (int64:i in 0i64...kinds.len) {
+        uint8:c = kinds.ptr[i];                 // d f L, and i l beside them
+        if (c == 100u8 || c == 102u8 || c == 76u8) { floats = true; } else if (c != 105u8 && c != 108u8) { others = true; }
+    }
+    // lgamma leaves a sign in `signgam`.
+    bool:leaves = raw holds(there, "gamma") && !(raw holds(there, "tgamma"));
+    if (floats && !others && !leaves) { SymId:plain_one = raw intern(s, there); s.syms[plain_one.i].math = is (raw sets_no_errno(there)) : 2i64 : 1i64; }
     pass NIL;
+};
+
+// GCC takes it that these never set `errno`, whatever they're given, though glibc's sin does for an infinity.
+func:sets_no_errno = bool(string:name) never fails {
+    string[19]:names = [ "sin", "cos", "tan", "atan", "floor", "ceil", "trunc", "round", "rint", "nearbyint", "cbrt", "tanh", "asinh", "erf", "roundeven", "fabs", "fmin", "fmax", "fma" ];
+    for (int64:i in 0i64...19i64) { if (raw name.eq(names[i]) || raw name.eq(names[i] + "f") || raw name.eq(names[i] + "l")) { pass true; } }
+    pass false;
 };
 
 // The rest of <string.h>, <strings.h>, <stdio.h> and <math.h>, and what glibc calls instead when it's asked to check sizes.

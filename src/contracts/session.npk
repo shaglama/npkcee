@@ -175,6 +175,15 @@ pub struct:Options = {
     bool:no_dollars;            // -fno-dollars-in-identifiers
     bool:all_in_memory;         // -fpcc-struct-return: every struct is returned in memory
     bool:pedantic_errors;       // -pedantic-errors: what ISO C doesn't have is an error, whatever -w says
+    int64:fast;                 // what may be done to floating-point work: FAST_* in driver/floating.npk, a bit for each
+    int64:fused;                // -ffp-contract=: 1 for off, 2 for on or fast, 0 for what the mode has
+    bool:no_errno;              // -fno-math-errno: the library's functions don't set it
+    bool:no_trap;               // -fno-trapping-math
+    bool:unsafe;                // -funsafe-math-optimizations itself, for a macro
+    bool:limited;               // -fcx-limited-range: products and quotients of complex numbers by the simple rule
+    bool:never_inline;          // -fno-inline
+    int64:align_functions;      // -falign-functions=, or 0
+    bool:interposed;            // -fsemantic-interposition: a function that others can see may be another one when the program runs
     bool:no_plt;                // -fno-plt: functions of other files are called by where they are, and not through a table of jumps
     int64:tls_model;            // -ftls-model=, as in Decl
     bool:null_is_place;         // -fno-delete-null-pointer-checks: there can be something at address 0
@@ -288,6 +297,10 @@ pub struct:Session = {
     Visibility:shown;
     List<Visibility>:shown_stack;
     bool:rounds;                // the rounding can be changed here, and someone asks for errors: FENV_ACCESS is on
+    string:fast_words;          // what LLVM may do to a floating-point step
+    string:unfused_words;       // and where FP_CONTRACT is off
+    bool:no_fusing;             // #pragma STDC FP_CONTRACT OFF is in force
+    bool:no_fusing_here;        // and in the function that's read now it was, somewhere
     bool:rounds_somewhere;      // and in the function that's read now, it is somewhere
 
     // what #pragma GCC diagnostic says of warnings
@@ -397,7 +410,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, no_headers: false, nameless: false, cpu: 0i64, no_tables: false, exceptions: false, no_cfi: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), comment_level: 3i64, const_strings: false, of_system: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, small_pic: false, optimize: false,
-        wrapv: false, trapv: false, c94: false, c89: false, gnu_inline: false, hides: false, protects_names: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, files_in: Charset.Utf8, strings_in: Charset.Utf8, strings_named: "UTF-8", bits_unsigned: false, comments: false, no_sse: false, no_sse2: false, no_x87: false, features: "", more_words: "", more_flags: raw list_init::<string>(2i64), padded: 0i64, padded_before: 0i64, no_dollars: false, all_in_memory: false, null_is_place: false, pedantic_errors: false, no_plt: false, tls_model: 0i64, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, gcov: "", notes_to: "", counts_to: "", gcov_atomic: false, watched: "", unwatched: "", unwatched_files: "", sanitize: 0i64, goes_on: 0i64, traps: 0i64, minimal: false, scopes: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
+        wrapv: false, trapv: false, c94: false, c89: false, gnu_inline: false, hides: false, protects_names: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, files_in: Charset.Utf8, strings_in: Charset.Utf8, strings_named: "UTF-8", bits_unsigned: false, comments: false, no_sse: false, no_sse2: false, no_x87: false, features: "", more_words: "", more_flags: raw list_init::<string>(2i64), padded: 0i64, padded_before: 0i64, no_dollars: false, all_in_memory: false, null_is_place: false, pedantic_errors: false, no_plt: false, tls_model: 0i64, fast: 0i64, fused: 0i64, no_errno: false, no_trap: false, unsafe: false, limited: false, never_inline: false, align_functions: 0i64, interposed: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, gcov: "", notes_to: "", counts_to: "", gcov_atomic: false, watched: "", unwatched: "", unwatched_files: "", sanitize: 0i64, goes_on: 0i64, traps: 0i64, minimal: false, scopes: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
     };
 };
 
@@ -440,7 +453,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         pool: raw list_init::<Token>(256i64), out: raw list_init::<Token>(256i64), args: raw list_init::<Arg>(32i64),
         has_unread: false, unread: NO_TOKEN, hold: 0i64, collecting: 0i64, carry: 0i64, depth: 0i64, steps: 0i64,
         outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64), blob_at: 0i64, blob_stop: 0i64, blob_comma: false, blob_loc: NO_LOC, digits: 0i64,
-        pack: 0i64, pack_stack: raw list_init::<PushedPack>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64), rounds: false, rounds_somewhere: false,
+        pack: 0i64, pack_stack: raw list_init::<PushedPack>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64), rounds: false, rounds_somewhere: false, fast_words: "", unfused_words: "", no_fusing: false, no_fusing_here: false,
         changes: raw list_init::<Change>(4i64), change_stack: raw list_init::<int64>(4i64), unheard: raw list_init::<SymId>(4i64),
         tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), parsing: false, had: raw list_init::<Loc>(4i64), nest: 0i64, no_string: false, has_else: false, spares: false, aside: 0i64,
         types: raw list_init::<TypeDesc>(512i64), type_slots: raw list_init::<int64>(1024i64), params: raw list_init::<QT>(512i64),
@@ -462,7 +475,7 @@ pub func:new_session = Session(move Options:opt) never fails {
     // Slot 0 of each table that a handle points into is nobody's.
     drop list_push(@s.text, 0u8);
     drop list_push(@s.syms, Symbol{
-        at: 0i64, len: 0i64, hash: 0u64, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL, bound: 0i64, poisoned: NO_LOC, foretold: 0i64 });
+        at: 0i64, len: 0i64, hash: 0u64, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL, bound: 0i64, poisoned: NO_LOC, math: 0i64, foretold: 0i64 });
     drop list_push(@s.files, SourceFile{
         name: NO_SYM, path: NO_SYM, folder: NO_SYM, root: -1i64, at: 0i64, len: 0i64, first_line: 0i64, line_count: 0i64,
         guard: NO_SYM, once: false, times: 0i64, system: false, notes: raw list_init::<LineNote>(1i64), included_at: NO_LOC });

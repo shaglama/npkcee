@@ -199,6 +199,8 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         c.sig.noreturn = s.decls[s.cir.ins[f].n].noreturn;
         c.sig.returns_twice = s.decls[s.cir.ins[f].n].returns_twice;
         c.sig.nothrow = s.decls[s.cir.ins[f].n].nothrow;
+        Decl:whom = s.decls[s.cir.ins[f].n];
+        c.sig.math = !s.opt.no_builtin && !s.rounds_somewhere && !s.opt.rounding && s.syms[whom.name.i].math > (is (s.opt.no_errno) : 0i64 : 1i64) && whom.linkage == Linkage.External && !whom.defined && (whom.link_name.i == 0i64 || whom.link_name.i == whom.name.i);
         c.sig.merged = (s.decls[s.fun.i].hints & HINT_FLAT) != 0i64 && !s.decls[s.cir.ins[f].n].inline_never && s.cir.ins[f].n != s.fun.i;
     }
     if (args.count == 1i64 && back.way == Way.Plain && raw is_fabs(s, f, args[0i64], back.t1)) { pass raw intrinsic(s, Intrin.Fabs, back.t1, args[0i64].val, 0i64, 0i64); }
