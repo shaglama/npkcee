@@ -50,6 +50,8 @@ func:place = Fixed(Session->:s, ExprId:e, bool:reading) never fails {
 };
 
 // A pointer, or a number that's as wide.
+pub func:fixed_place = Fixed(Session->:s, ExprId:e) never fails { pass raw place(s, e, false); };
+
 pub func:fixed_value = Fixed(Session->:s, ExprId:e) never fails { pass raw fixed_from(s, e, false); };
 
 func:fixed_from = Fixed(Session->:s, ExprId:e, bool:reading) never fails {

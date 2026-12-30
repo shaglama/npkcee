@@ -130,7 +130,7 @@ pub enum:Intrin = {
     None;
     VaStart; VaEnd; VaCopy; Trap; Abort; DebugTrap; Pause; LoadFence; StoreFence; FullFence; TimeStamp;
     // Atomic work on `n` bytes that no instruction does at once: libatomic's.
-    BigLoad; BigStore; BigExchange; BigSwap; Bswap; Ctpop; Ctlz; Cttz; Fabs; Copysign; Expect; ExpectSo; ReturnAddress; FrameAddress; Prefetch; IsConstant; ObjectSize; Setjmp; Longjmp;
+    BigLoad; BigStore; BigExchange; BigSwap; Bswap; Ctpop; Ctlz; Cttz; Fabs; Copysign; Expect; ExpectSo; ReturnAddress; FrameAddress; Prefetch; Apart; IsConstant; ObjectSize; Setjmp; Longjmp;
     LifeStart; LifeEnd;         // of the `n` bytes at `a`, which are a slot's
     SAddO; SSubO; SMulO; UAddO; USubO; UMulO;
     // what a Rmw does
@@ -185,11 +185,12 @@ pub struct:Sig = {
     bool:noreturn;
     bool:returns_twice;
     bool:nothrow;       // it always comes back, or ends the program: the attribute `nothrow`
+    bool:merged;        // it's to become a part of its caller: the attribute `flatten` there
     bool:tail;          // it takes the place of this function on the stack, and a Ret comes right after it
     bool:real;          // the function that the name means, though this file has a body for calls of its own (emit/function_text.npk)
 };
 
-pub fixed Sig:NO_SIG = Sig{ variadic: false, fixed_count: 0i64, ext: 0i64, noreturn: false, returns_twice: false, nothrow: false, tail: false, real: false };
+pub fixed Sig:NO_SIG = Sig{ variadic: false, fixed_count: 0i64, ext: 0i64, noreturn: false, returns_twice: false, nothrow: false, merged: false, tail: false, real: false };
 
 pub fixed Ins:BLANK_INS = Ins{
     op: IOp.None, ty: 0i64, ty2: 0i64, a: 0i64, b: 0i64, c: 0i64, n: 0i64, m: 0i64, count: 0i64, v: 0u128, test: Test.None,
@@ -205,6 +206,7 @@ pub struct:Pass = {
     int64:byval;        // a copy of so many bytes on the stack, or 0
     int64:sret;         // where so many bytes are returned, or 0
     int64:align;        // for either
+    bool:solid;         // of a parameter: never a null pointer
 };
 
 #[derive(Copy)]

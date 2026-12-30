@@ -122,6 +122,13 @@ func:has_case = bool(Session->:s, int64:first, uint128:v, bool:uns) never fails 
     pass false;
 };
 
+// The bits that an enum's constants have, for one that's for putting them together.
+func:all_flags = uint128(Session->:s, Record:r, QT:ty) never fails {
+    uint128:all = 0u128;
+    for (int64:k in r.first...r.first + r.count) { if (s.decls[k].kind == DKind.EnumConst) { all = all | raw fitted(s, s.decls[k].v, ty); } }
+    pass all;
+};
+
 // Has the switch `id` a case for each constant of its enum? If it's asked for, what isn't there is told of.
 pub func:doubt_switch = NIL(Session->:s, StmtId:id) never fails {
     Stmt:st = s.stmts[id.i];
@@ -156,6 +163,7 @@ pub func:doubt_switch = NIL(Session->:s, StmtId:id) never fails {
                 if (v == c.low || c.low != c.high && v == c.high) { known = true; break; }
             }
         }
+        if (!known && (r.hints & HINT_FLAGS) != 0i64 && c.low == c.high && (c.low & ~(raw all_flags(s, r, raw type_of(s, st.a)))) == 0u128) { known = true; }
         if (!known && raw is_asked(s, c.loc, CASES)) { drop warn_as(s, c.loc, CASES, TYP + 241i64, `"&{raw type_text(s, raw unqual(ty))}" has no constant with the value of this case`); }
     }
     pass NIL;

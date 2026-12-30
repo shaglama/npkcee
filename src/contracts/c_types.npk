@@ -121,6 +121,7 @@ pub struct:Record = {
     SymId:known_as;     // the first typedef of one without a tag
     int64:shunned;      // 1 for the attribute `deprecated`, 2 for `unavailable`
     SymId:advice;
+    int64:hints;        // HINT_NAMED_ONLY for a struct, and HINT_FLAGS for an enum
 };
 
 pub func:is_integer_kind = bool(TKind:k) pure never fails {

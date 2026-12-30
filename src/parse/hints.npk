@@ -1,0 +1,106 @@
+// Attributes that say something of a function to the optimizer, or that change how LLVM writes it. Decl.hints has a bit for each.
+
+mod:hints;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./attributes.npk".*;
+use "./expression.npk".*;
+use "./strings.npk".*;
+use "./tokens.npk".*;
+
+fixed string[17]:NAMES = [ "pure", "const", "malloc", "cold", "hot", "flatten", "noplt", "nocf_check", "force_align_arg_pointer", "no_caller_saved_registers", "retain",
+    "noipa", "designated_init", "flag_enum", "interrupt", "noinit", "persistent" ];
+fixed int64[17]:BITS = [ HINT_PURE, HINT_CONST, HINT_NEW, HINT_COLD, HINT_HOT, HINT_FLAT, HINT_NO_PLT, HINT_NO_CF, HINT_REALIGN, HINT_SAVES, HINT_RETAIN,
+    HINT_ALONE, HINT_NAMED_ONLY, HINT_FLAGS, HINT_INTERRUPT, HINT_NO_INIT, HINT_PERSISTENT ];
+
+// The attribute `name`, with or without underscores around it.
+pub func:hint_of = int64(string:name) never fails {
+    string:bare = is (name.len > 4i64 && name.ptr[0i64] == 95u8 && name.ptr[1i64] == 95u8) : string_slice(name, 2i64, name.len - 2i64) ?| "" : name + "";
+    for (int64:i in 0i64...17i64) { if (raw bare.eq(NAMES[i])) { pass BITS[i]; } }
+    pass 0i64;
+};
+
+// optimize("O0", "no-stack-protector", 3): npkcee does what these two ask for. The rest is about GCC's own passes, or how much of them there is.
+pub func:optimize_attribute = NIL(Session->:s, Attrs->:a) {
+    relay expect(s, Tok.LParen, `"("`);
+    while (true) unbounded {                    // each turn reads an argument
+        if (raw at(s, Tok.Str)) {
+            string:all = raw name_of(s, relay string_name(s)) + ",";
+            int64:from = 0i64;
+            for (int64:i in 0i64...all.len) {
+                if (all.ptr[i] != 44u8) { continue; }
+                string:one = (string_slice(all, from, i) ?| "") + "";
+                from = i + 1i64;
+                if (one.len > 1i64 && one.ptr[0i64] == 45u8) { one = (string_slice(one, 1i64, one.len) ?| "") + ""; }
+                if (raw one.eq("O0") || raw one.eq("0")) { a.d.hints = a.d.hints | HINT_NO_OPT; }
+                else if (one.len > 0i64 && (one.ptr[0i64] == 79u8 || one.ptr[0i64] >= 48u8 && one.ptr[0i64] <= 57u8)) { a.d.hints = a.d.hints & ~HINT_NO_OPT; }
+                if (raw one.eq("no-stack-protector")) { a.d.unprotected = true; }
+            }
+        }
+        else {
+            int64:n = relay constant_value(s, "an attribute's argument");
+            a.d.hints = is (n == 0i64) : a.d.hints | HINT_NO_OPT : a.d.hints & ~HINT_NO_OPT;
+        }
+        if (!(raw accept(s, Tok.Comma))) { break; }
+    }
+    pass relay expect(s, Tok.RParen, `")"`);
+};
+
+// assume_aligned(N) and assume_aligned(N, OFFSET): where what's returned points
+pub func:aligned_attribute = NIL(Session->:s, Attrs->:a, Loc:loc) {
+    relay expect(s, Tok.LParen, `"("`);
+    int64:n = relay constant_value(s, "an attribute's argument");
+    int64:by = is (raw accept(s, Tok.Comma)) : relay constant_value(s, "an attribute's argument") : 0i64;
+    relay expect(s, Tok.RParen, `")"`);
+    if (n < 1i64 || (n & (n - 1i64)) != 0i64 || by < 0i64 || by >= n) { drop warn(s, loc, TYP + 52i64, "this attribute takes a power of 2, and maybe a smaller number, so it does nothing here"); pass NIL; }
+    if (by == 0i64 && n <= 1073741824i64) { a.d.gives_aligned = n; }
+    pass NIL;
+};
+
+pub func:tls_attribute = NIL(Session->:s, Attrs->:a, Loc:loc) {
+    string:t = raw name_of(s, relay string_argument(s)) + "";
+    int64:n = raw tls_model(t);
+    if (n == 0i64) { drop err(s, loc, TYP + 52i64, `a tls_model is global-dynamic, local-dynamic, initial-exec or local-exec, and not "&{t}"`); }
+    else { a.d.tls_model = n; }
+    pass NIL;
+};
+
+pub func:tls_model = int64(string:t) never fails {
+    string[4]:models = [ "global-dynamic", "local-dynamic", "initial-exec", "local-exec" ];
+    for (int64:i in 0i64...4i64) { if (raw t.eq(models[i])) { pass i + 1i64; } }
+    pass 0i64;
+};
+
+// copy(NAME): what was said of something else is said of this too. Not all of it, as with GCC: which one it is, whether others see it, and when it's inlined
+// are its own affair.
+pub func:copy_attribute = NIL(Session->:s, Attrs->:a, Loc:loc) {
+    relay expect(s, Tok.LParen, `"("`);
+    if (s.tok.kind == Tok.Ident && s.syms[s.tok.sym.i].decl.i != 0i64) {
+        Decl:d = s.decls[s.syms[s.tok.sym.i].decl.i];
+        if (d.kind == DKind.Func || d.kind == DKind.Var) {
+            Attrs:from = raw no_attrs();
+            from.d.hints = d.hints & ~(HINT_INTERRUPT | HINT_NO_OPT);
+            from.d.nothrow = d.nothrow; from.d.must_use = d.must_use; from.d.deprecated = d.deprecated; from.d.advice = d.advice; from.d.unavailable = d.unavailable;
+            from.d.format = d.format; from.d.format_arg = d.format_arg; from.d.nonnull = d.nonnull; from.d.sentinel = d.sentinel; from.d.gives_place = d.gives_place;
+            from.d.gives_aligned = d.gives_aligned; from.d.room_by = d.room_by; from.d.room_times = d.room_times; from.d.returns_twice = d.returns_twice;
+            from.d.inline_never = d.inline_never; from.d.no_string = d.no_string; from.d.unused = d.unused; from.d.used = d.used; from.d.align = d.align; from.d.section = d.section;
+            from.d.tls_model = d.tls_model; from.d.unprotected = d.unprotected; from.d.guarded = d.guarded; from.d.unwatched = d.unwatched; from.d.unchecked = d.unchecked;
+            from.d.cpu = d.cpu; from.d.clears = d.clears; from.d.padded = d.padded; from.d.padded_before = d.padded_before; from.d.nocommon = d.nocommon;
+            drop merge_attrs(s, a, @from, loc);
+        }
+    }
+    // Of a type there's nothing to say yet, and anything else that isn't a name is skipped too.
+    int64:deep = 0i64;
+    while (!(raw at(s, Tok.Eof)) && (deep > 0i64 || !(raw at(s, Tok.RParen)))) unbounded {          // up to the bracket that ends it
+        if (raw at(s, Tok.LParen)) { deep += 1i64; }
+        if (raw at(s, Tok.RParen)) { deep -= 1i64; }
+        drop advance(s);
+    }
+    pass relay expect(s, Tok.RParen, `")"`);
+};

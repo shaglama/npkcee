@@ -27,7 +27,7 @@ use "./values.npk".*;
 use "./vectors.npk".*;
 
 pub func:pass_of = Pass(int64:val, int64:ty) never fails {
-    pass Pass{ val: val, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64 };
+    pass Pass{ val: val, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false };
 };
 
 pub func:stack_align = int64(int64:align) pure never fails { pass is (align < 8i64) : 8i64 : align; };
@@ -199,6 +199,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         c.sig.noreturn = s.decls[s.cir.ins[f].n].noreturn;
         c.sig.returns_twice = s.decls[s.cir.ins[f].n].returns_twice;
         c.sig.nothrow = s.decls[s.cir.ins[f].n].nothrow;
+        c.sig.merged = (s.decls[s.fun.i].hints & HINT_FLAT) != 0i64 && !s.decls[s.cir.ins[f].n].inline_never && s.cir.ins[f].n != s.fun.i;
     }
     if (args.count == 1i64 && back.way == Way.Plain && raw is_fabs(s, f, args[0i64], back.t1)) { pass raw intrinsic(s, Intrin.Fabs, back.t1, args[0i64].val, 0i64, 0i64); }
     if (args.count == 1i64 && back.way == Way.Plain && raw is_abs(s, f, args[0i64], back.t1)) {

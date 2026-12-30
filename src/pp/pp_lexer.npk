@@ -121,7 +121,7 @@ func:raw_string = Token(Session->:s, int64:flags, int64:at, int64:quote) never f
     int64:mark = 0i64;
     while (mark < 17i64 && s.text[quote + 1i64 + mark] != 40u8) decreases 17i64 - mark {
         uint8:c = s.text[quote + 1i64 + mark];
-        if (c == 32u8 || c == 41u8 || c == 92u8 || c == 34u8 || c >= 9u8 && c <= 13u8) { mark = 16i64; }
+        if (c == 32u8 || c == 41u8 || c == 92u8 || c >= 9u8 && c <= 13u8) { mark = 16i64; }
         mark += 1i64;
     }
     if (mark >= 17i64) {

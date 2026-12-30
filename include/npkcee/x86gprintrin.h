@@ -1,7 +1,9 @@
-// The processor's own instructions, as far as npkcee has them: SSE and SSE2, and a few that stand alone.
+// The processor's instructions that need no more than its general registers, for programs that are built without SSE.
 #ifndef __NPKCEE_X86GPRINTRIN_H
 #define __NPKCEE_X86GPRINTRIN_H
 
+#ifdef __SSE2__
 #include <immintrin.h>
+#endif
 
 #endif

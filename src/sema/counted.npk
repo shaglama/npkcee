@@ -43,6 +43,19 @@ pub func:check_counts = NIL(Session->:s, RecordId:r) never fails {
     pass NIL;
 };
 
+// What counts the elements that `e` points at the first of: another member of the struct that it's in, as a place. None if nothing does.
+pub func:counter_place = ExprId(Session->:s, ExprId:e, Loc:loc) never fails {
+    ExprId:p = e;
+    int64:left = s.exprs[e.i].height + 1i64;
+    while (left > 0i64 && s.exprs[p.i].op == EOp.Cast && raw is_pointer(s, s.exprs[p.i].ty)) decreases left { left -= 1i64; p = s.exprs[p.i].a; }
+    Expr:x = s.exprs[p.i];
+    if (x.op != EOp.AddrOf && x.op != EOp.Load || s.exprs[x.a.i].op != EOp.Member) { pass NO_EXPR; }
+    Expr:its = s.exprs[x.a.i];
+    Member:m = s.members[its.n];
+    if (m.counted.i == 0i64 || (x.op == EOp.AddrOf) != (raw is_array(s, m.ty))) { pass NO_EXPR; }
+    pass raw find_member(s, its.a, m.counted, loc);
+};
+
 // How many bytes there are where `e` points, by such a count, as an `unsigned long` that's worked out when the program runs. None if there's no count.
 pub func:counted_room = ExprId(Session->:s, ExprId:e, Loc:loc) never fails {
     ExprId:p = e;

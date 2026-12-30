@@ -17,6 +17,7 @@ use "../sema/room.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
+use "./bit_work.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
 use "./checks.npk".*;
@@ -556,6 +557,38 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
             i.order = is (x.bi == Builtin.SyncSynchronize) : Order.SeqCst : raw order_of(s, s.elist[x.n]);
             i.wraps = x.bi == Builtin.AtomicSignalFence;        // of this thread only
             if (i.order != Order.Relaxed) { discard(raw add(s, i)); }
+        },
+        (Builtin.ClzG, Builtin.CtzG, Builtin.PopcountG, Builtin.ParityG, Builtin.FfsG, Builtin.ClrsbG, Builtin.LeadingZeros, Builtin.LeadingOnes, Builtin.TrailingZeros,
+         Builtin.TrailingOnes, Builtin.FirstLeadingZero, Builtin.FirstLeadingOne, Builtin.FirstTrailingZero, Builtin.FirstTrailingOne, Builtin.CountZeros, Builtin.CountOnes,
+         Builtin.HasSingleBit, Builtin.BitWidth, Builtin.BitFloor, Builtin.BitCeil, Builtin.RotateLeft, Builtin.RotateRight) { pass raw bits_of_any(s, x); },
+        (Builtin.AddCarry, Builtin.SubCarry) { pass raw with_carry(s, x); },
+        (Builtin.Crc, Builtin.RevCrc) { pass raw checksum(s, x); },
+        (Builtin.ClearPadding) { drop clear_padding(s, x); },
+        (Builtin.Magnitude) {
+            int64:a = raw arg(s, x, 0i64);
+            int64:m = raw type_m(s, a);
+            int64:other = raw op2(s, IOp.Sub, m, raw number_m(s, m, 0i64), a);
+            s.cir.ins[other].wraps = true;
+            pass raw select_m(s, raw compare_m(s, Test.Slt, a, raw number_m(s, m, 0i64)), other, a);
+        },
+        (Builtin.SafeValue) {
+            // Nothing after a fence is begun before what's ahead of it is certain.
+            int64:v = raw arg(s, x, 0i64);
+            if (x.count == 2i64) { drop aside(s, s.elist[x.n + 1i64]); }
+            discard(raw intrinsic(s, Intrin.LoadFence, M_NONE, 0i64, 0i64, 0i64));
+            pass v;
+        },
+        (Builtin.KeptApart) {
+            int64:v = raw arg(s, x, 0i64);
+            int64:m = raw type_m(s, v);
+            pass is (raw is_float_m(raw elem_m(m))) : raw intrinsic(s, Intrin.Apart, m, v, 0i64, 0i64) : v;
+        },
+        (Builtin.Prefetch) {
+            Ins:i = raw step(IOp.Intrinsic, M_NONE, raw arg(s, x, 0i64), 0i64);
+            i.which = Intrin.Prefetch;
+            i.n = is (x.count > 1i64) : raw small_value(s, s.elist[x.n + 1i64]) : 0i64;
+            i.m = is (x.count > 2i64) : raw small_value(s, s.elist[x.n + 2i64]) : 3i64;
+            discard(raw add(s, i));
         },
         (Builtin.Bswap64) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Bswap, raw type_m(s, a), a, 0i64, 0i64); },
         (Builtin.Clz, Builtin.Ctz, Builtin.Popcount, Builtin.Parity, Builtin.Ffs, Builtin.Clrsb) { pass raw bits_question(s, x); },

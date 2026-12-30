@@ -223,6 +223,7 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     drop check_counts(s, r);
     s.records[r.i].shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
     s.records[r.i].advice = a.d.advice;
+    s.records[r.i].hints = a.d.hints;
     pass NIL;
 };
 
@@ -390,6 +391,7 @@ func:enum_specifier = QT(Session->:s) {
     s.records[r.i].complete = true;
     s.records[r.i].shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
     s.records[r.i].advice = a.d.advice;
+    s.records[r.i].hints = a.d.hints;
     pass raw plain(TypeId{ i: t });
 };
 

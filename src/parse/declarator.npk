@@ -255,7 +255,7 @@ func:parameter_list = NIL(Session->:s, DOp->:op, List<DeclId>->:mine) {
     }
     while (true) unbounded {                    // each turn reads a parameter
         if (raw at(s, Tok.Ellipsis)) {
-            if (mine.count == 0i64 && s.opt.std < 23i64) { drop err(s, s.tok.loc, SYN + 44i64, `C17 wants a parameter before "..."`); }
+            if (mine.count == 0i64 && s.opt.std < 23i64 && raw is_asked(s, s.tok.loc, " pedantic ")) { drop warn_as(s, s.tok.loc, " pedantic ", SYN + 44i64, `C17 wants a parameter before "..."`); }
             drop advance(s);
             op.proto = Proto.Variadic;
             break;

@@ -162,9 +162,20 @@ pub func:is_systems = bool(Session->:s, Loc:loc) never fails {
     pass (raw place_of(s, loc)).system;
 };
 
+// Is it one that's about what ISO C has?
+pub func:is_pedantic = bool(string:names) never fails {
+    string:word = " pedantic ";
+    for (int64:i in 0i64..names.len - word.len) {
+        bool:same = true;
+        for (int64:k in 0i64...word.len) { if (names.ptr[i + k] != word.ptr[k]) { same = false; break; } }
+        if (same) { pass true; }
+    }
+    pass false;
+};
+
 // Is a warning with these names to be said at `loc`, which nobody hears of unless an option or a #pragma asks for it?
 pub func:is_asked = bool(Session->:s, Loc:loc, string:names) never fails {
-    if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64 || s.stopped || s.opt.quiet) { pass false; }
+    if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64 || s.stopped || s.opt.quiet && !(s.opt.pedantic_errors && raw is_pedantic(names))) { pass false; }
     pass raw said_of(s, loc, names, Said.Off) != Said.Off && (s.opt.of_system || !(raw is_systems(s, loc)));
 };
 

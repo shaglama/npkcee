@@ -21,5 +21,10 @@ pub enum:Builtin = {
     AtomicFetchAdd; AtomicFetchSub; AtomicFetchAnd; AtomicFetchOr; AtomicFetchXor; AtomicFetchNand; AtomicNandFetch;
     AtomicAddFetch; AtomicSubFetch; AtomicAndFetch; AtomicOrFetch; AtomicXorFetch;
     AtomicTestSet; AtomicClear; AtomicThreadFence; AtomicSignalFence; AtomicLockFree;
+    // of whole numbers of any type: parse/bit_builtins.npk
+    ClzG; CtzG; PopcountG; ParityG; FfsG; ClrsbG;
+    LeadingZeros; LeadingOnes; TrailingZeros; TrailingOnes; FirstLeadingZero; FirstLeadingOne; FirstTrailingZero; FirstTrailingOne; CountZeros; CountOnes;
+    HasSingleBit; BitWidth; BitFloor; BitCeil; RotateLeft; RotateRight;
+    Bswap128; AddCarry; SubCarry; Magnitude; Crc; RevCrc; SafeValue; KeptApart; ClearPadding; Assume; CountedByRef; ToWhole; AllocaLimited; StackAddress;
     Library;            // __builtin_memcpy and its like: the library's function without the prefix
 };

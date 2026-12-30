@@ -36,7 +36,7 @@ int far(int) __attribute__((ms_abi));       //~ error TYP-052
 struct __attribute__((ms_struct)) laid { char a; long b : 3; };      //~ error TYP-052
 struct __attribute__((scalar_storage_order("big-endian"))) other_way { int a; };         //~ error TYP-052
 struct __attribute__((scalar_storage_order("little-endian"))) same_way { int a; };
-__attribute__((interrupt)) void nothing_on(void *frame) { }     //~ error TYP-052
+__attribute__((interrupt)) void nothing_on(void *frame) { }
 struct no_type { a; };                      //~ error SYN-015
 int in_brackets((void));                    //~ error SYN-015
 int with_linkage;
@@ -46,7 +46,7 @@ int beside(int n) {
     int beside_too(void);
     int beside_too = 1;                     //~ error TYP-041
     { extern int with_linkage; { int with_linkage = 2; n += with_linkage; } }
-    for (int in_a_loop(void); n < 1; ) return 0;       //~ error SYN-056
+    for (int in_a_loop(void); n < 1; ) return 0;
     { __label__ here, unused; goto here; here: n++; }
     { __label__ nowhere; goto nowhere; }    //~ error SYN-064
     { __label__ gone; goto gone; gone: n++; }

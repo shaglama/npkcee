@@ -23,6 +23,7 @@ use "../source/source_map.npk".*;
 use "../source/warnings.npk".*;
 use "./attributes.npk".*;
 use "./declaration.npk".*;
+use "./builtins.npk".*;
 use "./expression.npk".*;
 use "./scope.npk".*;
 use "./shapes.npk".*;
@@ -326,7 +327,9 @@ func:asm_operand_list = int64(Session->:s, bool:outputs) {
             else if (c != 37u8 && c != 42u8) { only_there = false; }                    // "%" and "*" ask for nothing
         }
         if (!outputs && in_memory && only_there && !s.exprs[e.i].lval && !(raw is_bad_expr(s, e))) {
-            drop err(s, s.exprs[e.i].loc, SYN + 51i64, "an asm wants this in memory, and it's a value that isn't there");
+            // What a statement expression gives is put somewhere for that, as with GCC.
+            if (s.exprs[e.i].op == EOp.StmtExpr) { drop warn(s, s.exprs[e.i].loc, SYN + 51i64, "an asm wants this in memory, and it's a value that isn't there, so it gets a copy"); }
+            else { drop err(s, s.exprs[e.i].loc, SYN + 51i64, "an asm wants this in memory, and it's a value that isn't there"); }
         }
         o.e = is (outputs || in_memory && s.exprs[e.i].lval) : e : raw value_of(s, e);
         if (outputs && !s.exprs[e.i].lval && !(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, SYN + 51i64, "what an asm writes to has to be a thing, not a value"); }
@@ -437,9 +440,10 @@ func:block_item = NIL(Session->:s, Chain->:c) {
     }
     if (!is_label && raw starts_declaration(s, s.tok)) { pass relay local_declaration(s, c, false, before); }
     s.spares = is_label && before.at.d.unused;
-    if (before.at.falls && raw at(s, Tok.Semi)) {
-        Stmt:goes = raw new_stmt(SOp.Empty, s.tok.loc);
+    if ((before.at.falls || before.at.assumed.i != 0i64) && raw at(s, Tok.Semi)) {
+        Stmt:goes = raw new_stmt(is (before.at.assumed.i != 0i64) : SOp.Expr : SOp.Empty, s.tok.loc);
         goes.n = 1i64;
+        if (before.at.assumed.i != 0i64) { goes.a = raw taken_for_granted(s, before.at.assumed, s.tok.loc); }
         drop advance(s);
         pass raw link(s, c, raw add_stmt(s, goes));
     }
@@ -660,6 +664,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
             if (t.kind == Tok.KwAttribute || (raw peek(s)).kind == Tok.LBracket) {
                 Attrs:a = raw no_attrs();
                 relay attributes(s, @a);
+                if (a.assumed.i != 0i64 && raw accept(s, Tok.Semi)) { Stmt:so = raw new_stmt(SOp.Expr, loc); so.a = raw taken_for_granted(s, a.assumed, loc); pass raw add_stmt(s, so); }
                 if (a.falls && raw accept(s, Tok.Semi)) { Stmt:goes = raw new_stmt(SOp.Empty, loc); goes.n = 1i64; pass raw add_stmt(s, goes); }
                 s.tail_wanted = a.tail && raw at(s, Tok.KwReturn);
                 pass relay statement(s);

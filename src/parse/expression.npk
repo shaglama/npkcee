@@ -470,6 +470,11 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
     }
     QT:fty = raw elem_of(s, ty);
     TypeDesc:d = raw desc(s, fty);
+    Expr:whom = s.exprs[f.i];
+    if (whom.op == EOp.AddrOf && s.exprs[whom.a.i].op == EOp.Fun && (s.decls[s.exprs[whom.a.i].n].hints & HINT_INTERRUPT) != 0i64) {
+        drop err(s, loc, TYP + 343i64, "only the processor calls a function with the attribute \"interrupt\"");
+        pass raw bad_expr(s, loc);
+    }
     if (d.proto != Proto.Open && (args.count < d.count || args.count > d.count && d.proto != Proto.Variadic)) {
         string:wants = is (d.proto == Proto.Variadic) : `at least &{d.count}` : `&{d.count}`;
         drop err(s, loc, TYP + 108i64, `this function takes &{wants} arguments, and &{args.count} are given`);
@@ -772,7 +777,7 @@ func:operators_from = ExprId(Session->:s, int64:least) {
 struct:Asked = { ExprId:c; ExprId:a; Loc:loc; };
 
 // `a ? b : c ? d : e` goes on to the right for as long as somebody's macro likes.
-func:conditional = ExprId(Session->:s) {
+pub func:conditional = ExprId(Session->:s) {
     ExprId:e = relay operators_from(s, 1i64);
     if (!(raw at(s, Tok.Question))) { pass e; }
     List<Asked>:before = raw list_init::<Asked>(4i64);

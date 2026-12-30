@@ -387,7 +387,7 @@ pub func:is_bit_field = bool(Session->:s, ExprId:e) never fails {
 // The width of the bit-field that this is the value of, or 0. What's assigned to one, or what one was changed to, has
 // its width yet, as has what's after a comma: so GCC and Clang see C17 6.3.1.1p2. The old value that x++ gives has it
 // for GCC, and not for Clang.
-func:field_width = int64(Session->:s, ExprId:e) never fails {
+pub func:field_width = int64(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     pick (x.op) {
         (EOp.Load, EOp.Assign, EOp.AssignOp) { pass raw field_width(s, x.a); },
@@ -414,7 +414,7 @@ pub func:promoted_type = QT(Session->:s, ExprId:e) never fails {
 
 pub func:promoted = ExprId(Session->:s, ExprId:e) never fails { pass raw cast_to(s, e, raw promoted_type(s, e)); };
 
-func:unsigned_of = TypeId(TKind:k) pure never fails {
+pub func:unsigned_of = TypeId(TKind:k) pure never fails {
     pick (k) {
         (TKind.Int) { pass T_UINT; },
         (TKind.Long) { pass T_ULONG; },

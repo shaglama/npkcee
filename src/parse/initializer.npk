@@ -458,6 +458,9 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
             }
         }
         int64:top = steps.count - 1i64;
+        if (!named && raw is_record(s, steps[top].ty) && (s.records[(raw desc(s, steps[top].ty)).rec.i].hints & HINT_NAMED_ONLY) != 0i64 && steps[top].next < steps[top].count) {
+            drop warn_as(s, s.tok.loc, " designated-init ", TYP + 345i64, `a "&{raw type_text(s, raw unqual(steps[top].ty))}" wants the names of the members that it's given values for`);
+        }
         drop open_ended(s, f, steps[top].ty, steps[top].offset, s.tok.loc);
         if (steps[top].next >= steps[top].count) {
             drop warn(s, s.tok.loc, TYP + 121i64, "there's no place for this value");
@@ -621,6 +624,8 @@ pub func:compound_literal = ExprId(Session->:s, QT:given, Spec->:p, Loc:loc) {
     if (p.storage == Storage.Register && s.scope > 0i64) { s.decls[v.i].is_register = true; }
     if (p.tls && p.storage != Storage.Static && s.scope > 0i64) { drop err(s, loc, SYN + 62i64, "a thread's own literal in a function has to be static"); }
     s.decls[v.i].tls = p.tls;
+    drop check_stated(s, p, ty, loc);
+    s.decls[v.i].align = is (p.stated > p.at.d.align) : p.stated : p.at.d.align;
     s.decls[v.i].is_constexpr = p.is_constexpr;
     if (lasts) {
         s.decls[v.i].lasting = true;

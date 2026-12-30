@@ -1,5 +1,5 @@
 /* npkcee: -std=c17 */ // What C17 doesn't have, and C23 does.
-int f(...);                     //~ error SYN-044
+int f(...);
 int g() { return 0; }
 int h(void) { return g(1, 2); }
 extern int k1(int (*)[]); extern int k1(int (*)[0]);
