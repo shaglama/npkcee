@@ -41,6 +41,7 @@ pub func:names_of = string(int64:code) never fails {
         (PP + 8i64)    { pass " macro-redefined "; },
         (PP + 30i64, PP + 31i64, PP + 32i64, PP + 33i64) { pass PRAGMAS + ""; },
         (PP + 36i64)   { pass " #pragma-messages "; },
+        (SYN + 66i64)  { pass " missing-declarations "; },
         (TYP + 3i64)   { pass " discarded-qualifiers incompatible-pointer-types-discards-qualifiers "; },
         (TYP + 4i64)   { pass " incompatible-pointer-types "; },
         (TYP + 10i64)  { pass " div-by-zero division-by-zero "; },
@@ -59,6 +60,7 @@ pub func:names_of = string(int64:code) never fails {
         (TYP + 192i64) { pass " attribute-warning "; },
         (TYP + 195i64) { pass " stringop-overflow fortify-source all "; },
         (TYP + 196i64) { pass " format-overflow fortify-source format all "; },
+        (TYP + 197i64) { pass " extern-initializer "; },
         (*) { pass ""; }
     }
 };

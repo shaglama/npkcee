@@ -7,18 +7,40 @@ Random functions of blocks inside loops, switches and ({ }), left with break, co
 return, and by their end. Variables with a cleanup function, arrays whose length isn't a
 constant and alloca's memory are on the way, and what the program prints is the order it all
 happens in.
+
+And once more with -fexceptions, where a call that's on the way never comes back: somebody goes
+from each function to the one that called it, as when a thread is cancelled.
 """
 import os, random, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 START = """#include <stdio.h>
 #include <string.h>
-static int fuel;
+#include <stdlib.h>
+#include <setjmp.h>
+#include <unwind.h>
+static int fuel, leave_at;
 static unsigned long all = 5381;
 static void did(char c, long n) { all = all * 33 + c; all = all * 33 + (unsigned long)n; if (fuel > 0) printf("%c%ld ", c, n); }
 static void undo(int *p) { did('u', *p); }
 static void undo_other(long (*p)[2]) { did('w', (*p)[1]); }
-static int ask(int n) { return --fuel > 0 ? (fuel * 7 + n) % 3 : -1; }
+static jmp_buf home;
+static char *outermost;
+static _Unwind_Reason_Code far(int version, _Unwind_Action does, _Unwind_Exception_Class kind, struct _Unwind_Exception *it, struct _Unwind_Context *at, void *mine) {
+    if ((does & _UA_END_OF_STACK) || (char *)_Unwind_GetCFA(at) > outermost) longjmp(home, 1);
+    return _URC_NO_REASON;
+}
+static __attribute__((noinline)) int ask(int n) {
+    static struct _Unwind_Exception it;
+    if (--fuel == leave_at) { did('!', n); leave_at = -1000; memset(&it, 0, sizeof it); _Unwind_ForcedUnwind(&it, far, 0); abort(); }
+    return fuel > 0 ? (fuel * 7 + n) % 3 : -1;
+}
+static void undo_asking(int *p) { did('o', *p); did('a', ask(*p)); }
+static __attribute__((noinline)) void run(int k, int (*f)(void), int start, int until) {
+    fuel = start; leave_at = until; all = 1; outermost = __builtin_frame_address(0);
+    if (setjmp(home)) printf("\\n%d is left %lx\\n", k, all);
+    else { int x = f(); printf("\\n%d %d %lx\\n", k, x, all); }
+}
 """
 
 
@@ -50,6 +72,7 @@ class Function:
         for _ in range(r.choice([0, 0, 1, 1, 2])):
             n = self.number()
             out.append(pad + r.choice([f"__attribute__((cleanup(undo))) int c{n} = {n};", f"__attribute__((cleanup(undo))) int c{n} = {n};",
+                                       f"__attribute__((cleanup(undo_asking))) int c{n} = {n};", f"__attribute__((cleanup(undo))) int c{n} = ask({n});",
                                        f"__attribute__((cleanup(undo_other))) long c{n}[2] = {{ 0, {n} }};",
                                        f"int v{n}[ask({n}) + 3]; memset(v{n}, 1, sizeof v{n}); did('v', v{n}[1]);", f"int p{n} = {n}; did('p', p{n});"]))
         mine = []
@@ -94,17 +117,17 @@ class Function:
         return [f"{pad}int x{n} = ({{"] + body + [f"{pad}    {self.number()}; }}); did('x', x{n} + {q});"]
 
     def text(self):
-        return f"static int f{self.k}(void) {{\n" + "\n".join(self.block(3, False, False, False, 1)) + f"\n    return {self.value()};\n}}\n"
+        return f"static __attribute__((noinline)) int f{self.k}(void) {{\n" + "\n".join(self.block(3, False, False, False, 1)) + f"\n    return {self.value()};\n}}\n"
 
 
 def main():
     count = int(sys.argv[1]) if len(sys.argv) > 1 else 300
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     text = START + "".join(Function(r, k).text() for k in range(count)) + "int main(void) {\n"
-    text += "".join(f'    for (int k = 2; k < 40; k += 7) {{ fuel = k; all = 1; int x = f{k}(); printf("\\n{k} %d %lx\\n", x, all); }}\n' for k in range(count)) + "    return 0;\n}\n"
+    text += "".join(f"    for (int k = 2; k < 40; k += 7) run({k}, f{k}, k, -1000);\n#ifdef __EXCEPTIONS\n    for (int k = 1; k < 40; k += 3) run({k}, f{k}, 40, 40 - k);\n#endif\n" for k in range(count)) + "    return 0;\n}\n"
     with tempfile.TemporaryDirectory() as tmp:
         open(tmp + "/a.c", "w").write(text)
-        ways = ((ROOT + "/build/npkcee", "-O0"), (ROOT + "/build/npkcee", "-O2"), ("clang-20", "-O0"), ("gcc", "-O0"))
+        ways = [(*cc, *more) for more in ((), ("-fexceptions",)) for cc in ((ROOT + "/build/npkcee", "-O0"), (ROOT + "/build/npkcee", "-O2"), ("clang-20", "-O0"), ("gcc", "-O0"))]
         started = [subprocess.Popen([*cc, "-w", "a.c", "-o", f"a{i}"], cwd=tmp, stderr=subprocess.PIPE, text=True) for i, cc in enumerate(ways)]
         said = []
         for i, p in enumerate(started):
@@ -114,16 +137,18 @@ def main():
                 return 1
             p = subprocess.run([f"{tmp}/a{i}"], capture_output=True, text=True, timeout=50)
             said.append(p.stdout.split("\n") + [f"the end: {p.returncode}"])
-    wrong = differ = 0
-    for i, clang in enumerate(said[2]):
-        mine = [s[i] if i < len(s) else "nothing" for s in said]
-        if mine[2] != mine[3]:
-            differ += 1
-        elif mine[0] != clang or mine[1] != clang:
-            wrong += 1
-            if wrong < 4:
-                print(f"line {i}:\n  npkcee     {mine[0][-300:]}\n  npkcee -O2 {mine[1][-300:]}\n  Clang   {clang[-300:]}")
-    print(f"{count} functions, {len(said[2])} lines of what they do, {wrong} wrong" + (f", and {differ} where Clang and GCC differ" if differ else ""))
+    wrong = differ = lines = 0
+    for four in said[:4], said[4:]:
+        lines += len(four[2])
+        for i, clang in enumerate(four[2]):
+            mine = [s[i] if i < len(s) else "nothing" for s in four]
+            if mine[2] != mine[3]:
+                differ += 1
+            elif mine[0] != clang or mine[1] != clang:
+                wrong += 1
+                if wrong < 4:
+                    print(f"line {i}:\n  npkcee     {mine[0][-300:]}\n  npkcee -O2 {mine[1][-300:]}\n  Clang   {clang[-300:]}")
+    print(f"{count} functions, {lines} lines of what they do, {wrong} wrong" + (f", and {differ} where Clang and GCC differ" if differ else ""))
     return wrong > 0
 
 

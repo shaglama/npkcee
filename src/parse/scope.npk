@@ -135,7 +135,7 @@ pub func:declare_here = DeclId(Session->:s, Decl:new) never fails {
         drop err(s, new.loc, TYP + 41i64, `"&{raw name_of(s, new.name)}" is declared twice`);
         drop note_first(s, s.syms[new.name.i].decl);
     }
-    if (was.i != 0i64) {
+    if (was.i != 0i64 && !(raw is_bad(s.decls[was.i].ty))) {        // a bad one has been told of
         Decl:o = s.decls[was.i];
         if (o.kind == DKind.Typedef && new.kind == DKind.Typedef) {
             if (raw same(o.ty, new.ty) && !(raw is_modified(s, o.ty))) { pass was; }
@@ -185,6 +185,7 @@ func:keep = NIL(Session->:s, Decl->:to, Decl:from) never fails {
     to.unprotected = to.unprotected || from.unprotected;
     to.guarded = to.guarded || from.guarded;
     to.unwatched = to.unwatched || from.unwatched;
+    to.nothrow = to.nothrow || from.nothrow;
     if (from.clears.i != 0i64) { to.clears = from.clears; }
     if (from.room_by != 0i64) { to.room_by = from.room_by; to.room_times = from.room_times; }
     pass NIL;

@@ -169,7 +169,7 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop word_both(s, "tls_model", Word.TlsModel); drop word_both(s, "fallthrough", Word.Fallthrough);
     drop word_both(s, "deprecated", Word.Deprecated); drop word_both(s, "nodiscard", Word.Nodiscard);
     drop word_both(s, "maybe_unused", Word.MaybeUnused); drop word_both(s, "artificial", Word.Artificial);
-    drop known(s, "cold"); drop known(s, "hot"); drop known(s, "nothrow"); drop known(s, "leaf"); drop known(s, "pure");
+    drop known(s, "cold"); drop known(s, "hot"); drop word_both(s, "nothrow", Word.Nothrow); drop known(s, "leaf"); drop known(s, "pure");
     drop known(s, "malloc"); drop known(s, "format"); drop known(s, "format_arg"); drop known(s, "nonnull");
     drop known(s, "warn_unused_result"); drop known(s, "sentinel"); drop word_both(s, "alloc_size", Word.AllocSize); drop known(s, "alloc_align");
     drop known(s, "assume_aligned"); drop known(s, "returns_nonnull"); drop word_both(s, "no_instrument_function", Word.Unwatched); drop word_both(s, "stack_protect", Word.Guarded);

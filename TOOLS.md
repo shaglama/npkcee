@@ -161,6 +161,8 @@ The object files that npkcee makes of the same programs have these relocations: 
 
 With those two, sections that have the flag `l` (`SHF_X86_64_LARGE`), such as `.lbss`, are for what can be further away than 2 GB. They have to come before or after all the others, so that these stay near each other.
 
+With `-fexceptions`, a function that has something to clean up has `.cfi_personality` and `.cfi_lsda`, and a table in the section `.gcc_except_table` that's written with `.uleb128` and differences of labels. In code that can be anywhere, `DW.ref.__gcc_personality_v0` is a hidden, weak name in a group (`comdat`), and each file that needs it has one. `__gcc_personality_v0` and `_Unwind_Resume` are in `-lgcc_s`, or in `-lgcc_eh` for a static program.
+
 ## What each of them is expected to do
 
 - It gives 0 when all went well, and anything else when it didn't. Then npkcee goes no further, takes away what's been written after `-o`, and gives 1.

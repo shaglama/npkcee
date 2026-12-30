@@ -21,6 +21,7 @@ use "./declaration.npk".*;
 use "./expression.npk".*;
 use "./scope.npk".*;
 use "./strings.npk".*;
+use "./specifiers.npk".*;
 use "./tokens.npk".*;
 
 pub func:add_stmt = StmtId(Session->:s, Stmt:st) never fails {
@@ -76,9 +77,9 @@ func:labeled = StmtId(Session->:s, LabelId:l, bool:in_list, Loc:loc) {
     s.labels[l.i].placed = true;
     s.labels[l.i].reach = s.reach;
     Attrs:a = raw no_attrs();
-    relay attributes(s, @a);
+    if (raw at(s, Tok.KwAttribute)) { relay attributes(s, @a); }            // GNU's are the label's. `[[ ]]` belongs to what follows
     // Between braces, what comes after a hundred cases needn't be a hundred levels deep.
-    if (in_list && (raw at(s, Tok.KwCase) || raw at(s, Tok.KwDefault))) { pass raw add_stmt(s, st); }
+    if (in_list && (raw at(s, Tok.KwCase) || raw at(s, Tok.KwDefault) || raw at(s, Tok.LBracket))) { pass raw add_stmt(s, st); }
     // C23 lets a label stand before a declaration, or at the end of a block.
     if (!(raw at(s, Tok.RBrace)) && !(raw starts_declaration(s, s.tok))) { st.s1 = relay statement(s); }
     pass raw add_stmt(s, st);
@@ -202,11 +203,12 @@ func:for_statement = StmtId(Session->:s, Loc:loc) {
 
 func:rest_of_for = StmtId(Session->:s, Loc:loc) {
     Stmt:st = raw new_stmt(SOp.For, loc);
-    if (raw at(s, Tok.LBracket)) { Attrs:a = raw no_attrs(); relay attributes(s, @a); }
+    Spec:before = raw no_spec(s.tok.loc);
+    if (raw at(s, Tok.LBracket)) { relay attributes(s, @before.at); }
     if (raw starts_declaration(s, s.tok)) {
         if (raw at(s, Tok.KwStatic) || raw at(s, Tok.KwExtern) || raw at(s, Tok.KwTypedef)) { drop err(s, s.tok.loc, SYN + 56i64, "a loop's own variables are only there while it runs"); }
         Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
-        relay local_declaration(s, @c, true);
+        relay local_declaration(s, @c, true, before);
         st.s1 = c.first;
     }
     else if (!(raw accept(s, Tok.Semi))) {
@@ -355,18 +357,15 @@ func:local_labels = NIL(Session->:s) {
 
 func:block_item = NIL(Session->:s, Chain->:c) {
     if (raw at(s, Tok.KwLabel)) { pass relay local_labels(s); }
-    if (raw at(s, Tok.KwExtension)) {
-        while (raw accept(s, Tok.KwExtension)) unbounded { }
-        if (raw starts_declaration(s, s.tok)) { pass relay local_declaration(s, c, false); }
+    Spec:before = raw no_spec(s.tok.loc);       // what comes first can belong to a declaration, and to a statement too
+    while (true) unbounded {
+        if (raw accept(s, Tok.KwExtension)) { continue; }
+        if (!(raw at(s, Tok.LBracket)) || (raw peek(s)).kind != Tok.LBracket) { break; }
+        relay attributes(s, @before.at);
     }
-    // `T: x;` is a label even when T is a type. An attribute alone can belong to either.
+    // `T: x;` is a label even when T is a type.
     bool:is_label = raw at(s, Tok.Ident) && (raw peek(s)).kind == Tok.Colon;
-    if (!is_label && raw starts_declaration(s, s.tok)) { pass relay local_declaration(s, c, false); }
-    if (raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) {
-        Attrs:a = raw no_attrs();
-        relay attributes(s, @a);
-        pass relay block_item(s, c);
-    }
+    if (!is_label && raw starts_declaration(s, s.tok)) { pass relay local_declaration(s, c, false, before); }
     s.in_list = true;
     StmtId:st = relay statement(s);
     drop link(s, c, st);

@@ -465,17 +465,18 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
             relay write_code(s, out, s.bodies[d.body]);
             continue;
         }
-        relay nio_put(out, "\n" + `declare &{is (d.weak || !d.strongly) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n, raw global_name(s, n), false, "")}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}&{raw room_words(s, d)}&{raw not_called_words(s, d)}` + "\n");
+        relay nio_put(out, "\n" + `declare &{is (d.weak || !d.strongly) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n, raw global_name(s, n), false, "")}&{is (d.nothrow && s.opt.exceptions) : " nounwind" : ""}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}&{raw room_words(s, d)}&{raw not_called_words(s, d)}` + "\n");
     }
     if (s.big_atomics) {
         relay nio_put(out, "\ndeclare void @__atomic_load(i64, ptr, ptr, i32)\ndeclare void @__atomic_store(i64, ptr, ptr, i32)\n");
         relay nio_put(out, "declare void @__atomic_exchange(i64, ptr, ptr, ptr, i32)\ndeclare zeroext i1 @__atomic_compare_exchange(i64, ptr, ptr, ptr, i32, i32)\n");
     }
+    if (s.unwinds) { relay nio_put(out, "\ndeclare i32 @__gcc_personality_v0(...)\n"); }
     string:asks = (is (s.opt.null_is_place) : " null_pointer_is_valid" : "") + (is (s.opt.small == 2i64) : " minsize optsize" : (is (s.opt.small == 1i64) : " optsize" : ""));
     if (s.opt.realigns) { asks = asks + ` "stackrealign"`; }
     asks = asks + (is (s.opt.no_builtin) : ` "no-builtins"` : s.opt.not_built_in + "") + (is (s.opt.probes) : ` "probe-stack"="inline-asm"` : "");
     asks = `"target-cpu"="x86-64"&{raw cpu_words(s.opt.cpu)}&{is (raw s.opt.frames.eq("none")) : "" : ` "frame-pointer"="&{s.opt.frames}"`}&{asks} }` + "\n";
-    string:same = `= { nounwind&{is (s.opt.no_tables) : "" : " uwtable"}&{is (s.opt.no_red_zone) : " noredzone" : ""} `;
+    string:same = `= {&{is (s.opt.exceptions) : "" : " nounwind"}&{is (s.opt.no_tables) : "" : " uwtable"}&{is (s.opt.no_red_zone) : " noredzone" : ""} `;
     relay nio_put(out, "\n" + `attributes #0 &{same}"no-trapping-math"="true" &{asks}` + `attributes #1 &{same}&{asks}`);
     string:flags = `!0 = !{i32 1, !"wchar_size", i32 &{is (s.opt.short_wchar) : 2i64 : 4i64}}` + "\n" + `!1 = !{i32 7, !"uwtable", i32 2}` + "\n";
     string:list = is (s.opt.no_tables) : "!0" : "!0, !1";
