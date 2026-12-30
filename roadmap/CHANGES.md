@@ -352,3 +352,5 @@ The documents in [research/](../research) are the plan as it was written, and st
     - *Quiet until now:* at `-O0` nothing was said of either, and the program was made. Now a call that's left is told of there too, and with `error("…")` it's a mistake, as with GCC and Clang.
     - `-Wno-attribute-warning`, `-Werror=attribute-warning` and `#pragma GCC diagnostic` are about these too, call by call, as with both.
     - `tests/errors/not_to_be_called.c` and `not_to_be_called_slow.c` are new.
+126. **`-MF`, `-MT`, `-MQ` and `-MP` without a rule to make** are an error, as with GCC. *Quiet until now:* where a makefile had `-MF x.d` and no `-MMD`, no rule was made, and nothing said so.
+    - `-Wp,-MD,FILE` can have `-MF`, `-MT`, `-MQ` and `-MP` after it. What `-Wp,` says of them comes after the rest, wherever it stands, as with GCC.
