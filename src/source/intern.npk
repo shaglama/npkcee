@@ -189,8 +189,8 @@ pub func:fill_keywords = NIL(Session->:s) never fails {
     drop key(s, "const", Tok.KwConst); drop key(s, "continue", Tok.KwContinue); drop key(s, "default", Tok.KwDefault);
     drop key(s, "do", Tok.KwDo); drop key(s, "double", Tok.KwDouble); drop key(s, "else", Tok.KwElse); drop key(s, "enum", Tok.KwEnum);
     drop key(s, "extern", Tok.KwExtern); drop key(s, "float", Tok.KwFloat); drop key(s, "for", Tok.KwFor); drop key(s, "goto", Tok.KwGoto);
-    drop key(s, "if", Tok.KwIf); drop key(s, "inline", Tok.KwInline); drop key(s, "int", Tok.KwInt); drop key(s, "long", Tok.KwLong);
-    drop key(s, "register", Tok.KwRegister); drop key(s, "restrict", Tok.KwRestrict); drop key(s, "return", Tok.KwReturn);
+    drop key(s, "if", Tok.KwIf); drop key(s, "int", Tok.KwInt); drop key(s, "long", Tok.KwLong);
+    drop key(s, "register", Tok.KwRegister); drop key(s, "return", Tok.KwReturn);
     drop key(s, "short", Tok.KwShort); drop key(s, "signed", Tok.KwSigned); drop key(s, "sizeof", Tok.KwSizeof);
     drop key(s, "static", Tok.KwStatic); drop key(s, "struct", Tok.KwStruct); drop key(s, "switch", Tok.KwSwitch);
     drop key(s, "typedef", Tok.KwTypedef); drop key(s, "union", Tok.KwUnion); drop key(s, "unsigned", Tok.KwUnsigned);
@@ -199,6 +199,10 @@ pub func:fill_keywords = NIL(Session->:s) never fails {
     drop key(s, "_Bool", Tok.KwBool); drop key(s, "_Complex", Tok.KwComplex); drop key(s, "_Generic", Tok.KwGeneric);
     drop key(s, "_Imaginary", Tok.KwImaginary); drop key(s, "_Noreturn", Tok.KwNoreturn);
     drop key(s, "_Static_assert", Tok.KwStaticAssert); drop key(s, "_Thread_local", Tok.KwThreadLocal); drop key(s, "_BitInt", Tok.KwBitInt);
+    // In C89 these are names that a program can have for itself, but GNU's has `inline` already.
+    bool:more = s.opt.gnu;
+    if (!s.opt.c89) { drop key(s, "restrict", Tok.KwRestrict); }
+    if (!s.opt.c89 || more) { drop key(s, "inline", Tok.KwInline); }
     // GNU's, which are there in every mode
     drop key(s, "__const", Tok.KwConst); drop key(s, "__const__", Tok.KwConst); drop key(s, "__volatile", Tok.KwVolatile);
     drop key(s, "__volatile__", Tok.KwVolatile); drop key(s, "__restrict", Tok.KwRestrict); drop key(s, "__restrict__", Tok.KwRestrict);

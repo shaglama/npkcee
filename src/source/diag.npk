@@ -158,6 +158,16 @@ pub func:old_mistake = NIL(Session->:s, Loc:loc, string:names, int64:code, strin
     pass raw say_as(s, raw said_of(s, loc, names, is (allowed) : Said.Warning : Said.Error), loc, code, message);
 };
 
+// One that was no mistake at all in C89. There it's only told of with -Wall, or when its name asks for it.
+pub func:once_fine = NIL(Session->:s, Loc:loc, string:names, int64:code, string:message) never fails {
+    if (!s.opt.c89) { pass raw old_mistake(s, loc, names, code, message); }
+    s.said = false;
+    if (s.stopped || s.opt.quiet || loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
+    Said:how = raw said_of(s, loc, names, Said.Off);
+    if (how == Said.Error) { s.strict_errors += 1i64; }
+    pass raw say_as(s, how, loc, code, message);
+};
+
 pub func:note = NIL(Session->:s, Loc:loc, string:message) never fails {
     if (s.stopped) { pass NIL; }
     drop say(s, Severity.Note, loc, 0i64, message);

@@ -105,6 +105,8 @@ pub func:check_poison = NIL(Session->:s, Token:t) never fails {
     pass raw note(s, s.syms[t.sym.i].poisoned, "it was poisoned here");
 };
 
+func:has_unicode = bool(Session->:s) never fails { pass !s.opt.c89 && (s.opt.gnu || s.opt.std >= 11i64); };
+
 func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
     uint64:h = HASH_START;
     int64:p = at;
@@ -120,10 +122,10 @@ func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
     }
     uint8:next = s.text[p];
     if (next == 34u8 || next == 39u8) {
-        // L"", u"", U"", u8"", and u8'' from C23 on
+        // L"", and with C11 and GNU's C99 u"", U"" and u8"" too, and u8'' from C23 on. Before that they're names, which can be macros.
         uint8:c = s.text[at];
-        bool:one = p - at == 1i64 && (c == 76u8 || c == 85u8 || c == 117u8);
-        bool:two = p - at == 2i64 && c == 117u8 && s.text[at + 1i64] == 56u8 && (next == 34u8 || s.opt.std >= 23i64);
+        bool:one = p - at == 1i64 && (c == 76u8 || raw has_unicode(s) && (c == 85u8 || c == 117u8));
+        bool:two = p - at == 2i64 && c == 117u8 && raw has_unicode(s) && s.text[at + 1i64] == 56u8 && (next == 34u8 || s.opt.std >= 23i64);
         if (one || two) { pass raw quoted(s, flags, at, p); }
     }
     SymId:sym = NO_SYM;

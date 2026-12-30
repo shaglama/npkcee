@@ -105,12 +105,13 @@ func:token_at = int64(Session->:s, Loc:loc) never fails {
     pass -1i64;
 };
 
-// What the options say of a warning with these names, or `usual` if they say nothing. As with GCC,
+// What the options say of a warning with these names, or `usual` if they say nothing. That can be that it's off until it's asked for.
+// As with GCC,
 // - a name counts for more than a group that the warning is in, whichever comes last;
 // - -Wno-error=NAME doesn't bring back what -Wno-NAME takes away, and -Werror=NAME does.
 func:said_by_options = Said(Session->:s, string:names, Said:usual) never fails {
-    Said:how = usual;
-    bool:off = false;
+    bool:off = usual == Said.Off;
+    Said:how = is (!off) : usual : (is (s.opt.strict) : Said.Error : Said.Warning);
     int64:best = names.len;                     // where the name is that `off` is from
     for (int64:i in 0i64...s.opt.wishes.count) {
         Wish:w = s.opt.wishes[i];

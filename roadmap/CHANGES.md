@@ -342,3 +342,9 @@ The documents in [research/](../research) are the plan as it was written, and st
     - `c ? p : &a` has the qualifiers of both.
     - All that is as with GCC and Clang, in every standard, and the warning has their names: `-Wdiscarded-array-qualifiers` and `-Wincompatible-pointer-types-discards-qualifiers`.
     - `tests/errors/arrays_of_const.c` is new.
+124. **What C89 allowed.** With `-std=c89` and `gnu89` npkcee warned of `static x;`, of `return;` without a value and of a call of a function that isn't declared. Now it does when `-Wall` or the warning's own name asks, as GCC.
+    - Of a function of the C library that isn't declared it warns all the same, where C89 takes it for something else than it is, such as `strlen` or `malloc`. That's GCC's `-Wbuiltin-declaration-mismatch`.
+    - *Quiet until now:* **`u"b"`, `U"b"` and `u8"b"`** were one word in every standard. In C89, and in C99 without GNU's additions, that's a name and then a string, and the name can be a macro.
+    - `restrict` is a name that a program can have for itself in C89, and `inline` is with `-std=c89`. `-fno-asm` and `-fasm`, which npkcee refused, say if `asm` and `typeof` are.
+    - With `<alloca.h>`, a program's own `extern void *alloca(size_t);` led to a function that isn't there. It's still the one that's built in.
+    - `tests/errors/old_c.c` is new.

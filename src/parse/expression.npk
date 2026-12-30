@@ -143,8 +143,14 @@ func:named = ExprId(Session->:s, Token:t) {
             bool:meant = called.len > 10i64 && raw (string_slice(called, 0i64, 10i64) ?| "").eq("__builtin_");
             if (meant) { drop err(s, t.loc, TYP + 100i64, `npkcee has no "&{called}"`); pass NO_EXPR; }
             if (s.opt.std < 23i64) {
-                drop old_mistake(s, t.loc, OLD_CALL, TYP + 100i64, `the function "&{raw name_of(s, t.sym)}" hasn't been declared`);
-                pass raw function_node(s, raw implicit_function(s, t.sym, t.loc), t.loc);
+                DeclId:f = raw implicit_function(s, t.sym, t.loc);
+                string:message = `the function "&{raw name_of(s, t.sym)}" hasn't been declared`;
+                drop once_fine(s, t.loc, OLD_CALL, TYP + 100i64, message);
+                // In C89 it's an `int f()` then, and not all of the library's are.
+                if (s.opt.c89 && !s.said && s.decls[f.i].implied && !(raw compatible(s, s.decls[f.i].ty, raw function_of(s, raw plain(T_INT), Proto.Open, 0i64)))) {
+                    drop warn_as(s, t.loc, " builtin-declaration-mismatch ", TYP + 100i64, message);
+                }
+                pass raw function_node(s, f, t.loc);
             }
         }
         drop err(s, t.loc, TYP + 101i64, `"&{raw name_of(s, t.sym)}" hasn't been declared`);
@@ -162,6 +168,8 @@ func:named = ExprId(Session->:s, Token:t) {
     pick (x.kind) {
         (DKind.EnumConst) { pass raw int_expr(s, x.v, x.ty, t.loc); },
         (DKind.Func) {
+            // A declaration says nothing new of a builtin. With <alloca.h>, a program's own `extern void *alloca(size_t);` is one of __builtin_alloca.
+            if (s.syms[t.sym.i].builtin != Builtin.None && !x.defined && x.linkage != Linkage.Internal) { pass relay builtin_name(s, t); }
             if (raw at(s, Tok.LParen) && !x.defined && raw is_alloca(s, t.sym)) { pass relay builtin_name(s, t); }
             pass raw function_node(s, d, t.loc);
         },
