@@ -337,3 +337,8 @@ The documents in [research/](../research) are the plan as it was written, and st
     - *Quiet until now:* **`-fcf-protection` came to nothing for a program with assembly in it.** The linker only marks a program as protected if each of its files has a note. In assembly that's from `<cet.h>`, which npkcee didn't have, and it goes by `__CET__`, which npkcee didn't define. `__SSP__`, `__SSP_STRONG__` and `__SSP_ALL__` are defined now too.
     - `-zlazy`, in one word, is `-z lazy`.
     - `tests/safer.py` is new. It works out itself which sums don't fit, and which bytes variables have to have.
+123. **A pointer to an array of `const`.** `const int (*p)[3] = &a;` got a warning that these are different types, and `p - &a` was an error. An array has the qualifiers of its elements, as C23 says and compilers did before, so `const` is only added there, and that's fine.
+    - The other way round loses it, and there's the warning that other pointers have. *Quiet until now:* a `void *` could take such a pointer without a word.
+    - `c ? p : &a` has the qualifiers of both.
+    - All that is as with GCC and Clang, in every standard, and the warning has their names: `-Wdiscarded-array-qualifiers` and `-Wincompatible-pointer-types-discards-qualifiers`.
+    - `tests/errors/arrays_of_const.c` is new.

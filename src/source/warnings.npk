@@ -25,6 +25,7 @@ pub fixed string:OLD_RETURN = " return-mismatch return-type ";          // the s
 pub fixed string:OLD_POINTER = " incompatible-function-pointer-types incompatible-pointer-types ";
 pub fixed string:OLD_NAMES = " declaration-missing-parameter-type ";
 
+pub fixed string:LOST_BY_ARRAY = " discarded-array-qualifiers incompatible-pointer-types-discards-qualifiers ";
 pub fixed string:TOLD = " cpp #warnings ";                              // what a #warning says
 pub fixed string:PRAGMAS = " pragmas ignored-pragmas ";
 

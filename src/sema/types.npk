@@ -78,6 +78,21 @@ pub func:qualified = QT(Session->:s, QT:t, int64:q) never fails {
     pass QT{ t: t.t, q: mine | q };
 };
 
+// What a pointer points at goes by these two: an array has the qualifiers of its elements. C has said so since C23, and compilers went by it before.
+pub func:qualifiers_of = int64(Session->:s, QT:t) never fails {
+    QT:e = t;
+    while (s.types[e.t.i].kind == TKind.Array) unbounded { e = s.types[e.t.i].elem; }           // a type has only so many levels
+    pass e.q;
+};
+// `t` without them, but for _Atomic, which makes another type of the elements.
+pub func:without = QT(Session->:s, QT:t) never fails {
+    TypeDesc:d = s.types[t.t.i];
+    if (d.kind != TKind.Array) { pass raw unqual(t); }
+    QT:elem = raw without(s, d.elem);
+    elem.q = elem.q | raw qualifiers_of(s, d.elem) & Q_ATOMIC;
+    pass raw make_array(s, elem, d.len, d.vla);
+};
+
 func:hash_of = int64(TypeDesc:d) pure never fails {
     uint64:h = HASH_START;
     pick (d.kind) {

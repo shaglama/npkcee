@@ -290,7 +290,7 @@ pub func:wrong_pair = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) n
 func:difference = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
     QT:p = raw elem_of(s, raw type_of(s, a));
     QT:q = raw elem_of(s, raw type_of(s, b));
-    if (!(raw compatible(s, raw unqual(p), raw unqual(q))) || raw has_q(p, Q_ATOMIC) != raw has_q(q, Q_ATOMIC)) {
+    if (!(raw compatible(s, raw without(s, p), raw without(s, q))) || raw has_q(p, Q_ATOMIC) != raw has_q(q, Q_ATOMIC)) {
         drop err(s, loc, TYP + 32i64, `there's no distance between a "&{raw type_text(s, p)}" and a "&{raw type_text(s, q)}"`);
         pass raw bad_expr(s, loc);
     }
@@ -316,7 +316,7 @@ func:pointers_compared = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc
     if (pa && pb) {
         QT:u = raw elem_of(s, p);
         QT:v = raw elem_of(s, q);
-        if (!(raw is_void(s, u)) && !(raw is_void(s, v)) && !(raw compatible(s, raw unqual(u), raw unqual(v)))) {
+        if (!(raw same_target(s, u, v))) {
             drop warn_as(s, loc, " compare-distinct-pointer-types ", TYP + 21i64, `these point at different types: "&{raw type_text(s, u)}" and "&{raw type_text(s, v)}"`);
         }
         b = raw cast_to(s, b, p);
@@ -434,10 +434,14 @@ func:pointer_choice = QT(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
         QT:u = raw elem_of(s, p);
         QT:v = raw elem_of(s, q);
         int64:quals = (raw qualifiers(s, u) | raw qualifiers(s, v)) & ~Q_ALIGN;
-        if (raw is_void(s, u) || raw is_void(s, v)) { pass raw pointer_to(s, QT{ t: T_VOID, q: quals }); }
-        if (raw compatible(s, raw unqual(u), raw unqual(v))) {
-            QT:one = raw composite(s, raw unqual(u), raw unqual(v));
-            pass raw pointer_to(s, raw qualified(s, one, quals));
+        int64:all = (raw qualifiers_of(s, u) | raw qualifiers_of(s, v)) & ~Q_ALIGN;
+        if (raw is_void(s, u) || raw is_void(s, v)) {
+            if ((all & ~quals) != 0i64) { drop warn_as(s, loc, LOST_BY_ARRAY, TYP + 3i64, `this goes &{raw both(s, is (raw is_void(s, u)) : q : p, is (raw is_void(s, u)) : p : q)}, which loses a qualifier`); }
+            pass raw pointer_to(s, QT{ t: T_VOID, q: quals });
+        }
+        if (raw same_target(s, u, v)) {
+            QT:one = raw composite(s, raw without(s, u), raw without(s, v));
+            pass raw pointer_to(s, raw qualified(s, one, all & ~(is (raw is_array(s, u)) : Q_ATOMIC : 0i64)));
         }
         drop warn_as(s, loc, " incompatible-pointer-types pointer-type-mismatch ", TYP + 21i64, `these point at different types: "&{raw type_text(s, u)}" and "&{raw type_text(s, v)}"`);
         pass raw pointer_to(s, QT{ t: T_VOID, q: quals });
