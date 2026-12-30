@@ -84,6 +84,9 @@ pub enum:IOp = {
     Index;              // `a` and `b` times `n` bytes
     Choose;             // `a` ? `b` : `c`
     Call;               // `a`, with `count` arguments from `n` in `cir.args`
+    Invoke;             // a Call that ends its block, since it may not come back: it goes on at the block `m`, or else at `v`
+    Landing;            // what such a block `v` starts with: what's on its way to somebody goes in the 16 bytes at `a`
+    Resume;             // and what it ends with: it's sent on
     Intrinsic;          // `which`, the same way
     Extract;            // the `n`th value of a pair
     Overflow;           // `which` on `a` and `b`: a pair, with whether it didn't fit
@@ -155,10 +158,11 @@ pub struct:Sig = {
     int64:ext;          // a narrow result: 1 when it was zero-extended, 2 when sign-extended
     bool:noreturn;
     bool:returns_twice;
+    bool:nothrow;       // it always comes back, or ends the program: the attribute `nothrow`
     bool:real;          // the function that the name means, though this file has a body for calls of its own (emit/function_text.npk)
 };
 
-pub fixed Sig:NO_SIG = Sig{ variadic: false, fixed_count: 0i64, ext: 0i64, noreturn: false, returns_twice: false, real: false };
+pub fixed Sig:NO_SIG = Sig{ variadic: false, fixed_count: 0i64, ext: 0i64, noreturn: false, returns_twice: false, nothrow: false, real: false };
 
 pub fixed Ins:BLANK_INS = Ins{
     op: IOp.None, ty: 0i64, ty2: 0i64, a: 0i64, b: 0i64, c: 0i64, n: 0i64, m: 0i64, count: 0i64, v: 0u128, test: Test.None,
@@ -200,7 +204,12 @@ pub struct:Arm = { uint128:low; uint128:high; int64:block; };
 // Something to do when a scope is left: give the stack back that a variable-length array
 // took, or call the function that a variable is cleaned up with.
 #[derive(Copy)]
-pub struct:Undo = { int64:outer; int64:decl; };
+pub struct:Undo = {
+    int64:outer;
+    int64:decl;
+    int64:pad;          // the block that a call inside goes to when it doesn't come back, or 0: see lower/unwinding.npk
+    int64:rest;         // and the one that undoes this and what's around it then
+};
 
 // The function that's being made.
 pub struct:Cir = {
@@ -219,6 +228,7 @@ pub struct:Cir = {
     List<int64>:leaves; // where `break` and `continue` go, innermost last: two blocks and a place in `undo`
     List<Undo>:undo;
     int64:undo_now;     // the innermost thing to undo here, or 0
+    int64:flight;       // the slot for what a Landing keeps, or 0
     List<int64>:open;   // for -ftrivial-auto-var-init: the variables that are in scope here,
     int64:open_before;  // how many of them the innermost switch is in the scope of,
     List<int64>:passed; // and the ones that a jump can go past the declaration of
@@ -253,7 +263,7 @@ pub func:new_cir = Cir() never fails {
         ins: raw list_init::<Ins>(1024i64), blocks: raw list_init::<Block>(128i64), slots: raw list_init::<Slot>(64i64),
         args: raw list_init::<Pass>(64i64), params: raw list_init::<Pass>(16i64), arms: raw list_init::<Arm>(16i64),
         texts: raw list_init::<string>(4i64), order: raw list_init::<int64>(128i64), now: 0i64,
-        ret: 0i64, ret2: 0i64, ret_ext: 0i64, leaves: raw list_init::<int64>(16i64), undo: raw list_init::<Undo>(4i64), undo_now: 0i64,
+        ret: 0i64, ret2: 0i64, ret_ext: 0i64, leaves: raw list_init::<int64>(16i64), undo: raw list_init::<Undo>(4i64), undo_now: 0i64, flight: 0i64,
         open: raw list_init::<int64>(16i64), open_before: 0i64, passed: raw list_init::<int64>(4i64), held: 0i64, clears: false, here: NO_LOC, scope: 0i64, function: 0i64, back: 0i64
     };
 };

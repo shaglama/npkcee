@@ -4,7 +4,7 @@
     tests/diagnoses.py [-j N] [--list] [PART]            PART k/n: only every n-th test, from the k-th
 
 A test with a `dg-error` in it has to be refused. Any other has to compile, and to give 0 if it's one that
-runs. Those in tests/diagnoses_known.txt go another way, for the reasons given there, and one of them that
+runs, or something else with a `dg-shouldfail`. Those in tests/diagnoses_known.txt go another way, for the reasons given there, and one of them that
 doesn't is a mistake in the list. --list shows what goes another way and why, whether it's known or not.
 
 They're from GCC 13, which only warned of what -fpermissive is for, so npkcee is given that. What the tests
@@ -18,7 +18,8 @@ TESTS = ROOT + "/build/suites/gcc-tests/gcc/testsuite/gcc.dg"
 NPKCEE = ROOT + "/build/npkcee"
 HERE = re.compile(r"x86_64|i\?86|\*-\*-\*|linux|lp64|int32|native|\|\|")
 NOT_HERE = re.compile(r"dg-require-effective-target\s+(\{?\s*)(dfp|lto|int128|vect|ilp32|bitint|offload|size20|tls_run|pie_enabled|powerpc|arm|mips|sparc|label_values_x)")
-KEPT = re.compile(r"-(std=|ansi|D|O|U|funsigned|fsigned|include|trigraphs|fwrapv|fno-common|fcommon|fgnu89|fms-ext|fplan9|ffree|fno-built|lm|w$|pedantic|f(no-)?strict-flex)")
+KEPT = re.compile(r"-(std=|ansi|D|O|U|funsigned|fsigned|include|trigraphs|fwrapv|fno-common|fcommon|fgnu89|fms-ext|fplan9|ffree|fno-built|lm|w$|pedantic|f(no-)?strict-flex|fhosted|undef|pg$|static$|msse|mcx16"
+                  r"|f(no-)?(non-call-)?exceptions|f(no-)?short-|fpack-struct|f(no-)?asm$|ftrapv|ftrivial-auto-var-init|f(no-)?omit-frame|f(no-)?async|fsingle-prec|frounding-math|fstack-protector|fcf-prot|fvisib|f(no-)?(pic|pie|PIC|PIE)$)")
 
 
 def options(text):
@@ -58,7 +59,7 @@ def one(name, folder):
                 r = subprocess.run([exe], cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, timeout=20)
             except subprocess.TimeoutExpired:
                 return "runs for more than 20 seconds"
-            if r.returncode:
+            if bool(r.returncode) != ("dg-shouldfail" in text):
                 return f"gives {r.returncode} when it runs"
         return ""
     finally:

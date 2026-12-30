@@ -346,12 +346,7 @@ asm-4
 asm-pr24146
 associative-math-1
 associative-math-2
-atomic-compare-exchange-5
-atomic-exchange-5
 atomic-generic
-atomic-load-5
-atomic-op-5
-atomic-store-5
 atomic-store-6
 attr-alloc_size-12
 attr-copy-6
@@ -402,7 +397,6 @@ dll-6
 dll-7
 dll-8
 dll-9
-enum2
 fail_always_inline2
 fold-reassoc-3
 gcov-info-to-gcda
@@ -453,12 +447,10 @@ gimplefe-8
 gimplefe-9
 globalalias
 gnu11-align-1
-gnu11-typeof-1
 iec-559-macros-2
 iec-559-macros-3
 iec-559-macros-4
 iec-559-macros-5
-iec-559-macros-6
 iec-559-macros-7
 iec-559-macros-8
 inline-28
@@ -466,7 +458,6 @@ inline-29
 inline-30
 localalias
 loop-2
-no-asm-2
 no-math-errno-1
 no-math-errno-2
 no-math-errno-4
@@ -482,13 +473,6 @@ parm-forwdecl-2
 parm-forwdecl-4
 parm-impl-decl-1
 parm-impl-decl-3
-pic-1
-pic-2
-pic-3
-pic-4
-pie-1
-pie-3
-pie-4
 pr100887
 pr101294
 pr103248
@@ -561,7 +545,6 @@ va-arg-5
 va-arg-pack-2
 var-expand3
 visibility-10
-wchar_t-2
 # functions written inside others, which Clang doesn't have either
 20011130-1
 20030331-2
@@ -664,12 +647,9 @@ pr107262
 pr114907
 pr88074-2
 pr98099
-# they need GCC's own unwind.h
+# a fault that throws, for -fnon-call-exceptions: Clang's program fails as well
 cleanup-10
 cleanup-11
-cleanup-12
-cleanup-13
-cleanup-5
 cleanup-8
 cleanup-9
 # Clang's program fails as well, or never ends: a function only GCC has, a layout like Windows', or what only GCC's optimizer does
@@ -701,7 +681,6 @@ builtin-object-size-7
 builtin-object-size-8
 c90-hexfloat-2
 c99-func-3
-fshort-wchar
 pr30957-1
 pr61441
 pr83100-2
@@ -729,9 +708,6 @@ sso-17
 sso-6
 sso-7
 sso-8
-ssp-1
-ssp-2
-stackprotectexplicit1
 strict-flex-array-2
 strict-flex-array-3
 utf8-1

@@ -185,6 +185,7 @@ func:keep = NIL(Session->:s, Decl->:to, Decl:from) never fails {
     to.unprotected = to.unprotected || from.unprotected;
     to.guarded = to.guarded || from.guarded;
     to.unwatched = to.unwatched || from.unwatched;
+    to.nothrow = to.nothrow || from.nothrow;
     if (from.clears.i != 0i64) { to.clears = from.clears; }
     if (from.room_by != 0i64) { to.room_by = from.room_by; to.room_times = from.room_times; }
     pass NIL;

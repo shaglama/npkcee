@@ -1,0 +1,62 @@
+// What -fexceptions is for: a call that never comes back, because the thread was cancelled or C++ threw something.
+//
+// Whoever does that goes from each function to the one that called it, and asks if there's something to undo there first. So a call where there
+// is ends its block, as an Invoke, and has two ways on. The other one is a block that keeps what's on its way, undoes all that's around the call,
+// from the inside out, and sends it on.
+
+mod:unwinding;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/session.npk".*;
+use "./build.npk".*;
+use "./calls.npk".*;
+use "./values.npk".*;
+
+// The innermost variable that's cleaned up, from `u` on outwards. Memory on the stack goes by itself.
+func:cleaned = int64(Session->:s, int64:u) never fails {
+    int64:x = u;
+    while (x != 0i64 && s.decls[s.cir.undo[x].decl].cleanup.i == 0i64) unbounded { x = s.cir.undo[x].outer; }       // the chain ends
+    pass x;
+};
+
+// The Call `c`, whatever becomes of it.
+pub func:add_call = int64(Session->:s, Ins:c) never fails {
+    int64:u = is (s.opt.exceptions) : raw cleaned(s, s.cir.undo_now) : 0i64;
+    if (u == 0i64 || c.sig.returns_twice || c.sig.nothrow) { pass raw add(s, c); }
+    bool:first = s.cir.undo[u].pad == 0i64;
+    if (first) { int64:pad = raw new_block(s); s.cir.undo[u].pad = pad; }
+    Ins:i = c;
+    i.op = IOp.Invoke;
+    i.m = raw new_block(s);
+    i.v = (s.cir.undo[u].pad => int128) =>! uint128;
+    drop end_with(s, i);
+    int64:r = s.cir.ins.count - 1i64;
+    if (first) { drop make_pad(s, u); }
+    drop start_block(s, i.m);
+    pass r;
+};
+
+func:make_pad = NIL(Session->:s, int64:u) never fails {
+    if (s.cir.flight == 0i64) { int64:slot = raw new_slot(s, 16i64, 8i64, M_NONE, 0i64); s.cir.flight = slot; }
+    int64:now = s.cir.undo_now;
+    drop start_block(s, s.cir.undo[u].pad);
+    discard(raw op2(s, IOp.Landing, M_NONE, raw slot_address(s, s.cir.flight), 0i64));
+    drop undo_rest(s, u);
+    s.cir.undo_now = now;
+    pass NIL;
+};
+
+// Undoes `u` and what's around it. Every way there goes through the same blocks.
+func:undo_rest = NIL(Session->:s, int64:u) never fails {
+    if (s.cir.undo[u].rest != 0i64) { pass raw go_to(s, s.cir.undo[u].rest); }
+    int64:b = raw new_block(s);
+    s.cir.undo[u].rest = b;
+    drop start_block(s, b);
+    if (u == 0i64) { pass raw end_with(s, raw step(IOp.Resume, M_NONE, raw slot_address(s, s.cir.flight), 0i64)); }
+    int64:outer = raw cleaned(s, s.cir.undo[u].outer);
+    int64:d = s.cir.undo[u].decl;
+    s.cir.undo_now = outer;
+    drop call_with_address(s, s.decls[d].cleanup, raw slot_address(s, raw slot_for(s, d)));
+    pass raw undo_rest(s, outer);
+};

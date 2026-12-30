@@ -100,6 +100,7 @@ pub func:predefined = string(Session->:s) never fails {
     }
     if (s.opt.small > 0i64) { t = t + raw ones("__OPTIMIZE_SIZE__"); }
     if (s.opt.rounding) { t = t + raw ones("__ROUNDING_MATH__"); }
+    if (s.opt.exceptions) { t = t + raw ones("__EXCEPTIONS"); }
     t = t + raw def("__GCC_IEC_559", is (s.opt.single) : "0" : "2") + raw def("__GCC_IEC_559_COMPLEX", is (s.opt.single) : "0" : "2") + raw ones("__FLT_IS_IEC_60559__ __DBL_IS_IEC_60559__ __LDBL_IS_IEC_60559__");
     t = t + raw def("__GNUC_EXECUTION_CHARSET_NAME", `"UTF-8"`) + raw def("__GNUC_WIDE_EXECUTION_CHARSET_NAME", is (s.opt.short_wchar) : `"UTF-16LE"` : `"UTF-32LE"`) + raw def("__GCC_DESTRUCTIVE_SIZE", "64") + raw def("__GCC_CONSTRUCTIVE_SIZE", "64");
     t = t + raw def("__FINITE_MATH_ONLY__", "0") + raw cpu_macros(s.opt.cpu);

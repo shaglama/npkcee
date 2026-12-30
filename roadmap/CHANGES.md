@@ -374,7 +374,7 @@ The documents in [research/](../research) are the plan as it was written, and st
     - *Quiet until now:* **`-fno-asynchronous-unwind-tables`** left in the tables that say how to get out of a function. `-funwind-tables` and `-fexceptions` ask for them again.
     - *Quiet until now:* `-fstack-protector-explicit` did nothing. It protects the functions that have the attribute `stack_protect`. If one has `no_stack_protector` too, the first of them counts, and there's a warning.
     - *Quiet until now:* `-fhosted` and `-fno-freestanding` didn't take `-ffreestanding` back, and `-fno-hosted` wasn't the same.
-    - What's still *quiet*: with `-fexceptions` a function's cleanups should also be run when an exception of C++ or the end of a cancelled thread passes through it, and they aren't. So `__EXCEPTIONS` isn't defined, and the C library does without that.
+    - What's still *quiet*: with `-fexceptions` a function's cleanups should also be run when an exception of C++ or the end of a cancelled thread passes through it, and they aren't. So `__EXCEPTIONS` isn't defined, and the C library does without that. (Since then: they are, see 132.)
     - `tests/options.py` is new: every processor, random mixes of these options, and what they change, beside GCC. Of 991 mixes 693 come out wrong with the npkcee before. With 123 to 129, six more of GCC's own tests (`gcc.dg`) go as they should.
 130. **What's said of a variable counts, wherever its type comes from.** *Quiet until now:*
     - **`__auto_type`, and `auto` in C23, lost everything else.** `__attribute__((cleanup(f))) __auto_type x = …;` never cleaned up, `_Thread_local` gave all threads the same variable, and `_Alignas`, `section` and `weak` did nothing. These variables go the way of all others now. Attributes and `asm("name")` can also come after the name, where npkcee refused them.
@@ -387,3 +387,9 @@ The documents in [research/](../research) are the plan as it was written, and st
     - `extern int x = 5;` gets a warning, as with GCC and Clang. Clang's name for it is `-Wextern-initializer`.
     - *Quiet until now:* a parameter could be `_Thread_local`, and in an old definition such as `int f(a) static int a; { … }` also `static`, `extern`, `typedef` or `_Alignas`. Those are errors.
     - `tests/errors/nameless.c` is new.
+132. **Cleanups when a call never comes back.** *Quiet until now:* with `-fexceptions`, what `__attribute__((cleanup(f)))` asks for has to be done as well when an exception of C++ or the end of a cancelled thread passes through a function. npkcee took the option and did nothing of the kind, so a lock stayed locked, and memory wasn't freed.
+    - Now they're run, from the innermost to the outermost, and those that are left also when a cleanup itself is what doesn't come back. `__EXCEPTIONS` is defined, as with GCC, and then the C library's `pthread_cleanup_push` works this way too.
+    - `-fnon-call-exceptions` turns `-fexceptions` on, as with GCC. But a fault, such as reading by a null pointer, can't be thrown out of. With Clang it can't either.
+    - Without `-fexceptions` a C function has no such cleanups, as with GCC.
+    - npkcee goes by the attribute `nothrow` now, which the C library's headers give to most functions: a call to one of those needs no way out.
+    - `tests/leaving.py` builds its random functions with `-fexceptions` too, and leaves them from within any call, and from within cleanups: 300 functions do what they do with Clang and GCC. `tests/diagnoses.py` gives GCC's own tests more of the options that they ask for. With 130 to 132, 25 more of them go as they should.

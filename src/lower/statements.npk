@@ -43,11 +43,14 @@ func:undo_one = NIL(Session->:s, int64:u) never fails {
 };
 
 pub func:undo_to = NIL(Session->:s, int64:stop) never fails {
-    int64:u = s.cir.undo_now;
+    int64:now = s.cir.undo_now;
+    int64:u = now;
     while (u != stop && u != 0i64) unbounded {          // the chain ends
+        s.cir.undo_now = s.cir.undo[u].outer;           // all that's left to undo if this one doesn't come back
         drop undo_one(s, u);
         u = s.cir.undo[u].outer;
     }
+    s.cir.undo_now = now;
     pass NIL;
 };
 
@@ -80,7 +83,7 @@ pub func:place_labels = int64(Session->:s, StmtId:first, int64:around) never fai
         pick (st.op) {
             (SOp.Local) {
                 if (raw needs_undo(s, st.n)) {
-                    drop list_push(@s.cir.undo, Undo{ outer: now, decl: st.n });
+                    drop list_push(@s.cir.undo, Undo{ outer: now, decl: st.n, pad: 0i64, rest: 0i64 });
                     now = s.cir.undo.count - 1i64;
                     s.decls[st.n].body = now;
                 }

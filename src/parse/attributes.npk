@@ -121,6 +121,7 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
             else { a.d.unprotected = true; }
         },
         (Word.Unwatched) { a.d.unwatched = true; },
+        (Word.Nothrow) { a.d.nothrow = true; },
         (Word.LeftAlone) { a.d.left_alone = true; },
         (Word.Clears) {
             string:t = raw name_of(s, relay string_argument(s)) + "";
@@ -301,6 +302,7 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     to.d.unprotected = to.d.unprotected || from.d.unprotected;
     to.d.guarded = to.d.guarded || from.d.guarded;
     to.d.unwatched = to.d.unwatched || from.d.unwatched;
+    to.d.nothrow = to.d.nothrow || from.d.nothrow;
     to.d.left_alone = to.d.left_alone || from.d.left_alone;
     if (from.d.clears.i != 0i64) { to.d.clears = from.d.clears; }
     if (from.d.room_by != 0i64) { to.d.room_by = from.d.room_by; to.d.room_times = from.d.room_times; }
