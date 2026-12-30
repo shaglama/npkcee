@@ -348,3 +348,7 @@ The documents in [research/](../research) are the plan as it was written, and st
     - `restrict` is a name that a program can have for itself in C89, and `inline` is with `-std=c89`. `-fno-asm` and `-fasm`, which npkcee refused, say if `asm` and `typeof` are.
     - With `<alloca.h>`, a program's own `extern void *alloca(size_t);` led to a function that isn't there. It's still the one that's built in.
     - `tests/errors/old_c.c` is new.
+125. **`warning("…")` on a function** says at which call it is, as `error("…")` has since 120. LLVM said it before, and couldn't.
+    - *Quiet until now:* at `-O0` nothing was said of either, and the program was made. Now a call that's left is told of there too, and with `error("…")` it's a mistake, as with GCC and Clang.
+    - `-Wno-attribute-warning`, `-Werror=attribute-warning` and `#pragma GCC diagnostic` are about these too, call by call, as with both.
+    - `tests/errors/not_to_be_called.c` and `not_to_be_called_slow.c` are new.

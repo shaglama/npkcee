@@ -489,9 +489,9 @@ pub func:place_words = string(Session->:s, Decl:d) never fails {
     pass t;
 };
 
-// LLVM looks at what's left when it has done its work, so there has to have been some.
+// A warning is only of the calls that npkcee has marked for it: see `marker` in src/lower/copies.npk.
 pub func:not_called_words = string(Session->:s, Decl:d) never fails {
-    if (d.not_called.i == 0i64 || !s.opt.optimize || d.disliked && s.opt.quiet) { pass ""; }
+    if (d.not_called.i == 0i64 || d.disliked && d.copy_of == 0i64) { pass ""; }
     pass ` "dontcall-&{is (d.disliked) : "warn" : "error"}"="&{raw quoted(raw name_of(s, d.not_called))}"`;
 };
 

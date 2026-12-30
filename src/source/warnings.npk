@@ -56,6 +56,7 @@ pub func:names_of = string(int64:code) never fails {
         (TYP + 160i64) { pass " tentative-definition-array "; },
         (TYP + 170i64) { pass " vector-conversion "; },
         (TYP + 177i64) { pass " overflow constant-conversion literal-conversion "; },
+        (TYP + 192i64) { pass " attribute-warning "; },
         (TYP + 195i64) { pass " stringop-overflow fortify-source all "; },
         (TYP + 196i64) { pass " format-overflow fortify-source format all "; },
         (*) { pass ""; }
