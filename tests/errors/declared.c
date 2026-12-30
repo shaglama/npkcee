@@ -18,7 +18,7 @@ mpt(a, b) int a; { return a; } //~ error SYN-015 SYN-015 warning TYP-275 TYP-278
 long long ll1 = 1LL; char *ws1 = "abc"; const char *ws2 = "abc"; void ws(char *p) { ws("abc"); p = "x"; ws(p); }  //~ warning TYP-003 TYP-275 TYP-003 TYP-003
 int main(int argc, char *argv) { return argc + !argv; } //~ warning TYP-276
 void ps(unsigned char *u, signed char *s, char *c, unsigned *ui, int *i) { c = u; s = c; ui = i; i = ui; strlen(u); (void)c; (void)s; (void)ui; (void)i; } //~ warning TYP-275 TYP-293 TYP-293 TYP-293 TYP-293 TYP-293
-void pa(void *v, void (*f)(void)) { v++; v = v + 1; (void)sizeof(void); (void)sizeof(*v); (void)sizeof(f); (void)(v - v); f++; (void)sizeof(*f); v += 2; } //~ warning TYP-275 TYP-290 TYP-290 TYP-290 TYP-290 TYP-290 TYP-290 TYP-290 TYP-290 TYP-362
+void pa(void *v, void (*f)(void)) { v++; v = v + 1; (void)sizeof(void); (void)sizeof(*v); (void)sizeof(f); (void)(v - v); f++; (void)sizeof(*f); v += 2; } //~ warning TYP-275 TYP-290 TYP-290 TYP-290 TYP-290 TYP-290 TYP-290 TYP-290 TYP-290
 void cq(const char *c, const int *i, volatile int *v, char **cc) { char *p = (char *)c; int *q = (int *)i; int *r = (int *)v; const char **d = (const char **)cc; (void)p; (void)q; (void)r; (void)d; } //~ warning TYP-275 TYP-295 TYP-295 TYP-295 TYP-295
 void ca(char *c, short *s) { int *i = (int *)c; int *j = (int *)s; char *k = (char *)i; (void)i; (void)j; (void)k; } //~ warning TYP-275 TYP-296 TYP-296
 void bfc(void) { void *p = (void *)strlen("a"); (void)p; int d = (int)atof("1"); (void)d; } //~ warning TYP-275 TYP-294 TYP-281 TYP-294

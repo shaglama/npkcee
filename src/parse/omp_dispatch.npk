@@ -1,0 +1,177 @@
+// `#pragma omp dispatch` before `x = f(a, b);`: a call that a variant of f can be made for, with `match(construct={dispatch})`. And `#pragma omp interop`, about objects by
+// which a program gets at what's under OpenMP on another device. There's no device here but the machine itself, so such an object is always omp_interop_none. See openmp.npk.
+
+mod:omp_dispatch;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./omp_loops.npk".keep_tokens;
+use "./omp_meta.npk".collect_statement;
+use "./omp_regions.npk".put_depends;
+use "./omp_variants.npk".*;
+use "./omp_words.npk".*;
+use "./openmp.npk".*;
+use "./tokens.npk".*;
+
+// A call in `omp_tokens`: `x =` up to `name`, the arguments up to `last`, where the `)` is.
+#[derive(Copy)]
+struct:Call = { int64:from; int64:name; int64:last; DeclId:fun; };
+
+// The program's statement, with this function called instead, and `more` objects of `interop(...)` after those arguments that have a parameter.
+func:put_call = NIL(Session->:s, Directive->:d, Call:c, DeclId:f, int64:more) never fails {
+    drop put_own(s, c.from, c.name - c.from);
+    SymId:name = s.decls[f.i].name;
+    drop put_token(s, Token{ kind: Tok.Ident, flags: FROM_OMP | NO_VARIANT, sym: name, at: s.syms[name.i].at, len: s.syms[name.i].len, loc: s.omp_tokens[c.name].loc });
+    drop put(s, "(");
+    int64:i = c.name + 2i64;
+    int64:own = is (more > 0i64) : s.types[s.decls[c.fun.i].ty.t.i].count : 0i64;
+    for (int64:n in 0i64...own) {
+        int64:next = raw next_of(s, i, c.last, Tok.Comma);
+        if (n > 0i64) { drop put(s, ","); }
+        drop put_own(s, i, next - i);
+        i = is (next < c.last) : next + 1i64 : c.last;
+    }
+    int64:given = raw clause_at(d, Of.Interop);
+    int64:k = is (given >= 0i64) : d.clauses[given].first : 0i64;
+    int64:stop = is (given >= 0i64) : k + d.clauses[given].count : 0i64;
+    for (int64:n in 0i64...more) {
+        if (n > 0i64 || own > 0i64) { drop put(s, ","); }
+        int64:next = raw next_of(s, k, stop, Tok.Comma);
+        if (k < stop) { drop put_own(s, k, next - k); } else { drop put(s, "0"); }
+        k = next + 1i64;
+    }
+    if (more > 0i64 && i < c.last) { drop put(s, ","); }
+    drop put_own(s, i, c.last - i);
+    pass raw put(s, ");");
+};
+
+// The variant that's meant, or one after the other where their conditions have to be looked at. `inside` is whether the directive counts as being around the call.
+func:put_calls = NIL(Session->:s, Directive->:d, Call:c, bool:inside) {
+    List<int64>:order = raw list_init::<int64>(2i64);
+    s.omp_dispatch = inside;
+    int64:asked = raw order_variants(s, c.fun, s.omp_loc, @order);
+    s.omp_dispatch = false;
+    int64:given = raw clause_at(d, Of.Interop);
+    int64:objects = 0i64;
+    if (given >= 0i64) { int64:stop = d.clauses[given].first + d.clauses[given].count; int64:k = d.clauses[given].first; while (k < stop) unbounded { objects += 1i64; k = (raw next_of(s, k, stop, Tok.Comma)) + 1i64; } }
+    for (int64:i in 0i64...asked + 1i64) {
+        if (i >= order.count) { drop put_call(s, d, c, c.fun, 0i64); break; }
+        Variant:v = s.omp_variants[order[i]];
+        if (objects > v.appended) { drop err(s, d.clauses[given].loc, SYN + 111i64, `there are &{objects} objects here, and "&{raw name_of(s, s.decls[v.fun.i].name)}" gets no more than &{v.appended} of them`); fail Syntax; }
+        if (i < asked) { drop put(s, "if ("); drop put_asked(s, v.asks); drop put(s, ") {"); }
+        drop put_call(s, d, c, v.fun, v.appended);
+        if (i < asked) { drop put(s, "} else"); }
+    }
+    pass NIL;
+};
+
+pub func:put_dispatch = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
+    Directive:d = raw new_directive(s, DISPATCH, loc);
+    relay read_clauses(s, @d, first, stop);
+    List<Token>:all = raw list_init::<Token>(16i64);
+    int64:braces = s.braces;
+    relay collect_statement(s, @all);
+    s.omp_had = 2i64;
+    s.braces = braces;
+    Call:c = Call{ from: raw keep_tokens(s, @all), name: 0i64, last: 0i64, fun: NO_DECL };
+    int64:end_at = c.from + all.count - 1i64;                   // the `;`
+    int64:eq = raw next_of(s, c.from, end_at, Tok.Eq);
+    c.name = is (eq < end_at) : eq + 1i64 : c.from;
+    c.last = end_at - 1i64;
+    if (s.omp_tokens[end_at].kind != Tok.Semi || c.last <= c.name || s.omp_tokens[c.last].kind != Tok.RParen) {
+        drop err(s, s.omp_tokens[c.from].loc, SYN + 112i64, "`dispatch` is about a statement like `f(a);` or `x = f(a);`");
+        fail Syntax;
+    }
+    if (s.omp_tokens[c.name].kind == Tok.Ident && raw is_kind(s, c.name + 1i64, end_at, Tok.LParen) && raw past_brackets(s, c.name + 1i64, end_at) == end_at) {
+        DeclId:f = s.syms[s.omp_tokens[c.name].sym.i].decl;
+        if (s.decls[f.i].kind == DKind.Func) { c.fun = f; s.decls[f.i].seen = true; }
+    }
+    string:k = `&{d.k}`;
+    drop put(s, "{");
+    if (relay put_depends(s, @d)) { drop put(s, `{ extern void GOMP_taskwait_depend(void **); GOMP_taskwait_depend(__omp_on_&{k}); }`); }
+    bool:device = raw has_clause(@d, Of.Device);
+    if (device) {
+        drop put(s, `extern int omp_get_default_device(void); extern void omp_set_default_device(int); int __omp_device_&{k} = omp_get_default_device(); omp_set_default_device(`);
+        drop put_clause(s, @d, Of.Device, "0");
+        drop put(s, ");");
+    }
+    if (c.fun.i == 0i64) { drop put_own(s, c.from, all.count); }
+    else {
+        int64[2]:known = [ 0i64, 0i64 ];                        // -1 is for the running program to say
+        Of[2]:kinds = [ Of.Novariants, Of.Nocontext ];
+        for (int64:i in 0i64...2i64) {
+            int64:at = raw clause_at(@d, kinds[i]);
+            if (at >= 0i64) { known[i] = relay known_there(s, d.clauses[at].first, d.clauses[at].count); }
+        }
+        if (known[0i64] < 0i64) { drop put(s, "if ("); drop put_clause(s, @d, Of.Novariants, "0"); drop put(s, ") {"); drop put_call(s, @d, c, c.fun, 0i64); drop put(s, "} else {"); }
+        if (known[0i64] > 0i64) { drop put_call(s, @d, c, c.fun, 0i64); }
+        else {
+            if (known[1i64] < 0i64) { drop put(s, "if ("); drop put_clause(s, @d, Of.Nocontext, "0"); drop put(s, ") {"); relay put_calls(s, @d, c, false); drop put(s, "} else {"); }
+            relay put_calls(s, @d, c, known[1i64] <= 0i64);
+            if (known[1i64] < 0i64) { drop put(s, "}"); }
+        }
+        if (known[0i64] < 0i64) { drop put(s, "}"); }
+    }
+    if (device) { drop put(s, `omp_set_default_device(__omp_device_&{k});`); }
+    pass raw put(s, "}");
+};
+
+// --- interop ----------------------------------------------------------------------------------------------------------------------------
+
+// `target, targetsync, prefer_type("cuda", {fr("hip"), attr("ompx_gnu_prio:1")})`, up to `stop`
+pub func:check_interop = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
+    int64:said = 0i64;
+    int64:i = first;
+    string[3]:words = [ "target", "targetsync", "prefer_type" ];
+    while (i < stop) unbounded {                                // each turn reads one
+        int64:next = raw next_of(s, i, stop, Tok.Comma);
+        int64:which = -1i64;
+        for (int64:k in 0i64...3i64) { if (raw reads(s, i, next, words[k])) { which = k; } }
+        int64:past = is (which == 2i64 && raw is_kind(s, i + 1i64, next, Tok.LParen)) : raw past_brackets(s, i + 1i64, next) : i + 1i64;
+        if (which < 0i64 || past != next || which == 2i64 && next < i + 4i64) { drop err(s, s.omp_tokens[is (i < stop) : i : first].loc, SYN + 111i64, "here there can be target, targetsync and prefer_type(...)"); fail Syntax; }
+        if ((said & (1i64 << which)) != 0i64) { drop err(s, s.omp_tokens[i].loc, SYN + 111i64, `"&{words[which]}" has been said before`); fail Syntax; }
+        said = said | 1i64 << which;
+        i = next + 1i64;
+    }
+    if ((said & 3i64) == 0i64) { drop err(s, loc, SYN + 111i64, "this has to say what the object is for: target, targetsync or both"); fail Syntax; }
+    pass NIL;
+};
+
+pub func:put_interop = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
+    Directive:d = raw new_directive(s, INTEROP, loc);
+    relay read_clauses(s, @d, first, stop);
+    drop put(s, "{");
+    if (relay put_depends(s, @d)) { drop put(s, `{ extern void GOMP_taskwait_depend(void **); GOMP_taskwait_depend(__omp_on_&{d.k}); }`); }
+    if (raw has_clause(@d, Of.Device)) { drop put(s, "(void) "); drop put_clause(s, @d, Of.Device, "0"); drop put(s, ";"); }
+    bool:does = false;
+    for (int64:n in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[n];
+        if (c.of != Of.Init && c.of != Of.Use && c.of != Of.Destroy) { continue; }
+        does = true;
+        int64:last = c.first + c.count;
+        int64:i = c.first;
+        if (c.of == Of.Init) {
+            i = raw next_of(s, c.first, last, Tok.Colon);
+            if (i >= last) { drop err(s, c.loc, SYN + 111i64, "this is written like `init(target: x)`"); fail Syntax; }
+            relay check_interop(s, c.first, i, c.loc);
+            i += 1i64;
+        }
+        while (i >= 0i64) unbounded {                           // the list ends
+            Listed:x = relay listed_at(s, i, last);
+            i = x.next;
+            relay only_a_name(s, x);
+            QT:ty = (raw decl_of(s, x.name)).ty;
+            if (!(raw is_integer(s, ty)) || raw size_of(s, ty) != 8i64) { drop err(s, x.loc, TYP + 393i64, `"&{raw name_of(s, x.name)}" is a "&{raw type_text(s, ty)}", and this is about an omp_interop_t`); fail Syntax; }
+            if (c.of != Of.Use) { drop put_around(s, "", x.name, " = 0;"); }
+        }
+    }
+    if (!does) { drop err(s, loc, SYN + 110i64, "`interop` needs init(...), use(...) or destroy(...)"); fail Syntax; }
+    pass raw put(s, "}");
+};

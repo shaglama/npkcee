@@ -256,10 +256,13 @@ pub func:inverted = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
 };
 
 // A value that an `if` can ask about.
-pub func:condition = ExprId(Session->:s, ExprId:x) never fails {
+// `loc` is what asks: the `!`, or the bracket after `if`.
+pub func:condition = ExprId(Session->:s, ExprId:x, Loc:loc) never fails { pass raw asked_about(s, x, true, loc); };
+
+func:asked_about = ExprId(Session->:s, ExprId:x, bool:only_truth, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
     if (raw is_bad_expr(s, a) || raw is_scalar(s, raw type_of(s, a)) || raw is_complex(s, raw type_of(s, a))) {
-        if (s.opt.wishes.count > 0i64 || s.changes.count > 0i64) { drop doubt_truth(s, x, a); }
+        if ((only_truth || raw is_pointer(s, raw type_of(s, a))) && (s.opt.wishes.count > 0i64 || s.changes.count > 0i64)) { drop doubt_truth(s, x, a, loc); }
         pass a;
     }
     drop err(s, s.exprs[a.i].loc, TYP + 15i64, `a "&{raw type_text(s, raw type_of(s, a))}" is neither true nor false`);
@@ -267,7 +270,7 @@ pub func:condition = ExprId(Session->:s, ExprId:x) never fails {
 };
 
 pub func:opposite = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
-    ExprId:a = raw condition(s, x);
+    ExprId:a = raw condition(s, x, loc);
     if (raw is_bad_expr(s, a)) { pass a; }
     Truth:t = raw truth_of(s, a);
     if (t != Truth.Unknown) { pass raw loosened(s, raw yes_no(s, t == Truth.No, loc), raw is_loose(s, a)); }
@@ -287,7 +290,7 @@ pub func:target = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     if (inner.op == EOp.AddrOf && raw same(s.exprs[inner.a.i].ty, ty)) { pass inner.a; }
     Expr:e = raw node(EOp.Deref, ty, a, NO_EXPR, loc);
     e.lval = !(raw is_function(s, ty));
-    if (raw is_void(s, ty)) { drop warn_as(s, loc, " void-ptr-dereference ", TYP + 362i64, "there's nothing in a \"void\", so this points at nothing that has a value"); }
+    if (raw is_void(s, ty) && s.aside == 0i64) { drop warn_as(s, loc, " void-ptr-dereference ", TYP + 362i64, "there's nothing in a \"void\", so this points at nothing that has a value"); }
     pass raw add_expr(s, e);
 };
 
@@ -503,8 +506,8 @@ func:check_shift = NIL(Session->:s, EOp:op, ExprId:a, ExprId:given, Loc:loc) nev
 };
 
 pub func:logical = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never fails {
-    ExprId:a = raw condition(s, x);
-    ExprId:b = raw condition(s, y);
+    ExprId:a = raw condition(s, x, loc);
+    ExprId:b = raw condition(s, y, loc);
     if (raw is_bad_expr(s, a) || raw is_bad_expr(s, b)) { pass raw bad_expr(s, loc); }
     if (s.opt.wishes.count > 0i64 || s.changes.count > 0i64) { drop doubt_pair(s, op, x, y, a, b, loc); }
     Truth:t = raw truth_of(s, a);
@@ -570,7 +573,8 @@ func:pointer_choice = QT(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
 
 // `y` is none for GNU's `c ?: b`.
 pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) never fails {
-    ExprId:c = raw condition(s, x);
+    // With `n * 2 ?: 1` the number counts as well, and not only whether it's 0.
+    ExprId:c = raw asked_about(s, x, y.i != 0i64, loc);
     ExprId:a = NO_EXPR;
     if (y.i == 0i64) {
         drop doubt_left_out(s, x, loc);

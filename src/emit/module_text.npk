@@ -203,15 +203,24 @@ func:need = NIL(Session->:s, List<int64>->:left, int64:given) never fails {
 func:mark_needed = NIL(Session->:s) never fails {
     drop join_names(s);
     List<int64>:left = raw list_init::<int64>(64i64);
+    List<int64>:inner = raw list_init::<int64>(4i64);
     for (int64:i in 0i64...s.globals.count) {
         int64:n = s.globals[i].i;
         Decl:d = s.decls[n];
         bool:here = is (d.kind == DKind.Func) : d.body != 0i64 && !(raw only_here_too(s, d)) : d.defined;
         if (d.weak && d.is_inline && d.only_inline && !d.by_gnu) { here = false; }              // there if something here needs it, as with Clang
         if (d.alias.i != 0i64) { here = true; }
+        // One in a function that isn't there isn't either, whatever its attributes say.
+        if (d.kind == DKind.Var && d.owner != 0i64 && d.linkage == Linkage.Internal) { if (here && d.used) { drop list_push(@inner, n); } continue; }
         if (here && (d.linkage != Linkage.Internal || d.used || d.ctor != 0i64 || d.dtor != 0i64)) { drop need(s, @left, n); }
     }
-    while (left.count > 0i64) unbounded {               // each is on the list once
+    while (true) unbounded {                            // each is on the list once
+        for (int64:i in 0i64...inner.count) {
+            if (left.count > 0i64) { break; }
+            Decl:in_it = s.decls[s.decls[inner[i]].owner];
+            if (in_it.needed && raw has_text(s, in_it)) { drop need(s, @left, inner[i]); }
+        }
+        if (left.count == 0i64) { break; }
         int64:n = left[left.count - 1i64];
         drop list_truncate(@left, left.count - 1i64);
         Decl:d = s.decls[n];

@@ -487,7 +487,7 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
         (Word.TlsModel) { pass relay tls_attribute(s, a, name.loc); },
         (Word.Assume) {
             relay expect(s, Tok.LParen, `"("`);
-            ExprId:e = raw condition(s, relay conditional(s));
+            ExprId:e = raw condition(s, relay conditional(s), s.tok.loc);
             // It's never worked out, so one that does something says nothing.
             if (!(raw is_bad_expr(s, e)) && raw is_quiet(s, e)) { a.assumed = is (a.assumed.i == 0i64) : e : raw logical(s, EOp.LogAnd, a.assumed, e, name.loc); }
             else if (a.assumed.i == 0i64) { a.assumed = raw int_of(s, 1i64, T_INT, name.loc); }

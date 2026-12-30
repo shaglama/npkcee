@@ -1,0 +1,157 @@
+# Where npkcee doesn't take or refuse one of GCC 15's OpenMP sources (gcc.dg/gomp and c-c++-common/gomp) as GCC does: tests/openmp.py.
+
+# What's refused, and why.
+# a number and a pointer are added there, which GCC only takes with -fpermissive
+npkcee refuses it: gcc.dg/gomp/pr35738.c
+# -fgnu-tm, for transactions
+npkcee refuses it: gcc.dg/gomp/pr53992.c
+# a label in a region has its address taken outside of it
+npkcee refuses it: gcc.dg/gomp/pr90900.c
+
+# Mistakes that npkcee doesn't find, with what GCC says of the first one.
+# '_Atomic' 'a' in 'map' clause
+npkcee takes it: gcc.dg/gomp/_Atomic-5.c
+# variant 'variant_fn1' and base 'bar1' have incompatible types
+npkcee takes it: gcc.dg/gomp/append-args-1.c
+# 'declare target' in attribute syntax terminated with 'end declare target' in pragma syntax
+npkcee takes it: gcc.dg/gomp/attrs-12.c
+# 'begin assumes' in attribute syntax terminated with 'end assumes' in pragma syntax
+npkcee takes it: gcc.dg/gomp/attrs-15.c
+# 'begin declare target' in attribute syntax terminated with 'end declare target' in pragma syntax
+npkcee takes it: gcc.dg/gomp/attrs-18.c
+# expected ']' before ':' token
+npkcee takes it: gcc.dg/gomp/bad-array-section-c-2.c
+# expected ']' before ':' token
+npkcee takes it: gcc.dg/gomp/bad-array-section-c-3.c
+# 'arr[1]' does not have pointer or array type
+npkcee takes it: gcc.dg/gomp/bad-array-section-c-4.c
+# expected ']' before ':' token
+npkcee takes it: gcc.dg/gomp/bad-array-section-c-5.c
+# invalid operands to binary * (have 'int *' and 'int')
+npkcee takes it: gcc.dg/gomp/bad-array-section-c-6.c
+# '(struct T *)&s->tvec[3:5]' is a pointer; did you mean to use '->'?
+npkcee takes it: gcc.dg/gomp/bad-array-section-c-7.c
+# low bound 'arr2[4:5]' of array section does not have integral type
+npkcee takes it: gcc.dg/gomp/bad-array-section-c-8.c
+# 'linear' clause step 'b + 1' is neither constant nor a parameter
+npkcee takes it: gcc.dg/gomp/declare-simd-4.c
+# invalid type argument of '->' (have 'int')
+npkcee takes it: gcc.dg/gomp/pr104532.c
+# threadprivate variable 'thr1' used in untied task
+npkcee takes it: gcc.dg/gomp/pr44085.c
+# 'd' undeclared here (not in a function)
+npkcee takes it: gcc.dg/gomp/pr67500.c
+# zero length array section in 'reduction' clause
+npkcee takes it: gcc.dg/gomp/reduction-1.c
+# zero sized type 'struct S' in 'reduction' clause
+npkcee takes it: gcc.dg/gomp/reduction-2.c
+# iteration variable 'i' should not be linear
+npkcee takes it: gcc.dg/gomp/simd-1.c
+# invalid use of undefined type 'struct S'
+npkcee takes it: gcc.dg/gomp/udr-4.c
+# 'iterator' undeclared (first use in this function)
+npkcee takes it: c-c++-common/gomp/affinity-4.c
+# 'f' not specified in enclosing 'parallel'
+npkcee takes it: c-c++-common/gomp/affinity-6.c
+# switch jumps over OpenMP 'allocate' allocation
+npkcee takes it: c-c++-common/gomp/allocate-11.c
+# variable 'my_allocator' used in the 'allocator' clause must not be modified between declaration of 'n' and its 'allocate' directiv
+npkcee takes it: c-c++-common/gomp/allocate-12.c
+# 'allocate' directive for 'var' inside a target region must specify an 'allocator' clause
+npkcee takes it: c-c++-common/gomp/allocate-14.c
+# variable 'a' used in the 'allocator' clause must be declared before 'v'
+npkcee takes it: c-c++-common/gomp/allocate-16.c
+# 'allocate' clause allocator expression has type 'double' rather than 'omp_allocator_handle_t'
+npkcee takes it: c-c++-common/gomp/allocate-7.c
+# argument 1 of 'repl0' must be of 'omp_interop_t'
+npkcee takes it: c-c++-common/gomp/append-args-2.c
+# argument 1 of 'f2' must be of 'omp_interop_t'
+npkcee takes it: c-c++-common/gomp/append-args-7.c
+# 'atomic_default_mem_order' clause used lexically after first 'atomic' construct without memory order clause
+npkcee takes it: c-c++-common/gomp/atomic-22.c
+# expected end of line before ',' token
+npkcee takes it: c-c++-common/gomp/atomic-24.c
+# invalid form of '#pragma omp atomic' before ';' token
+npkcee takes it: c-c++-common/gomp/atomic-32.c
+# 'target' construct with nested 'teams' construct contains directives outside of the 'teams' construct
+npkcee takes it: c-c++-common/gomp/attrs-metadirective-3.c
+# 'to' is not valid for '#pragma omp begin declare target'
+npkcee takes it: c-c++-common/gomp/begin-declare-target-2.c
+# 'b' in declare target directive does not have mappable type
+npkcee takes it: c-c++-common/gomp/begin-declare-target-3.c
+# too many 'if' clauses without modifier
+npkcee takes it: c-c++-common/gomp/cancel-2.c
+# expected constant integer expression with valid sync-hint value before ')' token
+npkcee takes it: c-c++-common/gomp/critical-2.c
+# 'b' in declare target directive does not have mappable type
+npkcee takes it: c-c++-common/gomp/declare-target-3.c
+# directive with only 'device_type' or 'indirect' clauses
+npkcee takes it: c-c++-common/gomp/declare-target-7.c
+# 'f5' used as a variant with incompatible 'construct' selector sets
+npkcee takes it: c-c++-common/gomp/declare-variant-6.c
+# 'f1' used as a variant with incompatible 'construct' selector sets
+npkcee takes it: c-c++-common/gomp/declare-variant-7.c
+# no other trait-property may be specified in the same selector set with 'kind("any")'
+npkcee takes it: c-c++-common/gomp/declare-variant-any.c
+# trait-property 'cpu' specified more than once in 'kind' selector
+npkcee takes it: c-c++-common/gomp/declare-variant-duplicates.c
+# lastprivate variable 'i' is private in outer context
+npkcee takes it: c-c++-common/gomp/distribute-1.c
+# 'ordered' construct without 'doacross' or 'depend' clauses must not have the same binding region as 'ordered' construct with those
+npkcee takes it: c-c++-common/gomp/doacross-5.c
+# loop not permitted in intervening code in OpenMP loop body
+npkcee takes it: c-c++-common/gomp/imperfect-attributes.c
+# loop not permitted in intervening code in OpenMP loop body
+npkcee takes it: c-c++-common/gomp/imperfect-pragmas.c
+# modifier should not be specified in 'linear' clause on 'simd' or 'for' constructs when not using OpenMP 5.2 modifiers
+npkcee takes it: c-c++-common/gomp/linear-1.c
+# 'linear' clause step 'step(1)' is neither constant nor a parameter
+npkcee takes it: c-c++-common/gomp/linear-3.c
+# invalid OpenMP non-rectangular loop step; '(7 - 3) * 7' is not a multiple of loop 2 step '30'
+npkcee takes it: c-c++-common/gomp/loop-7.c
+# outer iteration variable 'p' used in initializer expression has type other than 'short int *'
+npkcee takes it: c-c++-common/gomp/loop-9.c
+# bit-field 'b.i' in 'map' clause
+npkcee takes it: c-c++-common/gomp/map-3.c
+# invalid use of undefined type 'struct incomplete_t'
+npkcee takes it: c-c++-common/gomp/map-incomplete-type.c
+# 'in_reduction' is not valid for '#pragma omp parallel masked taskloop'
+npkcee takes it: c-c++-common/gomp/masked-combined-2.c
+# 'in_reduction' is not valid for '#pragma omp parallel master taskloop'
+npkcee takes it: c-c++-common/gomp/master-combined-2.c
+# 'target' construct with nested 'teams' construct contains directives outside of the 'teams' construct
+npkcee takes it: c-c++-common/gomp/metadirective-3.c
+# threadprivate variable 't' used in a region with 'order(concurrent)' clause
+npkcee takes it: c-c++-common/gomp/order-4.c
+# zero length array section in 'depend' clause
+npkcee takes it: c-c++-common/gomp/pr81006.c
+# for pointer type length expression must be specified
+npkcee takes it: c-c++-common/gomp/pr96867.c
+# 'target' construct with nested 'teams' construct contains directives outside of the 'teams' construct
+npkcee takes it: c-c++-common/gomp/pr99226.c
+# 'l' not specified in enclosing 'parallel'
+npkcee takes it: c-c++-common/gomp/pr99928-12.c
+# 'unified_shared_memory' clause used lexically after first target construct or offloading API
+npkcee takes it: c-c++-common/gomp/requires-4.c
+# '#pragma omp atomic read' incompatible with 'release' clause implicitly provided by a 'requires' directive
+npkcee takes it: c-c++-common/gomp/requires-7.c
+# '#pragma omp atomic write' incompatible with 'acquire' clause implicitly provided by a 'requires' directive
+npkcee takes it: c-c++-common/gomp/requires-8.c
+# expected expression before '}' token
+npkcee takes it: c-c++-common/gomp/sections1.c
+# setjmp/longjmp inside 'simd' construct
+npkcee takes it: c-c++-common/gomp/simd-setjmp-1.c
+# expected ')' before ',' token
+npkcee takes it: c-c++-common/gomp/sink-5.c
+# expected 'ancestor' or 'device_num'
+npkcee takes it: c-c++-common/gomp/target-device-1.c
+# 'ancestor' device modifier not preceded by 'requires' directive with 'reverse_offload' clause
+npkcee takes it: c-c++-common/gomp/target-device-ancestor-1.c
+# OpenMP runtime API call 'omp_get_num_teams' in a region with 'device(ancestor)' clause
+npkcee takes it: c-c++-common/gomp/target-device-ancestor-3.c
+# OpenMP constructs are not allowed in target region with 'ancestor'
+npkcee takes it: c-c++-common/gomp/target-device-ancestor-5.c
+# OpenMP runtime API call 'omp_get_team_size' strictly nested in a 'teams' region
+npkcee takes it: c-c++-common/gomp/teams-3.c
+# non-constant iteration count of 'unroll full' loop
+npkcee takes it: c-c++-common/gomp/unroll-8.c

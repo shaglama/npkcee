@@ -12,6 +12,7 @@ use "../pp/pp_lexer.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "./omp_nests.npk".*;
 use "./omp_words.npk".*;
 use "./omp_reductions.npk".*;
 use "./openmp.npk".*;
@@ -144,9 +145,14 @@ pub func:turned = Tok(Tok:k) never fails {
     }
 };
 
+func:many_bits = int64(Session->:s, QT:ty) never fails { pass is (raw is_integer(s, ty) && raw bits_of(s, ty) > 64i64) : raw bits_of(s, ty) : 0i64; };
+
+// A type with so many bits, for what's worked out about the loop.
+func:wide_type = string(int64:bits) never fails { pass is (bits <= 64i64) : "long long" : (is (bits <= 128i64) : "__int128" : `_BitInt(&{bits})`); };
+
 // `(int i = 0; i < n; i++)`, from `from` on up to `stop`.
 pub func:read_head = Head(Session->:s, int64:from, int64:stop, Loc:loc) {
-    Head:h = Head{ name: NO_SYM, loc: loc, type_first: from + 1i64, type_count: 0i64, from: 0i64, from_count: 0i64, to: 0i64, to_count: 0i64, step: 0i64, step_count: 0i64, how: Tok.Lt, down: false, points: false };
+    Head:h = Head{ name: NO_SYM, loc: loc, type_first: from + 1i64, type_count: 0i64, from: 0i64, from_count: 0i64, to: 0i64, to_count: 0i64, step: 0i64, step_count: 0i64, how: Tok.Lt, down: false, points: false, bits: 0i64 };
     int64:last = stop - 1i64;                                   // the `)`
     int64:first = from + 1i64;
     int64:one = raw next_of(s, first, last, Tok.Semi);
@@ -163,6 +169,7 @@ pub func:read_head = Head(Session->:s, int64:from, int64:stop, Loc:loc) {
         Decl:v = raw decl_of(s, h.name);
         if (v.kind != DKind.Var || !(raw is_integer(s, v.ty)) && !(raw is_pointer(s, v.ty))) { relay not_such_a_loop(s, loc); }
         h.points = raw is_pointer(s, v.ty);
+        h.bits = raw many_bits(s, v.ty);
         s.decls[s.syms[h.name.i].decl.i].seen = true;
         s.decls[s.syms[h.name.i].decl.i].read = true;
     }
@@ -170,6 +177,14 @@ pub func:read_head = Head(Session->:s, int64:from, int64:stop, Loc:loc) {
         for (int64:i in first...eq) { if (s.omp_tokens[i].kind == Tok.Star) { h.points = true; } }
         Token:t = s.omp_tokens[eq - 2i64];
         if (t.kind == Tok.Ident && raw is_pointer(s, s.decls[s.syms[t.sym.i].decl.i].ty)) { h.points = true; }
+        if (t.kind == Tok.Ident && !h.points) { h.bits = raw many_bits(s, s.decls[s.syms[t.sym.i].decl.i].ty); }
+        for (int64:i in first...eq - 1i64) {
+            if (s.omp_tokens[i].kind == Tok.KwInt128) { h.bits = 128i64; }
+            if (s.omp_tokens[i].kind == Tok.KwBitInt) {
+                int64:size = relay number_for(s, i + 2i64, (raw past_brackets(s, i + 1i64, eq)) - i - 3i64, "how many bits it has");
+                h.bits = is (size > 64i64) : size : 0i64;
+            }
+        }
     }
     // The condition.
     int64:a = one + 1i64;
@@ -226,14 +241,18 @@ pub func:mentions = bool(Session->:s, int64:first, int64:count, SymId:name) neve
 
 // The heads of as many loops as the directive is about, one in another, come from the parser.
 pub func:read_loops = NIL(Session->:s, Directive->:d, int64:many) {
-    for (int64:i in 0i64...many) {
-        // GNU lets braces be around the inner one, as long as nothing else is in there.
-        while (i > 0i64 && raw at(s, Tok.LBrace)) unbounded { d.braces += 1i64; drop advance(s); }
+    s.omp_had = 1i64;
+    while (d.loops.count < many) unbounded {                    // each turn finds one or more
+        int64:i = d.loops.count;
+        if (i > 0i64) { relay read_between(s, d, many); }
         Loc:loc = s.tok.loc;
-        if (!(raw at(s, Tok.KwFor))) {
-            drop err(s, loc, SYN + 112i64, is (i == 0i64) : "there should be a `for` after this directive" : `this is about &{many} loops, one in another, and here's something else`);
-            fail Syntax;
+        if (raw remakes(s, s.tok)) {
+            Token:t = s.tok;
+            drop advance(s);
+            relay read_remade(s, d, t, many - i);
+            continue;
         }
+        if (!(raw at(s, Tok.KwFor))) { drop err(s, loc, SYN + 112i64, "there should be a `for` after this directive"); fail Syntax; }
         drop advance(s);
         if (!(raw at(s, Tok.LParen))) { relay not_such_a_loop(s, loc); }
         List<Token>:head = raw list_init::<Token>(16i64);
@@ -241,16 +260,19 @@ pub func:read_loops = NIL(Session->:s, Directive->:d, int64:many) {
         int64:from = raw keep_tokens(s, @head);
         Head:h = relay read_head(s, from, s.omp_tokens.count, loc);
         if (raw in_head(s, h, h.name)) { relay not_such_a_loop(s, loc); }
+        relay check_known(s, d, h);
+        for (int64:k in 0i64...d.around.count) { if (d.around[k].i == h.name.i) { relay not_such_a_loop(s, loc); } }
         for (int64:k in 0i64...d.loops.count) {
             if (d.loops[k].name.i == h.name.i) { relay not_such_a_loop(s, loc); }
             if (raw mentions(s, h.step, h.step_count, d.loops[k].name)) { relay not_such_a_loop(s, loc); }
             if (raw in_head(s, h, d.loops[k].name)) { d.varies = true; }
         }
+        if (i > 0i64) { drop mark_loop(d, i); }
         drop list_push(@d.loops, h);
     }
     if (d.varies && (raw has_clause(d, Of.Schedule) || raw has_clause(d, Of.DistSchedule))) { drop err(s, d.loc, SYN + 111i64, "where an inner loop isn't as long every time, OpenMP allows no schedule"); fail Syntax; }
     if (d.varies && d.together < many) { drop err(s, d.loc, SYN + 112i64, "here the inner loops have to be as long every time"); fail Syntax; }
-    pass NIL;
+    pass raw settle_nest(s, d);
 };
 
 pub func:in_head = bool(Session->:s, Head:h, SymId:name) never fails { pass raw mentions(s, h.from, h.from_count, name) || raw mentions(s, h.to, h.to_count, name) || raw mentions(s, h.step, h.step_count, name); };
@@ -263,7 +285,7 @@ pub func:count_text = string(Directive->:d, int64:i) never fails {
     string:n = `&{d.k}_&{i}`;
     bool:upwards = h.how == Tok.Lt || h.how == Tok.Le;
     // As a number without a sign: how far it is, and the length of a step.
-    string:wide = "(unsigned long long) ";
+    string:wide = "(unsigned " + raw wide_type(h.bits) + ") ";
     string:a = `__omp_a_&{n}`;
     string:b = `__omp_b_&{n}`;
     string:step = wide + `__omp_s_&{n}`;
@@ -379,6 +401,7 @@ pub func:value_at = string(Directive->:d, int64:i, string:by) never fails {
     Head:h = d.loops[i];
     string:n = `&{d.k}_&{i}`;
     if (h.points) { pass `(__omp_a_&{n}&{raw down_from(h)}(long) &{by} * (long) __omp_s_&{n})`; }
+    if (h.bits > 0i64) { string:wide = raw wide_type(h.bits); pass `(__typeof__(__omp_a_&{n})) (__omp_a_&{n}&{raw down_from(h)}(&{wide}) &{by} * (&{wide}) __omp_s_&{n})`; }
     pass `(__typeof__(__omp_a_&{n})) (__omp_a_&{n}&{raw down_from(h)}&{by} * __omp_s_&{n})`;
 };
 
@@ -533,8 +556,9 @@ pub func:put_scan = NIL(Session->:s, Directive->:d) {
     }
     if (at >= stop) { drop err(s, d.loc, SYN + 112i64, "there should be a `#pragma omp scan` in the middle of this loop"); fail Syntax; }
     Token:t = s.omp_tokens[at];
-    bool:inclusive = raw reads(s, t.at + 1i64, t.at + t.len, "inclusive");
-    if (!inclusive && !(raw reads(s, t.at + 1i64, t.at + t.len, "exclusive"))) { drop err(s, t.loc, SYN + 111i64, "a scan is `inclusive(...)` or `exclusive(...)`"); fail Syntax; }
+    int64:how = is (raw is_kind(s, t.at + 1i64, t.at + t.len, Tok.Comma)) : t.at + 2i64 : t.at + 1i64;
+    bool:inclusive = raw reads(s, how, t.at + t.len, "inclusive");
+    if (!inclusive && !(raw reads(s, how, t.at + t.len, "exclusive"))) { drop err(s, t.loc, SYN + 111i64, "a scan is `inclusive(...)` or `exclusive(...)`"); fail Syntax; }
     List<Reduced>:all = raw list_init::<Reduced>(2i64);
     relay all_with(s, d, @all, Of.Reduction, true);
     drop put_body_of(s, 0i64, true, 0i64, d.k, d.whole);
@@ -578,7 +602,8 @@ pub func:put_turn = NIL(Session->:s, Directive->:d) {
         drop put_variable(s, d, j);
         drop put(s, " = " + raw value_at(d, j, `__omp_c_&{n}`) + ";");
     }
-    drop put_body_of(s, d.braces, true, is ((d.parts & FOR) != 0i64) : LOOP_ENDS : 0i64, d.k, d.whole);
+    drop put_body_of(s, d.braces, true, is ((d.parts & FOR) != 0i64) : LOOP_ENDS : 0i64, d.k, d.whole | (is ((d.whole & LOOP) != 0i64 || raw has_clause(d, Of.Order)) : CONCURRENT : 0i64));
+    s.omp_bodies[s.omp_bodies.count - 1i64].between = d.nest.count > 0i64;
     int64:ordered = raw clause_at(d, Of.Ordered);
     if (ordered >= 0i64 && d.clauses[ordered].count > 0i64) {
         OmpBody->:b = @s.omp_bodies[s.omp_bodies.count - 1i64];

@@ -24,14 +24,19 @@ use "../pp/pp_lexer.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/settled.npk".settled;
 use "../sema/types.npk".*;
+use "../lower/regions.npk".rest_of;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./declarator.npk".*;
 use "./expression.npk".*;
 use "./omp_words.npk".*;
 use "./omp_reductions.npk".*;
+use "./omp_dispatch.npk".*;
 use "./omp_loops.npk".*;
+use "./omp_meta.npk".*;
+use "./omp_nests.npk".*;
 use "./omp_regions.npk".*;
+use "./omp_rules.npk".*;
 use "./omp_atomic.npk".*;
 use "./omp_variants.npk".*;
 use "./scope.npk".*;
@@ -45,7 +50,8 @@ pub func:part_called = int64(string:word) never fails {
 };
 
 pub func:new_directive = Directive(Session->:s, int64:parts, Loc:loc) never fails {
-    pass Directive{ parts: parts, whole: parts, k: raw fresh(s), loc: loc, clauses: raw list_init::<Clause>(4i64), loops: raw list_init::<Head>(2i64), together: 0i64, scans: false, varies: false, braces: 0i64, body: 0i64, body_count: 0i64 };
+    pass Directive{ parts: parts, whole: parts, k: raw fresh(s), loc: loc, clauses: raw list_init::<Clause>(4i64), loops: raw list_init::<Head>(2i64), together: 0i64, scans: false, varies: false, braces: 0i64, body: 0i64, body_count: 0i64,
+        nest: raw list_init::<Token>(1i64), before: raw list_init::<Token>(1i64), after: raw list_init::<Token>(1i64), declared: raw list_init::<SymId>(1i64), around: raw list_init::<SymId>(1i64), mine: raw list_init::<SymId>(1i64), strict: false, alone: false };
 };
 
 pub func:no_such = NIL(Session->:s, Loc:loc, string:what) {
@@ -74,6 +80,10 @@ pub func:check_place = NIL(Session->:s, int64:parts, bool:waits, SymId:name) {
             drop err(s, s.omp_loc, SYN + 116i64, "this can't be in a loop that's done some turns at a time");
             fail Syntax;
         }
+        if (first && (b.kind & CONCURRENT) != 0i64 && (waits || (parts & (SIMD | LOOP | PARALLEL)) == 0i64)) {
+            drop err(s, s.omp_loc, SYN + 116i64, "the turns of this loop can come in any order and at the same time, so there can only be `parallel`, `loop` and `simd` in it");
+            fail Syntax;
+        }
         if (b.kind != 0i64) { first = false; }
         if ((parts & CRITICAL) != 0i64) {
             if ((b.kind & CRITICAL) != 0i64 && b.name.i == name.i) { drop err(s, s.omp_loc, SYN + 116i64, "this is in a critical region with the same name already, and would wait for itself"); fail Syntax; }
@@ -92,6 +102,7 @@ pub func:check_place = NIL(Session->:s, int64:parts, bool:waits, SymId:name) {
 
 // Each variable is in one clause, but for one that begins with what it was and leaves what it is.
 pub func:check_once = NIL(Session->:s, Directive->:d) {
+    relay check_clauses(s, d);
     List<SymId>:seen = raw list_init::<SymId>(8i64);
     List<bool>:only_first = raw list_init::<bool>(8i64);
     for (int64:i in 0i64...d.clauses.count) {
@@ -132,6 +143,7 @@ pub func:check_once = NIL(Session->:s, Directive->:d) {
     int64:conditions = 0i64;
     for (int64:i in 0i64...d.clauses.count) { if (d.clauses[i].of == Of.If && raw next_of(s, d.clauses[i].first, d.clauses[i].first + d.clauses[i].count, Tok.Colon) == d.clauses[i].first + d.clauses[i].count) { conditions += 1i64; } }
     if (conditions > 1i64) { drop err(s, d.loc, SYN + 111i64, "there's more than one `if` here, and nothing says what each is about"); fail Syntax; }
+    if (d.before.count > 0i64 && raw has_clause(d, Of.Ordered)) { drop err(s, d.loc, SYN + 111i64, "what `tile` and `unroll` make of a loop can't be `ordered`"); fail Syntax; }
     if (raw has_clause(d, Of.Copyprivate) && raw has_clause(d, Of.Nowait)) { drop err(s, d.loc, SYN + 111i64, "the others can't have what one thread has before that's done: copyprivate and nowait don't go together"); fail Syntax; }
     if (raw has_clause(d, Of.Reduction) && raw has_clause(d, Of.Nogroup)) { drop err(s, d.loc, SYN + 111i64, "a reduction ends when the group does, so it doesn't go with nogroup"); fail Syntax; }
     if (raw has_clause(d, Of.Nowait) && (d.whole & PARALLEL) != 0i64 && (d.whole & TARGET) == 0i64) { drop err(s, d.loc, SYN + 111i64, "the threads end here, so there's always a wait: nowait isn't for this directive"); fail Syntax; }
@@ -168,6 +180,7 @@ pub func:put_combined = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
     if ((parts & TEAMS) != 0i64 && (parts & PARALLEL) != 0i64 && (parts & DISTRIBUTE) == 0i64) { fine = false; }
     if (!fine) { drop err(s, loc, SYN + 110i64, SHAREABLE); fail Syntax; }
     relay check_place(s, parts, false, NO_SYM);
+    relay check_nesting(s, parts, loc);
     Directive:d = raw new_directive(s, parts, loc);
     relay read_clauses(s, @d, i, stop);
     if ((parts & SECTIONS) != 0i64) { relay read_sections(s, @d); }
@@ -186,18 +199,36 @@ pub func:put_combined = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
             if (own < many || own > 64i64) { drop err(s, d.clauses[o].loc, SYN + 111i64, "as many loops at least as go together have to be in order"); fail Syntax; }
             many = own;
         }
+        drop note_mine(s, @d);
+        int64:braces = s.braces;
+        d.strict = o >= 0i64 && d.clauses[o].count > 0i64;
         relay read_loops(s, @d, many);
+        drop give_nest(s, @d, braces);
         // `ordered` without a number is `ordered(1)`, if there's an `ordered doacross(...)` in the loop.
         if (o >= 0i64 && d.clauses[o].count == 0i64 && many == 1i64 && relay is_across(s)) { d.clauses[o].count = 1i64; }
         for (int64:j in 0i64...d.clauses.count) { if (d.clauses[j].of == Of.Reduction && raw reads(s, d.clauses[j].first, d.clauses[j].first + d.clauses[j].count, "inscan")) { d.scans = true; } }
         if (d.scans) {
-            if ((parts & (FOR | SIMD)) == 0i64 || (parts & (DISTRIBUTE | TASKLOOP | LOOP)) != 0i64 || d.braces > 0i64 || many > d.together || raw has_clause(@d, Of.Schedule)) { drop err(s, loc, SYN + 111i64, "a loop like this can't have a scan"); fail Syntax; }
+            if ((parts & (FOR | SIMD)) == 0i64 || (parts & (DISTRIBUTE | TASKLOOP | LOOP)) != 0i64 || d.braces > 0i64 || d.nest.count > 0i64 || many > d.together || raw has_clause(@d, Of.Schedule)) { drop err(s, loc, SYN + 111i64, "a loop like this can't have a scan"); fail Syntax; }
             relay read_sections(s, @d);
         }
     }
     relay check_once(s, @d);
     if ((parts & LOOP) != 0i64 && (parts & (PARALLEL | TEAMS)) == 0i64 && !(raw has_clause(@d, Of.Bind)) && s.omp_open.count == 0i64) { drop err(s, loc, SYN + 111i64, "here it isn't known who does this loop, so it needs `bind(parallel)`, `bind(teams)` or `bind(thread)`"); fail Syntax; }
-    pass relay put_parts(s, @d, 0i64);
+    if (d.before.count == 0i64) { pass relay put_parts(s, @d, 0i64); }
+    drop put(s, "{");
+    for (int64:j in 0i64...d.before.count) { drop put_token(s, d.before[j]); }
+    relay put_parts(s, @d, 0i64);
+    pass raw put(s, "}");
+};
+
+// All the names in clauses that give the directive variables of its own.
+func:note_mine = NIL(Session->:s, Directive->:d) never fails {
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        if (c.of != Of.Private && c.of != Of.First && c.of != Of.Last && c.of != Of.Linear) { continue; }
+        for (int64:k in c.first...c.first + c.count) { if (s.omp_tokens[k].kind == Tok.Ident) { drop list_push(@d.mine, s.omp_tokens[k].sym); } }
+    }
+    pass NIL;
 };
 
 // Does the statement that comes next have a directive in it by which turns wait for others? The parser gets its tokens back.
@@ -220,12 +251,18 @@ func:is_across = bool(Session->:s) {
 };
 
 // What these tokens are worth.
-pub func:number_there = int64(Session->:s, int64:first, int64:count) {
+pub func:number_there = int64(Session->:s, int64:first, int64:count) { pass relay number_for(s, first, count, "how many loops go together"); };
+pub func:number_for = int64(Session->:s, int64:first, int64:count, string:what) {
+    int64:errors = s.errors;
+    int64:left = s.ahead.count;
     drop read_tokens(s, first, count);
-    ExprId:e = relay constant(s, "how many loops go together");
-    if (!(raw at(s, Tok.RParen))) { relay wrong(s, 110i64, "there should be a number here, and nothing else"); }
+    Result<ExprId>:r = constant(s, what);
+    if (!r.is_error && !(raw at(s, Tok.RParen)) && s.errors == errors) { drop err(s, s.tok.loc, SYN + 110i64, "there should be a number here, and nothing else"); }
+    // Nothing of it stays behind after a mistake.
+    while (s.ahead.count > left + 1i64) unbounded { drop advance(s); }
     drop advance(s);
-    pass raw small_value(s, e);
+    if (s.errors > errors || r.is_error) { fail Syntax; }
+    pass raw small_value(s, r ?! Syntax);
 };
 
 pub func:put_single = NIL(Session->:s, Directive->:d) {
@@ -332,11 +369,14 @@ pub func:declare_reduction = NIL(Session->:s, int64:first, int64:stop, Loc:loc) 
         (*) { drop err(s, name.loc, SYN + 111i64, `there's no reduction with "&{raw spelling(s, name)}"`); fail Syntax; }
     }
     Reducer:r = Reducer{ op: name.kind, name: is (name.kind == Tok.Ident) : name.sym : NO_SYM, ty: NO_QT, first: two + 1i64, count: last - two - 1i64, init: 0i64, init_count: 0i64, scope: s.scope, loc: loc };
+    if (raw is_kind(s, past, stop, Tok.Comma)) { past += 1i64; }
     if (past < stop) {
         if (!(raw reads(s, past, stop, "initializer")) || !(raw is_kind(s, past + 1i64, stop, Tok.LParen)) || raw past_brackets(s, past + 1i64, stop) != stop) { drop err(s, s.omp_tokens[past].loc, SYN + 111i64, "only an initializer belongs here"); fail Syntax; }
         r.init = past + 2i64;
         r.init_count = stop - past - 3i64;
+        relay check_reducer(s, r.init, r.init_count, "omp_priv", "omp_orig");
     }
+    relay check_reducer(s, r.first, r.count, "omp_out", "omp_in");
     int64:k = one + 1i64;
     while (k < two) unbounded {                                 // the list ends
         int64:comma = raw next_of(s, k, two, Tok.Comma);
@@ -377,11 +417,12 @@ pub func:is_known = bool(Session->:s, Token:t) never fails {
 };
 
 // `allocate(x, y) align(64) allocator(omp_low_lat_mem_alloc)`, for variables that are declared already. All the memory here is of one kind, so what's left is how
-// they're aligned, and an allocator of the program's own would ask for more.
+// they're aligned. But an allocator of the program's own can have more to say. It's asked for memory, and that's where the variable is from here on.
 func:allocate_directive = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
     if (!(raw is_kind(s, first, stop, Tok.LParen))) { drop err(s, loc, SYN + 110i64, "there should be variables in brackets after `allocate`"); fail Syntax; }
     int64:past = raw past_brackets(s, first, stop);
     int64:align = 0i64;
+    OmpRoom:own = OmpRoom{ name: NO_SYM, first: 0i64, count: 0i64, align: 0i64, align_count: 0i64 };
     int64:i = past;
     while (i < stop) unbounded {                                // each turn reads a clause
         if (raw is_kind(s, i, stop, Tok.Comma)) { i += 1i64; continue; }
@@ -396,18 +437,39 @@ func:allocate_directive = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
         if (aligned) {
             if (n < 1i64 || (n & (n - 1i64)) != 0i64) { drop err(s, s.omp_tokens[i].loc, SYN + 111i64, "how it's aligned has to be a power of 2 that's known now"); fail Syntax; }
             align = n;
+            own.align = i + 2i64;
+            own.align_count = next - i - 3i64;
         }
-        else if (n < 1i64 || n > 8i64) { pass relay no_such(s, loc, "allocate with an allocator of the program's own"); }
+        else if (n < 0i64 || n > 8i64) { own.first = i + 2i64; own.count = next - i - 3i64; }
         i = next;
     }
     i = first + 1i64;
     while (i < past - 1i64) unbounded {                         // each turn reads a name
         DeclId:d = is (s.omp_tokens[i].kind == Tok.Ident) : s.syms[s.omp_tokens[i].sym.i].decl : NO_DECL;
         if (d.i == 0i64 || s.decls[d.i].kind != DKind.Var || s.decls[d.i].param) { drop err(s, s.omp_tokens[i].loc, SYN + 111i64, "there should be the name of a variable here"); fail Syntax; }
-        if (align > s.decls[d.i].align && align > raw align_of(s, s.decls[d.i].ty)) { s.decls[d.i].align = align; }
+        if (own.count > 0i64) {
+            if (s.decls[d.i].lasting) { drop err(s, s.omp_tokens[i].loc, SYN + 111i64, "a variable that's there all the time can only be in memory of a kind that's known now, such as omp_default_mem_alloc"); fail Syntax; }
+            drop put_elsewhere(s, s.decls[d.i].name, own);
+        }
+        else if (align > s.decls[d.i].align && align > raw align_of(s, s.decls[d.i].ty)) { s.decls[d.i].evened = s.decls[d.i].align == 0i64; s.decls[d.i].align = align; }
         i = (raw next_of(s, i, past - 1i64, Tok.Comma)) + 1i64;
     }
     pass NIL;
+};
+
+func:put_elsewhere = NIL(Session->:s, SymId:name, OmpRoom:own) never fails {
+    int64:rooms = s.omp_rooms.count;
+    OmpRoom:r = own;
+    r.name = name;
+    drop list_push(@s.omp_rooms, r);
+    string:room = `__omp_room_&{raw fresh(s)}`;
+    drop put_around(s, "__typeof_unqual__(", name, `) *&{room};`);
+    drop put_memory(s, name, room, "sizeof *" + room);
+    drop list_truncate(@s.omp_rooms, rooms);
+    // It can have been given a value before.
+    drop put_around(s, `__builtin_memcpy(&{room}, (const void *) &`, name, `, sizeof *&{room});`);
+    drop put_token(s, Token{ kind: Tok.OmpPlaced, flags: FROM_OMP, sym: name, at: 1i64, len: 0i64, loc: s.omp_loc });
+    pass raw put(s, room + ";");
 };
 
 pub func:declaring_directive = NIL(Session->:s, Token:t) {
@@ -419,12 +481,15 @@ pub func:declaring_directive = NIL(Session->:s, Token:t) {
     if (raw reads(s, first, stop, "declare")) {
         if (raw reads(s, first + 1i64, stop, "reduction")) { pass relay declare_reduction(s, first + 2i64, stop, t.loc); }
         // What npkcee makes of the function does for vectors and other devices as well.
-        if (raw reads(s, first + 1i64, stop, "simd") || raw reads(s, first + 1i64, stop, "target") || raw reads(s, first + 1i64, stop, "mapper")) { pass NIL; }
+        if (raw reads(s, first + 1i64, stop, "simd")) { s.omp_formed = t.loc; pass relay check_vector_form(s, first + 2i64, stop); }
+        if (raw reads(s, first + 1i64, stop, "target")) { pass relay open_pair(s, first, stop, t.loc); }
+        if (raw reads(s, first + 1i64, stop, "mapper")) { pass NIL; }
         pass relay declare_variant(s, first + 2i64, stop, t.loc);
     }
     if (raw reads(s, first, stop, "begin") || raw reads(s, first, stop, "end")) {
         if (raw reads(s, first + 2i64, stop, "variant")) { pass relay no_such(s, t.loc, "begin declare variant"); }
-        pass NIL;
+        if (raw reads(s, first, stop, "begin") && raw reads(s, first + 1i64, stop, "assumes")) { relay check_assumed(s, first + 2i64, stop, t.loc); }
+        pass relay open_pair(s, first, stop, t.loc);
     }
     if (raw reads(s, first, stop, "error")) {
         bool:mild = false;
@@ -437,8 +502,14 @@ pub func:declaring_directive = NIL(Session->:s, Token:t) {
         pass raw err(s, t.loc, SYN + 114i64, message);
     }
     if (raw reads(s, first, stop, "requires") && s.fun.i != 0i64) { drop err(s, t.loc, SYN + 110i64, "this directive belongs outside of functions"); fail Syntax; }
+    if (raw reads(s, first, stop, "requires")) { pass relay check_required(s, first + 1i64, stop, t.loc); }
+    if (raw reads(s, first, stop, "assumes")) {
+        if (s.fun.i != 0i64) { drop err(s, t.loc, SYN + 110i64, "`assumes` is about the whole file, so it belongs outside of functions, and `assume` in them"); fail Syntax; }
+        pass relay check_assumed(s, first + 1i64, stop, t.loc);
+    }
+    if (raw reads(s, first, stop, "nothing")) { pass relay nothing_after(s, first + 1i64, stop); }
     if (raw reads(s, first, stop, "allocate")) { pass relay allocate_directive(s, first + 1i64, stop, t.loc); }
-    pass NIL;                                                   // requires, assumes, nothing
+    pass NIL;
 };
 
 // A #pragma omp where a statement can be. What's made of it, and of the statement after it, comes from the parser next.
@@ -458,7 +529,11 @@ pub func:follow_directive = NIL(Session->:s, Token:t) {
             Directive:d = raw new_directive(s, TARGET, t.loc);
             int64:n = i + (is (data || raw next.eq("update")) : 2i64 : 3i64);
             // `to(x)` and `from(x)` are clauses of `update` alone.
-            if (!(raw next.eq("update"))) { relay read_clauses(s, @d, n, stop); }
+            if (!(raw next.eq("update"))) {
+                relay read_clauses(s, @d, n, stop);
+                relay check_clauses(s, @d);
+                relay check_mapped(s, @d, next, t.loc);
+            }
             drop put(s, "{");
             if (relay put_depends(s, @d)) { drop put(s, `{ extern void GOMP_taskwait_depend(void **); GOMP_taskwait_depend(__omp_on_&{d.k}); }`); }
             if (data) { drop put_body(s, 0i64); }
@@ -467,14 +542,10 @@ pub func:follow_directive = NIL(Session->:s, Token:t) {
     }
     if (raw part_called(word) > 0i64) { pass relay put_combined(s, i, stop, t.loc); }
     i += 1i64;
-    if (raw word.eq("metadirective")) {
-        Token:one = relay chosen_directive(s, i, stop, t);
-        if (one.len == 0i64 || raw reads(s, one.at, one.at + one.len, "nothing")) { pass raw put(s, ""); }
-        pass relay follow_directive(s, one);
-    }
-    if (raw word.eq("barrier")) { relay nothing_after(s, i, stop); relay check_place(s, 0i64, true, NO_SYM); pass raw put_barrier(s); }
+    if (raw word.eq("metadirective")) { pass relay put_metadirective(s, i, stop, t); }
+    if (raw word.eq("barrier")) { relay nothing_after(s, i, stop); relay check_place(s, 0i64, true, NO_SYM); relay check_nesting(s, 0i64, t.loc); pass raw put_barrier(s); }
     if (raw word.eq("taskyield")) { relay nothing_after(s, i, stop); pass raw put(s, "{ extern void GOMP_taskyield(void); GOMP_taskyield(); }"); }
-    if (raw word.eq("flush")) { pass raw put(s, "__sync_synchronize();"); }
+    if (raw word.eq("flush")) { relay check_flush(s, i, stop); pass raw put(s, "__sync_synchronize();"); }
     if (raw word.eq("atomic")) { pass relay put_atomic(s, i, stop); }
     if (raw word.eq("error")) {
         bool:mild = false;
@@ -517,11 +588,13 @@ pub func:follow_directive = NIL(Session->:s, Token:t) {
         bool:ends = raw word.eq("cancel");
         if (!ends && !(raw reads(s, i, stop, "point"))) { drop err(s, t.loc, SYN + 110i64, "there should be `cancellation point`"); fail Syntax; }
         if (!ends) { i += 1i64; }
+        if (raw is_kind(s, i, stop, Tok.Comma)) { i += 1i64; }
         int64:what = is (raw reads(s, i, stop, "parallel")) : THREADS_END : (is (raw reads(s, i, stop, "for")) : LOOP_ENDS : (is (raw reads(s, i, stop, "sections")) : SECTIONS_END : (is (raw reads(s, i, stop, "taskgroup")) : TASK_ENDS : 0i64)));
         if (what == 0i64) { drop err(s, t.loc, SYN + 110i64, "there should be parallel, for, sections or taskgroup here"); fail Syntax; }
         Directive:d = raw new_directive(s, CANCEL, t.loc);
         relay read_clauses(s, @d, i + 1i64, stop);
         int64:b = raw open_body(s, what);
+        relay check_cancel(s, what, raw spelling(s, s.omp_tokens[i]), t.loc);
         if (b < 0i64 && what != TASK_ENDS) { drop err(s, t.loc, SYN + 112i64, `this isn't in a "&{raw spelling(s, s.omp_tokens[i])}" that it could be about`); fail Syntax; }
         drop put(s, is (ends) : "{ extern _Bool GOMP_cancel(int, _Bool); if (GOMP_cancel(" : "{ extern _Bool GOMP_cancellation_point(int); if (GOMP_cancellation_point(");
         drop put(s, `&{what}`);
@@ -533,6 +606,7 @@ pub func:follow_directive = NIL(Session->:s, Token:t) {
     for (int64:n in 0i64...6i64) {
         if (!(raw word.eq(names[n]))) { continue; }
         relay check_place(s, kinds[n], false, NO_SYM);
+        relay check_nesting(s, kinds[n], t.loc);
         Directive:d = raw new_directive(s, kinds[n], t.loc);
         relay read_clauses(s, @d, i, stop);
         relay check_once(s, @d);
@@ -581,10 +655,13 @@ pub func:follow_directive = NIL(Session->:s, Token:t) {
             }
         }
     }
+    if (raw word.eq("dispatch")) { pass relay put_dispatch(s, i, stop, t.loc); }
+    if (raw word.eq("interop")) { pass relay put_interop(s, i, stop, t.loc); }
     if (raw word.eq("depobj")) { pass relay put_depobj(s, i, stop, t.loc); }
-    if (raw word.eq("assume") || raw word.eq("unroll")) { pass raw put_body(s, 0i64); }              // what the program promises is no reason to do anything, and LLVM unrolls loops as it sees fit
-    if (raw word.eq("section") || raw word.eq("scan") || raw word.eq("tile") || raw word.eq("interchange") ||
-        raw word.eq("interop") || raw word.eq("dispatch") || raw word.eq("allocators")) {
+    if (raw remakes(s, t)) { pass relay put_remade(s, t); }
+    if (raw word.eq("assume")) { relay check_assumed(s, i, stop, t.loc); pass raw put_body(s, 0i64); }                   // what the program promises is no reason to do anything
+    if (raw word.eq("section") || raw word.eq("scan") || raw word.eq("interchange") ||
+        raw word.eq("allocators")) {
         if (raw word.eq("section")) { drop err(s, t.loc, SYN + 110i64, "a section belongs in the braces after `#pragma omp sections`"); fail Syntax; }
         pass relay no_such(s, t.loc, word);
     }
@@ -620,6 +697,23 @@ pub func:critical_name = NIL(Session->:s, string:name) never fails {
 
 // --- the program's own names ----------------------------------------------------------------------------------------------------------------
 
+func:of_openmp = bool(string:name) never fails { pass name.len > 4i64 && raw (string_slice(name, 0i64, 4i64) ?| "").eq("omp_"); };
+
+// Where OpenMP's own functions can't be called.
+pub func:check_called = NIL(Session->:s, DeclId:d, Token:t) never fails {
+    if ((t.flags & FROM_OMP) != 0i64 || !(raw of_openmp(raw name_of(s, t.sym)))) { pass NIL; }
+    if (s.omp_between) { pass raw err(s, t.loc, SYN + 112i64, "OpenMP's own functions can't be called between the loops that a directive is about"); }
+    int64:i = s.omp_open.count;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        int64:kind = s.omp_bodies[s.omp_open[i].body].kind;
+        if (kind == 0i64) { continue; }
+        if ((kind & CONCURRENT) != 0i64) { drop err(s, t.loc, SYN + 112i64, "the turns of this loop can come in any order and at the same time, so OpenMP's own functions can't be called in it"); }
+        break;
+    }
+    pass NIL;
+};
+
 // With default(none) every variable from outside of the region has to be in a clause.
 pub func:check_named = NIL(Session->:s, DeclId:d, Token:t) never fails {
     if ((t.flags & FROM_OMP) != 0i64 || s.decls[d.i].tls) { pass NIL; }
@@ -629,15 +723,16 @@ pub func:check_named = NIL(Session->:s, DeclId:d, Token:t) never fails {
         f = s.decls[f].home;
         if (r == 0i64) { continue; }
         if (d.i >= s.regions[r].first_decl) { pass NIL; }
+        Unnamed:rest = is (s.regions[r].kind == RegionKind.Target) : raw rest_of(s, s.regions[r], s.decls[d.i].ty) : s.regions[r].rest;
         for (int64:i in 0i64...s.region_names.count) { if (s.region_names[i].region == r && s.region_names[i].decl == d.i) { pass NIL; } }
-        if ((s.regions[r].rest == Unnamed.Copied || s.regions[r].rest == Unnamed.Fresh) && s.decls[d.i].home == 0i64) {
+        if ((rest == Unnamed.Copied || rest == Unnamed.Fresh) && s.decls[d.i].home == 0i64) {
             if (s.regions[r].told != d.i) { drop err(s, t.loc, TYP + 392i64, `"&{raw name_of(s, t.sym)}" is there for the whole program, so a clause has to say whether this region has its own`); }
             s.regions[r].told = d.i;
             pass NIL;
         }
-        if (s.regions[r].rest == Unnamed.None) {
+        if (rest == Unnamed.None) {
             if (s.regions[r].told != d.i) {
-                drop err(s, t.loc, TYP + 392i64, `"&{raw name_of(s, t.sym)}" is from outside of this region, whose directive has "default(none)" and doesn't name it`);
+                drop err(s, t.loc, TYP + 392i64, `"&{raw name_of(s, t.sym)}" is from outside of this region, whose directive has "&{is (s.regions[r].kind == RegionKind.Target) : "defaultmap(none)" : "default(none)"}" and doesn't name it`);
                 drop note(s, s.regions[r].loc, "that's here");
             }
             s.regions[r].told = d.i;

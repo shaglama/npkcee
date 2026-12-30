@@ -300,6 +300,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     int64:exceptions = 0i64;                                        // 1 for -fexceptions, 2 for -fno-exceptions, 0 if it goes by the next one
     bool:at_faults = false;                                         // -fnon-call-exceptions
     bool:counted = false;                                           // -pg
+    bool:only_directives = false;
     bool:keeps = false;                                             // -C, which is only for -E
     Sanitize:checks = raw no_sanitizers();
     Machine:machine = raw any_machine();
@@ -346,6 +347,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         if (raw a.eq("-E")) { job.only_pp = true; }
         else if (raw a.eq("-dM")) { job.only_macros = true; }
         else if (raw a.eq("-fpreprocessed")) { s.opt.preprocessed = true; }
+        else if (raw a.eq("-fdirectives-only") || raw a.eq("-fno-directives-only")) { only_directives = raw a.eq("-fdirectives-only"); }              // which says nothing but of -E
         else if (raw a.eq("-dD")) { s.opt.keep_defines = true; }
         else if (raw starts(a, "--now=")) { s.opt.now = raw long_number_after(s, a, 6i64, 12i64); }
         else if (raw starts(a, "--zone=")) { s.opt.zone = raw part(a, 7i64, a.len); }
@@ -403,6 +405,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             while (to < n && to < 65536i64) decreases 65536i64 - to { to = to * 2i64; }
             s.opt.align_functions = is (to > 1i64) : to : 0i64;
         }
+        // How large an array has to be before -fstack-protector looks after its function.
+        else if (raw starts(a, "--param=ssp-buffer-size=")) { asked = asked + ` "stack-protector-buffer-size"="&{raw part(a, 24i64, a.len)}"`; }
         else if (raw starts(a, "-mprefer-vector-width=")) {
             string:width = raw part(a, 22i64, a.len);
             if (raw width.eq("none")) { }
@@ -410,7 +414,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             else { drop complain(s, `after -mprefer-vector-width= there can be none, 128, 256 or 512, and not "&{width}"`); }
         }
         else if (raw starts(a, "-O")) {
-            s.opt.optimize = !(raw a.eq("-O0")); s.opt.small = is (raw a.eq("-Os")) : 1i64 : (is (raw a.eq("-Oz")) : 2i64 : 0i64);
+            s.opt.optimize = !(raw a.eq("-O0")); s.opt.goes_far = s.opt.optimize && !(raw a.eq("-O") || raw a.eq("-O1") || raw a.eq("-Og")); s.opt.small = is (raw a.eq("-Os")) : 1i64 : (is (raw a.eq("-Oz")) : 2i64 : 0i64);
         }
         // Of -fwrapv and -ftrapv the last one counts, as with GCC.
         else if (raw a.eq("-fwrapv") || raw a.eq("-fno-strict-overflow")) { s.opt.wrapv = true; s.opt.trapv = false; }
@@ -487,6 +491,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             if (!s.opt.swapped && !(raw order.eq("little-endian")) && !(raw order.eq("native"))) { drop complain(s, `"&{a}" isn't -fsso-struct= with big-endian, little-endian or native after it`); }
         }
         else if (raw starts(a, "-ftabstop=")) { s.opt.tab = raw number_after(s, a, 10i64); if (s.opt.tab < 1i64) { s.opt.tab = 8i64; } }
+        else if (raw a.eq("-fstrict-aliasing") || raw a.eq("-fno-strict-aliasing")) { s.opt.aliases = is (raw a.eq("-fstrict-aliasing")) : 1i64 : 2i64; }
         else if (raw a.eq("-mstackrealign") || raw a.eq("-mno-stackrealign")) { s.opt.realigns = raw a.eq("-mstackrealign"); }
         // They're about how a 32-bit program calls a function. GCC says so too.
         else if (raw a.eq("-mrtd") || raw starts(a, "-mregparm=")) { drop warn(s, NO_LOC, 2i64, `"&{a}" changes nothing, since this is for x86-64`); }
@@ -594,6 +599,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.exceptions = exceptions == 1i64 || exceptions == 0i64 && at_faults;
     s.opt.no_tables = !any_time && !at_calls && !s.opt.exceptions;
     s.opt.comments = keeps && job.only_pp;
+    if (only_directives && job.only_pp) { drop complain(s, "with -E npkcee always puts in what macros stand for, so it can't do what -fdirectives-only asks for"); }
     if (machine.wrong.len > 0i64) { drop complain(s, machine.wrong); }
     s.opt.no_sse = machine.no_sse;
     s.opt.no_sse2 = machine.no_sse2;

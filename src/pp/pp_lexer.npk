@@ -131,7 +131,7 @@ func:quoted = Token(Session->:s, int64:flags, int64:at, int64:quote_at) never fa
     int64:stop = raw quoted_until(s, quote_at);
     bool:single = s.text[quote_at] == 39u8;
     if (stop == 0i64) {
-        if (!s.keep_unknown) {
+        if (!s.keep_unknown && !s.opt.assembly) {               // in assembly it can be a comment's
             drop warn(s, raw here(s, quote_at), LEX + 1i64, is (single) : "there's no ' to close this one" : "there's no \" to close this one");
         }
         pass raw made(s, Tok.Other, flags, NO_SYM, at, quote_at + 1i64 - at);

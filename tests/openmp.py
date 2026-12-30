@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""OpenMP. First random loops that threads share out, in programs that see by themselves whether each turn was done once and with the right values. Then GCC's own
-tests, those of libgomp, which are programs that stop when something is wrong.
+"""OpenMP. First random loops that threads share out, in programs that see by themselves whether each turn was done once and with the right values. Then the tests of
+GCC 15: those of libgomp, which are programs that stop when something is wrong, and those that are only compiled, which npkcee has to take or refuse as GCC does.
 
     tests/openmp.py [--some] [NAME...]         --some is a quarter of GCC's
     tests/openmp.py --loops COUNT [SEED]
 
-GCC's are fetched by scripts/suites.sh. A test counts if GCC compiles it and its program ends well here. Then npkcee's has to end well too, or npkcee
-says that it doesn't have what the test needs: how many those are is printed, and there may not be more than MOST.
+GCC's are fetched by scripts/suites.sh. A program counts if GCC compiles it and it ends well here. Then npkcee's has to end well too, or npkcee says that it doesn't have
+what the test needs: how many those are is printed, and there may not be more than MOST. Of the others, tests/openmp_known.txt has those where the two don't agree.
 """
 import concurrent.futures, glob, os, random, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NPKCEE = ROOT + "/build/npkcee"
-SUITE = ROOT + "/build/suites/gcc-tests/libgomp/testsuite"
+TESTS = ROOT + "/build/suites/gcc15-tests"
+SUITE = TESTS + "/libgomp/testsuite"
+SOURCES = TESTS + "/gcc/testsuite"
+KNOWN = ROOT + "/tests/openmp_known.txt"
 MOST = 0
 # Tasks that read a variable which the thread that made them goes on to change: what comes of it depends on who's first.
 RACES = {"pr80809-1.c", "pr80809-2.c", "pr80809-3.c", "task-reduction-1.c"}
@@ -38,6 +41,8 @@ def one(path):
     for m in re.finditer(r"dg-(?:additional-)?options \"(.*?)\"([^\n]*)", text):
         if "target" not in m[2] or re.search(r"x86_64|i\?86", m[2]):
             options += m[1].split()
+    if not any(o.startswith("-std") for o in options):
+        options.append("-std=gnu23")                            # what GCC 15 has if nobody says
     more = [os.path.join(os.path.dirname(path), f) for m in re.findall(r"dg-additional-sources \"?(.*?)\"? \}", text) for f in m.split()]
     folder = tempfile.mkdtemp(prefix="npkcee-openmp-")
     try:
@@ -59,8 +64,41 @@ def one(path):
         shutil.rmtree(folder, ignore_errors=True)
 
 
-KINDS = ["int", "unsigned", "long", "unsigned long", "short", "signed char", "unsigned char", "long long"]
-BITS = {"int": 32, "unsigned": 32, "long": 64, "unsigned long": 64, "short": 16, "signed char": 8, "unsigned char": 8, "long long": 64}
+def taken(path):
+    """Do both compilers take the file, or neither?"""
+    text = open(path, errors="replace").read()
+    options = ["-fopenmp", "-w", "-std=gnu23"]
+    for m in re.finditer(r"dg-(?:additional-)?options \"(.*?)\"", text):
+        options += [o for o in m[1].split() if o.startswith(("-std", "-f", "-O", "-m")) and "dump" not in o]
+    said = [run([cc, *options, "-c", path, "-o", "/dev/null"], "/", 120) for cc in ("gcc", NPKCEE)]
+    if "a mistake in npkcee itself" in said[1][1] or said[1][0] is None:
+        return path, "npkcee fails", said[1][1][:300]
+    theirs, mine = (code == 0 for code, _ in said)
+    if theirs == mine:
+        return path, "", ""
+    return path, "npkcee refuses it" if theirs else "npkcee takes it", (re.findall(r"(?:error|sorry, unimplemented): .*", said[1 if theirs else 0][1]) or [""])[0][:160]
+
+
+def sources(names, some):
+    paths = [p for folder in ("gcc.dg/gomp", "c-c++-common/gomp") for p in sorted(glob.glob(f"{SOURCES}/{folder}/*.c"))]
+    if names:
+        paths = [p for p in paths if any(n in os.path.basename(p) for n in names)]
+    if some:
+        paths = paths[1::4]
+    known = dict(line.split(": ", 1)[::-1] for line in open(KNOWN).read().split("\n") if ": " in line and not line.startswith("#"))
+    wrong = 0
+    with concurrent.futures.ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 4)) as pool:
+        for path, how, why in pool.map(taken, paths):
+            name = "/".join(path.split("/")[-3:])
+            if how != known.get(name, "") or how == "npkcee fails":
+                wrong += 1
+                print(f"{how or 'both do the same with it now'}: {name}    {why}")
+    print(f"{len(paths)} of GCC's sources with OpenMP that are only compiled, {wrong} not taken or refused as they should be")
+    return wrong > 0
+
+
+KINDS = ["int", "unsigned", "long", "unsigned long", "short", "signed char", "unsigned char", "long long", "__int128", "unsigned __int128", "_BitInt(70)", "unsigned _BitInt(200)"]
+BITS = {"__int128": 128, "unsigned __int128": 128, "_BitInt(70)": 70, "unsigned _BitInt(200)": 200, "int": 32, "unsigned": 32, "long": 64, "unsigned long": 64, "short": 16, "signed char": 8, "unsigned char": 8, "long long": 64}
 SHARES = ["", "", "schedule(static)", "schedule(static, 1)", "schedule(static, 3)", "schedule(dynamic)", "schedule(dynamic, 5)", "schedule(guided)", "schedule(guided, 4)", "schedule(auto)", "schedule(runtime)",
           "schedule(monotonic: dynamic, 2)", "schedule(nonmonotonic: guided)"]
 
@@ -72,14 +110,14 @@ def head(r, name, outer, outers, most):
     room = 100 if BITS[ty] == 8 else 1000
     low = r.randint(-room // 2, room // 2) if signed else r.randint(0, room // 2)
     if r.random() < 0.1 and most == 60:                 # not where an inner loop can go on from it
-        low = {8: -120, 16: -32760, 32: -2**31 + 5, 64: -2**62}[BITS[ty]] if signed else 0
+        low = {8: -120, 16: -32760, 32: -2**31 + 5, 64: -2**62}.get(BITS[ty], -2**63 + 9) if signed else 0
     turns, step = r.choice([0, 1, 2, 3, r.randint(4, most)]), r.choice([1, 1, 1, 2, 3, r.randint(4, 9)])
     top = low + turns * step
     if BITS[ty] == 8 and top > 100:
         turns = max(0, (100 - low) // step)
         top = low + turns * step
     low, top = str(low), str(top)
-    if BITS[ty] == 64:
+    if BITS[ty] >= 64:
         low += "l"; top += "l"
     if outer and outers in ("int", "long", "short", "long long") and r.random() < 0.3:
         # As long as the outer one says.
@@ -135,17 +173,28 @@ def loops(seed):
         if r.random() < 0.3:
             body += " if (key & 1) continue; other++;".replace("other++", "at = 0")
         inside = f"{loop} {{ {body} }}"
+        # Some go from tile to tile, and some have something between them, which is done as often before the inner loop as after it.
+        between = many > 1 and r.random() < 0.4
+        tiles = not varies and r.random() < 0.3
+        if between:
+            at = r.randint(1, many - 1)
+            only = tiles and at == many - 1 and r.random() < 0.5        # the innermost one is tiled
+            change = f"\n#pragma omp {r.choice(['tile sizes', 'unroll partial'])}({r.randint(1, 9)})\n" if only else ""
+            inside = f"{' '.join(f'for ({h})' for h in heads[:at])} {{ int was = {names[0]}; __atomic_fetch_add(&before, 1, 0); {change}{' '.join(f'for ({h})' for h in heads[at:])} {{ {body} }} if (was != {names[0]}) bad = 3; __atomic_fetch_add(&after, 1, 0); }}"
+        elif tiles:
+            tile = f"tile sizes({', '.join(str(r.randint(1, 9)) for _ in names)})" if many > 1 or r.random() < 0.7 else f"unroll partial({r.randint(1, 9)})"
+            inside = f"#pragma omp {tile}\n{inside}"
         directive = " ".join(w for w in words if w)
         if how == "taskloop":
-            directive += " shared(count, bad)"                 # there are no threads around it that would share them
+            directive += " shared(count, bad, before, after)"                 # there are no threads around it that would share them
         if how == "for":
             directive = "#pragma omp parallel\n" + directive
         # The same one after the other, and what the keys are then.
         again = f"{{ long key = {key}; int at = want++; seen[at] = 0; long *found = 0; for (int q = 0; q < count; q++) if (!used[q] && keys[q] == key) {{ found = &keys[q]; used[q] = 1; break; }} if (!found) bad = 2; wsum += key; if (key > wmost) wmost = key; wmixed ^= (unsigned long) key * 7; wlast = key; }}"
-        text.append(f"  {{ int count = 0, want = 0, five = 5, bad = 0; unsigned long sum = 0, wsum = 0, mixed = 0, wmixed = 0; long most = -(1l << 62) * 2, wmost = most, last = 0, wlast = 0; static char used[200000]; memset(used, 0, sizeof used);")
+        text.append(f"  {{ int count = 0, want = 0, five = 5, bad = 0, before = 0, after = 0; unsigned long sum = 0, wsum = 0, mixed = 0, wmixed = 0; long most = -(1l << 62) * 2, wmost = most, last = 0, wlast = 0; static char used[200000]; memset(used, 0, sizeof used);")
         text.append(directive + "\n" + inside)
         text.append(f"  {loop} {again}")
-        checks = ["bad", "count != want"] + (["sum != wsum"] if adds else []) + (["want && most != wmost"] if both else []) + (["mixed != wmixed"] if mixes else []) + (["want && last != wlast"] if last else [])
+        checks = ["bad", "count != want", "before != after"] + (["before > count", "count && !before"] if between else []) + (["sum != wsum"] if adds else []) + (["want && most != wmost"] if both else []) + (["mixed != wmixed"] if mixes else []) + (["want && last != wlast"] if last else [])
         text.append(f'  if ({" || ".join(checks)}) printf("loop {n}: %d, %d of %d turns, %ld for %ld, %ld for %ld\\n", bad, count, want, sum, wsum, last, wlast); }}')
     text.append("  return 0; }")
     return "\n".join(text) + "\n"
@@ -184,10 +233,11 @@ def main():
         paths = paths[::4]
     if names:
         paths = [p for p in paths if any(n in os.path.basename(p) for n in names)]
-    if not paths:
+    if not os.path.isdir(SOURCES):
         print("GCC's tests for OpenMP aren't here: scripts/suites.sh fetches them")
         sys.exit(bad)
     count = {"right": 0, "refused": 0, "WRONG": 0, "not here": 0}
+    bad = sources(names, "--some" in sys.argv) or bad
     # Each has threads of its own.
     with concurrent.futures.ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 4)) as pool:
         for path, how, why in pool.map(one, paths):

@@ -13,7 +13,7 @@ twice:                          //~ error SYN-053
     case 1:
     case 1:                     //~ error TYP-132
     case 5 ... 3:               //~ warning TYP-131
-    case 0x100000001:           //~ warning TYP-130 error TYP-132
+    case 0x100000001:           //~ warning TYP-225 error TYP-132
     default:
     default:                    //~ error TYP-132
     case 2 ... 9:

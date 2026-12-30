@@ -100,7 +100,10 @@ func:array_suffix = NIL(Session->:s) {
         drop advance(s);
     }
     else if (!(raw at(s, Tok.RBracket))) {
-        ExprId:e = raw settled(s, raw value_of(s, relay assignment(s)), false);
+        ExprId:given = raw value_of(s, relay assignment(s));
+        s.for_length = true;
+        ExprId:e = raw settled(s, given, false);
+        s.for_length = false;
         Loc:loc = s.exprs[e.i].loc;
         if (raw is_bad_expr(s, e)) { op.len = 1i64; }
         else if (!(raw is_integer(s, raw type_of(s, e)))) {

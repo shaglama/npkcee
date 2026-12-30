@@ -158,7 +158,12 @@ pub func:put_team = NIL(Session->:s, Directive->:d, bool:parallel) {
     }
     drop put(s, "{ extern void GOMP_teams_reg(void (*)(void *), void *, unsigned, unsigned, unsigned); GOMP_teams_reg(" + raw called(region) + ", ");
     int64:teams = raw clause_at(d, Of.NumTeams);
-    if (teams < 0i64) { drop put(s, "0"); }
+    if (teams < 0i64) {
+        // libgomp makes three of them, and one where another device would have done it.
+        bool:there = (d.whole & TARGET) != 0i64;
+        for (int64:i in 0i64...s.omp_open.count) { if ((s.omp_bodies[s.omp_open[i].body].kind & TARGET) != 0i64) { there = true; } }
+        drop put(s, is (there) : "1" : "0");
+    }
     else {
         // `num_teams(2:4)`
         Clause:c = d.clauses[teams];
@@ -265,10 +270,11 @@ pub func:put_first_of = NIL(Session->:s, int64:first, int64:stop) never fails {
 pub func:put_depobj = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
     int64:past = raw past_brackets(s, first, stop);
     if (!(raw is_kind(s, first, stop, Tok.LParen)) || past >= stop) { drop err(s, loc, SYN + 110i64, "this is written like `depobj(o) depend(in: x)`"); fail Syntax; }
+    if (raw is_kind(s, past, stop, Tok.Comma)) { past += 1i64; }
     int64:open = past + 1i64;
     string[6]:kinds = [ "", "in", "out", "inout", "mutexinoutset", "inoutset" ];
     drop put(s, "{ void **__omp_o = (void **) &");
-    drop put_range(s, first + 1i64, past - first - 2i64);
+    drop put_range(s, first + 1i64, (raw past_brackets(s, first, stop)) - first - 2i64);
     drop put(s, "; ");
     if (raw reads(s, past, stop, "destroy")) { pass raw put(s, "__omp_o[0] = 0; __omp_o[1] = 0; }"); }
     if (!(raw is_kind(s, open, stop, Tok.LParen))) { drop err(s, loc, SYN + 111i64, "there should be depend, update or destroy here"); fail Syntax; }
@@ -387,6 +393,35 @@ pub func:put_taskloop = NIL(Session->:s, Directive->:d) {
     pass raw put(s, "}");
 };
 
+// `defaultmap(firstprivate: scalar)`: what becomes of the variables that no clause names.
+func:read_maps = NIL(Session->:s, Directive->:d, int64:region) {
+    int64:said = 0i64;
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        if (c.of != Of.Defaultmap) { continue; }
+        int64:stop = c.first + c.count;
+        int64:colon = raw next_of(s, c.first, stop, Tok.Colon);
+        string[9]:hows = [ "alloc", "to", "from", "tofrom", "firstprivate", "none", "default", "present", "private" ];
+        int64:how = -1i64;
+        for (int64:k in 0i64...9i64) { if (raw reads(s, c.first, stop, hows[k])) { how = k; } }
+        string[5]:kinds = [ "scalar", "pointer", "aggregate", "all", "allocatable" ];
+        int64:kind = is (colon >= stop) : 3i64 : -1i64;
+        for (int64:k in 0i64...5i64) { if (raw reads(s, colon + 1i64, stop, kinds[k])) { kind = k; } }
+        if (how < 0i64 || kind < 0i64 || colon < stop && (colon != c.first + 1i64 || stop != colon + 2i64) || colon >= stop && c.count != 1i64) {
+            drop err(s, c.loc, SYN + 111i64, "this is written like `defaultmap(tofrom: scalar)`, for scalar, pointer, aggregate or all");
+            fail Syntax;
+        }
+        int64:bits = is (kind == 3i64) : 7i64 : 1i64 << kind;
+        if ((said & bits) != 0i64) { drop err(s, c.loc, SYN + 111i64, "another `defaultmap` has said something about these already"); fail Syntax; }
+        said = said | bits;
+        Unnamed:rest = is (how == 4i64) : Unnamed.Copied : (is (how == 5i64) : Unnamed.None : (is (how == 6i64) : Unnamed.Usual : (is (how == 8i64) : Unnamed.Fresh : Unnamed.Shared)));
+        if ((bits & 1i64) != 0i64) { s.regions[region].numbers = rest; }
+        if ((bits & 2i64) != 0i64) { s.regions[region].pointers = rest; }
+        if ((bits & 4i64) != 0i64) { s.regions[region].wholes = rest; }
+    }
+    pass NIL;
+};
+
 // There's nothing but the processor that the program runs on: it does what's for another device itself, with the variables that there are.
 pub func:put_target = NIL(Session->:s, Directive->:d) {
     List<Reduced>:shares = raw list_init::<Reduced>(2i64);
@@ -398,8 +433,7 @@ pub func:put_target = NIL(Session->:s, Directive->:d) {
     drop join_group(s, `&{d.k}`, @shares);
     int64:region = relay new_region(s, RegionKind.Target, d);
     relay put_first(s, d, region, (d.parts & (SHARES & ~SIMD)) != 0i64);
-    int64:maps = raw clause_at(d, Of.Defaultmap);
-    if (maps >= 0i64 && !(raw reads(s, d.clauses[maps].first, d.clauses[maps].first + d.clauses[maps].count, "firstprivate"))) { s.regions[region].rest = Unnamed.Shared; }
+    relay read_maps(s, d, region);
     drop put_special(s, Tok.OmpRegion, region);
     drop put(s, "{");
     d.parts = d.parts & ~TARGET;

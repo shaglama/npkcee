@@ -1,0 +1,660 @@
+// What the functions of <math.h> give for numbers that are known now. With GCC `static const double pi = 4 * atan(1);` is fine, so it is here. Each answer is the
+// number of its type that's nearest to the true one, whatever the machine's own library would say.
+//
+// They're worked out with 256 bits, by the usual series, and then rounded once. The answer isn't given where it's no number, or one that the type doesn't have as it is:
+// then the program's library has the last word, errno and all.
+
+mod:mathematics;
+
+use "./softfloat.npk".*;
+
+// (sig / 2^255) * 2^exp, or 0. Its last few bits aren't right.
+#[derive(Copy)]
+struct:Big = { bool:neg; bool:zero; int64:exp; uint256:sig; };
+
+fixed Big:NOTHING = Big{ neg: false, zero: true, exp: 0i64, sig: 0u256 };
+
+func:length512 = int64(uint512:v) pure never fails {
+    int64:n = 0i64;
+    uint512:x = v;
+    int64:step = 256i64;
+    while (step > 0i64) decreases step {
+        uint512:by = step =>! uint512;
+        if ((x >> by) != 0u512) { n += step; x = x >> by; }
+        step = step / 2i64;
+    }
+    pass is (v == 0u512) : 0i64 : n + 1i64;
+};
+
+// `v` * 2^exp. Where bits are lost the last one says so, for what's rounded once more.
+func:big_from = Big(bool:neg, uint512:v, int64:exp) pure never fails {
+    int64:n = raw length512(v);
+    if (n == 0i64) { pass NOTHING; }
+    uint256:sig = 0u256;
+    if (n <= 256i64) { sig = (v << ((256i64 - n) =>! uint512)) =>! uint256; } 
+    else {
+        uint512:by = (n - 256i64) =>! uint512;
+        uint512:kept = v >> by;
+        sig = kept =>! uint256;
+        if ((kept << by) != v) { sig = sig | 1u256; }
+    }
+    pass Big{ neg: neg, zero: false, exp: exp + n - 1i64, sig: sig };
+};
+
+func:whole = Big(int64:n) pure never fails { pass raw big_from(n < 0i64, (is (n < 0i64) : -n : n) =>! uint512, 0i64); };
+func:turned = Big(Big:a) pure never fails { Big:r = a; r.neg = !a.neg; pass r; };
+func:size_of = Big(Big:a) pure never fails { Big:r = a; r.neg = false; pass r; };
+func:times_two_to = Big(Big:a, int64:n) pure never fails { Big:r = a; r.exp += n; pass r; };
+
+func:times = Big(Big:a, Big:b) pure never fails {
+    if (a.zero || b.zero) { pass NOTHING; }
+    pass raw big_from(a.neg != b.neg, (a.sig => uint512) * (b.sig => uint512), a.exp + b.exp - 510i64);
+};
+
+func:over = Big(Big:a, Big:b) pure never fails {
+    if (a.zero || b.zero) { pass NOTHING; }
+    uint512:above = (a.sig => uint512) << 256u512;
+    uint512:q = above / (b.sig => uint512);
+    pass raw big_from(a.neg != b.neg, is (q * (b.sig => uint512) != above) : q | 1u512 : q, a.exp - b.exp - 256i64);
+};
+
+// Which one is larger, without their signs: 1, 0 or -1.
+func:order = int64(Big:a, Big:b) pure never fails {
+    if (a.zero || b.zero) { pass is (a.zero && b.zero) : 0i64 : (is (a.zero) : -1i64 : 1i64); }
+    if (a.exp != b.exp) { pass is (a.exp > b.exp) : 1i64 : -1i64; }
+    pass is (a.sig == b.sig) : 0i64 : (is (a.sig > b.sig) : 1i64 : -1i64);
+};
+
+func:plus = Big(Big:a, Big:b) pure never fails {
+    if (a.zero) { pass b; }
+    if (b.zero) { pass a; }
+    bool:swap = raw order(a, b) < 0i64;
+    Big:x = is (swap) : b : a;
+    Big:y = is (swap) : a : b;
+    int64:apart = x.exp - y.exp;
+    uint512:one = (x.sig => uint512) << 255u512;
+    uint512:some = (y.sig => uint512) << 255u512;
+    uint512:other = is (apart > 511i64) : 0u512 : some >> (apart =>! uint512);
+    bool:lost = apart > 511i64 || (other << (apart =>! uint512)) != some;
+    if (lost && x.neg != y.neg) { other += 1u512; }
+    uint512:both = is (x.neg == y.neg) : one + other : one - other;
+    pass raw big_from(x.neg, is (lost) : both | 1u512 : both, x.exp - 510i64);
+};
+func:minus = Big(Big:a, Big:b) pure never fails { pass raw plus(a, raw turned(b)); };
+
+func:root = Big(Big:a) pure never fails {
+    if (a.zero || a.neg) { pass NOTHING; }
+    // One bit of it after the other, from the highest one down.
+    bool:odd = (a.exp & 1i64) != 0i64;
+    uint512:left = (a.sig => uint512) << (is (odd) : 256u512 : 255u512);
+    uint512:r = 0u512;
+    uint512:bit = 1u512 << 510u512;
+    while (bit != 0u512) unbounded {                            // it gets smaller each time
+        if (left >= r + bit) { left -= r + bit; r = (r >> 1u512) + bit; } else { r = r >> 1u512; }
+        bit = bit >> 2u512;
+    }
+    // There's one more bit in `r` than there has to be for a Big, so nothing of this gets lost.
+    int64:half = is (odd) : (a.exp - 1i64) / 2i64 : a.exp / 2i64;
+    pass raw big_from(false, is (left != 0u512) : (r << 1u512) | 1u512 : r << 1u512, half - 256i64);
+};
+
+// The whole number that's nearest.
+func:nearest = Big(Big:a) pure never fails {
+    if (a.zero || a.exp < -1i64) { pass NOTHING; }
+    if (a.exp >= 255i64) { pass a; }
+    if (a.exp == -1i64) { pass raw big_from(a.neg, 1u512, 0i64); }
+    uint256:by = (255i64 - a.exp) =>! uint256;
+    uint256:v = a.sig >> by;
+    if (((a.sig >> (by - 1u256)) & 1u256) != 0u256) { v += 1u256; }
+    pass raw big_from(a.neg, v => uint512, 0i64);
+};
+
+func:small_whole = int64(Big:a) pure never fails {
+    if (a.zero || a.exp < 0i64 || a.exp > 60i64) { pass 0i64; }
+    int64:n = (a.sig >> ((255i64 - a.exp) =>! uint256)) =>! int64;
+    pass is (a.neg) : -n : n;
+};
+
+// --- series ----------------------------------------------------------------------------------------------------------------------------
+
+fixed int64:ENOUGH = 270i64;                                    // terms that are so many bits further down don't matter
+
+// x + x^3/3 + x^5/5 and so on, or with every other sign turned: atanh and atan of something small.
+func:odd_parts = Big(Big:x, bool:turns) pure never fails {
+    Big:square = raw times(x, x);
+    if (turns) { square = raw turned(square); }
+    Big:sum = x;
+    Big:power = x;
+    int64:n = 3i64;
+    while (n < 2000i64) decreases 2000i64 - n {
+        power = raw times(power, square);
+        if (power.zero || power.exp < sum.exp - ENOUGH) { break; }
+        sum = raw plus(sum, raw over(power, raw whole(n)));
+        n += 2i64;
+    }
+    pass sum;
+};
+
+func:pi = Big() pure never fails {
+    Big:a = raw odd_parts(raw over(raw whole(1i64), raw whole(5i64)), true);
+    Big:b = raw odd_parts(raw over(raw whole(1i64), raw whole(239i64)), true);
+    pass raw minus(raw times_two_to(a, 4i64), raw times_two_to(b, 2i64));
+};
+func:log_of_2 = Big() pure never fails { pass raw times_two_to(raw odd_parts(raw over(raw whole(1i64), raw whole(3i64)), false), 1i64); };
+
+// Terms of x^n/n! from the one with `n` on, each `by` further, added to `first`.
+func:taylor = Big(Big:first, Big:x, int64:from, int64:by, bool:turns) pure never fails {
+    Big:step = is (by == 2i64) : raw times(x, x) : x;
+    if (turns) { step = raw turned(step); }
+    Big:sum = first;
+    Big:term = first;
+    int64:n = from;
+    while (n < 2000i64) decreases 2000i64 - n {
+        term = raw over(raw times(term, step), raw whole(is (by == 2i64) : n * (n - 1i64) : n));
+        if (term.zero || term.exp < sum.exp - ENOUGH) { break; }
+        sum = raw plus(sum, term);
+        n += by;
+    }
+    pass sum;
+};
+
+func:big_exp = Big(Big:x) pure never fails {
+    if (x.zero) { pass raw whole(1i64); }
+    Big:two = raw log_of_2();
+    Big:k = raw nearest(raw over(x, two));
+    Big:r = raw times_two_to(raw minus(x, raw times(k, two)), -8i64);
+    Big:e = raw taylor(raw whole(1i64), r, 1i64, 1i64, false);
+    for (int64:i in 0i64...8i64) { e = raw times(e, e); }
+    pass raw times_two_to(e, raw small_whole(k));
+};
+func:big_expm1 = Big(Big:x) pure never fails {
+    if (x.zero || x.exp < -1i64) { pass is (x.zero) : x : raw taylor(x, x, 2i64, 1i64, false); }
+    pass raw minus(raw big_exp(x), raw whole(1i64));
+};
+
+// log(1 + y)
+func:big_log1p = Big(Big:y) pure never fails {
+    if (y.zero) { pass y; }
+    if (y.exp >= -1i64) { pass raw big_log(raw plus(raw whole(1i64), y)); }
+    Big:z = y;
+    Big:one = raw whole(1i64);
+    for (int64:i in 0i64...6i64) { z = raw over(z, raw plus(one, raw root(raw plus(one, z)))); }
+    pass raw times_two_to(raw odd_parts(raw over(z, raw plus(raw whole(2i64), z)), false), 7i64);
+};
+func:big_log = Big(Big:x) pure never fails {
+    Big:m = x;
+    m.exp = 0i64;
+    int64:k = x.exp;
+    if (raw order(m, raw over(raw whole(5i64), raw whole(4i64))) > 0i64) { m.exp = -1i64; k += 1i64; }              // 0.625 to 1.25
+    Big:y = raw minus(m, raw whole(1i64));
+    Big:part = y;
+    if (!y.zero) {
+        Big:one = raw whole(1i64);
+        for (int64:i in 0i64...6i64) { part = raw over(part, raw plus(one, raw root(raw plus(one, part)))); }
+        part = raw times_two_to(raw odd_parts(raw over(part, raw plus(raw whole(2i64), part)), false), 7i64);
+    }
+    pass raw plus(part, raw times(raw whole(k), raw log_of_2()));
+};
+
+func:big_atan = Big(Big:x) pure never fails {
+    if (x.zero) { pass x; }
+    if (raw order(x, raw whole(1i64)) > 0i64) {
+        Big:rest = raw minus(raw times_two_to(raw pi(), -1i64), raw big_atan(raw over(raw whole(1i64), raw size_of(x))));
+        rest.neg = x.neg;
+        pass rest;
+    }
+    Big:one = raw whole(1i64);
+    Big:z = x;
+    for (int64:i in 0i64...4i64) { z = raw over(z, raw plus(one, raw root(raw plus(one, raw times(z, z))))); }
+    pass raw times_two_to(raw odd_parts(z, true), 4i64);
+};
+
+// How many quarters of a turn there are in x, but for whole turns, and what's left.
+#[derive(Copy)]
+struct:Quarter = { Big:rest; int64:many; };
+
+// Far out it takes as many more places of pi as x has in front of its point. Such a number has 64 bits in each limb, the lowest one first, and its whole part in the one
+// at `top`.
+struct:Long = { uint64[272]:limb; int64:top; };
+
+func:long_divide = NIL(Long->:a, int64:by, int64:high) never fails {
+    uint128:rest = 0u128;
+    int64:i = high + 1i64;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        uint128:v = (rest << 64u128) | (a.limb[i] => uint128);
+        a.limb[i] = (v / (by =>! uint128)) =>! uint64;
+        rest = v % (by =>! uint128);
+    }
+    pass NIL;
+};
+
+// a + b, or a - b
+func:long_add = NIL(Long->:a, Long->:b, bool:minus) never fails {
+    uint128:carry = is (minus) : 1u128 : 0u128;
+    for (int64:i in 0i64...a.top + 1i64) {
+        uint64:other = is (minus) : ~b.limb[i] : b.limb[i];
+        uint128:v = (a.limb[i] => uint128) + (other => uint128) + carry;
+        a.limb[i] = (v & ((1u128 << 64u128) - 1u128)) =>! uint64;
+        carry = v >> 64u128;
+    }
+    pass NIL;
+};
+
+func:long_less = bool(Long->:a, Long->:b) never fails {
+    int64:i = a.top + 1i64;
+    while (i > 0i64) decreases i { i -= 1i64; if (a.limb[i] != b.limb[i]) { pass a.limb[i] < b.limb[i]; } }
+    pass false;
+};
+
+// pi/2, as 8 atan(1/5) - 2 atan(1/239)
+func:long_half_pi = Long(int64:top) never fails {
+    Long:sum = Long{ limb: [], top: top };
+    int64[2]:times_so = [ 8i64, 2i64 ];
+    int64[2]:by = [ 5i64, 239i64 ];
+    for (int64:k in 0i64...2i64) {
+        Long:power = Long{ limb: [], top: top };
+        power.limb[top] = times_so[k] =>! uint64;
+        drop long_divide(@power, by[k], top);
+        int64:n = 1i64;
+        int64:high = top;                                       // there's nothing in the limbs above that
+        bool:turns = k == 1i64;
+        while (true) unbounded {                                // it gets smaller each time
+            while (high >= 0i64 && power.limb[high] == 0u64) decreases high + 1i64 { high -= 1i64; }
+            if (high < 0i64) { break; }
+            Long:part = power;
+            drop long_divide(@part, n, high);
+            drop long_add(@sum, @part, turns);
+            drop long_divide(@power, by[k] * by[k], high);
+            turns = !turns;
+            n += 2i64;
+        }
+    }
+    pass sum;
+};
+
+func:far_quarter = Quarter(Big:x) never fails {
+    int64:top = (x.exp + 383i64) / 64i64 + 2i64;
+    Long:half = raw long_half_pi(top);
+    Long:r = Long{ limb: [], top: top };
+    r.limb[top] = 1u64;
+    uint256:bits = x.sig << 1u256;                              // what's after the point of the first 1
+    for (int64:i in 0i64...4i64) { r.limb[top - 1i64 - i] = ((bits >> ((192i64 - 64i64 * i) =>! uint256)) & ((1u256 << 64u256) - 1u256)) =>! uint64; }
+    int64:q = 0i64;
+    for (int64:i in 0i64...x.exp + 1i64) {
+        if (i > 0i64) {
+            // Twice as much, but for whole quarters.
+            Long:same = r;
+            drop long_add(@r, @same, false);
+            q = q * 2i64 & 3i64;
+        }
+        if (!(raw long_less(@r, @half))) { drop long_add(@r, @half, true); q += 1i64; }
+    }
+    Long:other = half;
+    drop long_add(@other, @r, true);
+    bool:below = raw long_less(@other, @r);
+    if (below) { r = other; q += 1i64; }
+    int64:first = top;
+    while (first > 7i64 && r.limb[first] == 0u64) decreases first { first -= 1i64; }
+    uint512:v = 0u512;
+    for (int64:i in 0i64...8i64) { v = (v << 64u512) | (r.limb[first - i] => uint512); }
+    Big:rest = raw big_from(x.neg != below, v, (first - 7i64 - top) * 64i64);
+    pass Quarter{ rest: rest, many: is (x.neg) : -q : q };
+};
+
+func:quarter_of = Quarter(Big:x) never fails {
+    if (x.exp <= 40i64) {
+        Big:half = raw times_two_to(raw pi(), -1i64);
+        Big:n = raw nearest(raw over(x, half));
+        pass Quarter{ rest: raw minus(x, raw times(n, half)), many: raw small_whole(n) };
+    }
+    pass raw far_quarter(x);
+};
+
+// The sine or the cosine of r + quarters * pi/2, for a small r.
+func:wave = Big(Big:r, int64:quarters) pure never fails {
+    int64:q = quarters & 3i64;
+    Big:v = NOTHING;
+    if ((q & 1i64) == 0i64) { v = is (r.zero) : r : raw taylor(r, r, 3i64, 2i64, true); }
+    else { v = raw taylor(raw whole(1i64), r, 2i64, 2i64, true); }
+    pass is (q >= 2i64) : raw turned(v) : v;
+};
+
+func:big_sinh = Big(Big:x) pure never fails {
+    if (x.zero) { pass x; }
+    if (x.exp < 0i64) { pass raw taylor(x, x, 3i64, 2i64, false); }
+    Big:e = raw big_exp(x);
+    pass raw times_two_to(raw minus(e, raw over(raw whole(1i64), e)), -1i64);
+};
+func:big_cosh = Big(Big:x) pure never fails {
+    Big:e = raw big_exp(x);
+    pass raw times_two_to(raw plus(e, raw over(raw whole(1i64), e)), -1i64);
+};
+
+// 2/sqrt(pi) * exp(-x^2) * (x + 2x^3/3 + 4x^5/(3*5) and so on)
+func:big_erf = Big(Big:x) pure never fails {
+    if (x.zero) { pass x; }
+    if (x.exp >= 3i64) { Big:r = raw minus(raw whole(1i64), raw far_erfc(raw size_of(x))); r.neg = x.neg; pass r; }
+    Big:square = raw times(x, x);
+    Big:term = x;
+    Big:sum = x;
+    int64:n = 3i64;
+    while (n < 4000i64) decreases 4000i64 - n {
+        term = raw over(raw times(raw times_two_to(term, 1i64), square), raw whole(n));
+        if (term.exp < sum.exp - ENOUGH) { break; }
+        sum = raw plus(sum, term);
+        n += 2i64;
+    }
+    pass raw over(raw times(raw times_two_to(sum, 1i64), raw big_exp(raw turned(square))), raw root(raw pi()));
+};
+
+// From 8 on, as a fraction in a fraction in a fraction.
+func:far_erfc = Big(Big:x) pure never fails {
+    Big:square = raw times(x, x);
+    if (square.exp > 20i64) { pass NOTHING; }
+    Big:one = raw whole(1i64);
+    Big:f = one;
+    int64:n = 200i64;
+    while (n > 0i64) decreases n {
+        f = raw plus(one, raw over(raw whole(n), raw times(raw times_two_to(square, 1i64), f)));
+        n -= 1i64;
+    }
+    pass raw over(raw big_exp(raw turned(square)), raw times(raw times(x, raw root(raw pi())), f));
+};
+func:big_erfc = Big(Big:x) pure never fails {
+    if (!x.neg && !x.zero && x.exp >= 3i64) { pass raw far_erfc(x); }
+    pass raw minus(raw whole(1i64), raw big_erf(x));
+};
+
+// By Stirling's formula for something large, and back to x from there.
+func:big_gamma = Big(Big:x) pure never fails {
+    Big:one = raw whole(1i64);
+    Big:z = x;
+    Big:below = one;
+    while (z.zero || z.neg || z.exp < 6i64) unbounded { below = raw times(below, z); z = raw plus(z, one); }          // it gets larger each time
+    // B(2k) / (2k * (2k - 1) * z^(2k - 1)), with Bernoulli's numbers from the tangent's
+    Big[52]:t = [];
+    t[1i64] = one;
+    for (int64:k in 2i64...52i64) { t[k] = raw times(raw whole(k - 1i64), t[k - 1i64]); }
+    for (int64:k in 2i64...52i64) { for (int64:j in k...52i64) { t[j] = raw plus(raw times(raw whole(j - k), t[j - 1i64]), raw times(raw whole(j - k + 2i64), t[j])); } }
+    Big:square = raw times(z, z);
+    Big:power = z;
+    Big:sum = NOTHING;
+    for (int64:k in 1i64...52i64) {
+        Big:four = raw times_two_to(one, 2i64 * k);
+        Big:b = raw over(t[k], raw times(four, raw minus(four, one)));                          // B(2k) / 2k
+        Big:term = raw over(b, raw times(raw whole(2i64 * k - 1i64), power));
+        sum = is ((k & 1i64) == 1i64) : raw plus(sum, term) : raw minus(sum, term);
+        power = raw times(power, square);
+    }
+    Big:half = raw times_two_to(one, -1i64);
+    Big:log = raw plus(raw minus(raw times(raw minus(z, half), raw big_log(z)), z), sum);
+    log = raw plus(log, raw times(half, raw big_log(raw times_two_to(raw pi(), 1i64))));
+    pass raw over(raw big_exp(log), below);
+};
+
+// --- in and out ------------------------------------------------------------------------------------------------------------------------------
+
+func:taken = Big(Real:r) pure never fails {
+    if (r.class != Class.Finite) { pass NOTHING; }
+    pass Big{ neg: r.neg, zero: false, exp: r.exp, sig: (r.sig => uint256) << 128u256 };
+};
+
+// What's within a few of its last bits of a rounder number is that one.
+func:settled_bits = Big(Big:a) pure never fails {
+    if (a.zero) { pass a; }
+    uint256:low = a.sig & ((1u256 << 100u256) - 1u256);
+    uint256:most = 1u256 << 24u256;
+    Big:r = a;
+    if (low <= most) { r.sig = a.sig - low; }
+    else if (((1u256 << 100u256) - low) <= most) {
+        uint512:up = ((a.sig - low) => uint512) + (1u512 << 100u512);
+        pass raw big_from(a.neg, up, a.exp - 255i64);
+    }
+    pass r;
+};
+
+pub struct:Answer = { bool:known; Real:value; };
+
+fixed Answer:UNKNOWN = Answer{ known: false, value: Real{ class: Class.Zero, neg: false, exp: 0i64, sig: 0u128 } };
+
+pub func:known_as = Answer(Real:r) pure never fails { pass Answer{ known: true, value: r }; };
+
+// Rounded to what the type has. Not if it's too large for that, or so small that bits of it get lost.
+func:answer = Answer(Big:given, bool:neg_zero, FKind:k) pure never fails { pass raw exact_answer(raw settled_bits(given), neg_zero, k); };
+func:exact_answer = Answer(Big:a, bool:neg_zero, FKind:k) pure never fails {
+    if (a.zero) { pass raw known_as(raw real_zero(neg_zero)); }
+    Real:r = Real{ class: Class.Finite, neg: a.neg, exp: a.exp, sig: (a.sig >> 128u256) =>! uint128 };
+    if ((a.sig & ((1u256 << 128u256) - 1u256)) != 0u256) { r.sig = r.sig | 1u128; }
+    Real:end_value = raw round_real(r, k);
+    if (end_value.class != Class.Finite) { pass UNKNOWN; }
+    // With as many bits as the type has for numbers that aren't so small, it has to be the same.
+    Real:higher = r;
+    higher.exp = 0i64;
+    higher = raw round_real(higher, k);
+    if (higher.sig != end_value.sig) { pass UNKNOWN; }
+    pass raw known_as(end_value);
+};
+
+func:is_whole = bool(Big:a) pure never fails { pass a.zero || a.exp >= 0i64 && (a.exp >= 255i64 || (a.sig << (a.exp =>! uint256) << 1u256) == 0u256); };
+func:is_odd = bool(Big:a) pure never fails { pass !a.zero && a.exp >= 0i64 && a.exp < 256i64 && ((a.sig >> ((255i64 - a.exp) =>! uint256)) & 1u256) == 1u256; };
+
+// How many of these there are in x, and what's left: x - n * y, for n rounded towards 0. `last` is whether n is odd.
+struct:Left = { Big:rest; bool:last; };
+func:left_over = Left(Big:x, Big:y) pure never fails {
+    if (x.zero || x.exp < y.exp) { pass Left{ rest: x, last: false }; }
+    uint256:rest = x.sig >> 1u256;                              // there has to be room for one bit more
+    uint256:by = y.sig >> 1u256;
+    bool:last = false;
+    int64:i = x.exp - y.exp;
+    while (i >= 0i64) decreases i + 1i64 {
+        last = rest >= by;
+        if (last) { rest -= by; }
+        if (i > 0i64) { rest = rest << 1u256; }
+        i -= 1i64;
+    }
+    pass Left{ rest: raw big_from(x.neg, rest => uint512, y.exp - 254i64), last: last };
+};
+
+// Rounded to a whole number: `how` is 0 for towards 0, 1 for down, 2 for up, 3 for the nearest and away from 0 in the middle, and 4 for the even one there.
+func:whole_part = Big(Big:x, int64:how) pure never fails {
+    if (raw is_whole(x)) { pass x; }
+    uint256:v = is (x.exp < 0i64) : 0u256 : x.sig >> ((255i64 - x.exp) =>! uint256);
+    Big:cut = raw big_from(x.neg, v => uint512, 0i64);
+    Big:rest = raw size_of(raw minus(x, cut));
+    int64:half = raw order(rest, raw times_two_to(raw whole(1i64), -1i64));
+    bool:more = how == 1i64 && x.neg || how == 2i64 && !x.neg || how >= 3i64 && half > 0i64 || half == 0i64 && (how == 3i64 || how == 4i64 && (v & 1u256) == 1u256);
+    pass is (more) : raw big_from(x.neg, (v => uint512) + 1u512, 0i64) : cut;
+};
+
+// The functions of one number, two and three. Which one it is has been found by its name.
+pub fixed string[47]:NAMES = [
+    "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp", "exp2", "exp10", "pow10", "expm1", "log", "log2", "log10", "log1p", "sqrt", "cbrt", "erf", "erfc",
+    "tgamma", "floor", "ceil", "trunc", "round", "roundeven", "logb", "significand", "sinpi", "cospi", "tanpi",
+    "pow", "atan2", "hypot", "fmod", "remainder", "drem", "fdim", "fmax", "fmin", "nextafter", "fma" ];
+pub fixed int64:ONE_NUMBER = 36i64;                             // so many of them take one, and the last one takes three
+
+pub fixed int64:NAMES_COUNT = 47i64;
+
+pub func:place_in_names = int64(string:name) never fails {
+    for (int64:i in 0i64...NAMES_COUNT) { if (raw name.eq(NAMES[i])) { pass i; } }
+    pass 0i64;
+};
+
+// A number that's only to be one that the type has.
+pub func:as_it_is = Answer(Real:r, FKind:k) pure never fails { pass raw exact_answer(raw taken(r), r.neg, k); };
+
+pub func:worked_out = Answer(int64:which, Real:one, Real:two, Real:three, FKind:k) never fails {
+    if (one.class == Class.Nan || one.class == Class.Infinite || two.class == Class.Nan || two.class == Class.Infinite || three.class == Class.Nan || three.class == Class.Infinite) { pass UNKNOWN; }
+    Big:x = raw taken(one);
+    Big:y = raw taken(two);
+    Big:one_big = raw whole(1i64);
+    int64:against = raw order(x, one_big);                         // of its size and 1
+    pick (which) {
+        (0, 1, 2) {
+            if (x.zero) { pass is (which == 1i64) : raw answer(one_big, false, k) : raw known_as(one); }
+            Quarter:t = raw quarter_of(x);
+            Big:r = t.rest;
+            int64:q = t.many;
+            if (which == 2i64) { pass raw answer(raw over(raw wave(r, q), raw wave(r, q + 1i64)), false, k); }
+            pass raw answer(raw wave(r, q + which), false, k);
+        },
+        (3) {
+            if (against > 0i64) { pass UNKNOWN; }
+            if (x.zero) { pass raw known_as(one); }
+            if (against == 0i64) { Big:r = raw times_two_to(raw pi(), -1i64); r.neg = x.neg; pass raw answer(r, false, k); }
+            pass raw answer(raw big_atan(raw over(x, raw root(raw times(raw minus(one_big, x), raw plus(one_big, x))))), false, k);
+        },
+        (4) {
+            if (against > 0i64) { pass UNKNOWN; }
+            if (against == 0i64) { pass is (x.neg) : raw answer(raw pi(), false, k) : raw known_as(raw real_zero(false)); }
+            pass raw answer(raw times_two_to(raw big_atan(raw root(raw over(raw minus(one_big, x), raw plus(one_big, x)))), 1i64), false, k);
+        },
+        (5) { pass raw answer(raw big_atan(x), one.neg, k); },
+        (6, 7, 8) {
+            if (x.zero) { pass is (which == 7i64) : raw answer(one_big, false, k) : raw known_as(one); }
+            if (x.exp > 14i64) { pass is (which == 8i64) : raw answer(is (x.neg) : raw turned(one_big) : one_big, false, k) : UNKNOWN; }
+            if (which == 6i64) { pass raw answer(raw big_sinh(x), false, k); }
+            if (which == 7i64) { pass raw answer(raw big_cosh(x), false, k); }
+            pass raw answer(raw over(raw big_sinh(x), raw big_cosh(x)), false, k);
+        },
+        (9) {
+            if (x.zero) { pass raw known_as(one); }
+            Big:square = raw times(x, x);
+            Big:r = raw big_log1p(raw plus(raw size_of(x), raw over(square, raw plus(one_big, raw root(raw plus(one_big, square))))));
+            r.neg = x.neg;
+            pass raw answer(r, false, k);
+        },
+        (10) {
+            if (x.neg || against < 0i64) { pass UNKNOWN; }
+            Big:t = raw minus(x, one_big);
+            pass raw answer(raw big_log1p(raw plus(t, raw root(raw times(t, raw plus(t, raw whole(2i64)))))), false, k);
+        },
+        (11) {
+            if (against >= 0i64) { pass UNKNOWN; }
+            pass raw answer(raw times_two_to(raw big_log1p(raw over(raw times_two_to(x, 1i64), raw minus(one_big, x))), -1i64), one.neg, k);
+        },
+        (12, 13, 14, 15, 16) {
+            if (which == 16i64 && x.neg && x.exp > 16i64) { pass raw answer(raw turned(one_big), false, k); }
+            if (!x.zero && x.exp > 16i64) { pass UNKNOWN; }
+            if (which == 16i64) { pass raw answer(raw big_expm1(x), one.neg, k); }
+            if (which == 13i64) {
+                Big:n = raw nearest(x);
+                pass raw answer(raw times_two_to(raw big_exp(raw times(raw minus(x, n), raw log_of_2())), raw small_whole(n)), false, k);
+            }
+            pass raw answer(raw big_exp(is (which == 12i64) : x : raw times(x, raw big_log(raw whole(10i64)))), false, k);
+        },
+        (17, 18, 19) {
+            if (x.zero || x.neg) { pass UNKNOWN; }
+            if (which == 18i64 && x.sig == (1u256 << 255u256)) { pass raw answer(raw whole(x.exp), false, k); }
+            Big:r = raw big_log(x);
+            if (which == 18i64) { r = raw over(r, raw log_of_2()); }
+            if (which == 19i64) { r = raw over(r, raw big_log(raw whole(10i64))); }
+            pass raw answer(r, false, k);
+        },
+        (20) {
+            if (x.neg && against >= 0i64) { pass UNKNOWN; }
+            pass raw answer(raw big_log1p(x), one.neg, k);
+        },
+        (21) {
+            if (x.neg) { pass UNKNOWN; }
+            pass raw exact_answer(raw root(x), one.neg, k);
+        },
+        (22) {
+            if (x.zero) { pass raw known_as(one); }
+            Big:r = raw big_exp(raw over(raw big_log(raw size_of(x)), raw whole(3i64)));
+            r.neg = x.neg;
+            pass raw answer(r, false, k);
+        },
+        (23) { pass raw answer(raw big_erf(x), one.neg, k); },
+        (24) { if (!x.zero && !x.neg && x.exp > 8i64) { pass UNKNOWN; } pass raw answer(raw big_erfc(x), false, k); },
+        (25) {
+            if (x.zero || x.neg && raw is_whole(x) || x.exp > 11i64) { pass UNKNOWN; }
+            pass raw answer(raw big_gamma(x), false, k);
+        },
+        (26, 27, 28, 29, 30) {
+            int64[5]:ways = [ 1i64, 2i64, 0i64, 3i64, 4i64 ];
+            pass raw exact_answer(raw whole_part(x, ways[which - 26i64]), one.neg, k);
+        },
+        (31) { if (x.zero) { pass UNKNOWN; } pass raw answer(raw whole(x.exp), false, k); },
+        (32) { if (x.zero) { pass raw known_as(one); } x.exp = 0i64; pass raw answer(x, false, k); },
+        (33, 34, 35) {
+            if (x.zero) { pass is (which == 34i64) : raw answer(one_big, false, k) : raw known_as(one); }
+            if (x.exp > 200i64) { pass UNKNOWN; }
+            Big:n = raw nearest(raw times_two_to(x, 1i64));
+            Big:rest = raw minus(x, raw times_two_to(n, -1i64));
+            Big:r = raw times(rest, raw pi());
+            Left:l = raw left_over(raw size_of(n), raw whole(4i64));
+            int64:q = (raw small_whole(l.rest)) * (is (n.neg) : -1i64 : 1i64);
+            Big:up = raw wave(r, is (which == 34i64) : q + 1i64 : q);
+            if (which != 35i64) { pass raw answer(up, is (which == 33i64) : one.neg : false, k); }
+            Big:under = raw wave(r, q + 1i64);
+            if (under.zero || rest.zero) { pass UNKNOWN; }
+            pass raw answer(raw over(up, under), one.neg, k);
+        },
+        (36) {
+            if (y.zero || !one.neg && !x.zero && against == 0i64) { pass raw answer(one_big, false, k); }
+            bool:odd = raw is_whole(y) && raw is_odd(y);
+            if (x.zero) { pass is (y.neg) : UNKNOWN : raw known_as(raw real_zero(one.neg && odd)); }
+            if (x.neg && !(raw is_whole(y))) { pass UNKNOWN; }
+            Big:log = raw times(y, raw big_log(raw size_of(x)));
+            if (!log.zero && log.exp > 16i64) { pass UNKNOWN; }
+            Big:r = raw big_exp(log);
+            r.neg = x.neg && odd;
+            pass raw answer(r, false, k);
+        },
+        (37) {
+            Big:r = NOTHING;
+            if (x.zero) { if (!two.neg) { pass raw known_as(one); } r = raw pi(); }
+            else if (y.zero) { r = raw times_two_to(raw pi(), -1i64); }
+            else {
+                r = raw big_atan(raw size_of(raw over(x, y)));
+                if (y.neg) { r = raw minus(raw pi(), r); }
+            }
+            r.neg = one.neg;
+            pass raw answer(r, false, k);
+        },
+        (38) { pass raw exact_answer(raw root(raw plus(raw times(x, x), raw times(y, y))), false, k); },
+        (39, 40, 41) {
+            if (y.zero) { pass UNKNOWN; }
+            Left:l = raw left_over(x, raw size_of(y));
+            Big:r = l.rest;
+            if (which != 39i64) {
+                int64:half = raw order(raw times_two_to(raw size_of(r), 1i64), raw size_of(y));
+                if (half > 0i64 || half == 0i64 && l.last) { r = raw minus(r, is (r.neg) : raw turned(raw size_of(y)) : raw size_of(y)); }
+            }
+            pass raw exact_answer(r, one.neg, k);
+        },
+        (42) {
+            Big:r = raw minus(x, y);
+            pass raw exact_answer(is (r.neg) : NOTHING : r, false, k);
+        },
+        (43, 44) {
+            Big:r = raw minus(x, y);
+            bool:first = r.zero || r.neg == (which == 44i64);
+            if (r.zero && one.neg != two.neg) { first = one.neg == (which == 44i64); }
+            pass raw known_as(is (first) : one : two);
+        },
+        (45) { pass UNKNOWN; },                                 // see next_after
+        (*) { pass raw exact_answer(raw plus(raw times(x, y), raw taken(three)), one.neg != two.neg && three.neg && (x.zero || y.zero), k); }
+    }
+};
+
+// The number next to `a` on the way to `b`.
+pub func:next_after = Answer(Real:a, Real:b, FKind:k) pure never fails {
+    if (a.class == Class.Nan || b.class == Class.Nan || a.class == Class.Infinite) { pass UNKNOWN; }
+    Compared:c = raw real_compare(a, b);
+    if (c == Compared.Same) { pass raw known_as(b); }
+    if (a.class == Class.Zero) { Real:least = raw unpack(1u128, k); least.neg = c == Compared.Greater; pass raw known_as(least); }
+    uint128:bits = raw pack(a, k);
+    bool:grows = (c == Compared.Less) != a.neg;
+    uint128:next = is (grows) : bits + 1u128 : bits - 1u128;
+    // The first bit of these is written, and the one before a power of two has another exponent.
+    uint128:sig = bits & ((1u128 << 64u128) - 1u128);
+    if (k == FKind.Extended && !grows && sig == (1u128 << 63u128)) { next = ((bits >> 64u128) - 1u128) << 64u128 | ((1u128 << 64u128) - 1u128); }
+    if (k == FKind.Extended && grows && sig == ((1u128 << 64u128) - 1u128)) { next = ((bits >> 64u128) + 1u128) << 64u128 | (1u128 << 63u128); }
+    Real:r = raw unpack(next, k);
+    // The one beyond the last is infinite, and errno has something to say of those near 0.
+    int64:least = is (k == FKind.Single) : -126i64 : (is (k == FKind.Double) : -1022i64 : (is (k == FKind.Half) : -14i64 : -16382i64));
+    pass is (r.class == Class.Finite && r.exp > least) : raw known_as(r) : UNKNOWN;
+};

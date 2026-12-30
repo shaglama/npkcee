@@ -30,9 +30,24 @@ typedef enum omp_event_handle_t : __UINTPTR_TYPE__ { __omp_event_handle_t_max__ 
 typedef enum omp_pause_resource_t { omp_pause_soft = 1, omp_pause_hard = 2, omp_pause_stop_tool = 3 } omp_pause_resource_t;
 enum { omp_initial_device = -1, omp_invalid_device = -4 };
 
+/* what a program can ask about the ways to other devices. There are none, so an object is always omp_interop_none */
+typedef __INTPTR_TYPE__ omp_intptr_t;
+typedef enum omp_interop_t : __UINTPTR_TYPE__ { omp_interop_none = 0, __omp_interop_t_max__ = __UINTPTR_MAX__ } omp_interop_t;
+typedef enum omp_interop_fr_t {
+    omp_ifr_cuda = 1, omp_ifr_cuda_driver = 2, omp_ifr_opencl = 3, omp_ifr_sycl = 4, omp_ifr_hip = 5, omp_ifr_level_zero = 6, omp_ifr_hsa = 7, omp_ifr_last = omp_ifr_hsa
+} omp_interop_fr_t;
+typedef enum omp_interop_property_t {
+    omp_ipr_fr_id = -1, omp_ipr_fr_name = -2, omp_ipr_vendor = -3, omp_ipr_vendor_name = -4, omp_ipr_device_num = -5, omp_ipr_platform = -6, omp_ipr_device = -7, omp_ipr_device_context = -8,
+    omp_ipr_targetsync = -9, omp_ipr_first = -9
+} omp_interop_property_t;
+typedef enum omp_interop_rc_t {
+    omp_irc_no_value = 1, omp_irc_success = 0, omp_irc_empty = -1, omp_irc_out_of_range = -2, omp_irc_type_int = -3, omp_irc_type_ptr = -4, omp_irc_type_str = -5, omp_irc_other = -6
+} omp_interop_rc_t;
+
 typedef enum omp_allocator_handle_t : __UINTPTR_TYPE__ {
     omp_null_allocator = 0, omp_default_mem_alloc = 1, omp_large_cap_mem_alloc = 2, omp_const_mem_alloc = 3, omp_high_bw_mem_alloc = 4, omp_low_lat_mem_alloc = 5,
-    omp_cgroup_mem_alloc = 6, omp_pteam_mem_alloc = 7, omp_thread_mem_alloc = 8, __omp_allocator_handle_t_max__ = __UINTPTR_MAX__
+    omp_cgroup_mem_alloc = 6, omp_pteam_mem_alloc = 7, omp_thread_mem_alloc = 8, ompx_gnu_pinned_mem_alloc = 200,
+    __omp_allocator_handle_t_max__ = __UINTPTR_MAX__
 } omp_allocator_handle_t;
 typedef enum omp_memspace_handle_t : __UINTPTR_TYPE__ {
     omp_default_mem_space = 0, omp_large_cap_mem_space = 1, omp_const_mem_space = 2, omp_high_bw_mem_space = 3, omp_low_lat_mem_space = 4, __omp_memspace_handle_t_max__ = __UINTPTR_MAX__
@@ -41,7 +56,7 @@ typedef enum omp_alloctrait_key_t {
     omp_atk_sync_hint = 1, omp_atk_alignment = 2, omp_atk_access = 3, omp_atk_pool_size = 4, omp_atk_fallback = 5, omp_atk_fb_data = 6, omp_atk_pinned = 7, omp_atk_partition = 8
 } omp_alloctrait_key_t;
 typedef enum omp_alloctrait_value_t {
-    omp_atv_default = (__UINTPTR_TYPE__) -1, omp_atv_false = 0, omp_atv_true = 1, omp_atv_contended = 3, omp_atv_uncontended = 4, omp_atv_serialized = 5, omp_atv_private = 6, omp_atv_all = 7,
+    omp_atv_default = (__UINTPTR_TYPE__) -1, omp_atv_false = 0, omp_atv_true = 1, omp_atv_contended = 3, omp_atv_uncontended = 4, omp_atv_serialized = 5, omp_atv_sequential = 5, omp_atv_private = 6, omp_atv_all = 7,
     omp_atv_thread = 8, omp_atv_pteam = 9, omp_atv_cgroup = 10, omp_atv_default_mem_fb = 11, omp_atv_null_fb = 12, omp_atv_abort_fb = 13, omp_atv_allocator_fb = 14, omp_atv_environment = 15,
     omp_atv_nearest = 16, omp_atv_blocked = 17, omp_atv_interleaved = 18
 } omp_alloctrait_value_t;
@@ -129,6 +144,15 @@ extern int omp_target_memcpy_rect_async(void *, const void *, __SIZE_TYPE__, int
 extern int omp_target_associate_ptr(const void *, const void *, __SIZE_TYPE__, __SIZE_TYPE__, int) __attribute__((__nothrow__));
 extern int omp_target_disassociate_ptr(const void *, int) __attribute__((__nothrow__));
 extern void *omp_get_mapped_ptr(const void *, int) __attribute__((__nothrow__));
+extern int omp_get_device_from_uid(const char *) __attribute__((__nothrow__));
+extern const char *omp_get_uid_from_device(int) __attribute__((__nothrow__));
+extern int omp_get_num_interop_properties(const omp_interop_t) __attribute__((__nothrow__));
+extern omp_intptr_t omp_get_interop_int(const omp_interop_t, omp_interop_property_t, omp_interop_rc_t *) __attribute__((__nothrow__));
+extern void *omp_get_interop_ptr(const omp_interop_t, omp_interop_property_t, omp_interop_rc_t *) __attribute__((__nothrow__));
+extern const char *omp_get_interop_str(const omp_interop_t, omp_interop_property_t, omp_interop_rc_t *) __attribute__((__nothrow__));
+extern const char *omp_get_interop_name(const omp_interop_t, omp_interop_property_t) __attribute__((__nothrow__));
+extern const char *omp_get_interop_type_desc(const omp_interop_t, omp_interop_property_t) __attribute__((__nothrow__));
+extern const char *omp_get_interop_rc_desc(const omp_interop_t, omp_interop_rc_t) __attribute__((__nothrow__));
 extern int omp_pause_resource(omp_pause_resource_t, int) __attribute__((__nothrow__));
 extern int omp_pause_resource_all(omp_pause_resource_t) __attribute__((__nothrow__));
 extern void omp_display_env(int) __attribute__((__nothrow__));

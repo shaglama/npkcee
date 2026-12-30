@@ -215,6 +215,9 @@ pub struct:Region = {
     RegionKind:kind;
     int64:fun;          // its declaration
     Unnamed:rest;
+    Unnamed:numbers;    // `defaultmap`, for what goes to a device: numbers, pointers, and arrays and structs
+    Unnamed:pointers;
+    Unnamed:wholes;
     int64:first_decl;   // what's declared from here on is its own
     int64:told;         // the last variable that a message has been about
     bool:has_numbers;   // of a loop's tasks: which part of the loop it is comes in its first 16 bytes
@@ -224,7 +227,7 @@ pub struct:Region = {
     Loc:loc;
 };
 
-pub fixed Region:BLANK_REGION = Region{ kind: RegionKind.None, fun: 0i64, rest: Unnamed.Usual, first_decl: 0i64, told: 0i64, has_numbers: false, event: 0i64, size: 0i64, align: 8i64, loc: NO_LOC };
+pub fixed Region:BLANK_REGION = Region{ kind: RegionKind.None, fun: 0i64, rest: Unnamed.Usual, numbers: Unnamed.Usual, pointers: Unnamed.Usual, wholes: Unnamed.Usual, first_decl: 0i64, told: 0i64, has_numbers: false, event: 0i64, size: 0i64, align: 8i64, loc: NO_LOC };
 
 // What a clause says of the variable `decl` in a region: it's everybody's, or each has a copy.
 #[derive(Copy)]
@@ -238,8 +241,12 @@ pub struct:Caught = { int64:region; int64:outer; bool:through; int64:inner; bool
 // braces are still open, and what `break` would leave. The first `own` tokens after it are the statement, if it has been read before.
 // `what` is libgomp's number for what a `cancel` can end: 1 for the threads, 2 for a loop, 4 for sections and 8 for a task, or 0. Then `k` is the directive's
 // number, and `heads` says where its loops are in `omp_heads`, if some turns wait for others. `kind` has the parts of the directive, and `name` that of a critical one.
+// `between`: more of the directive's loops are in there, and no others may be.
 #[derive(Copy)]
-pub struct:OmpBody = { int64:first; int64:count; int64:own; int64:braces; bool:is_loop; int64:what; int64:k; int64:heads; int64:head_count; int64:together; int64:kind; SymId:name; };
+pub struct:OmpBody = { int64:first; int64:count; int64:own; int64:braces; bool:is_loop; int64:what; int64:k; int64:heads; int64:head_count; int64:together; int64:kind; SymId:name; bool:between; };
+// A `begin declare target` or `begin assumes` whose `end` hasn't come: 1 or 2.
+#[derive(Copy)]
+pub struct:OmpPair = { int64:what; Loc:loc; };
 #[derive(Copy)]
 pub struct:OmpHead = { SymId:name; bool:down; bool:points; };
 #[derive(Copy)]
@@ -252,10 +259,11 @@ pub struct:OmpRoom = { SymId:name; int64:first; int64:count; int64:align; int64:
 pub struct:OmpMark = { SymId:name; int64:k; };
 
 // What `match(...)` and `when(...)` ask for: see parse/omp_variants.npk. `around` has the parts of directives, ten bits for each of them.
+// `asked` is where a condition is, in `omp_tokens`, that only the running program knows, and `device` where the number of a device is.
 #[derive(Copy)]
-pub struct:Selector = { bool:out; bool:kind; bool:arch; int64:cpu; int64:isas; int64:around; int64:count; int64:points; };
+pub struct:Selector = { bool:out; bool:kind; bool:arch; int64:cpu; int64:isas; int64:around; int64:count; int64:points; int64:asked; int64:asked_count; int64:device; int64:device_count; };
 #[derive(Copy)]
-pub struct:Variant = { SymId:of; DeclId:fun; Selector:asks; Loc:loc; };
+pub struct:Variant = { SymId:of; DeclId:fun; Selector:asks; Loc:loc; int64:appended; };              // `appended`: how many more arguments it gets
 
 // `#pragma omp declare reduction`
 #[derive(Copy)]
@@ -398,6 +406,7 @@ pub struct:Decl = {
     int64:gives_aligned; // the attribute `assume_aligned`: how far what it returns is aligned, or 0
     int64:hints;        // attributes that LLVM goes by, a bit for each: HINT_PURE and so on
     int64:tls_model;    // of a variable that each thread has one of: how it's found, from 1 for the most general way to 4, or 0
+    bool:evened;        // `#pragma omp allocate` says how it's aligned, which `_Alignof` says nothing about
     bool:left_alone;    // the attribute `uninitialized`: nor is -ftrivial-auto-var-init
     SymId:clears;       // zero_call_used_regs("…") as LLVM calls it: which registers it clears before it goes back
     bool:weakref;       // another name for something that needn't be there
@@ -432,7 +441,7 @@ pub struct:Decl = {
 
 pub fixed Decl:BLANK_DECL = Decl{
     kind: DKind.None, name: NO_SYM, ty: NO_QT, loc: NO_LOC, depth: 0i64, linkage: Linkage.None, lasting: false, ends: 0i64, defined: false,
-    tentative: false, tls: false, param: false, changed: false, is_register: false, in_rsp: false, is_inline: false, is_extern: false, only_inline: false, gnu_inline: false, unavailable: false, deprecated: false, advice: NO_SYM, must_use: false, format: 0i64, format_arg: 0i64, nonnull: 0i64, no_string: false, was_array: false, ahead: false, sentinel: 0i64, inline_alone: false, by_gnu: false, copy_only: false, scope: 0i64, written: 0i64, owner: 0i64, home: 0i64, framed: 0i64, frame: 0i64, chained: 0i64, chosen: false, naked: false, symver: NO_SYM, not_called: NO_SYM, disliked: false, unprotected: false, guarded: false, unwatched: false, nothrow: false, cpu: 0i64, padded: 0i64, padded_before: 0i64, uncounted: false, unchecked: 0i64, says_signed: false, gives_place: false, gives_aligned: 0i64, hints: 0i64, tls_model: 0i64, left_alone: false, clears: NO_SYM, weakref: false, strongly: false, beside: 0i64, same: 0i64, implied: false, old_style: false,
+    tentative: false, tls: false, param: false, changed: false, is_register: false, in_rsp: false, is_inline: false, is_extern: false, only_inline: false, gnu_inline: false, unavailable: false, deprecated: false, advice: NO_SYM, must_use: false, format: 0i64, format_arg: 0i64, nonnull: 0i64, no_string: false, was_array: false, ahead: false, sentinel: 0i64, inline_alone: false, by_gnu: false, copy_only: false, scope: 0i64, written: 0i64, owner: 0i64, home: 0i64, framed: 0i64, frame: 0i64, chained: 0i64, chosen: false, naked: false, symver: NO_SYM, not_called: NO_SYM, disliked: false, unprotected: false, guarded: false, unwatched: false, nothrow: false, cpu: 0i64, padded: 0i64, padded_before: 0i64, uncounted: false, unchecked: 0i64, says_signed: false, gives_place: false, gives_aligned: 0i64, hints: 0i64, tls_model: 0i64, evened: false, left_alone: false, clears: NO_SYM, weakref: false, strongly: false, beside: 0i64, same: 0i64, implied: false, old_style: false,
     noreturn: false, inline_always: false, inline_never: false, used: false, seen: false, read: false, unused: false, weak: false, returns_twice: false, nocommon: false, common: false, transparent: false,
     needed: false, known: false, given: false, is_constexpr: false, ctor: 0i64, dtor: 0i64, visibility: Visibility.Unsaid, align: 0i64, v: 0u128, link_name: NO_SYM, section: NO_SYM,
     alias: NO_SYM, cleanup: NO_DECL, slot: 0i64, slot_of: 0i64, room: 0i64, attrs: 0i64, attrs_too: 0i64, asks: 0i64, asks_for_all: false, asks_by: 0i64, alone: 0i64, promises: -1i64, deferred: false, placed_by: 0i64, threadprivate: false, region: 0i64, frees: false, room_by: 0i64, room_times: 0i64, measured: false, counts: false, in_all: 0i64, rooms: 0i64, counted: 0i64, asked: false, tree: 0i64, copy_of: 0i64, init: 0i64, image: 0i64, body: 0i64

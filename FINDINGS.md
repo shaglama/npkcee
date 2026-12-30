@@ -2,7 +2,7 @@
 
 ## About Nitpick
 
-npkcee is a test of the language it's written in: 40,000 lines in 126 files, and programs of a quarter of a million lines to read. The compiler is the pinned one in [WORKSPACE.md](WORKSPACE.md).
+npkcee is a test of the language it's written in: 47,000 lines in 146 files, and programs of a quarter of a million lines to read. The compiler is the pinned one in [WORKSPACE.md](WORKSPACE.md).
 
 **No wrong code has turned up.** Every wrong answer so far was npkcee's own mistake. When npkcee did go wrong inside, Nitpick's checks stopped it: 55,000 damaged C files ended in a message or a program, except for four, where the stack or the memory ran out, and there Nitpick's `failsafe` gave the exit code that says so.
 
@@ -15,6 +15,8 @@ npkcee is a test of the language it's written in: 40,000 lines in 126 files, and
 7. **An error of the system's can't be asked for its number.** Five of them have a name in the language, and "No space left on device" isn't one, so a program can only say that something can't be written, and not why. npkcee reads the number from the four bytes that such an `Error` is, through a `wild` pointer (`number_of` in `src/driver/writing.npk`). A cast, or a function in the library that gives the number or the words, would spare a program that.
 8. **A writer whose last write failed keeps its memory**, and `nio` has nothing to let go of it. When the program then ends, the check for lost memory turns its exit code into 3. npkcee frees the buffer itself (`give_up`, in the same file).
 9. **`pass is (c) : NIL : raw f();` in a function that returns NIL** isn't refused, and `npkc` writes LLVM IR for it that LLVM refuses: `alloca void`. An `if` does the same work.
+10. **Two structs with one name in two modules, and a `List` of each.** Both can be there, as neither is `pub`. But `npkc` then writes two types called `List<Event>` into its LLVM IR, which LLVM refuses. Another name for one of them does.
+11. **Two imported functions with one name** are only a warning (`NITPICK-RESOLVE-008`): the one that comes first is taken. If that isn't the one that was meant, the message after it is about its arguments.
 
 What fitted well: `pick` over an enum that has to name every case, when a new kind of expression meant going through a list of errors rather than looking for the places; numbers that trap when they overflow, in a program that works out other programs' numbers; and the borrow checker, in code that grows lists while it reads them.
 

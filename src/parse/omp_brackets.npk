@@ -1,0 +1,186 @@
+// OpenMP's directives as attributes: `[[omp::directive(parallel for, collapse(2))]]` is `#pragma omp parallel for collapse(2)`, and `[[omp::sequence(...)]]` is some of them,
+// one after the other. `int x [[omp::decl(threadprivate)]];` is what `#pragma omp threadprivate(x)` after the declaration would be.
+//
+// So what the parser gets in their place are the tokens that it would have had for the pragmas. Nothing after this knows that there's another way to write them.
+
+mod:omp_brackets;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./omp_loops.npk".keep_tokens;
+use "./omp_meta.npk".stands_alone;
+use "./omp_nests.npk".names_declared;
+use "./omp_variants.npk".declare_variant;
+use "./omp_words.npk".*;
+use "./tokens.npk".*;
+
+func:is_called = bool(Session->:s, int64:i, int64:stop, string:name) never fails { pass raw reads(s, i, stop, name) || raw reads(s, i, stop, "__" + name + "__"); };
+
+// The parser is at `[`, after `before`. If that begins attributes of OpenMP's, it gets directives.
+pub func:omp_brackets = NIL(Session->:s, Token:before) never fails {
+    if ((raw peek(s)).kind != Tok.LBracket) { pass NIL; }
+    Token:vendor = raw peek_further(s);
+    string:word = raw spelling(s, vendor);
+    if (vendor.kind != Tok.Ident || !(raw word.eq("omp")) && !(raw word.eq("__omp__")) && !(raw word.eq("using"))) { pass NIL; }
+    Loc:loc = s.tok.loc;
+    List<Token>:all = raw list_init::<Token>(16i64);
+    int64:open = 0i64;
+    while (true) unbounded {                                    // the file ends
+        Token:t = s.tok;
+        drop list_push(@all, t);
+        if (t.kind == Tok.Eof) { break; }
+        if (raw opens(t.kind)) { open += 1i64; }
+        if (raw closes(t.kind)) { open -= 1i64; }
+        if (open == 0i64) { break; }
+        s.tok = raw next_token(s);
+    }
+    List<Token>:made = raw list_init::<Token>(2i64);
+    List<Token>:others = raw list_init::<Token>(2i64);
+    int64:first = raw keep_tokens(s, @all);
+    int64:stop = first + all.count - 2i64;
+    int64:i = first + 2i64;
+    bool:mine = false;
+    bool:whole = open == 0i64 && s.omp_tokens[stop].kind == Tok.RBracket;
+    if (whole && raw word.eq("using")) {
+        mine = raw is_called(s, i + 1i64, stop, "omp") && raw is_kind(s, i + 2i64, stop, Tok.Colon);
+        whole = mine;
+        i += 3i64;
+    }
+    bool:alone = false;                                         // the last one is about no statement
+    while (whole && i < stop) unbounded {                       // each turn reads an attribute
+        int64:next = raw next_of(s, i, stop, Tok.Comma);
+        int64:name = is (!mine && raw is_called(s, i, next, "omp") && raw is_kind(s, i + 1i64, next, Tok.ColonColon)) : i + 2i64 : i;
+        if ((mine || name > i) && raw one_of_omp(s, name, next, loc, before, @made)) { alone = made.count > 0i64 && !(raw is_called(s, name, next, "decl")) && raw is_alone(s, made[made.count - 1i64]); }
+        else if (next > i) {
+            if (others.count > 0i64) { drop list_push(@others, s.omp_tokens[is (next < stop) : next : i - 1i64]); }
+            for (int64:k in i...next) { drop list_push(@others, s.omp_tokens[k]); }
+        }
+        i = next + 1i64;
+    }
+    if (!whole) {                                               // it's for somebody else
+        s.tok = all[0i64];
+        int64:k = all.count;
+        while (k > 1i64) decreases k { k -= 1i64; drop list_push(@s.ahead, all[k]); }
+        pass NIL;
+    }
+    s.tok = raw next_token(s);
+    if (alone && others.count == 0i64) {
+        if (s.tok.kind == Tok.Semi) { s.tok = raw next_token(s); }
+        else { drop err(s, loc, SYN + 110i64, "this directive is about no statement, so there should be a `;` after it"); }
+    }
+    if (made.count > 0i64) {
+        drop list_push(@s.ahead, s.tok);
+        int64:k = made.count;
+        while (k > 1i64) decreases k { k -= 1i64; drop list_push(@s.ahead, made[k]); }
+        s.tok = made[0i64];
+    }
+    if (others.count > 0i64) {
+        // The rest are attributes as they were.
+        Token:close = all[all.count - 1i64];
+        drop list_push(@s.ahead, s.tok);
+        drop list_push(@s.ahead, close);
+        drop list_push(@s.ahead, close);
+        int64:k = others.count;
+        while (k > 0i64) decreases k { k -= 1i64; drop list_push(@s.ahead, others[k]); }
+        drop list_push(@s.ahead, all[0i64]);
+        s.tok = all[0i64];
+    }
+    // There can be more of them right after these.
+    if (s.tok.kind == Tok.LBracket && others.count == 0i64) { drop omp_brackets(s, before); }
+    pass NIL;
+};
+
+func:next_token = Token(Session->:s) never fails {
+    if (s.ahead.count > 0i64) { pass raw list_pop(@s.ahead); }
+    pass raw fetch(s);
+};
+
+func:is_alone = bool(Session->:s, Token:t) never fails { pass !(raw reads(s, t.at, t.at + t.len, "scan")) && raw stands_alone(s, t.at, t.at + t.len) && !(raw is_about_function(s, t.at, t.at + t.len)); };
+
+func:is_about_function = bool(Session->:s, int64:first, int64:last) never fails { pass raw reads(s, first, last, "declare") && (raw reads(s, first + 1i64, last, "simd") || raw reads(s, first + 1i64, last, "variant")); };
+
+// `directive(...)`, `sequence(...)` or `decl(...)`, from `i` on. False if it's something else.
+func:one_of_omp = bool(Session->:s, int64:i, int64:stop, Loc:loc, Token:before, List<Token>->:made) never fails {
+    bool:one = raw is_called(s, i, stop, "directive");
+    bool:some = raw is_called(s, i, stop, "sequence");
+    bool:decl = raw is_called(s, i, stop, "decl");
+    if (!one && !some && !decl) { pass false; }
+    int64:last = is (raw is_kind(s, i + 1i64, stop, Tok.LParen)) : (raw past_brackets(s, i + 1i64, stop)) - 1i64 : -1i64;
+    int64:first = i + 2i64;
+    if (last < first || last + 1i64 != stop) {
+        drop err(s, loc, SYN + 110i64, `there should be a directive in brackets after "&{raw spelling(s, s.omp_tokens[i])}"`);
+        pass true;
+    }
+    if (some) {
+        while (first < last) unbounded {                        // each turn reads one
+            int64:next = raw next_of(s, first, last, Tok.Comma);
+            int64:name = is (raw is_called(s, first, next, "omp") && raw is_kind(s, first + 1i64, next, Tok.ColonColon)) : first + 2i64 : first;
+            if (raw is_called(s, name, next, "decl") || !(raw one_of_omp(s, name, next, loc, before, made))) { drop err(s, loc, SYN + 110i64, "in a sequence there can be directives and sequences"); }
+            first = next + 1i64;
+        }
+        pass true;
+    }
+    // A comma can be there between the directive's name and its clauses.
+    int64:comma = raw next_of(s, first, last, Tok.Comma);
+    bool:bare = comma < last;
+    for (int64:k in first...comma) { if (s.omp_tokens[k].kind == Tok.LParen) { bare = false; } }
+    if (bare) {
+        int64:k = comma;
+        while (k > first) decreases k { s.omp_tokens[k] = s.omp_tokens[k - 1i64]; k -= 1i64; }
+        first += 1i64;
+    }
+    if (decl || raw is_about_function(s, first, last)) { pass raw declares(s, first, last, loc, before, made); }
+    drop list_push(made, Token{ kind: Tok.Omp, flags: AT_BOL, sym: NO_SYM, at: first, len: last - first, loc: loc });
+    pass true;
+};
+
+// `omp::decl(threadprivate)`: it's about the name before it, or about all that this declaration declares.
+func:declares = bool(Session->:s, int64:first, int64:last, Loc:loc, Token:before, List<Token>->:made) never fails {
+    bool:after_name = before.kind == Tok.Ident;
+    bool:places = raw reads(s, first, last, "allocate");
+    if (!places && !(raw reads(s, first, last, "threadprivate"))) {
+        if (after_name && raw reads(s, first + 1i64, last, "variant")) {
+            Result<NIL>:r = declare_variant(s, first + 2i64, last, loc);           // it's for the next function to be declared, which is this one
+            if (r.is_error) { }
+        }
+        if (!(raw reads(s, first, last, "declare"))) { drop err(s, loc, SYN + 110i64, "`omp::decl` is for threadprivate, allocate and `declare` with its kinds"); }
+        if (!after_name && !(raw reads(s, first + 1i64, last, "target"))) { drop list_push(made, Token{ kind: Tok.Omp, flags: AT_BOL, sym: NO_SYM, at: first, len: last - first, loc: loc }); }
+        pass true;
+    }
+    // The rest of the declaration comes first, so it's read up to its end here.
+    List<Token>:rest = raw list_init::<Token>(16i64);
+    int64:open = 0i64;
+    while (true) unbounded {                                    // the file ends
+        Token:t = raw next_token(s);
+        drop list_push(@rest, t);
+        if (raw opens(t.kind)) { open += 1i64; }
+        if (raw closes(t.kind)) { open -= 1i64; }
+        if (t.kind == Tok.Eof || t.kind == Tok.Semi && open == 0i64) { break; }
+    }
+    int64:from = s.omp_tokens.count;
+    Token:word = s.omp_tokens[first];
+    drop list_push(@s.omp_tokens, word);
+    word.kind = Tok.LParen;
+    drop list_push(@s.omp_tokens, word);
+    if (after_name) { drop list_push(@s.omp_tokens, before); }
+    else {
+        List<SymId>:names = raw list_init::<SymId>(2i64);
+        drop names_declared(s, @rest, 1i64, @names);
+        for (int64:i in 0i64...names.count) {
+            if (i > 0i64) { word.kind = Tok.Comma; drop list_push(@s.omp_tokens, word); }
+            drop list_push(@s.omp_tokens, Token{ kind: Tok.Ident, flags: FROM_OMP, sym: names[i], at: s.syms[names[i].i].at, len: s.syms[names[i].i].len, loc: loc });
+        }
+    }
+    word.kind = Tok.RParen;
+    drop list_push(@s.omp_tokens, word);
+    for (int64:i in first + 1i64...last) { Token:t = s.omp_tokens[i]; drop list_push(@s.omp_tokens, t); }
+    drop list_push(@s.ahead, Token{ kind: Tok.Omp, flags: AT_BOL, sym: NO_SYM, at: from, len: s.omp_tokens.count - from, loc: loc });
+    int64:k = rest.count;
+    while (k > 0i64) decreases k { k -= 1i64; drop list_push(@s.ahead, rest[k]); }
+    pass true;
+};

@@ -162,14 +162,17 @@ func:is_a_sum = bool(Session->:s, Expr:x, QT:to) never fails {
 };
 
 // A number `e` becomes a `to`, without anybody having written that.
-pub func:doubt_change = NIL(Session->:s, ExprId:e, QT:to, Loc:loc) never fails {
+pub func:doubt_change = NIL(Session->:s, ExprId:e, QT:to, Loc:loc) never fails { pass raw change_of(s, e, to, loc, false); };
+
+// `side`: it's one side of a `c ? a : b`.
+func:change_of = NIL(Session->:s, ExprId:e, QT:to, Loc:loc, bool:side) never fails {
     if (s.aside > 0i64 || s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass NIL; }
     Expr:x = s.exprs[e.i];
     QT:from = x.ty;
     if (raw number_kind(s, to) == TKind.Bool || raw is_bad(from) || from.t.i == to.t.i) { pass NIL; }
     if (x.op == EOp.Cond) {
-        drop doubt_change(s, x.b, to, loc);
-        pass raw doubt_change(s, x.c, to, loc);
+        drop change_of(s, x.b, to, loc, true);
+        pass raw change_of(s, x.c, to, loc, true);
     }
     TKind:p = raw kind_of(s, from);
     TKind:q = raw kind_of(s, to);
@@ -193,7 +196,7 @@ pub func:doubt_change = NIL(Session->:s, ExprId:e, QT:to, Loc:loc) never fails {
         if (raw is_in(have, other) && !(x.op == EOp.Int && !(raw is_unsigned(s, to)) && raw bits_of(s, from) > bits)) {
             if (!(raw is_asked(s, loc, SIGN))) { pass NIL; }
             pass raw warn_as(s, loc, SIGN, TYP + 310i64, `this goes &{raw both(s, from, to)}, and &{is (raw is_unsigned(s, to)) : "what's below 0 becomes a large number" : "a large number becomes one below 0"}`); }
-        if (x.op == EOp.Int && !(raw is_in(have, Span{ low: raw smaller(room.low, other.low), high: raw greater(room.high, other.high) }))) { pass NIL; }          // that's told of in any case
+        if (!side && x.op == EOp.Int && !(raw is_in(have, Span{ low: raw smaller(room.low, other.low), high: raw greater(room.high, other.high) }))) { pass NIL; }          // that's told of in any case
         if (p != TKind.Enum && raw is_asked(s, loc, CHANGES)) { drop warn_as(s, loc, CHANGES, TYP + 311i64, `this goes &{raw both(s, from, to)}, where not all of it fits`); }
         pass NIL;
     }

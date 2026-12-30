@@ -7,7 +7,7 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 | 0 | the build, and the tables all parts share | done, but for `npkg`, which can't build npkcee ([WORKSPACE.md](../WORKSPACE.md)) |
 | 1 | a whole compiler for programs of numbers, pointers and calls | done |
 | 2 | structs, unions, bit-fields, initializers, the calling rules, `va_arg`, inline assembly, labels as values | done |
-| 3 | conformance: c-testsuite, the torture tests, debug information, NIKOS | c-testsuite 220 of 220, torture tests 1,631 of 1,695, debug information compared with Clang's in gdb, and NIKOS's own tests on npkcee's code |
+| 3 | conformance: c-testsuite, the torture tests, debug information, NIKOS | c-testsuite 220 of 220, torture tests 1,673 of 1,695, debug information compared with Clang's in gdb, and NIKOS's own tests on npkcee's code |
 | 4 | scale: random programs, Lua, SQLite, chibicc, DOOM | Lua, SQLite, chibicc, DOOM and random programs done. 100,000 damaged programs in one go: npkcee itself failed on none |
 | 5 | chibicc through npkcee rebuilds itself, the `--elide` build, and the independent audit (WP-47), which is for another model family | the first is done, and the audit has been, on 26 December ([answers](AUDIT-ANSWERS.md)). `--elide` needs `npkg` |
 
@@ -32,7 +32,7 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | AVX-512 and later | there, with all sets up to AMX and AVX10.2. As with Clang, a vector of 32 or 64 bytes that's a named parameter of a function with `...` isn't passed as GCC does it |
 | `-Wpedantic` and `-pedantic-errors` | there. A few rare extensions are still taken without a word (*quiet*): among 1,217 lines of GCC's tests there are 171 |
 | Warnings | those of `-Wall`, `-Wextra` and many more are there. Pointers are followed from one statement to the next, and numbers aren't, so GCC finds some that depend on those. Not yet: `-Wtraditional` and `-Wtraditional-conversion`, `-Wvla-larger-than=` and `-Walloca-larger-than=`, and what `-fanalyzer` finds. A name that npkcee doesn't know adds none (*quiet*) |
-| OpenMP | there, up to 5.0 and much of 5.1 and 5.2. Not yet: `tile` and `interchange`, `interop` and `dispatch`, and `begin declare variant` |
+| OpenMP | there, with what GCC 15 has of 5.1, 5.2 and 6.0. Not yet, and not in GCC either: `interchange`, `begin declare variant`, and tiles of loops of which an inner one isn't as long every time |
 | What's refused with a message: `-fopenacc`, `-m32`, `-fsplit-stack` | not begun |
 | GCC's `__builtin_apply`, `__builtin_apply_args` and `__builtin_return` | not there |
 | The tests in `tests/*_known.txt` | each has its reason beside it |

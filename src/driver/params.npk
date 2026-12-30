@@ -1,0 +1,84 @@
+// `--param NAME=VALUE`: numbers for GCC's own optimizer. npkcee has another one, so all but one of them say nothing here. But configure scripts, and the Linux kernel's
+// makefiles, try which ones a compiler has. So a name that GCC 15 doesn't have, or a value that's no number, is a mistake here as well.
+
+mod:params;
+
+fixed string[50]:NAMES = [
+    " align-loop-iterations align-threshold analyzer-bb-explosion-factor analyzer-max-constraints analyzer-max-enodes-for-full-dump analyzer-max-enodes-per-program-point ",
+    " analyzer-max-infeasible-edges analyzer-max-recursion-depth analyzer-max-svalue-depth analyzer-min-snodes-for-call-summary analyzer-text-art-ideal-canvas-width ",
+    " analyzer-text-art-string-ellipsis-head-len analyzer-text-art-string-ellipsis-tail-len analyzer-text-art-string-ellipsis-threshold asan-globals ",
+    " asan-instrument-allocas asan-instrument-reads asan-instrument-writes asan-instrumentation-with-call-threshold asan-kernel-mem-intrinsic-prefix asan-memintrin ",
+    " asan-stack asan-use-after-return avg-loop-niter avoid-fma-max-bits builtin-expect-probability builtin-string-cmp-inline-length case-values-threshold ",
+    " comdat-sharing-probability constructive-interference-size cxx-max-namespaces-for-diagnostic-help cycle-accurate-model destructive-interference-size ",
+    " dse-max-alias-queries-per-store dse-max-object-size early-inlining-insns file-cache-files file-cache-lines fsm-scale-path-stmts fully-pipelined-fma ",
+    " gcse-after-reload-critical-fraction gcse-after-reload-partial-fraction gcse-cost-distance-ratio gcse-unrestricted-cost ggc-min-expand ggc-min-heapsize ",
+    " gimple-fe-computed-hot-bb-threshold graphite-allow-codegen-errors graphite-max-arrays-per-scop graphite-max-nb-scop-params hardcfr-max-blocks ",
+    " hardcfr-max-inline-blocks hash-table-verification-limit hot-bb-count-fraction hot-bb-count-ws-permille hot-bb-frequency-fraction hwasan-instrument-allocas ",
+    " hwasan-instrument-mem-intrinsics hwasan-instrument-reads hwasan-instrument-stack hwasan-instrument-writes hwasan-random-frame-tag inline-heuristics-hint-percent ",
+    " inline-min-speedup inline-unit-growth integer-share-limit ipa-cp-eval-threshold ipa-cp-large-unit-insns ipa-cp-loop-hint-bonus ipa-cp-max-recursive-depth ",
+    " ipa-cp-min-recursive-probability ipa-cp-profile-count-base ipa-cp-recursion-penalty ipa-cp-recursive-freq-factor ipa-cp-single-call-penalty ipa-cp-unit-growth ",
+    " ipa-cp-value-list-size ipa-jump-function-lookups ipa-max-aa-steps ipa-max-agg-items ipa-max-loop-predicates ipa-max-param-expr-ops ipa-max-switch-predicate-bounds ",
+    " ipa-sra-deref-prob-threshold ipa-sra-max-replacements ipa-sra-ptr-growth-factor ipa-sra-ptrwrap-growth-factor ira-consider-dup-in-all-alts ira-loop-reserved-regs ",
+    " ira-max-conflict-table-size ira-max-loops-num ira-simple-lra-insn-threshold iv-always-prune-cand-set-bound iv-consider-all-candidates-bound iv-max-considered-uses ",
+    " jump-table-max-growth-ratio-for-size jump-table-max-growth-ratio-for-speed l1-cache-line-size l1-cache-size l2-cache-size large-function-growth large-function-insns ",
+    " large-stack-frame large-stack-frame-growth large-unit-insns lazy-modules lim-expensive logical-op-non-short-circuit loop-block-tile-size ",
+    " loop-interchange-max-num-stmts loop-interchange-stride-ratio loop-invariant-max-bbs-in-loop loop-max-datarefs-for-datadeps loop-versioning-max-inner-insns ",
+    " loop-versioning-max-outer-insns lra-inheritance-ebb-probability-cutoff lra-max-considered-reload-pseudos lto-max-locality-partition lto-max-partition ",
+    " lto-max-streaming-parallelism lto-min-partition lto-partition-locality-frequency-cutoff lto-partition-locality-size-cutoff lto-partitions max-average-unrolled-insns ",
+    " max-combine-insns max-combine-search-insns max-completely-peel-loop-nest-depth max-completely-peel-times max-completely-peeled-insns max-crossjump-edges ",
+    " max-cse-insns max-cse-path-length max-cselib-memory-locations max-debug-marker-count max-delay-slot-insn-search max-delay-slot-live-search ",
+    " max-dse-active-local-stores max-early-inliner-iterations max-fields-for-field-sensitive max-find-base-term-values max-fsm-thread-path-insns max-gcse-insertion-ratio ",
+    " max-gcse-memory max-goto-duplication-insns max-grow-copy-bb-insns max-hoist-depth max-inline-functions-called-once-insns max-inline-functions-called-once-loop-depth ",
+    " max-inline-insns-auto max-inline-insns-recursive max-inline-insns-recursive-auto max-inline-insns-single max-inline-insns-size max-inline-insns-small ",
+    " max-inline-recursive-depth max-inline-recursive-depth-auto max-isl-operations max-iterations-computation-cost max-iterations-to-track ",
+    " max-jump-thread-duplication-stmts max-jump-thread-paths max-last-value-rtl max-loop-header-insns max-modulo-backtrack-attempts max-partial-antic-length ",
+    " max-peel-branches max-peel-times max-peeled-insns max-pending-list-length max-pipeline-region-blocks max-pipeline-region-insns max-pow-sqrt-depth ",
+    " max-predicted-iterations max-reload-search-insns max-rtl-if-conversion-insns max-rtl-if-conversion-predictable-cost max-rtl-if-conversion-unpredictable-cost ",
+    " max-sched-extend-regions-iters max-sched-insn-conflict-delay max-sched-ready-insns max-sched-region-blocks max-sched-region-insns max-slsr-cand-scan ",
+    " max-speculative-devirt-maydefs max-ssa-name-query-depth max-store-chains-to-track max-stores-to-merge max-stores-to-sink max-stores-to-track ",
+    " max-tail-merge-comparisons max-tail-merge-iterations max-tracked-strlens max-tree-if-conversion-phi-args max-unroll-times max-unrolled-insns max-unswitch-depth ",
+    " max-unswitch-insns max-variable-expansions-in-unroller max-vartrack-expr-depth max-vartrack-reverse-op-size max-vartrack-size min-crossjump-insns ",
+    " min-inline-recursive-probability min-insn-to-prefetch-ratio min-loop-cond-split-prob min-nondebug-insn-uid min-pagesize min-size-for-stack-sharing min-spec-prob ",
+    " min-vect-loop-bound modref-max-accesses modref-max-adjustments modref-max-bases modref-max-depth modref-max-escape-points modref-max-refs modref-max-tests ",
+    " openacc-kernels openacc-privatization parloops-chunk-size parloops-min-per-thread parloops-schedule partial-inlining-entry-probability phiopt-factor-max-stmts-live ",
+    " predictable-branch-outcome prefetch-dynamic-strides prefetch-latency prefetch-min-insn-to-mem-ratio prefetch-minimum-stride profile-func-internal-id ranger-debug ",
+    " ranger-logical-depth ranger-recompute-depth relation-block-limit rpo-vn-max-loop-depth sccvn-max-alias-queries-per-access scev-max-expr-complexity scev-max-expr-size ",
+    " sched-autopref-queue-depth sched-mem-true-dep-cost sched-pressure-algorithm sched-spec-prob-cutoff sched-state-edge-prob-cutoff selsched-insns-to-rename ",
+    " selsched-max-lookahead selsched-max-sched-times simultaneous-prefetches sink-frequency-threshold sms-dfa-history sms-loop-average-count-threshold sms-max-ii-factor ",
+    " sms-min-sc sra-max-propagations sra-max-scalarization-size-Osize sra-max-scalarization-size-Ospeed ssa-name-def-chain-limit ssp-buffer-size ",
+    " stack-clash-protection-guard-size stack-clash-protection-probe-interval store-forwarding-max-distance store-merging-allow-unaligned store-merging-max-size ",
+    " switch-conversion-max-branch-ratio switch-lower-slow-alg-max-cases threader-debug tm-max-aggregate-size tracer-dynamic-coverage tracer-dynamic-coverage-feedback ",
+    " tracer-max-code-growth tracer-min-branch-probability tracer-min-branch-probability-feedback tracer-min-branch-ratio transitive-relations-work-bound ",
+    " tree-reassoc-width tsan-distinguish-volatile tsan-instrument-func-entry-exit uninit-control-dep-attempts uninit-max-chain-len uninit-max-num-chains ",
+    " uninit-max-prune-work uninlined-function-insns uninlined-function-time uninlined-thunk-insns uninlined-thunk-time unlikely-bb-count-fraction unroll-jam-max-unroll ",
+    " unroll-jam-min-percent use-after-scope-direct-emission-threshold use-canonical-types vect-epilogues-nomask vect-force-slp vect-induction-float ",
+    " vect-inner-loop-cost-factor vect-max-layout-candidates vect-max-peeling-for-alignment vect-max-version-for-alias-checks vect-max-version-for-alignment-checks ",
+    " vect-partial-vector-usage vrp-block-limit vrp-sparse-threshold vrp-switch-limit vrp-vector-threshold x86-stlf-window-ninsns x86-stv-max-visits "
+];
+
+fixed string:WITH_WORDS = " openacc-kernels openacc-privatization parloops-schedule ";
+
+func:has = bool(string:all, string:name) never fails {
+    if (name.len == 0i64) { pass false; }
+    int64:i = 0i64;
+    while (i + name.len + 1i64 < all.len) decreases all.len - i {       // each name has a space on both sides
+        i += 1i64;
+        if (all.ptr[i - 1i64] == 32u8 && all.ptr[i + name.len] == 32u8 && raw name.eq(string_slice(all, i, i + name.len) ?| "")) { pass true; }
+    }
+    pass false;
+};
+
+// What's wrong with `given`, or nothing.
+pub func:param_wrong = string(string:given) never fails {
+    int64:eq = 0i64;
+    while (eq < given.len && given.ptr[eq] != 61u8) decreases given.len - eq { eq += 1i64; }
+    string:name = (string_slice(given, 0i64, eq) ?| "") + "";
+    bool:known = false;
+    for (int64:i in 0i64...50i64) { if (raw has(NAMES[i], name)) { known = true; } }
+    if (!known) { pass `npkcee: GCC has no "--param &{name}", so npkcee hasn't either`; }
+    if (raw has(WITH_WORDS, name)) { pass ""; }
+    bool:number = eq + 1i64 < given.len;
+    for (int64:i in eq + 1i64...given.len) { if (given.ptr[i] < 48u8 || given.ptr[i] > 57u8) { number = false; } }
+    if (!number) { pass `npkcee: "--param &{name}" needs a number: "--param &{name}=N"`; }
+    pass "";
+};

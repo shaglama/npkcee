@@ -11,7 +11,9 @@ use "../contracts/c_tokens.npk".*;
 use "../source/intern.npk".*;
 use "./complex_ops.npk".*;
 use "./convert.npk".*;
+use "./mathematics.npk".*;
 use "./operators.npk".*;
+use "./softfloat.npk".*;
 use "./types.npk".*;
 use "./wide.npk".*;
 
@@ -241,10 +243,80 @@ pub func:text_length = int64(Session->:s, ExprId:e) never fails {
     pass -1i64;
 };
 
+// `sinf` is `sin`, and `sinf128` too. Is there nothing else in `name`?
+func:is_kind_of = bool(string:name, string:of) never fails {
+    if (name.len < of.len || !(raw of.eq(string_slice(name, 0i64, of.len) ?| ""))) { pass false; }
+    string:end_of = (string_slice(name, of.len, name.len) ?| "") + "";
+    string[10]:ends = [ "", "f", "l", "f16", "f32", "f64", "f128", "f32x", "f64x", "q" ];
+    for (int64:i in 0i64...10i64) { if (raw end_of.eq(ends[i])) { pass true; } }
+    pass false;
+};
+
+// What <math.h>, and some of <ctype.h>, gives for numbers that are known now, or NO_EXPR.
+func:number_function = ExprId(Session->:s, Expr:x, string:name, ExprId:first) never fails {
+    if (x.count > 3i64 || s.rounds) { pass NO_EXPR; }
+    if (raw is_int(s, first)) {
+        if (x.count != 1i64) { pass NO_EXPR; }
+        int64:c = raw small_value(s, first);
+        if (raw name.eq("isdigit")) { pass raw int_of(s, is (c >= 48i64 && c <= 57i64) : 1i64 : 0i64, T_INT, x.loc); }
+        if (raw name.eq("isascii")) { pass raw int_of(s, is (c >= 0i64 && c < 128i64) : 1i64 : 0i64, T_INT, x.loc); }
+        if (raw name.eq("toascii")) { pass raw int_of(s, c & 127i64, T_INT, x.loc); }
+        pass NO_EXPR;
+    }
+    if (s.exprs[first.i].op != EOp.Flt || raw is_decimal(s, raw type_of(s, first))) { pass NO_EXPR; }
+    FKind:from = raw float_kind(s, raw type_of(s, first));
+    Real[3]:given = [ raw real_of(s, first), raw real_zero(false), raw real_zero(false) ];
+    ExprId:second = is (x.count > 1i64) : raw settled(s, s.elist[x.n + 1i64], true) : NO_EXPR;
+    Real:one = given[0i64];
+    if (x.count == 2i64 && raw is_int(s, second) && (raw is_kind_of(name, "ldexp") || raw is_kind_of(name, "scalbn") || raw is_kind_of(name, "scalbln"))) {
+        int64:n = raw small_value(s, second);
+        if (n > 100000i64 || n < -100000i64) { pass NO_EXPR; }
+        one.exp += n;
+        Answer:r = is (one.class == Class.Finite) : raw as_it_is(one, raw float_kind(s, x.ty)) : raw known_as(one);
+        pass is (r.known) : raw float_expr(s, r.value, x.ty, x.loc) : NO_EXPR;
+    }
+    if (raw is_integer(s, x.ty)) {
+        // Rounded to a whole number, which has to fit.
+        if (x.count != 1i64 || one.class == Class.Nan || one.class == Class.Infinite) { pass NO_EXPR; }
+        if (raw is_kind_of(name, "ilogb")) { pass is (one.class == Class.Zero) : NO_EXPR : raw int_of(s, one.exp, T_INT, x.loc); }
+        string[10]:rounders = [ "lround", "llround", "iround", "lfloor", "llfloor", "ifloor", "lceil", "llceil", "iceil", "" ];
+        string[10]:by = [ "round", "round", "round", "floor", "floor", "floor", "ceil", "ceil", "ceil", "" ];
+        for (int64:i in 0i64...9i64) {
+            if (!(raw is_kind_of(name, rounders[i]))) { continue; }
+            Answer:r = raw worked_out(raw place_in_names(by[i]), one, given[1i64], given[2i64], from);
+            Whole:w = raw to_integer(r.value);
+            if (!r.known || !w.fits) { pass NO_EXPR; }
+            uint128:v = raw fitted(s, w.value, x.ty);
+            pass is (v == w.value) : raw int_expr(s, v, x.ty, x.loc) : NO_EXPR;
+        }
+        pass NO_EXPR;
+    }
+    if (!(raw is_float(s, x.ty)) || raw is_decimal(s, x.ty)) { pass NO_EXPR; }
+    if (x.count == 1i64 && raw is_kind_of(name, "fabs")) { one.neg = false; pass raw float_expr(s, one, x.ty, x.loc); }
+    for (int64:i in 0i64...NAMES_COUNT) {
+        if (!(raw is_kind_of(name, NAMES[i]))) { continue; }
+        int64:many = is (i < ONE_NUMBER) : 1i64 : (is (i == NAMES_COUNT - 1i64) : 3i64 : 2i64);
+        if (x.count != many) { pass NO_EXPR; }
+        for (int64:k in 1i64...many) {
+            ExprId:other = raw settled(s, s.elist[x.n + k], true);
+            if (s.exprs[other.i].op != EOp.Flt || raw is_decimal(s, raw type_of(s, other))) { pass NO_EXPR; }
+            given[k] = raw real_of(s, other);
+        }
+        FKind:to = raw float_kind(s, x.ty);
+        Answer:r = is (raw NAMES[i].eq("nextafter")) : raw next_after(given[0i64], given[1i64], to) : raw worked_out(i, given[0i64], given[1i64], given[2i64], to);
+        pass is (r.known) : raw float_expr(s, r.value, x.ty, x.loc) : NO_EXPR;
+    }
+    pass NO_EXPR;
+};
+
 // What a function of the library gives for text that's known now: GCC and Clang take these before the program starts.
-pub func:library_value = ExprId(Session->:s, ExprId:e) never fails {
+pub func:library_value = ExprId(Session->:s, ExprId:e) never fails { pass raw library_value_as(s, e, NO_QT); };
+
+// `ty` is what a float function's value goes to, where no library has one for that type.
+pub func:library_value_as = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
     Expr:x = s.exprs[e.i];
     if (x.op != EOp.Call) { pass e; }
+    if (ty.t.i != 0i64 && raw is_float(s, x.ty)) { x.ty = ty; } else if (x.written == EOp.Cast && raw is_float(s, x.ty)) { pass e; }
     Expr:f = s.exprs[x.a.i];
     if (f.op == EOp.AddrOf) { f = s.exprs[f.a.i]; }
     if (f.op != EOp.Fun || x.count == 0i64) { pass e; }
@@ -252,6 +324,10 @@ pub func:library_value = ExprId(Session->:s, ExprId:e) never fails {
     ExprId:first = raw settled(s, s.elist[x.n], true);
     if (x.count == 1i64 && (raw sym_reads(s, name, "abs") || raw sym_reads(s, name, "labs") || raw sym_reads(s, name, "llabs")) && raw is_int(s, first)) {
         pass is ((s.exprs[first.i].v =>! int128) < 0i128) : raw int_expr(s, 0u128 -% s.exprs[first.i].v, x.ty, x.loc) : first;
+    }
+    if (raw is_float(s, raw type_of(s, first)) || raw is_int(s, first)) {
+        ExprId:known = raw number_function(s, x, raw name_of(s, name) + "", first);
+        if (known.i != 0i64) { pass known; }
     }
     Fixed:a = raw fixed_value(s, s.elist[x.n]);
     if (x.count == 1i64 && raw sym_reads(s, name, "strlen")) {
@@ -296,7 +372,11 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
             if (x.bi == Builtin.ConstantP) { pass raw int_of(s, 0i64, T_INT, x.loc); }
             if (x.bi == Builtin.ObjectSize || x.bi == Builtin.DynamicObjectSize) { pass raw int_of(s, is (s.exprs[s.elist[x.n + 1i64].i].v == 2u128) : 0i64 : -1i64, T_ULONG, x.loc); }
         },
-        (EOp.Call) { if (given && !s.opt.no_builtin) { pass raw library_value(s, e); } },
+        (EOp.Call) {
+            if (s.opt.no_builtin || s.for_length) { pass e; }
+            ExprId:v = raw library_value(s, e);
+            pass is (v.i != e.i) : raw loosened(s, v, true) : e;
+        },
         (EOp.Load) {
             Expr:from = s.exprs[x.a.i];
             if ((from.op == EOp.Var || from.op == EOp.Compound) && (given && s.decls[from.n].given || s.decls[from.n].known)) {

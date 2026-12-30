@@ -71,109 +71,160 @@ func:sort_of = uint8(Session->:s, int64:v) never fails {
     pass is (both == 0u8) : OTHER : both;
 };
 
-// What the pointer in `slot` is after the block `b`, when it was `before`. With `tells` it says what it finds on the way.
-func:through = uint8(Session->:s, int64:b, int64:slot, uint8:before, bool:tells, bool:merges) never fails {
-    uint8:now = before;
-    bool:at_once = merges;                  // no condition was in between, which could go together with the one that made it null
-    for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
-        Ins:x = s.cir.ins[i];
-        if (x.op != IOp.Load && x.op != IOp.Store) { continue; }
-        if (x.op == IOp.Store && s.cir.ins[x.a].op == IOp.SlotAddr && s.cir.ins[x.a].n == slot) { now = raw sort_of(s, x.b); at_once = true; continue; }
-        if (raw leads_from(s, x.a) != slot) { continue; }
+// What happens to the pointer in a slot, in the order in which it does: something is put there, or somebody goes where it leads.
+#[derive(Copy)]
+struct:Deed = { int64:block; int64:slot; uint8:puts; Loc:loc; int64:next; };           // `puts` is 0 where it's used. `next` is the same slot's next one
+
+struct:Story = {
+    List<Deed>:events;
+    List<int64>:first;      // of each slot, or -1
+    List<int64>:last;
+    List<int64>:succ;       // the blocks after each one
+    List<int64>:succ_first;
+    List<int64>:pred;       // and those before it
+    List<int64>:pred_first;
+    List<int64>:asked;      // the slot that a block's last condition asks about, as asks_of has it
+    List<int64>:here;       // for the slot that's looked at: each block's first event, or -1
+    List<uint8>:before;     // and what the pointer is at its start and at its end
+    List<uint8>:after;
+};
+
+func:note_event = NIL(Story->:w, Deed:e) never fails {
+    int64:n = w.events.count;
+    drop list_push(@w.events, e);
+    if (w.first[e.slot] < 0i64) { w.first[e.slot] = n; } else { w.events[w.last[e.slot]].next = n; }
+    w.last[e.slot] = n;
+    pass NIL;
+};
+
+func:begin_story = Story(Session->:s, Trail->:t) never fails {
+    int64:blocks = s.cir.blocks.count;
+    Story:w = Story{
+        events: raw list_init::<Deed>(64i64), first: raw list_init::<int64>(s.cir.slots.count), last: raw list_init::<int64>(s.cir.slots.count), succ: raw list_init::<int64>(blocks),
+        succ_first: raw list_init::<int64>(blocks + 1i64), pred: raw list_init::<int64>(blocks), pred_first: raw list_init::<int64>(blocks + 1i64), asked: raw list_init::<int64>(blocks),
+        here: raw list_init::<int64>(blocks), before: raw list_init::<uint8>(blocks), after: raw list_init::<uint8>(blocks) };
+    for (int64:i in 0i64...s.cir.slots.count) { drop list_push(@w.first, -1i64); drop list_push(@w.last, -1i64); }
+    for (int64:b in 0i64...blocks) {
+        drop list_push(@w.succ_first, w.succ.count);
+        drop list_push(@w.pred_first, 0i64);
+        drop list_push(@w.asked, 0i64);
+        drop list_push(@w.here, -1i64);
+        drop list_push(@w.before, 0u8);
+        drop list_push(@w.after, 0u8);
+        if (b == 0i64 || !s.cir.blocks[b].reached) { continue; }
+        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+            Ins:x = s.cir.ins[i];
+            if (x.op != IOp.Load && x.op != IOp.Store) { continue; }
+            if (x.op == IOp.Store && s.cir.ins[x.a].op == IOp.SlotAddr) {
+                if (!t.open[s.cir.ins[x.a].n]) { uint8:kind = raw sort_of(s, x.b); drop note_event(@w, Deed{ block: b, slot: s.cir.ins[x.a].n, puts: kind, loc: x.loc, next: -1i64 }); }
+                continue;
+            }
+            int64:slot = raw leads_from(s, x.a);
+            if (slot != 0i64 && !t.open[slot]) { drop note_event(@w, Deed{ block: b, slot: slot, puts: 0u8, loc: x.loc, next: -1i64 }); }
+        }
+        drop successors(s, b, @w.succ);
+        Ins:e = s.cir.ins[s.cir.blocks[b].stop - 1i64];
+        if (e.op == IOp.CondBr && e.n != e.m) { int64:which = raw asks_of(s, e.a); w.asked[b] = which; }
+    }
+    drop list_push(@w.succ_first, w.succ.count);
+    drop list_push(@w.pred_first, 0i64);
+    for (int64:i in 0i64...w.succ.count) { w.pred_first[w.succ[i] + 1i64] = w.pred_first[w.succ[i] + 1i64] + 1i64; drop list_push(@w.pred, 0i64); }
+    for (int64:b in 0i64...blocks) { w.pred_first[b + 1i64] = w.pred_first[b + 1i64] + w.pred_first[b]; }
+    List<int64>:next = raw list_init::<int64>(blocks);
+    for (int64:b in 0i64...blocks) { drop list_push(@next, w.pred_first[b]); }
+    for (int64:b in 0i64...blocks) { for (int64:i in w.succ_first[b]...w.succ_first[b + 1i64]) { int64:to = w.succ[i]; w.pred[next[to]] = b; next[to] = next[to] + 1i64; } }
+    pass w;
+};
+
+// What the pointer is after the block `b`. With `tells` it says what it finds on the way.
+func:through = uint8(Session->:s, Story->:w, int64:b, int64:slot, bool:tells) never fails {
+    uint8:now = w.before[b];
+    bool:at_once = tells && raw merges_here(w, b);                  // no condition was in between, which could go together with the one that made it null
+    int64:i = w.here[b];
+    while (i >= 0i64 && w.events[i].block == b) unbounded {         // each is after the one before
+        Deed:e = w.events[i];
+        i = e.next;
+        if (e.puts != 0u8) { now = e.puts; at_once = true; continue; }
         // Each way with a null pointer ends here.
-        if (tells && now != 0u8 && now != OTHER && x.loc.v != 0i64 && ((now & OTHER) == 0u8 || (now & MADE_NULL) != 0u8 && at_once) && raw is_asked(s, x.loc, NOTHING)) {
+        if (tells && now != 0u8 && now != OTHER && e.loc.v != 0i64 && ((now & OTHER) == 0u8 || (now & MADE_NULL) != 0u8 && at_once) && raw is_asked(s, e.loc, NOTHING)) {
             int64:d = s.cir.slots[slot].decl;
             string:name = is (d > 0i64 && s.decls[d].name.i != 0i64) : `"&{raw name_of(s, s.decls[d].name)}"` : "this pointer" + "";
-            drop warn_as(s, x.loc, NOTHING, TYP + 406i64, is ((now & OTHER) == 0u8) : `&{name} is a null pointer here, so it points at nothing` : `&{name} can be a null pointer here, and then it points at nothing`);
+            drop warn_as(s, e.loc, NOTHING, TYP + 406i64, is ((now & OTHER) == 0u8) : `&{name} is a null pointer here, so it points at nothing` : `&{name} can be a null pointer here, and then it points at nothing`);
         }
         now = OTHER;
     }
     pass now;
 };
 
-func:follow_pointer = NIL(Session->:s, int64:slot, List<uint8>->:state) never fails {
-    for (int64:b in 0i64...s.cir.blocks.count) { (<-state)[b] = 0u8; }
-    List<int64>:left = raw list_init::<int64>(16i64);
-    (<-state)[1i64] = OTHER;
-    drop list_push(@left, 1i64);
-    while (left.count > 0i64) unbounded {               // a block comes again only when more is known of it, three times at most
-        int64:b = left[left.count - 1i64];
-        drop list_truncate(@left, left.count - 1i64);
-        uint8:out = raw through(s, b, slot, (<-state)[b], false, false);
-        List<int64>:next = raw list_init::<int64>(4i64);
-        drop successors(s, b, @next);
-        Ins:e = s.cir.ins[s.cir.blocks[b].stop - 1i64];
-        int64:asked = is (e.op == IOp.CondBr && next.count == 2i64 && next[0i64] != next[1i64]) : raw asks_of(s, e.a) : 0i64;
-        for (int64:i in 0i64...next.count) {
-            uint8:one = out;
-            if (asked == slot || asked == 0i64 - slot) {
-                bool:is_null_here = (asked < 0i64) == (i == 0i64);
-                if (is_null_here) { one = is ((out & MADE_NULL) != 0u8) : MADE_NULL : SAID_NULL; }
-                else { one = out & OTHER; if (one == 0u8) { continue; } }       // nobody comes this way
-            }
-            uint8:both = (<-state)[next[i]] | one;
-            if (both != (<-state)[next[i]]) { (<-state)[next[i]] = both; drop list_push(@left, next[i]); }
-        }
-    }
-    for (int64:o in 0i64...s.cir.order.count) {
-        int64:b = s.cir.order[o];
-        if (s.cir.blocks[b].reached && (<-state)[b] != 0u8 && (<-state)[b] != OTHER || b == 1i64 || raw makes_null(s, b, slot)) { discard(raw through(s, b, slot, (<-state)[b], true, raw merges_here(s, b, slot, state))); }
-    }
-    pass NIL;
-};
-
 // Do ways come together in this block, of which one brings a null pointer and another one doesn't? Or in one that only goes on to this one.
-func:merges_here = bool(Session->:s, int64:b, int64:slot, List<uint8>->:state) never fails {
+func:merges_here = bool(Story->:w, int64:b) never fails {
     int64:at = b;
     for (int64:turn in 0i64...8i64) {
         int64:nulls = 0i64;
         int64:others = 0i64;
-        int64:only = 0i64;
-        int64:count = 0i64;
-        for (int64:p in 1i64...s.cir.blocks.count) {
-            if (!s.cir.blocks[p].reached || (<-state)[p] == 0u8 && p != 1i64) { continue; }
-            List<int64>:next = raw list_init::<int64>(4i64);
-            drop successors(s, p, @next);
-            bool:leads = false;
-            for (int64:i in 0i64...next.count) { if (next[i] == at) { leads = true; } }
-            if (!leads) { continue; }
-            uint8:out = raw through(s, p, slot, (<-state)[p], false, false);
+        for (int64:i in w.pred_first[at]...w.pred_first[at + 1i64]) {
+            uint8:out = w.after[w.pred[i]];
             if (out == MADE_NULL) { nulls += 1i64; } else if ((out & OTHER) != 0u8) { others += 1i64; }
-            count += 1i64;
-            only = is (next.count == 1i64) : p : 0i64;
         }
         if (nulls > 0i64 && others > 0i64) { pass true; }
-        if (count != 1i64 || only == 0i64) { pass false; }
-        at = only;
+        if (w.pred_first[at + 1i64] - w.pred_first[at] != 1i64) { pass false; }
+        at = w.pred[w.pred_first[at]];
+        if (w.succ_first[at + 1i64] - w.succ_first[at] != 1i64) { pass false; }
     }
     pass false;
 };
 
-func:makes_null = bool(Session->:s, int64:b, int64:slot) never fails {
-    if (!s.cir.blocks[b].reached) { pass false; }
-    for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
-        Ins:x = s.cir.ins[i];
-        if (x.op == IOp.Store && s.cir.ins[x.a].op == IOp.SlotAddr && s.cir.ins[x.a].n == slot && raw sort_of(s, x.b) != OTHER) { pass true; }
+func:follow_pointer = NIL(Session->:s, Story->:w, int64:slot) never fails {
+    int64:blocks = s.cir.blocks.count;
+    for (int64:b in 0i64...blocks) { w.before[b] = 0u8; w.after[b] = 0u8; }
+    int64:e = w.first[slot];
+    while (e >= 0i64) unbounded { int64:b = w.events[e].block; if (w.here[b] < 0i64) { w.here[b] = e; } e = w.events[e].next; }
+    List<int64>:left = raw list_init::<int64>(16i64);
+    w.before[1i64] = OTHER;
+    drop list_push(@left, 1i64);
+    while (left.count > 0i64) unbounded {               // a block comes again only when more is known of it, three times at most
+        int64:b = left[left.count - 1i64];
+        drop list_truncate(@left, left.count - 1i64);
+        uint8:out = raw through(s, w, b, slot, false);
+        w.after[b] = out;
+        int64:asked = w.asked[b];
+        for (int64:i in w.succ_first[b]...w.succ_first[b + 1i64]) {
+            uint8:one = out;
+            if (asked == slot || asked == 0i64 - slot) {
+                bool:is_null_here = (asked < 0i64) == (i == w.succ_first[b]);
+                if (is_null_here) { one = is ((out & MADE_NULL) != 0u8) : MADE_NULL : SAID_NULL; }
+                else { one = out & OTHER; if (one == 0u8) { continue; } }       // nobody comes this way
+            }
+            int64:to = w.succ[i];
+            uint8:both = w.before[to] | one;
+            if (both != w.before[to]) { w.before[to] = both; drop list_push(@left, to); }
+        }
     }
-    pass false;
+    // In the order in which they stand in the program.
+    for (int64:o in 0i64...s.cir.order.count) {
+        int64:b = s.cir.order[o];
+        if (s.cir.blocks[b].reached && w.here[b] >= 0i64) { discard(raw through(s, w, b, slot, true)); }
+    }
+    e = w.first[slot];
+    while (e >= 0i64) unbounded { w.here[w.events[e].block] = -1i64; e = w.events[e].next; }
+    pass NIL;
 };
 
 // Is null ever put in one of these, or asked about?
 pub func:tell_of_nothing = NIL(Session->:s, DeclId:f, Trail->:t) never fails {
     if (!(raw is_asked(s, s.decls[f.i].loc, NOTHING)) || s.copying >= 0i64) { pass NIL; }
+    Story:w = raw begin_story(s, t);
     List<bool>:wanted = raw list_init::<bool>(s.cir.slots.count);
     for (int64:i in 0i64...s.cir.slots.count) { drop list_push(@wanted, false); }
-    for (int64:b in 1i64...s.cir.blocks.count) {
-        if (!s.cir.blocks[b].reached) { continue; }
-        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
-            Ins:x = s.cir.ins[i];
-            if (x.op == IOp.Store && raw sort_of(s, x.b) != OTHER && s.cir.ins[x.a].op == IOp.SlotAddr) { wanted[s.cir.ins[x.a].n] = true; }
-            if (x.op == IOp.CondBr) { int64:slot = raw asks_of(s, x.a); wanted[is (slot < 0i64) : 0i64 - slot : slot] = true; }
-        }
+    for (int64:i in 0i64...w.events.count) { if ((w.events[i].puts & MADE_NULL) != 0u8) { wanted[w.events[i].slot] = true; } }
+    for (int64:b in 0i64...s.cir.blocks.count) { int64:slot = is (w.asked[b] < 0i64) : 0i64 - w.asked[b] : w.asked[b]; wanted[slot] = true; }
+    int64:many = 0i64;
+    for (int64:i in 1i64...s.cir.slots.count) {
+        if (!wanted[i] || t.open[i] || w.first[i] < 0i64) { continue; }
+        many += 1i64;
+        if (many * s.cir.blocks.count > 100000000i64) { pass NIL; }                 // no program that somebody wrote
+        drop follow_pointer(s, @w, i);
     }
-    List<uint8>:state = raw list_init::<uint8>(s.cir.blocks.count);
-    for (int64:b in 0i64...s.cir.blocks.count) { drop list_push(@state, 0u8); }
-    for (int64:i in 1i64...s.cir.slots.count) { if (wanted[i] && !t.open[i]) { drop follow_pointer(s, i, @state); } }
     pass NIL;
 };
 

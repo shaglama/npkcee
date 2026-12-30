@@ -28,6 +28,8 @@ use "./attributes.npk".*;
 use "./declaration.npk".*;
 use "./builtins.npk".*;
 use "./expression.npk".*;
+use "./omp_meta.npk".stands_alone;
+use "./omp_nests.npk".*;
 use "./omp_words.npk".*;
 use "./openmp.npk".*;
 use "./scope.npk".*;
@@ -156,14 +158,14 @@ func:case_label = StmtId(Session->:s, bool:in_list) {
     s.labels[c.label.i].falls = falls;
     if (raw is_integer(s, ty) && !wide) {
         c.low = raw fitted(s, s.exprs[e.i].v, ty);
-        if (c.low != s.exprs[e.i].v && raw small_value(s, e) >= 0i64) { drop warn(s, loc, TYP + 130i64, `this doesn't fit in "&{raw type_text(s, ty)}", which the switch is about`); }
+        drop doubt_number(s, e, ty, 0i64);
     }
     c.high = c.low;
     if (raw at(s, Tok.Ellipsis)) { drop tell_newer(s, 26i64, s.tok.loc, SYN + 102i64, "a `case` for a range"); }
     if (raw accept(s, Tok.Ellipsis)) {
         ExprId:h = relay case_constant(s, ty);
         drop doubt_case(s, s.stmts[of], h);
-        if (raw is_integer(s, ty) && !wide) { c.high = raw fitted(s, s.exprs[h.i].v, ty); }
+        if (raw is_integer(s, ty) && !wide) { drop doubt_number(s, h, ty, 0i64); c.high = raw fitted(s, s.exprs[h.i].v, ty); }
         if (wide) { c.last = h; }
         bool:upside_down = is (wide) : raw wide_order(raw wide_value(s, h), raw wide_value(s, e), raw is_unsigned(s, ty)) < 0i64 : is (raw is_unsigned(s, ty)) : c.high < c.low : (c.high =>! int128) < (c.low =>! int128);
         if (upside_down) { drop warn(s, loc, TYP + 131i64, "this range has nothing in it"); counts = false; }
@@ -266,6 +268,7 @@ func:with_head = StmtId(Session->:s, Chain->:c, StmtId:id, Loc:loc) never fails 
 
 // What stands in the brackets of an `if` or a switch: C2y lets it declare something first, and take what that has for the condition.
 func:head = ExprId(Session->:s, Chain->:c, bool:truth) {
+    Loc:open = s.tok.loc;
     relay expect(s, Tok.LParen, `"("`);
     ExprId:e = NO_EXPR;
     Spec:before = raw no_spec(s.tok.loc);
@@ -278,7 +281,7 @@ func:head = ExprId(Session->:s, Chain->:c, bool:truth) {
         s.head_value = NO_EXPR;
     }
     if (e.i == 0i64) { e = relay expression(s); }
-    e = is (truth) : raw condition(s, e) : raw value_of(s, e);
+    e = is (truth) : raw condition(s, e, open) : raw value_of(s, e);
     drop doubt_order(s, e);
     relay expect(s, Tok.RParen, `")"`);
     pass e;
@@ -321,8 +324,9 @@ func:loop_body = StmtId(Session->:s, string:word, Loc:loc) {
 };
 
 func:bracketed_condition = ExprId(Session->:s) {
+    Loc:open = s.tok.loc;
     relay expect(s, Tok.LParen, `"("`);
-    ExprId:e = raw condition(s, relay expression(s));
+    ExprId:e = raw condition(s, relay expression(s), open);
     drop doubt_order(s, e);
     relay expect(s, Tok.RParen, `")"`);
     pass e;
@@ -359,7 +363,7 @@ func:rest_of_for = StmtId(Session->:s, Loc:loc) {
         st.s1 = raw add_stmt(s, first);
         relay expect(s, Tok.Semi, `";"`);
     }
-    if (!(raw at(s, Tok.Semi))) { st.a = raw condition(s, relay expression(s)); drop doubt_order(s, st.a); }
+    if (!(raw at(s, Tok.Semi))) { st.a = raw condition(s, relay expression(s), loc); drop doubt_order(s, st.a); }
     relay expect(s, Tok.Semi, `";"`);
     if (!(raw at(s, Tok.RParen))) { st.b = raw unread_value(s, relay expression(s)); drop doubt_statement(s, st.b, s.exprs[st.b.i].loc); drop doubt_order(s, st.b); }
     relay expect(s, Tok.RParen, `")"`);
@@ -612,9 +616,14 @@ pub func:block_items = StmtId(Session->:s) {
         int64:rounds = s.rounds_open.count;
         int64:lenient = s.lenient;
         int64:braces = s.braces;
+        int64:open = s.omp_open.count; int64:rest = s.omp_rest.count; int64:omp_loops = s.omp_loops; bool:between = s.omp_between;
         Result<NIL>:r = block_item(s, @c);
         s.lenient = lenient;
         if (r.is_error) {
+            drop list_truncate(@s.omp_open, open);
+            drop list_truncate(@s.omp_rest, rest);
+            s.omp_loops = omp_loops;
+            s.omp_between = between;
             drop list_truncate(@s.rounds_open, rounds);
             s.nest = nest;
             s.aside = aside;
@@ -759,12 +768,28 @@ func:own_statement = StmtId(Session->:s, int64:id) {
     drop advance(s);
     int64:loops = s.omp_loops;
     s.omp_loops = is (b.is_loop) : s.breaks : -1i64;
+    bool:between = s.omp_between;
+    s.omp_between = b.between;
     int64:mark = raw open_scope(s);
     drop open_reach(s, s.scope, false);
     s.reaches[s.reach].by_omp = true;
-    StmtId:st = relay statement(s);
+    int64:reach = s.reach; int64:depth = s.scope; int64:bound = s.bindings.count; int64:nest = s.nest; int64:aside = s.aside;
+    int64:switches = s.switches; int64:rounds = s.rounds_open.count; int64:lenient = s.lenient; int64:braces = s.braces; int64:breaks = s.breaks; int64:inner = s.loops;
+    Result<StmtId>:r = statement(s);
+    StmtId:st = r ?| NO_STMT;
+    if (r.is_error) {
+        // What was made around the statement has its end in any case, so it goes on after it.
+        drop list_truncate(@s.rounds_open, rounds);
+        s.nest = nest; s.aside = aside; s.switches = switches; s.lenient = lenient; s.breaks = breaks; s.loops = inner;
+        drop back_to_block(s, bound, depth);
+        s.reach = reach;
+        drop list_clear(@s.sizes);
+        drop skip_statement(s, braces);
+        st = raw add_stmt(s, raw new_stmt(SOp.Empty, s.tok.loc));
+    }
     drop close_scope(s, mark);
     s.omp_loops = loops;
+    s.omp_between = between;
     drop list_truncate(@s.omp_open, open - 1i64);
     for (int64:i in 0i64...b.braces) { while (raw accept(s, Tok.Semi)) unbounded { } relay expect(s, Tok.RBrace, `"}" after the inner one of these loops`); }
     drop list_push(@s.ahead, s.tok);
@@ -777,17 +802,35 @@ func:own_statement = StmtId(Session->:s, int64:id) {
 
 func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
     Loc:loc = t.loc;
+    if (s.omp_between && (t.flags & FROM_OMP) == 0i64) {
+        if (t.kind == Tok.KwFor || t.kind == Tok.KwWhile || t.kind == Tok.KwDo) { drop err(s, loc, SYN + 112i64, NO_LOOP); }
+        if (t.kind == Tok.Omp) { drop err(s, loc, SYN + 112i64, "there can't be another directive between the loops that one is about"); }
+        if (t.kind == Tok.KwContinue) { drop err(s, loc, SYN + 115i64, "what's between the loops that a directive is about has to come to its end"); s.omp_between = false; }
+    }
     pick (t.kind) {
         (Tok.Omp) {
             drop advance(s);
-            if (raw is_declaring(s, t)) { relay declaring_directive(s, t); if (!in_list) { pass relay statement(s); } pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); }
+            if (!in_list && raw stands_alone(s, t.at, t.at + t.len) && !(raw reads(s, t.at, t.at + t.len, "scan"))) { drop err(s, loc, SYN + 110i64, "this directive is about no statement, so it has to be in braces here"); pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); }
+            if (raw is_declaring(s, t)) {
+                drop list_clear(@s.omp_out);
+                relay declaring_directive(s, t);
+                if (s.omp_out.count > 0i64) { drop read_made(s); }                      // more of this block
+                if (!in_list) { pass relay statement(s); }
+                pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc));
+            }
             Loc:next = s.tok.loc;
+            s.omp_had = 0i64;
             Result<NIL>:r = follow_directive(s, t);
             if (r.is_error) {
                 // The statement after it is read as if it had none, unless some of that is gone.
                 drop list_clear(@s.omp_out);
                 if (raw is_atomic(s, t)) { pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); }                // that has been taken whole
-                if (s.tok.loc.v != next.v || raw at(s, Tok.Eof)) { fail Syntax; }
+                if (s.omp_had == 2i64 || raw stands_alone(s, t.at, t.at + t.len)) { pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); }
+                if (s.tok.loc.v != next.v || raw at(s, Tok.Eof)) {
+                    // Past the loops of it that are still there.
+                    while (s.omp_had == 1i64 && (raw at(s, Tok.Omp) || raw at(s, Tok.KwFor))) unbounded { drop advance(s); if (raw at(s, Tok.LParen)) { drop advance(s); drop skip_brackets(s); } }
+                    fail Syntax;
+                }
                 if (raw at(s, Tok.RBrace)) { pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); }
                 pass relay statement(s);
             }
@@ -807,7 +850,9 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
             v.unused = true;
             v.placed_by = s.exprs[s.exprs[p.i].a.i].n;
             if (s.exprs[p.i].op == EOp.Var) { v.placed_by = s.exprs[p.i].n; }
-            discard(raw declare_here(s, v));
+            // From here on the name is that of another variable, maybe in the same block.
+            if (t.at == 1i64) { v.depth = s.scope; v.home = s.fun.i; DeclId:other = raw add_decl(s, v); drop bind(s, v.name, other); }
+            else { discard(raw declare_here(s, v)); }
             relay expect(s, Tok.Semi, `";"`);
             pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc));
         },

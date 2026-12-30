@@ -41,6 +41,9 @@ pub fixed int64:ORDERED = 16384i64;
 pub fixed int64:TASKWAIT = 32768i64;
 pub fixed int64:TASKGROUP = 65536i64;
 pub fixed int64:CANCEL = 131072i64;
+pub fixed int64:DISPATCH = 262144i64;
+pub fixed int64:INTEROP = 524288i64;
+pub fixed int64:CONCURRENT = 1048576i64;   // `order(concurrent)`: any of the turns can be done at the same time, by whoever
 pub fixed int64:SHARES = 996i64;            // DISTRIBUTE, FOR, SECTIONS, LOOP, TASKLOOP and SIMD
 pub fixed int64:LOOPS = 932i64;             // those of them that are about a loop
 pub fixed int64:ANY_TASK = 2304i64;
@@ -50,6 +53,7 @@ pub enum:Of = {
     Private; First; Last; Shared; Default; Reduction; Copyin; Copyprivate; If; NumThreads; ProcBind; Schedule; Ordered; Nowait; Collapse; Linear; Aligned; Safelen; Simdlen;
     Nontemporal; Order; Final; Untied; Mergeable; Priority; Depend; Detach; Affinity; InReduction; TaskReduction; Grainsize; NumTasks; Nogroup; NumTeams; ThreadLimit; DistSchedule;
     Doacross; Map; Device; IsDevicePtr; HasDeviceAddr; Defaultmap; UsesAllocators; Bind; Filter; Allocate; Hint; Threads; Simd; UseDevicePtr; UseDeviceAddr;
+    Novariants; Nocontext; Interop; Init; Use; Destroy;
 };
 
 pub struct:Kind = { string:name; Of:of; int64:parts; int64:has; };          // `has` is 0 for one without brackets, 1 for one with them, and 2 where they can be left out
@@ -73,7 +77,7 @@ pub func:kind_at = Kind(int64:i) never fails {
         (10) { pass raw kind("proc_bind", Of.ProcBind, PARALLEL, 1i64); },
         (11) { pass raw kind("schedule", Of.Schedule, FOR, 1i64); },
         (12) { pass raw kind("ordered", Of.Ordered, FOR, 2i64); },
-        (13) { pass raw kind("nowait", Of.Nowait, FOR | SECTIONS | SINGLE | TARGET | SCOPE | TASKWAIT, 0i64); },
+        (13) { pass raw kind("nowait", Of.Nowait, FOR | SECTIONS | SINGLE | TARGET | SCOPE | TASKWAIT | DISPATCH | INTEROP, 0i64); },
         (14) { pass raw kind("collapse", Of.Collapse, LOOPS, 1i64); },
         (15) { pass raw kind("linear", Of.Linear, FOR | SIMD, 1i64); },
         (16) { pass raw kind("aligned", Of.Aligned, SIMD, 1i64); },
@@ -85,7 +89,7 @@ pub func:kind_at = Kind(int64:i) never fails {
         (22) { pass raw kind("untied", Of.Untied, ANY_TASK, 0i64); },
         (23) { pass raw kind("mergeable", Of.Mergeable, ANY_TASK, 0i64); },
         (24) { pass raw kind("priority", Of.Priority, ANY_TASK, 1i64); },
-        (25) { pass raw kind("depend", Of.Depend, TASK | TARGET | TASKWAIT | ORDERED, 1i64); },
+        (25) { pass raw kind("depend", Of.Depend, TASK | TARGET | TASKWAIT | ORDERED | DISPATCH | INTEROP, 1i64); },
         (26) { pass raw kind("detach", Of.Detach, TASK, 1i64); },
         (27) { pass raw kind("affinity", Of.Affinity, TASK, 1i64); },
         (28) { pass raw kind("in_reduction", Of.InReduction, ANY_TASK | TARGET, 1i64); },
@@ -97,9 +101,9 @@ pub func:kind_at = Kind(int64:i) never fails {
         (34) { pass raw kind("thread_limit", Of.ThreadLimit, TEAMS | TARGET, 1i64); },
         (35) { pass raw kind("dist_schedule", Of.DistSchedule, DISTRIBUTE, 1i64); },
         (36) { pass raw kind("map", Of.Map, TARGET, 1i64); },
-        (37) { pass raw kind("device", Of.Device, TARGET, 1i64); },
-        (38) { pass raw kind("is_device_ptr", Of.IsDevicePtr, TARGET, 1i64); },
-        (39) { pass raw kind("has_device_addr", Of.HasDeviceAddr, TARGET, 1i64); },
+        (37) { pass raw kind("device", Of.Device, TARGET | DISPATCH | INTEROP, 1i64); },
+        (38) { pass raw kind("is_device_ptr", Of.IsDevicePtr, TARGET | DISPATCH, 1i64); },
+        (39) { pass raw kind("has_device_addr", Of.HasDeviceAddr, TARGET | DISPATCH, 1i64); },
         (40) { pass raw kind("defaultmap", Of.Defaultmap, TARGET, 1i64); },
         (41) { pass raw kind("uses_allocators", Of.UsesAllocators, TARGET, 1i64); },
         (42) { pass raw kind("bind", Of.Bind, LOOP, 1i64); },
@@ -111,6 +115,12 @@ pub func:kind_at = Kind(int64:i) never fails {
         (48) { pass raw kind("use_device_ptr", Of.UseDevicePtr, TARGET, 1i64); },
         (49) { pass raw kind("use_device_addr", Of.UseDeviceAddr, TARGET, 1i64); },
         (50) { pass raw kind("doacross", Of.Doacross, ORDERED, 1i64); },
+        (51) { pass raw kind("novariants", Of.Novariants, DISPATCH, 1i64); },
+        (52) { pass raw kind("nocontext", Of.Nocontext, DISPATCH, 1i64); },
+        (53) { pass raw kind("interop", Of.Interop, DISPATCH, 1i64); },
+        (54) { pass raw kind("init", Of.Init, INTEROP, 1i64); },
+        (55) { pass raw kind("use", Of.Use, INTEROP, 1i64); },
+        (56) { pass raw kind("destroy", Of.Destroy, INTEROP, 1i64); },
         (*) { pass raw kind("", Of.Private, 0i64, -1i64); }
     }
 };
@@ -129,6 +139,7 @@ pub struct:Head = {
     Tok:how;                                            // Lt, Le, Gt, Ge or NotEq
     bool:down;                                          // the step is taken away
     bool:points;                                        // it's a pointer
+    int64:bits;                                         // of a variable that has more than 64 of them, or 0
 };
 
 pub struct:Directive = {
@@ -144,6 +155,15 @@ pub struct:Directive = {
     int64:braces;                                       // that were opened between the loops
     int64:body;                                         // the sections, in `omp_tokens`
     int64:body_count;
+    // Of loops that have something in between, or that others are made of: see omp_nests.npk.
+    List<Token>:nest;                                   // what's around the program's statement in each turn
+    List<Token>:before;                                 // what comes before the directive, and
+    List<Token>:after;                                  // after it
+    List<SymId>:declared;                               // names of variables from between the loops,
+    List<SymId>:around;                                 // of those of the loops around it, and
+    List<SymId>:mine;                                   // of those that a clause says something about
+    bool:strict;                                        // there may be nothing between the loops
+    bool:alone;                                         // no other directive is about what's made of the loops
 };
 
 // --- what's made ---------------------------------------------------------------------------------------------------------
@@ -206,7 +226,7 @@ pub fixed int64:TASK_ENDS = 8i64;
 
 // And a `cancel` in it goes to the end of the directive `k`.
 pub func:put_body_of = NIL(Session->:s, int64:braces, bool:is_loop, int64:what, int64:k, int64:kind) never fails {
-    drop list_push(@s.omp_bodies, OmpBody{ first: 0i64, count: 0i64, own: 0i64, braces: braces, is_loop: is_loop, what: what, k: k, heads: 0i64, head_count: 0i64, together: 0i64, kind: kind, name: NO_SYM });
+    drop list_push(@s.omp_bodies, OmpBody{ first: 0i64, count: 0i64, own: 0i64, braces: braces, is_loop: is_loop, what: what, k: k, heads: 0i64, head_count: 0i64, together: 0i64, kind: kind, name: NO_SYM, between: false });
     pass raw put_special(s, Tok.OmpBody, s.omp_bodies.count - 1i64);
 };
 
@@ -238,7 +258,10 @@ pub func:read_made = NIL(Session->:s) never fails {
     int64:i = n;
     while (i > 0i64) decreases i { i -= 1i64; drop list_push(@s.ahead, s.omp_out[i]); }
     drop list_clear(@s.omp_out);
-    pass raw advance(s);
+    int64:braces = s.braces;
+    drop advance(s);
+    s.braces = braces;
+    pass NIL;
 };
 
 // --- the directive's line --------------------------------------------------------------------------------------------------
@@ -282,6 +305,8 @@ func:read_rooms = NIL(Session->:s, Clause:c) {
         if (named && raw is_kind(s, i + 1i64, colon, Tok.LParen) && raw past_brackets(s, i + 1i64, colon) == next) { i += 2i64; } else { named = false; }
         int64:count = next - i - (is (named) : 1i64 : 0i64);
         if (named && align) { r.align = i; r.align_count = count; } else { r.first = i; r.count = count; }
+        // The threads don't look at these.
+        for (int64:k in r.first...r.first + r.count) { s.omp_tokens[k].flags = s.omp_tokens[k].flags | FROM_OMP; }
         i = next + 1i64;
     }
     i = is (colon < stop) : colon + 1i64 : c.first;
@@ -342,6 +367,19 @@ pub func:read_clauses = NIL(Session->:s, Directive->:d, int64:from, int64:stop) 
         }
         else if (k.has == 1i64) { drop err(s, t.loc, SYN + 111i64, `the clause "&{name}" has to say something in brackets`); fail Syntax; }
         if (k.of == Of.Allocate) { relay read_rooms(s, c); }
+        // `__func__` is the same for everybody, whatever is said about it.
+        if (k.of == Of.Shared || k.of == Of.First) {
+            int64:to = c.first;
+            for (int64:m in c.first...c.first + c.count) {
+                Token:one = s.omp_tokens[m];
+                if (one.kind == Tok.KwFuncName || one.kind == Tok.Comma && (to == c.first || s.omp_tokens[to - 1i64].kind == Tok.Comma)) { continue; }
+                s.omp_tokens[to] = one;
+                to += 1i64;
+            }
+            if (to > c.first && s.omp_tokens[to - 1i64].kind == Tok.Comma) { to -= 1i64; }
+            if (to == c.first) { continue; }
+            c.count = to - c.first;
+        }
         if (k.of == Of.Last && raw reads(s, c.first, c.first + c.count, "conditional") && raw is_kind(s, c.first + 1i64, c.first + c.count, Tok.Colon)) {
             if ((d.parts & (FOR | SIMD | SECTIONS)) == 0i64 || (d.parts & (DISTRIBUTE | TASKLOOP)) != 0i64) { drop err(s, t.loc, SYN + 111i64, "there's no condition for a `lastprivate` of this directive"); fail Syntax; }
             c.chosen = true;
@@ -351,10 +389,10 @@ pub func:read_clauses = NIL(Session->:s, Directive->:d, int64:from, int64:stop) 
         bool:once = true;
         pick (k.of) {
             (Of.Private, Of.First, Of.Last, Of.Shared, Of.Reduction, Of.Copyin, Of.Copyprivate, Of.If, Of.Linear, Of.Aligned, Of.Nontemporal, Of.Depend, Of.Doacross, Of.Affinity, Of.InReduction, Of.TaskReduction, Of.Map,
-             Of.IsDevicePtr, Of.HasDeviceAddr, Of.Defaultmap, Of.UsesAllocators, Of.Allocate, Of.UseDevicePtr, Of.UseDeviceAddr) { once = false; },
+             Of.IsDevicePtr, Of.HasDeviceAddr, Of.Defaultmap, Of.UsesAllocators, Of.Allocate, Of.UseDevicePtr, Of.UseDeviceAddr, Of.Init, Of.Use, Of.Destroy) { once = false; },
             (*) { }
         }
-        if (once) { for (int64:j in 0i64...d.clauses.count) { if (d.clauses[j].of == k.of) { drop err(s, t.loc, SYN + 111i64, `the clause "&{name}" is here twice`); fail Syntax; } } }
+        if (once) { for (int64:j in 0i64...d.clauses.count) { if (d.clauses[j].of == k.of) { if (k.of == Of.DistSchedule) { drop warn(s, t.loc, SYN + 111i64, "this has been said before"); } else { drop err(s, t.loc, SYN + 111i64, `the clause "&{name}" is here twice`); fail Syntax; } } } }
         drop list_push(@d.clauses, c);
     }
     pass NIL;

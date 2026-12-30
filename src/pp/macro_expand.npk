@@ -19,6 +19,7 @@ use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "../source/source_map.npk".*;
 use "./directives.npk".*;
+use "./if_eval.npk".there_token;
 use "./later.npk".*;
 use "./pp_lexer.npk".*;
 use "./pragmas.npk".*;
@@ -66,7 +67,7 @@ pub func:put_back = NIL(Session->:s, Token:t) never fails {
 
 // --- text made on the way ------------------------------------------------------------------------
 
-func:text_token = Token(Session->:s, Tok:kind, int64:at, Token:like) never fails {
+pub func:text_token = Token(Session->:s, Tok:kind, int64:at, Token:like) never fails {
     pass Token{ kind: kind, flags: like.flags & SPACING, sym: NO_SYM, at: at, len: s.text.count - at, loc: like.loc };
 };
 
@@ -351,7 +352,7 @@ func:put_body = int64(Session->:s, MacroId:m, int64:args, int64:exp, int64:from,
 
 // --- the ones that are built in -------------------------------------------------------------------------------
 
-func:push_number = NIL(Session->:s, int64:n) never fails { pass raw add_text(s, `&{n}`); };
+pub func:push_number = NIL(Session->:s, int64:n) never fails { pass raw add_text(s, `&{n}`); };
 
 func:push_quoted = NIL(Session->:s, string:what) never fails { pass raw add_text(s, raw c_quoted(what)); };
 
@@ -518,6 +519,8 @@ pub func:pp_next = Token(Session->:s) never fails {
         MacroId:m = s.syms[t.sym.i].macro_id;
         // What's preprocessed has had them, and with -dD they're there all the same.
         if (m.i == 0i64 || s.opt.preprocessed && !s.in_directive && !(raw is_unseen(s, m)) || s.opt.keep_pragmas && s.alone < 0i64 && raw is_unseen(s, m)) {
+            Word:w = s.syms[t.sym.i].word;
+            if (!s.in_directive && !s.opt.preprocessed && m.i == 0i64 && (w == Word.HasAttribute || w == Word.HasCAttribute || w == Word.HasBuiltin || w == Word.HasFeature || w == Word.HasExtension)) { pass raw there_token(s, t); }
             // In an argument it waits until the macro has been put together: `#x` can still want its text.
             if (s.syms[t.sym.i].word != Word.PragmaOp || s.in_directive || s.depth > 0i64) { pass t; }
             Token:line = raw pragma_operator(s, t);
