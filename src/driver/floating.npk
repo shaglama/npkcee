@@ -1,0 +1,80 @@
+// What a program lets the compiler do to its floating-point work: -ffast-math and its parts, and -ffp-contract=. LLVM has a word for each on every
+// step: see flag_words.
+
+mod:floating;
+
+use "../contracts/session.npk".*;
+
+pub fixed int64:FAST_NO_NAN = 1i64;             // there are no NaNs
+pub fixed int64:FAST_NO_INF = 2i64;
+pub fixed int64:FAST_NO_SIGN = 4i64;            // the sign of a zero doesn't matter
+pub fixed int64:FAST_INVERSE = 8i64;            // x / y can be x * (1 / y)
+pub fixed int64:FAST_FUSED = 16i64;             // a * b + c can be one step
+pub fixed int64:FAST_NEAR = 32i64;              // a function of the library can be less exact
+pub fixed int64:FAST_MOVED = 64i64;             // (a + b) + c can be a + (b + c)
+pub fixed int64:FAST_FINITE = 3i64;
+pub fixed int64:FAST_UNSAFE = 124i64;
+pub fixed int64:FAST_ALL = 127i64;
+
+func:turn = int64(int64:all, int64:which, bool:yes) pure never fails { pass is (yes) : all | which : all & ~which; };
+
+// Takes an option, if it's one of these.
+pub func:read_floating = bool(Options->:o, string:a) never fails {
+    if (raw a.eq("-ffp-contract=fast") || raw a.eq("-ffp-contract=fast-honor-pragmas") || raw a.eq("-ffp-contract=on") || raw a.eq("-ffp-contract=off")) {
+        // `on` allows it inside of one expression alone, and nobody has to do it: it's the same as `off`, as with GCC.
+        o.fused = is (raw a.eq("-ffp-contract=off") || raw a.eq("-ffp-contract=on")) : 1i64 : 2i64;
+        pass true;
+    }
+    if (a.len < 3i64 || a.ptr[0i64] != 45u8 || a.ptr[1i64] != 102u8) { pass false; }
+    bool:yes = !(a.len > 5i64 && a.ptr[2i64] == 110u8 && a.ptr[3i64] == 111u8 && a.ptr[4i64] == 45u8);
+    string:name = (string_slice(a, is (yes) : 2i64 : 5i64, a.len) ?| "") + "";
+    if (raw name.eq("fast-math")) {
+        o.fast = is (yes) : FAST_ALL : 0i64;
+        o.no_errno = yes;
+        o.no_trap = yes;
+        o.limited = yes;
+        o.unsafe = yes;
+        o.fused = is (yes) : 2i64 : 0i64;
+        pass true;
+    }
+    if (raw name.eq("unsafe-math-optimizations")) { o.fast = raw turn(o.fast, FAST_UNSAFE, yes); o.no_trap = yes; o.unsafe = yes; pass true; }
+    if (raw name.eq("finite-math-only")) { o.fast = raw turn(o.fast, FAST_FINITE, yes); pass true; }
+    if (raw name.eq("honor-nans")) { o.fast = raw turn(o.fast, FAST_NO_NAN, !yes); pass true; }
+    if (raw name.eq("honor-infinities")) { o.fast = raw turn(o.fast, FAST_NO_INF, !yes); pass true; }
+    if (raw name.eq("signed-zeros")) { o.fast = raw turn(o.fast, FAST_NO_SIGN, !yes); pass true; }
+    if (raw name.eq("reciprocal-math")) { o.fast = raw turn(o.fast, FAST_INVERSE, yes); pass true; }
+    if (raw name.eq("associative-math")) { o.fast = raw turn(o.fast, FAST_MOVED, yes); pass true; }
+    if (raw name.eq("approx-func")) { o.fast = raw turn(o.fast, FAST_NEAR, yes); pass true; }
+    if (raw name.eq("math-errno")) { o.no_errno = !yes; pass true; }
+    if (raw name.eq("trapping-math")) { o.no_trap = !yes; pass true; }
+    if (raw name.eq("cx-limited-range")) { o.limited = yes; pass true; }
+    if (raw name.eq("cx-fortran-rules")) { o.limited = yes; pass true; }
+    pass false;
+};
+
+// GCC moves sums about only where neither the sign of a zero nor an exception stands in the way.
+pub func:moves_sums = bool(Options->:o) never fails { pass (o.fast & FAST_MOVED) != 0i64 && (o.fast & FAST_NO_SIGN) != 0i64 && o.no_trap; };
+
+// What a step may do here, in LLVM's words, with a space after them. As with GCC, a * b + c is one step where the processor has one, but in the modes
+// for ISO C.
+pub func:flag_words = string(Options->:o) never fails {
+    int64:all = o.fast & ~FAST_FUSED;
+    if (o.fused == 2i64 || o.fused == 0i64 && o.gnu) { all = all | FAST_FUSED; }
+    if (!(raw moves_sums(o))) { all = all & ~FAST_MOVED; }
+    if (all == FAST_ALL) { pass "fast "; }
+    string[7]:words = [ "nnan ", "ninf ", "nsz ", "arcp ", "contract ", "afn ", "reassoc " ];
+    string:t = "";
+    for (int64:i in 0i64...7i64) { if (((all >> i) & 1i64) == 1i64) { t = t + words[i]; } }
+    pass t;
+};
+
+// The same for a whole function, which some of LLVM's passes go by.
+pub func:floating_words = string(Options->:o) never fails {
+    string:t = "";
+    if ((o.fast & FAST_NO_NAN) != 0i64) { t = t + ` "no-nans-fp-math"="true"`; }
+    if ((o.fast & FAST_NO_INF) != 0i64) { t = t + ` "no-infs-fp-math"="true"`; }
+    if ((o.fast & FAST_NO_SIGN) != 0i64) { t = t + ` "no-signed-zeros-fp-math"="true"`; }
+    if ((o.fast & FAST_NEAR) != 0i64) { t = t + ` "approx-func-fp-math"="true"`; }
+    if ((o.fast & FAST_UNSAFE) == FAST_UNSAFE) { t = t + ` "unsafe-fp-math"="true"`; }
+    pass t;
+};

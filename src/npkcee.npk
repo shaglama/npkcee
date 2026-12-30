@@ -124,6 +124,8 @@ struct:Work = {
     DebugAsked:debug;               // -g and the like
     string:dwo;                     // -gsplit-dwarf: where most of what's for a debugger goes, of the file that's compiled now, or ""
     string:folder;                  // -fdebug-compilation-dir
+    bool:fast;                      // -ffast-math or -Ofast: the program starts with small numbers taken for 0
+    bool:fastest;                   // -Ofast itself, which does that whatever is said of its parts
     bool:hushed;                    // -w itself. `quiet` is also what keeps away npkcee's own warnings, and nobody else's
     bool:counted;                   // -pg
     Sanitize:checks;                // -fsanitize= and its like
@@ -599,6 +601,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw starts(a, "-O")) {
             w.level = is (a.len == 2i64) : "1" : raw part(a, 2i64, a.len);
             if (raw w.level.eq("g")) { w.level = "1"; }
+            w.fastest = raw w.level.eq("fast");
             if (raw w.level.eq("fast") || a.len > 2i64 && a.ptr[2] >= 52u8 && a.ptr[2] <= 57u8) { w.level = "3"; }          // -O9 is as much as there is
             drop list_push(@w.core, move(a));
         }
@@ -611,6 +614,8 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else {
             if (raw starts(a, "-fno-pi") || raw starts(a, "-fno-PI")) { w.pic = false; w.pie = false; }
             if (raw a.eq("-w")) { w.quiet = true; w.hushed = true; }
+            if (raw a.eq("-ffast-math") || raw a.eq("-funsafe-math-optimizations")) { w.fast = true; }
+            if (raw a.eq("-fno-fast-math") || raw a.eq("-fno-unsafe-math-optimizations")) { w.fast = false; }
             if (raw a.eq("-pg") || raw a.eq("-p") || raw a.eq("-fprofile")) { w.counted = true; }
             if (raw read_sanitizer(@w.checks, a) || raw read_machine(@w.machine, a)) { }
             if (raw a.eq("-ffunction-sections") || raw a.eq("-fno-function-sections")) { w.functions_apart = raw a.eq("-ffunction-sections"); }
@@ -1423,7 +1428,7 @@ func:link = NIL(Work->:w, List<string>->:made) {
         drop list_push(@words, raw start_file(w, lib, "crti.o"));
         drop list_push(@words, raw start_file(w, gcc + "/", is (w.is_static && !w.pie) : "crtbeginT.o" : (is (w.pie || w.shared) : "crtbeginS.o" : "crtbegin.o")));
     }
-    if (w.machine.flushes && !w.shared && !w.no_start) { drop list_push(@words, raw start_file(w, gcc + "/", "crtfastmath.o")); }
+    if ((w.machine.flushes || (w.fast || w.fastest) && !w.machine.keeps_small) && !w.shared && !w.no_start) { drop list_push(@words, raw start_file(w, gcc + "/", "crtfastmath.o")); }
     if (w.machine.precision.len > 0i64 && !w.shared && !w.no_start) { drop list_push(@words, raw start_file(w, gcc + "/", `crtprec&{w.machine.precision}.o`)); }
     bool:has_checks = relay link_checks(w, gcc, @words);
     // Everything in the order it was given in: a library is looked in for what came before it.
@@ -1722,7 +1727,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", counted: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, stack_usage: false, functions_apart: false, data_apart: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", counted: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, stack_usage: false, functions_apart: false, data_apart: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

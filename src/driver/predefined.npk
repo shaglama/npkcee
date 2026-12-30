@@ -4,6 +4,7 @@
 mod:predefined;
 
 use "../contracts/session.npk".*;
+use "./floating.npk".*;
 use "./processor.npk".*;
 use "./sanitizers.npk".*;
 
@@ -41,6 +42,18 @@ func:ones = string(string:names) never fails {
         t = t + raw def(name, "1");
         from = i + 1i64;
     }
+    pass t;
+};
+
+func:fast_macros = string(Session->:s) never fails {
+    int64:f = s.opt.fast;
+    string:t = "";
+    if (s.opt.unsafe && s.opt.no_trap && s.opt.no_errno && (f & FAST_FINITE) == FAST_FINITE && (f & FAST_NO_SIGN) != 0i64) { t = t + raw ones("__FAST_MATH__"); }
+    if (s.opt.no_errno) { t = t + raw ones("__NO_MATH_ERRNO__"); }
+    if (s.opt.no_trap) { t = t + raw ones("__NO_TRAPPING_MATH__"); }
+    if ((f & FAST_INVERSE) != 0i64) { t = t + raw ones("__RECIPROCAL_MATH__"); }
+    if ((f & FAST_NO_SIGN) != 0i64) { t = t + raw ones("__NO_SIGNED_ZEROS__"); }
+    if (raw moves_sums(@s.opt)) { t = t + raw ones("__ASSOCIATIVE_MATH__"); }
     pass t;
 };
 
@@ -109,7 +122,7 @@ pub func:predefined = string(Session->:s) never fails {
     if (s.opt.exceptions) { t = t + raw ones("__EXCEPTIONS"); }
     t = t + raw def("__GCC_IEC_559", is (s.opt.single) : "0" : "2") + raw def("__GCC_IEC_559_COMPLEX", is (s.opt.single) : "0" : "2") + raw ones("__FLT_IS_IEC_60559__ __DBL_IS_IEC_60559__ __LDBL_IS_IEC_60559__");
     t = t + raw def("__GNUC_EXECUTION_CHARSET_NAME", `"&{s.opt.strings_named}"`) + raw def("__GNUC_WIDE_EXECUTION_CHARSET_NAME", is (s.opt.short_wchar) : `"UTF-16LE"` : `"UTF-32LE"`) + raw def("__GCC_DESTRUCTIVE_SIZE", "64") + raw def("__GCC_CONSTRUCTIVE_SIZE", "64");
-    t = t + raw def("__FINITE_MATH_ONLY__", "0") + raw cpu_macros(-1i64);            // all of them: see show_cpu in src/pp/pragmas.npk
+    t = t + raw def("__FINITE_MATH_ONLY__", is ((s.opt.fast & FAST_FINITE) == FAST_FINITE) : "1" : "0") + raw fast_macros(s) + raw cpu_macros(-1i64);            // all of them: see show_cpu in src/pp/pragmas.npk
     // Where it's there, an `asm` that moves the stack has to say so.
     if (!s.opt.no_cfi && (!s.opt.no_tables || s.opt.debug)) { t = t + raw ones("__GCC_HAVE_DWARF2_CFI_ASM"); }
     // Assembly goes by these too: with <cet.h> it has a landing place for each jump, and says that it does.

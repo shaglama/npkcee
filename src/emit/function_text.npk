@@ -198,7 +198,7 @@ func:put_arguments = NIL(Session->:s, Ins:x) never fails {
 
 // What can be long is written as it comes, and a string is made of the rest.
 func:call_text = string(Session->:s, Ins:x) never fails {
-    string:ret = raw ext_name(x.sig.ext) + raw pair_name(x.ty, x.ty2);
+    string:ret = (is (x.op == IOp.Call && x.ty2 == M_NONE && raw is_float_m(raw elem_m(x.ty))) : raw flags_here(s) : "" + "") + raw ext_name(x.sig.ext) + raw pair_name(x.ty, x.ty2);
     string:t = is (x.op == IOp.Invoke) : "invoke " + ret + " " : (is (x.sig.tail) : "musttail call " : "call ") + ret + " ";
     if (x.sig.variadic) {
         t = t + "(";
@@ -217,6 +217,7 @@ func:call_text = string(Session->:s, Ins:x) never fails {
     if (x.sig.noreturn) { t = t + " noreturn"; }
     if (x.sig.returns_twice) { t = t + " returns_twice"; }
     if (x.sig.merged) { t = t + " alwaysinline"; }
+    if (x.sig.math) { t = t + " memory(none) nounwind willreturn"; }
     if (s.rounds_somewhere) { t = t + " strictfp"; }
     if (x.op == IOp.Invoke) { t = t + ` to label %b&{x.m} unwind label %b&{x.v =>! int64}`; }
     pass t;
@@ -398,6 +399,13 @@ func:end_text = string(Session->:s, Ins:x) never fails {
     }
 };
 
+// What may be done to floating-point work in this function: see driver/floating.npk.
+func:flags_here = string(Session->:s) never fails {
+    if (s.rounds_somewhere) { pass ""; }
+    if (s.no_fusing_here && s.opt.fused == 0i64) { pass s.unfused_words + ""; }
+    pass s.fast_words + "";
+};
+
 // How LLVM's names for functions have a type: f64, i32, v4f32.
 func:suffix_m = string(int64:m) never fails {
     int64:e = raw elem_m(m);
@@ -458,12 +466,13 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         (IOp.StackSave) { t = "call ptr @llvm.stacksave.p0()"; },
         (IOp.StackRestore) { t = `call void @llvm.stackrestore.p0(&{raw typed(s, x.a)})`; },
         (IOp.Add, IOp.Sub, IOp.Mul) { t = `&{raw two_name(x.op)} &{is (x.wraps) : "" : "nsw "}&{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
-        (IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr, IOp.FAdd, IOp.FSub, IOp.FMul, IOp.FDiv) {
+        (IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr) {
             t = `&{raw two_name(x.op)} &{raw typed(s, x.a)}, &{raw operand(s, x.b)}`;
         },
-        (IOp.FNeg) { t = "fneg " + raw typed(s, x.a); },
+        (IOp.FAdd, IOp.FSub, IOp.FMul, IOp.FDiv) { t = `&{raw two_name(x.op)} &{raw flags_here(s)}&{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
+        (IOp.FNeg) { t = "fneg " + raw flags_here(s) + raw typed(s, x.a); },
         (IOp.ICmp) { t = `icmp &{raw test_name(x.test)} &{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
-        (IOp.FCmp) { t = `fcmp &{raw test_name(x.test)} &{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
+        (IOp.FCmp) { t = `fcmp &{raw flags_here(s)}&{raw test_name(x.test)} &{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
         (IOp.Trunc, IOp.ZExt, IOp.SExt, IOp.FTrunc, IOp.FExt, IOp.SToF, IOp.UToF, IOp.FToS, IOp.FToU, IOp.PToI, IOp.IToP, IOp.Bits) {
             t = `&{raw two_name(x.op)} &{raw typed(s, x.a)} to &{raw machine_name(x.ty)}`;
         },
@@ -475,7 +484,7 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         (IOp.Shuffle) { t = `shufflevector &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{s.cir.texts[x.n]}`; },
         (IOp.Offset) { t = `getelementptr i8, &{raw typed(s, x.a)}, i64 &{x.n}`; },
         (IOp.Index) { t = `getelementptr &{is (x.n == 1i64) : "i8" : `[&{x.n} x i8]`}, &{raw typed(s, x.a)}, &{raw typed(s, x.b)}`; },
-        (IOp.Choose) { t = `select &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}`; },
+        (IOp.Choose) { t = `select &{is (raw is_float_m(raw elem_m(x.ty))) : raw flags_here(s) : "" + ""}&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}`; },
         (IOp.Call, IOp.Invoke) { drop put_code(s, made); made = ""; t = raw call_text(s, x); },
         (IOp.Landing) {
             drop put_code(s, `  %v&{n} = landingpad &{"{ ptr, i32 }"} cleanup` + "\n");
@@ -528,7 +537,8 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
 pub func:place_words = string(Session->:s, Decl:d) never fails {
     string:t = "";
     if (d.section.i != 0i64) { t = t + ` section "&{raw quoted(raw name_of(s, d.section))}"`; }
-    if (d.align > 0i64) { t = t + ` align &{d.align}`; }
+    int64:align = is (d.kind == DKind.Func && s.opt.align_functions > d.align) : s.opt.align_functions : d.align;
+    if (align > 0i64) { t = t + ` align &{align}`; }
     pass t;
 };
 
@@ -659,7 +669,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if ((raw desc(s, d.ty)).proto == Proto.Variadic) { drop put_code(s, is (s.cir.params.count > 0i64) : ", ..." : "..."); }
     drop put_code(s, ")");
     if (d.inline_always && !d.naked) { drop put_code(s, " alwaysinline"); }
-    if ((d.inline_never || (d.hints & (HINT_ALONE | HINT_NO_OPT)) != 0i64) && !d.inline_always || d.naked) { drop put_code(s, " noinline"); }
+    if ((d.inline_never || s.opt.never_inline || (d.hints & (HINT_ALONE | HINT_NO_OPT)) != 0i64) && !d.inline_always || d.naked) { drop put_code(s, " noinline"); }
     if (d.naked) { drop put_code(s, " naked"); }
     if (!d.naked && d.is_inline && !d.inline_always && !d.inline_never) { drop put_code(s, " inlinehint"); }
     if (d.noreturn) { drop put_code(s, " noreturn"); }

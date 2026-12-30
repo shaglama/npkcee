@@ -14,13 +14,14 @@ pub struct:Machine = {
     int64:padded;               // -fpatchable-function-entry=N,M: how many bytes of nothing each function begins with
     int64:padded_before;        // and how many of those come before its address
     string:precision;           // -mpc32, -mpc64 or -mpc80, for a file that programs are linked with
+    bool:keeps_small;           // -mno-daz-ftz, whatever -ffast-math says
     bool:flushes;               // -mdaz-ftz: and another one
     bool:traps;                 // -funreachable-traps
     string:wrong;
 };
 
 pub func:any_machine = Machine() never fails {
-    pass Machine{ no_mmx: false, no_sse2: false, no_sse: false, no_x87: false, features: "", words: "", flags: raw list_init::<string>(2i64), padded: 0i64, padded_before: 0i64, precision: "", flushes: false, traps: false, wrong: "" };
+    pass Machine{ no_mmx: false, no_sse2: false, no_sse: false, no_x87: false, features: "", words: "", flags: raw list_init::<string>(2i64), padded: 0i64, padded_before: 0i64, precision: "", flushes: false, keeps_small: false, traps: false, wrong: "" };
 };
 
 func:starts = bool(string:t, string:with_what) never fails { pass t.len >= with_what.len && raw with_what.eq(string_slice(t, 0i64, with_what.len) ?| ""); };
@@ -63,7 +64,7 @@ pub func:read_machine = bool(Machine->:m, string:a) never fails {
     else if (raw a.eq("-mgeneral-regs-only")) { m.no_mmx = true; m.no_sse = true; m.no_sse2 = true; m.no_x87 = true; }
     else if (raw a.eq("-funreachable-traps") || raw a.eq("-fno-unreachable-traps")) { m.traps = raw a.eq("-funreachable-traps"); }
     else if (raw a.eq("-mpc32") || raw a.eq("-mpc64") || raw a.eq("-mpc80")) { m.precision = raw part(a, 4i64, 6i64); }
-    else if (raw a.eq("-mdaz-ftz") || raw a.eq("-mno-daz-ftz")) { m.flushes = raw a.eq("-mdaz-ftz"); }
+    else if (raw a.eq("-mdaz-ftz") || raw a.eq("-mno-daz-ftz")) { m.flushes = raw a.eq("-mdaz-ftz"); m.keeps_small = !m.flushes; }
     else if (raw name.eq("-mindirect-branch")) {
         if (!(raw one_of(value, " keep thunk thunk-inline thunk-extern "))) { m.wrong = `after -mindirect-branch= there can be keep, thunk, thunk-inline or thunk-extern, and not "&{value}"`; pass true; }
         if (raw value.eq("keep")) { pass true; }
