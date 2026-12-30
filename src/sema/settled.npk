@@ -13,6 +13,7 @@ use "./complex_ops.npk".*;
 use "./convert.npk".*;
 use "./operators.npk".*;
 use "./types.npk".*;
+use "./wide.npk".*;
 
 // --- addresses ------------------------------------------------------------------------------------------
 
@@ -107,11 +108,11 @@ func:fixed_from = Fixed(Session->:s, ExprId:e, bool:reading) never fails {
 
 // --- what's in a const ----------------------------------------------------------------------------------
 
-// What a read gives: bits, `fine`, or an address, `address.fine`.
+// What a read gives: bits, `fine`, or an address, `address.fine`, or a constant of more than 128 bits.
 #[derive(Copy)]
-pub struct:Known = { bool:fine; uint128:v; Fixed:address; };
+pub struct:Known = { bool:fine; uint128:v; Fixed:address; ExprId:wide; };
 
-fixed Known:NOT_KNOWN = Known{ fine: false, v: 0u128, address: NOT_FIXED };
+fixed Known:NOT_KNOWN = Known{ fine: false, v: 0u128, address: NOT_FIXED, wide: NO_EXPR };
 
 // Can what `d` starts with be counted on? `given` is whether a const will do, and not only a constexpr.
 func:stays = bool(Session->:s, Decl:d, bool:given) never fails {
@@ -153,7 +154,7 @@ pub func:known_at = Known(Session->:s, ExprId:e, QT:ty, bool:given) never fails 
     if (f.base == Base.Str) {
         StrLit:lit = s.strs[f.n];
         if (!given || f.add < 0i64 || f.add + size > lit.len) { pass NOT_KNOWN; }
-        pass Known{ fine: true, v: raw read_bytes(s, lit.at, lit.len, f.add, size), address: NOT_FIXED };
+        pass Known{ fine: true, v: raw read_bytes(s, lit.at, lit.len, f.add, size), address: NOT_FIXED, wide: NO_EXPR };
     }
     if (f.base != Base.Decl) { pass NOT_KNOWN; }
     Decl:d = s.decls[f.n];
@@ -163,7 +164,11 @@ pub func:known_at = Known(Session->:s, ExprId:e, QT:ty, bool:given) never fails 
         Reloc:r = s.relocs[i];
         if (r.offset >= f.add + size || r.offset + r.size <= f.add) { continue; }
         if (r.offset != f.add || r.size != size || r.base == Base.Label) { pass NOT_KNOWN; }
-        pass Known{ fine: false, v: 0u128, address: Fixed{ fine: true, base: r.base, n: r.n, add: r.add, minus: r.minus } };
+        pass Known{ fine: false, v: 0u128, address: Fixed{ fine: true, base: r.base, n: r.n, add: r.add, minus: r.minus }, wide: NO_EXPR };
+    }
+    if (raw bits_of(s, ty) > 128i64) {
+        int64:bit = is (is_bits) : s.members[x.n].bit : 0i64;
+        pass Known{ fine: false, v: 0u128, address: NOT_FIXED, wide: raw wide_there(s, in_it.at, in_it.len, f.add, bit, is (is_bits) : s.members[x.n].width : raw bits_of(s, ty), ty, x.loc) };
     }
     if (is_bits) {
         Member:m = s.members[x.n];
@@ -172,9 +177,9 @@ pub func:known_at = Known(Session->:s, ExprId:e, QT:ty, bool:given) never fails 
             uint128:byte = raw read_bytes(s, in_it.at, in_it.len, f.add + (m.bit + i) / 8i64, 1i64);
             v = v | (((byte >> (((m.bit + i) % 8i64) =>! uint128)) & 1u128) << (i =>! uint128));
         }
-        pass Known{ fine: true, v: raw extended(v, m.width, raw is_unsigned(s, ty)), address: NOT_FIXED };
+        pass Known{ fine: true, v: raw extended(v, m.width, raw is_unsigned(s, ty)), address: NOT_FIXED, wide: NO_EXPR };
     }
-    pass Known{ fine: true, v: raw read_bytes(s, in_it.at, in_it.len, f.add, size), address: NOT_FIXED };
+    pass Known{ fine: true, v: raw read_bytes(s, in_it.at, in_it.len, f.add, size), address: NOT_FIXED, wide: NO_EXPR };
 };
 
 // --- once more ---------------------------------------------------------------------------------------------------------------
@@ -283,6 +288,7 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
             if (given && from.op == EOp.Compound && raw is_scalar(s, from.ty) && from.count > 0i64) { pass raw settled(s, s.items[from.count].e, given); }
             Known:k = raw known_at(s, x.a, x.ty, given);
             if (k.fine) { pass raw number_of(s, k.v, x.ty, x.loc); }
+            if (k.wide.i != 0i64) { pass k.wide; }
         },
         (EOp.Cast) {
             ExprId:a = raw settled(s, x.a, given);

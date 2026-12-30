@@ -318,8 +318,8 @@ pub func:bit_int = QT(Session->:s, int64:bits, bool:uns) never fails {
     d.uns = uns;
     d.count = 0i64;
     d.proto = is (uns) : Proto.Open : Proto.Fixed;      // only to tell the two apart
-    d.size = is (bits <= 8i64) : 1i64 : (is (bits <= 16i64) : 2i64 : (is (bits <= 32i64) : 4i64 : (is (bits <= 64i64) : 8i64 : 16i64)));
-    d.align = d.size;
+    d.size = is (bits <= 8i64) : 1i64 : (is (bits <= 16i64) : 2i64 : (is (bits <= 32i64) : 4i64 : (is (bits <= 64i64) : 8i64 : (bits + 63i64) / 64i64 * 8i64)));
+    d.align = is (d.size > 8i64) : 8i64 : d.size;
     pass raw plain(raw find_type(s, d));
 };
 

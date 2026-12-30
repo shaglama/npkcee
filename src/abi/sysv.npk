@@ -25,7 +25,7 @@ pub func:machine = int64(Session->:s, QT:ty) never fails {
         (TKind.Double) { pass M_F64; },
         (TKind.LDouble) { pass M_F80; },
         (TKind.Pointer, TKind.Nullptr) { pass M_PTR; },
-        (*) { pass d.size * 8i64; }
+        (*) { pass is (d.kind == TKind.BitInt && d.size > 16i64) : 0i64 - d.size * 8i64 : d.size * 8i64; }
     }
 };
 
@@ -100,6 +100,7 @@ func:classify_into = NIL(Session->:s, QT:ty, int64:offset, Halves->:h) never fai
         (TKind.Float, TKind.Double) { drop add_class(h, offset, Class8.Sse); },
         (TKind.LDouble) { drop add_class(h, offset, Class8.X87); drop add_class(h, offset + 8i64, Class8.X87Up); },
         (TKind.Int128, TKind.UInt128) { drop add_class(h, offset, Class8.Whole); drop add_class(h, offset + 8i64, Class8.Whole); },
+        (TKind.BitInt) { for (int64:i in 0i64..(d.size - 1i64) / 8i64) { drop add_class(h, offset + i * 8i64, Class8.Whole); } },
         (*) { drop add_class(h, offset, Class8.Whole); }
     }
     pass NIL;
@@ -197,7 +198,10 @@ pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
     if (!cplx && !(raw is_record(s, ty))) {
         if (raw is_void(s, ty)) { h.way = Way.Nothing; h.size = 0i64; pass h; }
         if (m == M_F32 || m == M_F64) { h.sse = 1i64; }
+        // A _BitInt of 65 to 128 bits goes as a struct of two longs does, and not as an __int128, which has 16 bytes for a place of its own on the stack.
+        else if (m == M_I128 && raw kind_of(s, ty) == TKind.BitInt) { h.way = Way.Pieces; h.whole = 2i64; h.t1 = M_I64; h.t2 = M_I64; pass h; }
         else if (m == M_I128) { h.whole = 2i64; }
+        else if (m < 0i64) { h.way = Way.Memory; pass h; }
         else if (m != M_F80) { h.whole = 1i64; }
         if (m < 32i64) { h.ext = is (raw is_unsigned(s, ty)) : 1i64 : 2i64; }
         pass h;

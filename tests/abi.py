@@ -26,6 +26,10 @@ SCALARS = ["char", "signed char", "unsigned char", "short", "unsigned short", "i
            "long long", "float", "double", "long double", "_Bool", "void *", "__int128", "unsigned __int128", "enum small",
            "_Complex float", "_Complex double", "_Complex long double", "_Complex int", "_Complex char", "_Complex long"] + list(VECTORS)
 WEIGHTS = [6, 2, 4, 4, 4, 12, 4, 8, 4, 2, 10, 12, 4, 2, 4, 2, 2, 2, 4, 4, 2, 2, 2, 2] + [1] * len(VECTORS)
+# And whole numbers of any width, from C23.
+WIDTHS = {"bits7": 7, "bits65": 65, "ubits100": 100, "bits128": 128, "bits200": 200, "ubits512": 512}
+SCALARS += list(WIDTHS)
+WEIGHTS += [1] * len(WIDTHS)
 WHOLE = {"signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16, "int": 32, "unsigned": 32, "long": 64, "unsigned long": 64, "long long": 64}
 
 
@@ -79,6 +83,10 @@ class Maker:
             out.append("%s = (%s)((int)(NEXT %% 20001) - 10000) / 8;" % (path, t))
         elif t == "void *":
             out.append("%s = (void *)NEXT;" % path)
+        elif t in WIDTHS:
+            out.append("%s = (%s)NEXT;" % (path, t))
+            for _ in range((WIDTHS[t] - 1) // 64):
+                out.append("%s = %s << 64 | (%s)NEXT;" % (path, path, t))
         elif t.endswith("__int128"):
             out.append("%s = (%s)NEXT << 64 | NEXT;" % (path, t))
         elif t == "enum small":
@@ -112,6 +120,9 @@ class Maker:
             out.append('printf(" %%.4Lf", %s);' % path)
         elif t == "void *":
             out.append('printf(" %%p", %s);' % path)
+        elif t in WIDTHS:
+            for k in reversed(range((WIDTHS[t] + 63) // 64)):
+                out.append('printf("%s%%llx", (unsigned long long)(%s >> %d));' % ("_" if k + 1 < (WIDTHS[t] + 63) // 64 else " ", path, 64 * k if WIDTHS[t] > 64 else 0))
         elif t.endswith("__int128"):
             out.append('printf(" %%llx:%%llx", (unsigned long long)((unsigned __int128)%s >> 64), (unsigned long long)%s);' % (path, path))
         else:
@@ -206,6 +217,8 @@ class Maker:
                        "#define NEXT next()"]
         for v, (t, n) in VECTORS.items():
             self.lines.append("typedef %s %s __attribute__((vector_size(%d)));" % (t, v, SIZES[t] * n))
+        for t, bits in WIDTHS.items():
+            self.lines.append("typedef %s_BitInt(%d) %s;" % ("unsigned " if t[0] == "u" else "", bits, t))
         for k in range(3):
             members, text = [], []
             for i, t in enumerate(TELLING[(self.seed * 3 + k) % len(TELLING)]):

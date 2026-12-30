@@ -20,6 +20,7 @@ use "../source/diag.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
 use "./checks.npk".*;
+use "./halves.npk".*;
 use "./values.npk".*;
 use "./vectors.npk".*;
 
@@ -162,8 +163,7 @@ func:with_overflow = int64(Session->:s, Expr:x) never fails {
     int64:widest = raw size_of(s, ta);
     if (raw size_of(s, tb) > widest) { widest = raw size_of(s, tb); }
     if (raw size_of(s, tr) > widest) { widest = raw size_of(s, tr); }
-    int64:m = is (widest <= 4i64) : 128i64 : (is (widest <= 8i64) : 192i64 : 384i64);
-    if (widest <= 4i64) { m = 128i64; }
+    int64:m = raw whole_m(is (widest <= 4i64) : 128i64 : (is (widest <= 8i64) : 192i64 : widest * 16i64 + 64i64));
     int64:a = raw resized(s, raw arg(s, x, 0i64), m, raw is_unsigned(s, ta));
     int64:b = raw resized(s, raw arg(s, x, 1i64), m, raw is_unsigned(s, tb));
     bool:stores = x.bi == Builtin.AddOverflow || x.bi == Builtin.SubOverflow || x.bi == Builtin.MulOverflow;
@@ -327,7 +327,23 @@ func:at_once = int64(Session->:s, Expr:x) never fails {
     if (t == M_NONE) { t = m; }
     int64:at = raw arg(s, x, 0i64);
     Order:o = Order.SeqCst;
-    int64:size = raw size_of(s, raw plain(x.ty2));
+    QT:ty = raw plain(x.ty2);
+    int64:size = raw size_of(s, ty);
+    if (raw kind_of(s, ty) == TKind.BitInt && raw step_for(x.bi) != Intrin.Xchg) {
+        // A number with bits that don't count, or more than the processor has a step for.
+        Intrin:does = raw step_for(x.bi);
+        int64:by = raw arg(s, x, 1i64);
+        if (x.count > 2i64) { drop aside(s, s.elist[x.n + 2i64]); }
+        Tries:tries = raw begin_tries(s, at, ty);
+        int64:before = raw seen_value(s, tries, ty);
+        Ins:i = raw step(raw step_op(does), t, before, by);
+        i.wraps = true;
+        int64:after = raw add(s, i);
+        if (does == Intrin.FetchNand) { after = raw op2(s, IOp.Xor, t, after, raw const_m(s, t, ~0u128)); }
+        after = raw fit_bits(s, after, ty);
+        drop end_tries(s, tries, after, ty);
+        pass is (raw gives_new(x.bi)) : after : before;
+    }
     if (!(raw is_lock_size(size))) {
         int64:b = raw arg(s, x, 1i64);
         pick (x.bi) {
@@ -410,6 +426,53 @@ func:at_once = int64(Session->:s, Expr:x) never fails {
     pass raw from_whole(s, was, t);
 };
 
+// Changing what's at `at` with steps of the program's own, and trying again until nothing came between. `seen` is where the bytes are that were there.
+struct:Tries = { int64:at; int64:seen; int64:size; int64:align; int64:again; };
+
+func:begin_tries = Tries(Session->:s, int64:at, QT:ty) never fails {
+    int64:size = raw size_of(s, ty);
+    bool:steps = raw is_lock_size(size);
+    int64:align = is (steps && size > raw align_of(s, ty)) : size : raw align_of(s, ty);
+    int64:seen = raw slot_address(s, raw new_slot(s, size, align, 0i64, 0i64));
+    if (steps) { drop store_m(s, seen, raw atomic_load(s, at, size * 8i64, Order.SeqCst), align, false); }
+    else { discard(raw big_atomic(s, Intrin.BigLoad, size, at, seen, 0i64, Order.SeqCst, Order.SeqCst)); }
+    int64:again = raw new_block(s);
+    drop start_block(s, again);
+    pass Tries{ at: at, seen: seen, size: size, align: align, again: again };
+};
+
+// The value that was there. Of a complex number it's where it is.
+func:seen_value = int64(Session->:s, Tries:t, QT:ty) never fails {
+    int64:m = raw machine(s, ty);
+    if (m == M_NONE) { pass raw kept_parts(s, raw read_parts(s, t.seen, ty), ty); }
+    pass raw fit_bits(s, raw load_m(s, m, t.seen, t.align, false), ty);
+};
+
+// `now` goes there if nothing else has, and otherwise it all begins again.
+func:end_tries = NIL(Session->:s, Tries:t, int64:now, QT:ty) never fails {
+    int64:m = raw machine(s, ty);
+    int64:new = raw slot_address(s, raw new_slot(s, t.size, t.align, 0i64, 0i64));
+    // What a long double doesn't use is compared too.
+    drop clear_bytes(s, new, t.size, t.align, false);
+    if (m == M_NONE) { drop write_parts(s, new, raw read_parts(s, now, ty), ty, t.align, false); }
+    else { drop store_m(s, new, now, t.align, false); }
+    int64:done = raw new_block(s);
+    if (!(raw is_lock_size(t.size))) {
+        drop go_if(s, raw big_atomic(s, Intrin.BigSwap, t.size, t.at, t.seen, new, Order.SeqCst, Order.SeqCst), done, t.again);
+        drop start_block(s, done);
+        pass NIL;
+    }
+    int64:whole = t.size * 8i64;
+    int64:pair = raw compare_swap(s, t.at, raw load_m(s, whole, t.seen, t.align, false), raw load_m(s, whole, new, t.align, false), Order.SeqCst, Order.SeqCst);
+    int64:no = raw new_block(s);
+    drop go_if(s, raw extract(s, pair, 1i64, M_I1), done, no);
+    drop start_block(s, no);
+    drop store_m(s, t.seen, raw extract(s, pair, 0i64, whole), t.align, false);
+    drop go_to(s, t.again);
+    drop start_block(s, done);
+    pass NIL;
+};
+
 // `a` op= `b` on an _Atomic: tried again until nothing came between.
 pub func:updated_atomically = int64(Session->:s, Expr:x, Place:p, int64:b, bool:post) never fails {
     int64:first = s.cir.ins.count;
@@ -432,6 +495,13 @@ func:updated_at_once = int64(Session->:s, Expr:x, Place:p, int64:b, bool:post) n
         Ins:i = raw step(raw step_op(which), m, held, by);
         i.wraps = true;
         pass raw add(s, i);
+    }
+    if (t == M_NONE || t < 0i64 || raw lanes_m(t) > 0i64 || raw kind_of(s, ty) == TKind.BitInt) {
+        Tries:tries = raw begin_tries(s, p.at, ty);
+        int64:before = raw seen_value(s, tries, ty);
+        int64:after = raw next_value(s, x, before, b, ty);
+        drop end_tries(s, tries, after, ty);
+        pass is (post) : before : after;
     }
     int64:seen = raw scratch(s, m);
     drop store_m(s, seen, raw atomic_load(s, p.at, m, Order.SeqCst), m / 8i64, false);

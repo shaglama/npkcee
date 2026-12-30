@@ -81,7 +81,7 @@ Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed
 - AVX-512, functions inside functions, decimal floating point.
 - What `-m32` and `-fopenmp` ask for. An option that would change what a program does is refused, and not left out without a word.
 - Most of what `-pedantic-errors` asks for: extensions are taken without a word.
-- `_BitInt` with more than 64 bits.
+- `_BitInt` with more than 4096 bits.
 - Anything but x86-64 Linux.
 
 It says so when a program needs one of these: it doesn't guess.

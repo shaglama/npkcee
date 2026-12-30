@@ -16,7 +16,7 @@ use "./handles.npk".*;
 
 // --- machine types ----------------------------------------------------------------------------
 //
-// A whole number's is how many bits it has.
+// A whole number's is how many bits it has. Of a _BitInt that has more than 128 it's as many below 0.
 
 pub fixed int64:M_NONE = 0i64;
 pub fixed int64:M_I1   = 1i64;
@@ -37,12 +37,16 @@ pub func:lanes_m = int64(int64:m) pure never fails { pass m / M_LANE; };       /
 pub func:elem_m = int64(int64:m) pure never fails { pass m % M_LANE; };
 pub func:vector_m = int64(int64:lanes, int64:elem) pure never fails { pass lanes * M_LANE + elem; };
 
-pub func:is_int_m = bool(int64:m) pure never fails { pass m > 0i64 && m < 1000i64; };
+pub func:is_int_m = bool(int64:m) pure never fails { pass m != 0i64 && m < 1000i64; };
+pub func:bits_m = int64(int64:m) pure never fails { pass is (m < 0i64) : 0i64 - m : m; };
+// A whole number of so many bits.
+pub func:whole_m = int64(int64:bits) pure never fails { pass is (bits > 128i64) : 0i64 - bits : bits; };
 pub func:is_float_m = bool(int64:m) pure never fails { pass m > 1000i64 && m < 2000i64; };
 
 // How many bytes it takes in memory.
 pub func:m_bytes = int64(int64:m) pure never fails {
     if (m > M_LANE) { pass (raw lanes_m(m)) * raw m_bytes(raw elem_m(m)); }
+    if (m < 0i64) { pass (0i64 - m) / 8i64; }
     if (m == M_PTR) { pass 8i64; }
     if (m == M_F80) { pass 16i64; }
     if (m > 1000i64) { pass (m - 1000i64) / 8i64; }
@@ -56,6 +60,7 @@ pub enum:IOp = {
     None;
     // values that need no step
     Const;              // `v`: its bits, a float's too
+    BigConst;           // the `count` limbs from `n` in the session's `limbs`
     Null;
     Global;             // the address of the declaration `n`
     StrAddr;            // of the string `n`

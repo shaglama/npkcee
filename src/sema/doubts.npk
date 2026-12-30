@@ -214,6 +214,7 @@ func:settled_by = Truth(EOp:op, int128:low, int128:high, int128:v) pure never fa
 
 pub func:lowest_of = int128(Session->:s, QT:ty) never fails {
     if (raw is_unsigned(s, ty)) { pass 0i128; }
+    if (raw bits_of(s, ty) >= 128i64) { pass (1u128 << 127u128) =>! int128; }                 // more has no meaning here
     pass (0u128 -% (1u128 << ((raw bits_of(s, ty) - 1i64) =>! uint128))) =>! int128;
 };
 
@@ -592,6 +593,18 @@ pub func:doubt_steps = NIL(Session->:s, QT:to, Loc:loc) never fails {
     pass raw warn_as(s, loc, " pointer-arith pedantic ", TYP + 290i64, `C has no steps for a pointer to "&{raw type_text(s, to)}", and GNU's go on by a byte`);
 };
 
+// A pointer that's made a number, or the other way round, where one has more bits than the other has. An enum's or a _Bool's name says that it's meant,
+// and so does a pointer that's written as a number, such as (void *)-1.
+func:doubt_address = NIL(Session->:s, ExprId:a, QT:from, QT:ty, Loc:loc) never fails {
+    bool:makes = raw is_pointer(s, ty);
+    QT:number = is (makes) : from : ty;
+    TKind:k = raw kind_of(s, number);
+    if (!(raw is_integer(s, number)) || k == TKind.Bool || k == TKind.Enum || raw bits_of(s, number) == 64i64 || makes && raw is_constant(s, a)) { pass NIL; }
+    string:text = raw type_text(s, number);
+    if (makes) { pass raw warn_as(s, loc, " int-to-pointer-cast ", TYP + 334i64, `this makes a pointer of a "&{text}", which has &{raw bits_of(s, number)} bits and not 64`); }
+    pass raw warn_as(s, loc, " pointer-to-int-cast ", TYP + 335i64, `this makes a "&{text}" of a pointer: it has &{raw bits_of(s, number)} bits and not 64`);
+};
+
 // A cast that's written, of `a` to a `ty`.
 pub func:doubt_cast = NIL(Session->:s, ExprId:a, QT:ty, Loc:loc) never fails {
     QT:from = raw type_of(s, a);
@@ -600,6 +613,7 @@ pub func:doubt_cast = NIL(Session->:s, ExprId:a, QT:ty, Loc:loc) never fails {
         bool:alike = raw is_integer(s, from) && raw is_integer(s, ty) || raw is_float(s, from) && raw is_float(s, ty);
         if (!alike) { drop warn_as(s, loc, " bad-function-cast ", TYP + 294i64, `the function returns a "&{raw type_text(s, from)}", which this makes a "&{raw type_text(s, ty)}" of`); }
     }
+    if (raw is_pointer(s, from) != raw is_pointer(s, ty)) { pass raw doubt_address(s, a, from, ty, loc); }
     if (!(raw is_pointer(s, from)) || !(raw is_pointer(s, ty))) { pass NIL; }
     QT:p = raw elem_of(s, from);
     QT:q = raw elem_of(s, ty);

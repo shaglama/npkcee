@@ -66,7 +66,7 @@ pub func:machine_name = string(int64:m) never fails {
     if (m == M_F64) { pass "double"; }
     if (m == M_F80) { pass "x86_fp80"; }
     if (m == M_F128) { pass "fp128"; }
-    pass `i&{m}`;
+    pass `i&{raw bits_m(m)}`;
 };
 
 // A name as the linker has it.
@@ -137,6 +137,12 @@ pub func:constant_text = string(int64:m, uint128:v) never fails {
     if (m == M_F80) { pass "0xK" + raw hex(v & ((1u128 << 80u128) - 1u128), 20i64); }
     if (m == M_F128) { pass "0xL" + raw hex(raw low_half(v), 16i64) + raw hex(v >> 64u128, 16i64); }
     if (m == M_PTR) { pass "null"; }
+    if (m < 0i64 || m > 128i64) {
+        // Its sign goes on. LLVM's own words for that, `s0x`, take the highest bit that's set for the sign.
+        string:t = "u0x";
+        if ((v =>! int128) < 0i128) { for (int64:i in 16i64...(raw bits_m(m)) / 8i64) { t = t + "FF"; } }
+        pass t + raw hex(v, 32i64);
+    }
     if (m == M_I1) { pass is ((v & 1u128) != 0u128) : "true" : "false"; }
     if (m <= 64i64) {
         uint64:low = (raw low_half(v)) =>! uint64;
@@ -152,6 +158,11 @@ func:operand = string(Session->:s, int64:v) never fails {
         (IOp.Const) { pass raw constant_text(x.ty, x.v); },
         (IOp.Null) { pass "null"; },
         (IOp.Global) { drop names(s, false, x.n); pass raw global_name(s, x.n); },
+        (IOp.BigConst) {
+            string:t = "u0x";
+            for (int64:i in 0i64...x.count) { t = t + raw hex(s.limbs[x.n + x.count - 1i64 - i] => uint128, 16i64); }
+            pass t;
+        },
         (IOp.StrAddr) { drop names(s, true, x.n); pass `@.str.&{x.n}`; },
         (IOp.SlotAddr) { pass `%s&{x.n}`; },
         (IOp.Param) { pass `%p&{x.n}`; },
@@ -422,7 +433,7 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         pass raw put_code(s, "\n");
     }
     pick (x.op) {
-        (IOp.None, IOp.Const, IOp.Null, IOp.Global, IOp.StrAddr, IOp.SlotAddr, IOp.Param, IOp.LabelAddr) { pass NIL; },
+        (IOp.None, IOp.Const, IOp.BigConst, IOp.Null, IOp.Global, IOp.StrAddr, IOp.SlotAddr, IOp.Param, IOp.LabelAddr) { pass NIL; },
         (IOp.Load) {
             bool:shared = x.order != Order.None;
             t = "load " + (is (shared) : "atomic " : "") + vol + `&{raw machine_name(x.ty)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}`;

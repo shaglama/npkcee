@@ -355,6 +355,7 @@ pub struct:Session = {
     List<CopyCall>:copy_calls;
     int64:copying;              // the copy that's being lowered, or -1
     Loc:asked_at;               // for this call, or NO_LOC
+    List<uint64>:limbs;         // the values of constants with more than 128 bits: see src/sema/wide.npk
     int64:base_cpu;             // what the command says of the processor. In `opt` it's what a #pragma has made of that,
     int64:cpu_here;             // and here what's there for the function that's being read or made
     List<int64>:cpu_before;     // what #pragma GCC push_options has put away
@@ -403,7 +404,7 @@ pub fixed Token:NO_TOKEN = Token{ kind: Tok.Eof, flags: 0i64, sym: NO_SYM, at: 0
 pub func:fresh_tree = NIL(Session->:s) never fails {
     drop list_clear(@s.exprs); drop list_push(@s.exprs, BLANK_EXPR);
     drop list_clear(@s.stmts); drop list_push(@s.stmts, BLANK_STMT);
-    drop list_clear(@s.cases); drop list_push(@s.cases, Case{ low: 0u128, high: 0u128, label: NO_LABEL, next: 0i64, loc: NO_LOC });
+    drop list_clear(@s.cases); drop list_push(@s.cases, Case{ low: 0u128, high: 0u128, first: NO_EXPR, last: NO_EXPR, label: NO_LABEL, next: 0i64, loc: NO_LOC });
     drop list_clear(@s.labels); drop list_push(@s.labels, Label{ name: NO_SYM, placed: false, taken: false, spared: false, falls: false, own: 0i64, gone: false, block: 0i64, scope: 0i64, reach: 0i64, loc: NO_LOC });
     drop list_clear(@s.reaches); drop list_push(@s.reaches, Reach{ outer: 0i64, scope: 0i64, in_expression: false }); drop list_clear(@s.jumps); s.reach = 0i64; s.switch_reach = 0i64;
     drop list_clear(@s.items); drop list_push(@s.items, Item{ offset: 0i64, ty: NO_QT, bit: 0i64, width: 0i64, e: NO_EXPR, next: 0i64 });
@@ -447,7 +448,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         asms: raw list_init::<AsmStmt>(4i64), asm_operands: raw list_init::<AsmOperand>(4i64), asm_clobbers: raw list_init::<SymId>(4i64),
         asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, tail_wanted: false, in_list: false, switches: 0i64, loops: 0i64, breaks: 0i64,
         dops: raw list_init::<DOp>(32i64), pdecls: raw list_init::<DeclId>(64i64), sizes: raw list_init::<StmtId>(4i64), param_sizes: raw list_init::<StmtId>(4i64),
-        passes_on: false, packs: 0i64, pack_loc: NO_LOC, trees: raw list_init::<Tree>(16i64), copies: raw list_init::<TreeCopy>(16i64), known_args: raw list_init::<KnownArg>(16i64), copy_calls: raw list_init::<CopyCall>(8i64), copying: -1i64, asked_at: NO_LOC, base_cpu: 0i64, cpu_here: 0i64, cpu_before: raw list_init::<int64>(2i64), cpu_ids: raw list_init::<int64>(24i64), cpu_groups: raw list_init::<int64>(2i64), covered: raw list_init::<Covered>(4i64), notes: raw list_init::<uint8>(64i64), notes_file: raw list_init::<uint8>(64i64), tells: raw list_init::<Tell>(4i64), markers: 0i64,
+        passes_on: false, packs: 0i64, pack_loc: NO_LOC, trees: raw list_init::<Tree>(16i64), copies: raw list_init::<TreeCopy>(16i64), known_args: raw list_init::<KnownArg>(16i64), copy_calls: raw list_init::<CopyCall>(8i64), copying: -1i64, asked_at: NO_LOC, limbs: raw list_init::<uint64>(8i64), base_cpu: 0i64, cpu_here: 0i64, cpu_before: raw list_init::<int64>(2i64), cpu_ids: raw list_init::<int64>(24i64), cpu_groups: raw list_init::<int64>(2i64), covered: raw list_init::<Covered>(4i64), notes: raw list_init::<uint8>(64i64), notes_file: raw list_init::<uint8>(64i64), tells: raw list_init::<Tell>(4i64), markers: 0i64,
         fillers: raw list_init::<Filler>(64i64), fillings: raw list_init::<Filling>(8i64), told_order: raw list_init::<Loc>(4i64), told_there: raw list_init::<Loc>(4i64), told: raw list_init::<Loc>(4i64),
         bytes: raw list_init::<uint8>(4096i64), strs: raw list_init::<StrLit>(64i64), inits: raw list_init::<Init>(64i64),
         relocs: raw list_init::<Reloc>(64i64), globals: raw list_init::<DeclId>(256i64), unnamed: 0i64,

@@ -1,0 +1,295 @@
+// Whole numbers of more than 128 bits, which only a _BitInt has: the arithmetic of constants. When a program runs, LLVM does it.
+//
+// Such a constant is an expression of its own, EOp.Big: its 64-bit limbs are in the session's `limbs`, the lowest one first, extended to fill the last.
+
+mod:wide;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "./convert.npk".*;
+use "./softfloat.npk".*;
+use "./types.npk".*;
+
+// The most that npkcee's _BitInt has is 4096 bits.
+pub fixed int64:LIMBS = 64i64;
+pub struct:Wide = { uint64[64]:limb; };
+
+func:blank = Wide() never fails { Wide:w = Wide{ limb: [] }; pass w; };
+
+pub func:is_big = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Big; };
+
+// A number of 128 bits, whose sign goes on if it has one.
+pub func:wide_of = Wide(uint128:v, bool:uns) never fails {
+    Wide:w = raw blank();
+    uint128:low = (1u128 << 64u128) - 1u128;
+    w.limb[0i64] = (v & low) =>! uint64;
+    w.limb[1i64] = (v >> 64u128) =>! uint64;
+    if (!uns && (v =>! int128) < 0i128) { for (int64:i in 2i64...LIMBS) { w.limb[i] = ~0u64; } }
+    pass w;
+};
+
+// The value of a constant of any width.
+pub func:wide_value = Wide(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    bool:uns = raw is_unsigned(s, x.ty);
+    if (x.op != EOp.Big) { pass raw wide_of(x.v, uns); }
+    Wide:w = raw blank();
+    for (int64:i in 0i64...LIMBS) { w.limb[i] = is (i < x.count) : s.limbs[x.n + i] : (is (!uns && (s.limbs[x.n + x.count - 1i64] >> 63u64) != 0u64) : ~0u64 : 0u64); }
+    pass w;
+};
+
+pub func:is_below_zero = bool(Wide->:a) never fails { pass (a.limb[LIMBS - 1i64] >> 63u64) != 0u64; };
+
+// What's left of `w` in `bits`, with or without a sign.
+pub func:wide_fitted = Wide(Wide:w, int64:bits, bool:uns) never fails {
+    Wide:r = w;
+    int64:top = (bits - 1i64) / 64i64;
+    uint64:rest = (bits - top * 64i64) =>! uint64;              // 1 to 64 of them in the last limb
+    uint64:last = r.limb[top];
+    bool:neg = !uns && (last >> (rest - 1u64) & 1u64) == 1u64;
+    if (rest < 64u64) {
+        uint64:mask = (1u64 << rest) - 1u64;
+        last = is (neg) : last | ~mask : last & mask;
+    }
+    r.limb[top] = last;
+    for (int64:i in top + 1i64...LIMBS) { r.limb[i] = is (neg) : ~0u64 : 0u64; }
+    pass r;
+};
+
+// `w` as a constant of the type `ty`, whatever its width.
+pub func:wide_expr = ExprId(Session->:s, Wide:w, QT:ty, Loc:loc) never fails {
+    int64:bits = raw bits_of(s, ty);
+    if (bits <= 128i64 || raw number_kind(s, ty) == TKind.Bool) {
+        if (raw number_kind(s, ty) == TKind.Bool) { pass raw int_expr(s, is (raw is_nothing(w)) : 0u128 : 1u128, ty, loc); }
+        pass raw int_expr(s, (w.limb[0i64] => uint128) | ((w.limb[1i64] => uint128) << 64u128), ty, loc);
+    }
+    Wide:r = raw wide_fitted(w, bits, raw is_unsigned(s, ty));
+    Expr:e = raw node(EOp.Big, ty, NO_EXPR, NO_EXPR, loc);
+    e.n = s.limbs.count;
+    e.count = (bits + 63i64) / 64i64;
+    for (int64:i in 0i64...e.count) { drop list_push(@s.limbs, r.limb[i]); }
+    pass raw add_expr(s, e);
+};
+
+pub func:is_nothing = bool(Wide:a) never fails {
+    for (int64:i in 0i64...LIMBS) { if (a.limb[i] != 0u64) { pass false; } }
+    pass true;
+};
+
+func:wide_not = Wide(Wide:a) never fails { Wide:r = a; for (int64:i in 0i64...LIMBS) { r.limb[i] = ~a.limb[i]; } pass r; };
+
+func:wide_sum = Wide(Wide:a, Wide:b, bool:one_more) never fails {
+    Wide:r = a;
+    uint128:carry = is (one_more) : 1u128 : 0u128;
+    for (int64:i in 0i64...LIMBS) {
+        carry = carry + (a.limb[i] => uint128) + (b.limb[i] => uint128);
+        r.limb[i] = (carry & ((1u128 << 64u128) - 1u128)) =>! uint64;
+        carry = carry >> 64u128;
+    }
+    pass r;
+};
+
+pub func:wide_less = Wide(Wide:a, Wide:b) never fails { pass raw wide_sum(a, raw wide_not(b), true); };
+pub func:wide_negated = Wide(Wide:a) never fails { pass raw wide_less(raw blank(), a); };
+
+func:wide_product = Wide(Wide:a, Wide:b) never fails {
+    Wide:r = raw blank();
+    uint128:low = (1u128 << 64u128) - 1u128;
+    for (int64:i in 0i64...LIMBS) {
+        if (a.limb[i] == 0u64) { continue; }
+        uint128:carry = 0u128;
+        for (int64:k in 0i64...LIMBS - i) {
+            carry = carry + (a.limb[i] => uint128) * (b.limb[k] => uint128) + (r.limb[i + k] => uint128);
+            r.limb[i + k] = (carry & low) =>! uint64;
+            carry = carry >> 64u128;
+        }
+    }
+    pass r;
+};
+
+pub func:wide_shifted_left = Wide(Wide:a, int64:by) never fails {
+    Wide:r = raw blank();
+    int64:limbs = by / 64i64;
+    uint64:bits = (by % 64i64) =>! uint64;
+    for (int64:i in limbs...LIMBS) {
+        uint64:v = a.limb[i - limbs] << bits;
+        if (bits > 0u64 && i > limbs) { v = v | a.limb[i - limbs - 1i64] >> (64u64 - bits); }
+        r.limb[i] = v;
+    }
+    pass r;
+};
+
+func:wide_shifted_right = Wide(Wide:a, int64:by) never fails {
+    Wide:r = raw blank();
+    uint64:fill = is (raw is_below_zero(@a)) : ~0u64 : 0u64;
+    int64:limbs = by / 64i64;
+    uint64:bits = (by % 64i64) =>! uint64;
+    for (int64:i in 0i64...LIMBS) {
+        uint64:here = is (i + limbs < LIMBS) : a.limb[i + limbs] : fill;
+        uint64:above = is (i + limbs + 1i64 < LIMBS) : a.limb[i + limbs + 1i64] : fill;
+        r.limb[i] = is (bits == 0u64) : here : here >> bits | above << (64u64 - bits);
+    }
+    pass r;
+};
+
+// Is `a` below `b`, as numbers without a sign?
+func:is_under = bool(Wide->:a, Wide->:b) never fails {
+    int64:i = LIMBS;
+    while (i > 0i64) decreases i { i -= 1i64; if (a.limb[i] != b.limb[i]) { pass a.limb[i] < b.limb[i]; } }
+    pass false;
+};
+
+struct:Parted = { Wide:whole; Wide:rest; };
+
+// Bit by bit, from the top. Both have no sign, and `b` isn't 0.
+func:wide_parted = Parted(Wide:a, Wide:b) never fails {
+    Parted:p = Parted{ whole: raw blank(), rest: raw blank() };
+    int64:i = LIMBS * 64i64;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        p.rest = raw wide_shifted_left(p.rest, 1i64);
+        p.rest.limb[0i64] = p.rest.limb[0i64] | a.limb[i / 64i64] >> ((i % 64i64) =>! uint64) & 1u64;
+        if (raw is_under(@p.rest, @b)) { continue; }
+        p.rest = raw wide_less(p.rest, b);
+        p.whole.limb[i / 64i64] = p.whole.limb[i / 64i64] | 1u64 << ((i % 64i64) =>! uint64);
+    }
+    pass p;
+};
+
+// -1 where `a` is the smaller one, 1 where it's the larger one, and 0 where they're the same.
+pub func:wide_order = int64(Wide:p, Wide:q, bool:uns) never fails {
+    Wide:a = p;
+    Wide:b = q;
+    // With the sign's bit turned round, as if there were none.
+    if (!uns) { a.limb[LIMBS - 1i64] = a.limb[LIMBS - 1i64] ^ 1u64 << 63u64; b.limb[LIMBS - 1i64] = b.limb[LIMBS - 1i64] ^ 1u64 << 63u64; }
+    pass is (raw is_under(@a, @b)) : -1i64 : (is (raw is_under(@b, @a)) : 1i64 : 0i64);
+};
+
+// The highest bit that's set, or -1.
+func:highest_bit = int64(Wide->:w) never fails {
+    int64:bits = LIMBS * 64i64;
+    while (bits > 0i64 && (w.limb[(bits - 1i64) / 64i64] >> (((bits - 1i64) % 64i64) =>! uint64) & 1u64) == 0u64) decreases bits { bits -= 1i64; }
+    pass bits - 1i64;
+};
+
+func:lowest_two = uint128(Wide->:w) never fails { pass (w.limb[0i64] => uint128) | ((w.limb[1i64] => uint128) << 64u128); };
+
+// As a floating number: the highest 128 bits, and in the last of them whether there was more.
+pub func:wide_real = Real(Wide:v, bool:uns) never fails {
+    bool:neg = !uns && raw is_below_zero(@v);
+    Wide:w = is (neg) : raw wide_negated(v) : v;
+    int64:top = raw highest_bit(@w);
+    if (top < 0i64) { pass raw real_zero(false); }
+    if (top < 128i64) { pass raw from_integer(raw lowest_two(@w), neg); }
+    Wide:high = raw wide_shifted_right(w, top - 127i64);
+    bool:more = !(raw is_nothing(raw wide_less(w, raw wide_shifted_left(high, top - 127i64))));
+    pass Real{ class: Class.Finite, neg: neg, exp: top, sig: raw lowest_two(@high) | (is (more) : 1u128 : 0u128) };
+};
+
+// Is there room in so many bits for the whole part of `r`?
+pub func:real_fits = bool(Real:r, int64:bits, bool:uns) never fails {
+    if (r.class != Class.Finite) { pass r.class == Class.Zero; }
+    if (r.exp < 0i64) { pass true; }
+    if (uns) { pass !r.neg && r.exp < bits; }
+    pass r.exp < bits - 1i64 || r.neg && r.exp == bits - 1i64 && r.sig == 1u128 << 127u128;
+};
+
+// The whole part of `r`. Where there's no room for it, it's the nearest that there's room for, as with GCC.
+pub func:real_wide = Wide(Real:r, int64:bits, bool:uns) never fails {
+    Wide:w = raw blank();
+    if (r.class == Class.Zero || r.class == Class.Finite && r.exp < 0i64) { pass w; }
+    if (!(raw real_fits(r, bits, uns))) {
+        Wide:most = raw wide_less(raw wide_shifted_left(raw wide_of(1u128, true), is (uns) : bits : bits - 1i64), raw wide_of(1u128, true));
+        if (!r.neg || r.class == Class.Nan) { pass most; }
+        pass is (uns) : w : raw wide_not(most);
+    }
+    w = raw wide_of(r.sig, true);
+    w = is (r.exp >= 127i64) : raw wide_shifted_left(w, r.exp - 127i64) : raw wide_shifted_right(w, 127i64 - r.exp);
+    pass is (r.neg) : raw wide_negated(w) : w;
+};
+
+// `width` bits from the bit `bit` of the byte `by` on, of `len` bytes at `at`: what a constant of the type `ty` has there.
+pub func:wide_there = ExprId(Session->:s, int64:at, int64:len, int64:by, int64:bit, int64:width, QT:ty, Loc:loc) never fails {
+    Wide:w = raw blank();
+    for (int64:i in 0i64...width) {
+        int64:k = by + (bit + i) / 8i64;
+        if (k >= len || (s.bytes[at + k] >> (((bit + i) % 8i64) =>! uint8) & 1u8) == 0u8) { continue; }
+        w.limb[i / 64i64] = w.limb[i / 64i64] | 1u64 << ((i % 64i64) =>! uint64);
+    }
+    pass raw wide_expr(s, raw wide_fitted(w, width, raw is_unsigned(s, ty)), ty, loc);
+};
+
+// What came of a sum. A number with a sign that it's too large for went round, and the program is told.
+func:wide_result = ExprId(Session->:s, Wide:w, QT:ty, Loc:loc) never fails {
+    if (!(raw is_unsigned(s, ty)) && s.aside == 0i64) {
+        Wide:kept = raw wide_fitted(w, raw bits_of(s, ty), false);
+        if (raw is_under(@kept, @w) || raw is_under(@w, @kept)) { drop warn(s, loc, TYP + 12i64, `this is too large for "&{raw type_text(s, ty)}"`); }
+    }
+    pass raw wide_expr(s, w, ty, loc);
+};
+
+// `a` op `b`, both of the type `ty` but for the count of a shift. None if that has no meaning.
+pub func:fold_wide = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
+    Wide:x = raw wide_value(s, a);
+    Wide:y = raw wide_value(s, b);
+    bool:uns = raw is_unsigned(s, ty);
+    pick (op) {
+        (EOp.Add) { pass raw wide_result(s, raw wide_sum(x, y, false), ty, loc); },
+        (EOp.Sub) { pass raw wide_result(s, raw wide_less(x, y), ty, loc); },
+        (EOp.Mul) { pass raw wide_result(s, raw wide_product(x, y), ty, loc); },
+        (EOp.Div, EOp.Rem) {
+            if (raw is_nothing(y)) { pass NO_EXPR; }
+            bool:neg_x = !uns && raw is_below_zero(@x);
+            bool:neg_y = !uns && raw is_below_zero(@y);
+            Parted:p = raw wide_parted(is (neg_x) : raw wide_negated(x) : x, is (neg_y) : raw wide_negated(y) : y);
+            if (op == EOp.Div) { pass raw wide_result(s, is (neg_x != neg_y) : raw wide_negated(p.whole) : p.whole, ty, loc); }
+            pass raw wide_expr(s, is (neg_x) : raw wide_negated(p.rest) : p.rest, ty, loc);
+        },
+        (EOp.BitAnd, EOp.BitOr, EOp.BitXor) {
+            Wide:r = x;
+            for (int64:i in 0i64...LIMBS) { r.limb[i] = is (op == EOp.BitAnd) : x.limb[i] & y.limb[i] : (is (op == EOp.BitOr) : x.limb[i] | y.limb[i] : x.limb[i] ^ y.limb[i]); }
+            pass raw wide_expr(s, r, ty, loc);
+        },
+        (EOp.Shl, EOp.Shr) {
+            Wide:most = raw wide_of((raw bits_of(s, ty)) =>! uint128, true);
+            if (raw is_below_zero(@y) || !(raw is_under(@y, @most))) { pass NO_EXPR; }
+            int64:by = y.limb[0i64] =>! int64;
+            pass raw wide_expr(s, is (op == EOp.Shl) : raw wide_shifted_left(x, by) : raw wide_shifted_right(x, by), ty, loc);
+        },
+        (*) { }
+    }
+    int64:order = raw wide_order(x, y, uns);
+    bool:less = order < 0i64;
+    bool:more = order > 0i64;
+    pick (op) {
+        (EOp.Eq) { pass raw int_of(s, is (!less && !more) : 1i64 : 0i64, T_INT, loc); },
+        (EOp.Ne) { pass raw int_of(s, is (less || more) : 1i64 : 0i64, T_INT, loc); },
+        (EOp.Lt) { pass raw int_of(s, is (less) : 1i64 : 0i64, T_INT, loc); },
+        (EOp.Le) { pass raw int_of(s, is (!more) : 1i64 : 0i64, T_INT, loc); },
+        (EOp.Gt) { pass raw int_of(s, is (more) : 1i64 : 0i64, T_INT, loc); },
+        (EOp.Ge) { pass raw int_of(s, is (!less) : 1i64 : 0i64, T_INT, loc); },
+        (*) { pass NO_EXPR; }
+    }
+};
+
+pub func:wide_inverse = ExprId(Session->:s, ExprId:a, QT:ty, Loc:loc) never fails { pass raw wide_expr(s, raw wide_not(raw wide_value(s, a)), ty, loc); };
+
+// The digits of a number that's written in the text, up to its suffix. The answer is how many bits it has.
+pub func:wide_digits = int64(Session->:s, int64:from, int64:stop, int64:base, Wide->:to) never fails {
+    Wide:w = raw blank();
+    Wide:by = raw wide_of(base =>! uint128, true);
+    for (int64:i in from...stop) {
+        uint8:c = s.text[i];
+        if (c == 39u8) { continue; }
+        int64:d = is (c >= 48u8 && c <= 57u8) : (c - 48u8) => int64 : ((c | 32u8) - 87u8) => int64;
+        if (d >= base) { break; }
+        w = raw wide_sum(raw wide_product(w, by), raw wide_of(d =>! uint128, true), false);
+    }
+    <-to = w;
+    pass raw highest_bit(@w) + 1i64;
+};

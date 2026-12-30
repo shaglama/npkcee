@@ -217,7 +217,7 @@ func:count_on = NIL(Session->:s, DeclId:d, int64:first) never fails {
     QT:ty = s.decls[d.i].ty;
     if (s.decls[d.i].known || s.decls[d.i].weak || first <= 0i64 || !(raw has_q(ty, Q_CONST)) || raw has_q(ty, Q_VOLATILE) || !(raw is_scalar(s, ty))) { pass NIL; }
     ExprId:e = raw settled(s, s.items[first].e, true);
-    if (raw is_constant(s, e)) { s.decls[d.i].given = true; s.decls[d.i].v = s.exprs[e.i].v; }
+    if (raw is_constant(s, e) && s.exprs[e.i].op != EOp.Big) { s.decls[d.i].given = true; s.decls[d.i].v = s.exprs[e.i].v; }
     pass NIL;
 };
 

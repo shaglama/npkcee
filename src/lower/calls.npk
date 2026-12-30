@@ -53,8 +53,9 @@ func:push_argument = NIL(Session->:s, List<Pass>->:to, int64:v, How:h) never fai
             drop list_push(to, p);
         },
         (Way.Pieces) {
-            drop list_push(to, raw pass_of(raw read_piece(s, v, h.at1, h.t1, h.size, h.align), h.t1));
-            if (h.t2 != M_NONE) { drop list_push(to, raw pass_of(raw read_piece(s, v, h.at2, h.t2, h.size, h.align), h.t2)); }
+            int64:from = raw in_memory(s, v);
+            drop list_push(to, raw pass_of(raw read_piece(s, from, h.at1, h.t1, h.size, h.align), h.t1));
+            if (h.t2 != M_NONE) { drop list_push(to, raw pass_of(raw read_piece(s, from, h.at2, h.t2, h.size, h.align), h.t2)); }
         },
         (Way.Memory) {
             Pass:p = raw pass_of(raw in_memory(s, v), M_PTR);
@@ -238,15 +239,17 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     if (c.sig.noreturn && raw wants(s, SAN_UNREACHABLE)) { drop tell_unreachable(s, x.loc); }
     else if (c.sig.noreturn) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); }
     pick (back.way) {
-        (Way.Plain) { pass is (raw is_vector(s, ret)) : raw same_bits(s, r, raw machine(s, ret)) : r; },
-        (Way.Memory) { pass is (raw is_vector(s, ret)) : raw load_m(s, raw machine(s, ret), room, back.align, false) : room; },
+        (Way.Plain) { pass is (raw is_vector(s, ret)) : raw same_bits(s, r, raw machine(s, ret)) : raw fit_bits(s, r, ret); },
+        (Way.Memory) { pass is (raw machine(s, ret) != M_NONE) : raw fit_bits(s, raw load_m(s, raw machine(s, ret), room, back.align, false), ret) : room; },
         (Way.Nothing) {
             if (raw is_void(s, ret)) { pass 0i64; }
             pass raw slot_address(s, raw new_slot(s, 0i64, back.align, 0i64, 0i64));
         },
         (Way.Pieces) { }
     }
-    pass raw kept_pieces(s, r, back);
+    int64:at = raw kept_pieces(s, r, back);
+    int64:whole = raw machine(s, ret);
+    pass is (whole == M_NONE) : at : raw fit_bits(s, raw load_m(s, whole, at, 8i64, false), ret);
 };
 
 // The pieces that the call `r` returned go in memory, which has room for whole ones.
@@ -313,6 +316,7 @@ pub func:return_value = NIL(Session->:s, ExprId:e) never fails {
         },
         (Way.Pieces) {
             r.ty2 = h.t2;
+            if (some) { v = raw in_memory(s, v); }
             r.a = is (some) : raw read_piece(s, v, h.at1, h.t1, h.size, h.align) : raw const_m(s, h.t1, 0u128);
             if (h.t2 != M_NONE) { r.b = is (some) : raw read_piece(s, v, h.at2, h.t2, h.size, h.align) : raw const_m(s, h.t2, 0u128); }
         }

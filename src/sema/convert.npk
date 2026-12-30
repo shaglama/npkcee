@@ -14,9 +14,11 @@ use "../source/warnings.npk".*;
 use "./called.npk".*;
 use "./changes.npk".*;
 use "./doubts.npk".*;
+use "./settled.npk".*;
 use "./softfloat.npk".*;
 use "./types.npk".*;
 use "./vector_ops.npk".*;
+use "./wide.npk".*;
 
 pub fixed int64:MAX_HEIGHT = 4000i64;
 
@@ -70,6 +72,7 @@ pub func:fitted = uint128(Session->:s, uint128:v, QT:ty) never fails {
 };
 
 pub func:int_expr = ExprId(Session->:s, uint128:v, QT:ty, Loc:loc) never fails {
+    if (raw kind_of(s, ty) == TKind.BitInt && raw bits_of(s, ty) > 128i64) { pass raw wide_expr(s, raw wide_of(v, false), ty, loc); }
     Expr:e = raw node(EOp.Int, ty, NO_EXPR, NO_EXPR, loc);
     e.v = raw fitted(s, v, ty);
     pass raw add_expr(s, e);
@@ -105,7 +108,7 @@ pub func:is_known_number = bool(Session->:s, ExprId:e) never fails {
     pass raw is_constant(s, e) || s.exprs[e.i].op == EOp.Pair && raw is_constant(s, s.exprs[e.i].a) && raw is_constant(s, s.exprs[e.i].b);
 };
 
-pub func:is_constant = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Int || s.exprs[e.i].op == EOp.Flt; };
+pub func:is_constant = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Int || s.exprs[e.i].op == EOp.Big || s.exprs[e.i].op == EOp.Flt; };
 
 // Would nobody notice if `e` were never worked out?
 pub func:is_quiet = bool(Session->:s, ExprId:e) never fails {
@@ -162,6 +165,7 @@ pub enum:Truth = { Unknown; No; Yes; };
 pub func:truth_of = Truth(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (x.op == EOp.Int) { pass is (x.v != 0u128) : Truth.Yes : Truth.No; }
+    if (x.op == EOp.Big) { pass is (raw is_nothing(raw wide_value(s, e))) : Truth.No : Truth.Yes; }
     if (x.op == EOp.Flt) { pass is ((raw real_of(s, e)).class == Class.Zero) : Truth.No : Truth.Yes; }
     if (x.op == EOp.Pair) {
         Truth:a = raw truth_of(s, x.a);
@@ -196,6 +200,17 @@ pub func:is_null = bool(Session->:s, ExprId:e) never fails {
 func:cast_constant = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
     Expr:x = s.exprs[e.i];
     bool:to_float = raw is_float(s, ty);
+    bool:to_wide = raw kind_of(s, ty) == TKind.BitInt && raw bits_of(s, ty) > 128i64;
+    if (x.op == EOp.Big || to_wide && x.op == EOp.Int) {
+        if (raw is_pointer(s, ty)) { pass NO_EXPR; }               // when the program runs
+        if (to_float) { pass raw loosened(s, raw float_expr(s, raw wide_real(raw wide_value(s, e), raw is_unsigned(s, x.ty)), ty, x.loc), true); }
+        pass raw loosened(s, raw wide_expr(s, raw wide_value(s, e), ty, x.loc), x.loose);
+    }
+    if (to_wide) {
+        Real:r = raw real_of(s, e);
+        if (!(raw real_fits(r, raw bits_of(s, ty), raw is_unsigned(s, ty))) && s.aside == 0i64) { drop warn(s, x.loc, TYP + 177i64, `this number doesn't fit in "&{raw type_text(s, ty)}"`); }
+        pass raw loosened(s, raw wide_expr(s, raw real_wide(r, raw bits_of(s, ty), raw is_unsigned(s, ty)), ty, x.loc), x.loose);
+    }
     if (x.op == EOp.Int) {
         if (!to_float) { pass raw loosened(s, raw int_expr(s, x.v, ty, x.loc), x.loose || !(raw is_integer(s, x.ty))); }
         bool:neg = !(raw is_unsigned(s, x.ty)) && (x.v =>! int128) < 0i128;
@@ -268,7 +283,7 @@ pub func:cast_to = ExprId(Session->:s, ExprId:e, QT:want) never fails {
         pass is (c.i != 0i64) : c : raw add_expr(s, raw node(EOp.Cast, ty, e, NO_EXPR, x.loc));
     }
     if (raw is_vector(s, ty) || raw is_vector(s, x.ty)) { pass raw add_expr(s, raw node(EOp.Cast, ty, e, NO_EXPR, x.loc)); }       // the same bytes
-    if (x.op == EOp.Int || x.op == EOp.Flt) {
+    if (x.op == EOp.Int || x.op == EOp.Flt || x.op == EOp.Big) {
         if (!(raw is_void(s, ty)) && !(raw is_record(s, ty))) {
             ExprId:c = raw cast_constant(s, e, ty);
             if (c.i != 0i64 && !(raw rounds_here(s) && raw changes(s, e, c))) { pass c; }
@@ -348,6 +363,10 @@ pub func:value_of = ExprId(Session->:s, ExprId:e) never fails {
         Expr:c = raw node(is (raw is_float(s, x.ty)) : EOp.Flt : EOp.Int, raw unqual(x.ty), NO_EXPR, NO_EXPR, x.loc);
         c.v = s.decls[x.n].v;
         pass raw add_expr(s, c);
+    }
+    if (raw kind_of(s, x.ty) == TKind.BitInt && raw bits_of(s, x.ty) > 128i64) {
+        Known:k = raw known_at(s, e, raw unqual(x.ty), false);
+        if (k.wide.i != 0i64) { pass k.wide; }
     }
     if (!(raw is_complete(s, x.ty)) && !(raw is_bad(x.ty))) {
         if (raw is_void(s, x.ty)) { pass e; }
