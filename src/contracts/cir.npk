@@ -54,6 +54,13 @@ pub func:m_bytes = int64(int64:m) pure never fails {
     pass (m + 7i64) / 8i64;
 };
 
+// How many bits it has, where one that's true or false counts for one.
+pub func:all_bits = int64(int64:m) pure never fails {
+    int64:lanes = is (m > M_LANE) : raw lanes_m(m) : 1i64;
+    int64:e = is (m > M_LANE) : raw elem_m(m) : m;
+    pass lanes * (is (e == M_I1) : 1i64 : raw m_bytes(e) * 8i64);
+};
+
 // --- steps ----------------------------------------------------------------------------------------
 
 #[derive(Copy)]

@@ -19,9 +19,9 @@ NPKCEE = os.path.join(ROOT, "build", "npkcee")
 PER_FILE = 50
 
 # Vectors, whose elements are printed one at a time: the name, the type of an element, and how many.
-VECTORS = {"v%d%s" % (n, w): (t, n) for t, w, sizes in (("signed char", "qi", (1, 2, 4, 8, 16, 32)), ("short", "hi", (2, 4, 8)), ("int", "si", (1, 2, 4, 8, 16)),
-           ("long", "di", (1, 2, 4)), ("float", "sf", (1, 2, 4, 8)), ("double", "df", (1, 2, 4)), ("__int128", "ti", (1, 2))) for n in sizes}
-SIZES = {"signed char": 1, "short": 2, "int": 4, "long": 8, "float": 4, "double": 8, "__int128": 16}
+VECTORS = {"v%d%s" % (n, w): (t, n) for t, w, sizes in (("signed char", "qi", (1, 2, 4, 8, 16, 32, 64)), ("short", "hi", (2, 4, 8)), ("int", "si", (1, 2, 4, 8, 16)),
+           ("long", "di", (1, 2, 4, 8)), ("float", "sf", (1, 2, 4, 8, 16)), ("double", "df", (1, 2, 4, 8)), ("__int128", "ti", (1, 2)), ("half", "hf", (2, 4, 8, 16, 32))) for n in sizes}
+SIZES = {"signed char": 1, "short": 2, "int": 4, "long": 8, "float": 4, "double": 8, "__int128": 16, "half": 2}
 
 SCALARS = ["char", "signed char", "unsigned char", "short", "unsigned short", "int", "unsigned", "long", "unsigned long",
            "long long", "float", "double", "long double", "_Bool", "void *", "__int128", "unsigned __int128", "enum small",
@@ -59,9 +59,9 @@ class Maker:
         # Clang has no decimal numbers.
         if self.gcc and not self.ms and t in DECIMAL and self.r.random() < 0.2:
             return DECIMAL[t]
-        # And GCC 13 loses half of the bytes of a union with a vector of one __int128.
+        # And GCC 13 loses half of the bytes of a union with a vector of one __int128. Two _Float16 are passed another way by Clang.
         # And GCC 15 loses the second eight bytes of a struct with four _Complex _Float16.
-        return "quad" if t == "chalf" and self.gcc else "float" if t == "v1sf" and not self.gcc else "v2di" if t == "v1ti" and self.gcc else t
+        return "quad" if t == "chalf" and self.gcc else "float" if t in ("v1sf", "v2hf") and not self.gcc else "v2di" if t == "v1ti" and self.gcc else t
 
     def type(self, record_chance):
         if self.records and self.r.random() < record_chance:
@@ -219,10 +219,10 @@ class Maker:
     def name(t):
         return t if isinstance(t, str) else t[0]
 
-    # Is there a vector of 32 bytes in it?
+    # Is there a vector of 32 bytes in it, or of 64?
     def has_wide(self, t):
         if isinstance(t, str):
-            return t in VECTORS and SIZES[VECTORS[t][0]] * VECTORS[t][1] == 32
+            return t in VECTORS and SIZES[VECTORS[t][0]] * VECTORS[t][1] >= 32
         return any(self.has_wide(m[1]) for m in t[2])
 
     def program(self):
@@ -233,7 +233,7 @@ class Maker:
                        "static unsigned long long next(void) { state = state * 6364136223846793005ULL + 1442695040888963407ULL; return state >> 11 ^ state << 40; }",
                        "#define NEXT next()"]
         for v, (t, n) in VECTORS.items():
-            self.lines.append("typedef %s %s __attribute__((vector_size(%d)));" % (t, v, SIZES[t] * n))
+            self.lines.append("typedef %s %s __attribute__((vector_size(%d)));" % (OTHERS.get(t, t), v, SIZES[t] * n))
         for t, bits in WIDTHS.items():
             self.lines.append("typedef %s_BitInt(%d) %s;" % ("unsigned " if t[0] == "u" else "", bits, t))
         self.lines.append("#ifdef __clang__\n#define _Float128 __float128\n#endif")
@@ -257,12 +257,13 @@ class Maker:
             ret = None if r.random() < 0.1 else self.type(0.55)
             # Without AVX, GCC returns the large vectors in memory and Clang in several registers. A vector of
             # one float is GCC's in memory and Clang's in a register: see scalar(). npkcee does as GCC, both times.
-            if not self.gcc and isinstance(ret, str) and (ret == "v1df" or ret in VECTORS and SIZES[VECTORS[ret][0]] * VECTORS[ret][1] > (32 if self.avx else 16)):
+            if not self.gcc and isinstance(ret, str) and (ret == "v1df" or ret in VECTORS and SIZES[VECTORS[ret][0]] * VECTORS[ret][1] > (64 if self.avx == 2 else 32 if self.avx else 16)):
                 ret = "v4si"
             params = [self.type(0.45) for _ in range(r.choices(range(12), [1, 4, 5, 5, 4, 3, 3, 2, 2, 2, 1, 1])[0])]
             rest = None
-            # LLVM doesn't keep to what the ABI has for a vector of 32 bytes with a name, in a function with `...`: Clang and npkcee pass it in memory.
-            wide = self.avx and self.gcc and any(self.has_wide(t) for t in params)
+            # LLVM doesn't keep to what the ABI has for a vector of 32 bytes with a name, in a function with `...`: Clang and npkcee pass it in memory,
+            # and then Clang loses count of the registers.
+            wide = self.avx and any(self.has_wide(t) for t in params)
             if params and r.random() < 0.3 and not wide:
                 # What the default promotions change can't be asked for.
                 promoted = {"char", "signed char", "unsigned char", "short", "unsigned short", "float", "_Bool", "enum small"}
@@ -334,7 +335,7 @@ def check(seed, other, keep, avx, ms):
         level = ["-O0", "-O2"][seed % 2]
         # Some builds of GCC are for a newer processor if nothing is said, and pass vectors of 32 bytes in one register.
         plain = ["-march=x86-64"] if "gcc" in other else []
-        level = [level, "-mavx2"] if avx else [level]
+        level = [level, ["", "-mavx2", "-mavx512f"][avx]] if avx else [level]
         for who, command in (("npkcee", [NPKCEE, "-w", *level]), ("other", [other, "-w", "-std=gnu17", *plain, *level])):
             for half in "ab":
                 r = subprocess.run(command + ["-c", half + ".c", "-o", "%s-%s.o" % (who, half)], cwd=folder, capture_output=True, timeout=120)
@@ -348,17 +349,17 @@ def check(seed, other, keep, avx, ms):
             r = subprocess.run(["./p"], cwd=folder, capture_output=True, timeout=20)
             got = (r.returncode, r.stdout.decode(errors="replace").split("\n"))
             if got[0] != 0:
+                if x == y == "other" and avx: return seed, None
                 return seed, "functions by %s, calls by %s (%s): stopped with %d" % (x, y, " ".join(level), got[0])
+            # Each value has to arrive as it was sent, too: or all four could be wrong.
+            if x == y == "other":
+                at = next((i for i, line in enumerate(got[1]) if " given" in line and got[1][i + 1] != line.replace(" given", " gets")), None)
+                # With AVX that's so for both of the others now and then, and then it proves nothing.
+                if at is not None: return seed, None if avx else "the other compiler doesn't agree with itself: " + got[1][at]
             wanted = wanted or got
             if got != wanted:
                 at = next((i for i in range(len(wanted[1])) if got[1][i:i + 1] != wanted[1][i:i + 1]), -1)
                 return seed, "functions by %s, calls by %s (%s): returned %d; line %d is\n    %s\nand should be\n    %s" % (x, y, " ".join(level), got[0], at + 1, "".join(got[1][at:at + 1]), wanted[1][at])
-            # Each value has to arrive as it was sent, too: or all four could be wrong.
-        lines = wanted[1]
-        for i, line in enumerate(lines):
-            if " given" in line and lines[i + 1] != line.replace(" given", " gets"):
-                # With AVX that's so for Clang now and then, and then it proves nothing.
-                return seed, None if avx else "the other compiler doesn't agree with itself: " + line
         return seed, None
     finally:
         if keep:
@@ -374,13 +375,14 @@ def main():
     p.add_argument("-j", type=int, default=os.cpu_count())
     p.add_argument("--other", default="clang-20")
     p.add_argument("--avx", action="store_true", help="for processors with AVX2, where vectors of 32 bytes go in one register")
+    p.add_argument("--avx512", action="store_true", help="and for those with AVX-512, where vectors of 64 bytes do too")
     p.add_argument("--ms", action="store_true", help="Windows' way to call functions")
     p.add_argument("--keep", action="store_true")
     a = p.parse_args()
     files = (a.count + PER_FILE - 1) // PER_FILE
     bad = 0
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
-        for seed, why in pool.map(lambda s: check(s, a.other, a.keep, a.avx, a.ms), range(a.seed, a.seed + files)):
+        for seed, why in pool.map(lambda s: check(s, a.other, a.keep, 2 if a.avx512 else int(a.avx), a.ms), range(a.seed, a.seed + files)):
             if why:
                 bad += 1
                 if bad <= 10:

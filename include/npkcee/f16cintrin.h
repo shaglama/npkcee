@@ -1,6 +1,7 @@
 // F16C: floats of 16 bits, which are only for keeping. See avxintrin.h.
 #ifndef __NPKCEE_F16CINTRIN_H
 #define __NPKCEE_F16CINTRIN_H
+#pragma npkcee later
 
 #include <avxintrin.h>
 

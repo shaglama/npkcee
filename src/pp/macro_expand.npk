@@ -19,6 +19,7 @@ use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "../source/source_map.npk".*;
 use "./directives.npk".*;
+use "./later.npk".*;
 use "./pp_lexer.npk".*;
 use "./pragmas.npk".*;
 
@@ -521,7 +522,7 @@ pub func:pp_next = Token(Session->:s) never fails {
             begins = (t.flags & AT_BOL) != 0i64;
             continue;
         }
-        if ((t.flags & NO_EXPAND) != 0i64) { pass t; }
+        if ((t.flags & NO_EXPAND) != 0i64 || s.only_ours && !(raw is_ours(s, m))) { pass t; }
         if (s.macros[m.i].active) { t.flags |= NO_EXPAND; pass t; }
         if (!(raw enter(s, m, t))) { pass t; }
     }

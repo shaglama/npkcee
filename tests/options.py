@@ -39,8 +39,12 @@ def beside(what, folder, options, ask):
 
 # --- macros ------------------------------------------------------------------------------------------------------------
 
-INSTRUCTIONS = {f"__{k}__" for k in "SSE3 SSSE3 SSE4_1 SSE4_2 POPCNT CRC32 LZCNT ABM AES PCLMUL BMI BMI2 LAHF_SAHF MOVBE RDRND RDSEED ADX AVX AVX2 FMA F16C".split()} | {"__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16"}
-FLAGS = "sse3 ssse3 sse4.1 sse4.2 sse4 sse4a popcnt crc32 lzcnt abm aes pclmul bmi bmi2 cx16 sahf movbe rdrnd rdseed adx avx avx2 fma f16c fma4 xop avx512f vaes".split()
+SETS = """sse3 ssse3 sse4.1 sse4.2 popcnt crc32 lzcnt abm aes pclmul bmi bmi2 movbe rdrnd rdseed adx avx avx2 fma f16c xsave xsaveopt xsavec xsaves avx512f avx512cd avx512bw
+    avx512dq avx512vl avx512vbmi avx512vbmi2 avx512ifma avx512vnni avx512bitalg avx512vpopcntdq avx512bf16 avx512fp16 avx512vp2intersect avxvnni avxifma avxvnniint8 avxvnniint16 avxneconvert
+    gfni vaes vpclmulqdq sha fsgsbase clflushopt clwb rdpid rtm prfchw pku serialize waitpkg movdiri movdir64b""".split()
+INSTRUCTIONS = {f"__{k.upper().replace('.', '_')}__" for k in SETS} | {"__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16", "__LAHF_SAHF__"}
+# Without xsave GCC still has vaes, and without avx512dq still avx512vp2intersect, which can't be without them. npkcee hasn't.
+FLAGS = [s for s in SETS if s not in ("xsave", "vaes", "avx512dq", "avx512vp2intersect")] + "sse4 sse4a cx16 sahf fma4 xop sha512 sm3 avx10.1".split()
 
 ABOUT_MACROS = ["-undef", "-undef -std=c99", "-undef -std=c23", "-std=c99", "-ansi", "-std=gnu89", "-std=gnu99", "-std=c11", "-std=c23", "-std=gnu23", "-ffreestanding", "-fno-hosted", "-ffreestanding -fhosted", "-fno-freestanding -ffreestanding", "-nostdinc",
     "-frounding-math", "-fno-asynchronous-unwind-tables", "-fno-asynchronous-unwind-tables -fno-dwarf2-cfi-asm", "-fno-asynchronous-unwind-tables -g", "-fno-asynchronous-unwind-tables -funwind-tables", "-fno-dwarf2-cfi-asm", "-fcf-protection=branch", "-fcf-protection=full",

@@ -386,6 +386,7 @@ func:pragma = NIL(Session->:s) never fails {
             if (w == Word.Diagnostic) { drop diagnostic(s, t.loc); }
             if (w == Word.Dependency) { drop dependency(s, t.loc); }
         },
+        (Word.Npkcee) { if (raw sym_reads(s, (raw lex(s)).sym, "later") && s.now.file.i != s.main_file.i) { s.files[s.now.file.i].later = true; } },
         (Word.Message) { drop message(s, t.loc); },
         (Word.Weak) { drop weak(s, t.loc); },
         (Word.RedefineExtname) { drop redefine_extname(s, t.loc); },
@@ -411,7 +412,7 @@ pub func:show_cpu = NIL(Session->:s) never fails {
     while ((raw cpu_macro(i)).len > 0i64) unbounded {           // the list ends
         SymId:name = raw intern(s, raw cpu_macro(i));
         if (s.cpu_ids.count <= i) { drop list_push(@s.cpu_ids, s.syms[name.i].macro_id.i); }
-        s.syms[name.i].macro_id = MacroId{ i: is ((s.opt.cpu >> i & 1i64) != 0i64) : s.cpu_ids[i] : 0i64 };
+        s.syms[name.i].macro_id = MacroId{ i: is (raw has_macro(s.opt.cpu, i)) : s.cpu_ids[i] : 0i64 };
         i += 1i64;
     }
     pass NIL;
@@ -478,7 +479,7 @@ func:whose = Whose(Session->:s) never fails {
     s.now = was;
     bool:of_macros = w == Word.PushMacro || w == Word.PopMacro;
     bool:for_both = second == Word.Diagnostic || second == Word.Target || second == Word.PushOptions || second == Word.PopOptions || second == Word.ResetOptions;
-    bool:ours = w == Word.Once || of_macros || for_both || second == Word.SystemHeader || second == Word.Poison || second == Word.Warn || second == Word.Err || second == Word.Dependency;
+    bool:ours = w == Word.Once || w == Word.Npkcee || of_macros || for_both || second == Word.SystemHeader || second == Word.Poison || second == Word.Warn || second == Word.Err || second == Word.Dependency;
     pass Whose{
         ours: ours, passed: s.opt.keep_pragmas && (!ours || for_both || of_macros && s.opt.keep_defines),
         expanded: w == Word.Message || w == Word.RedefineExtname || of_omp, of_omp: of_omp };

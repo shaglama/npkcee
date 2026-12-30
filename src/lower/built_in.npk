@@ -658,6 +658,8 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
         },
         (Builtin.ConstantP) { pass raw as_int(s, raw intrinsic(s, Intrin.IsConstant, M_I1, raw arg(s, x, 0i64), 0i64, 0i64), M_I32); },
         (Builtin.ShuffleVector) { pass raw shuffled(s, x, raw arg(s, x, 0i64), raw arg(s, x, 1i64)); },
+        (Builtin.MaskOf) { pass raw mask_of(s, raw arg(s, x, 0i64), raw machine(s, x.ty)); },
+        (Builtin.PickByMask) { int64:mask = raw arg(s, x, 0i64); int64:a = raw arg(s, x, 1i64); pass raw picked_by_mask(s, mask, a, raw arg(s, x, 2i64)); },
         (Builtin.Shuffle) {
             int64:a = raw arg(s, x, 0i64);
             int64:b = is (x.count == 3i64) : raw arg(s, x, 1i64) : 0i64;

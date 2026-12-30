@@ -1,11 +1,14 @@
 // SSE2: two doubles, or 16 bytes of integers, at a time. See xmmintrin.h on how this is written.
 #ifndef __NPKCEE_EMMINTRIN_H
 #define __NPKCEE_EMMINTRIN_H
+#pragma npkcee later
 
 #include <xmmintrin.h>
 
 typedef double __m128d __attribute__((__vector_size__(16), __may_alias__));
 typedef long long __m128i __attribute__((__vector_size__(16), __may_alias__));
+typedef __m128d __m128d_u __attribute__((__aligned__(1)));
+typedef __m128i __m128i_u __attribute__((__aligned__(1)));
 typedef double __v2df __attribute__((__vector_size__(16)));
 typedef long long __v2di __attribute__((__vector_size__(16)));
 typedef unsigned long long __v2du __attribute__((__vector_size__(16)));
@@ -32,12 +35,12 @@ __NPKCEE_SSE __m128d _mm_mul_pd(__m128d __a, __m128d __b) { return (__m128d)((__
 __NPKCEE_SSE __m128d _mm_mul_sd(__m128d __a, __m128d __b) { __a[0] = __a[0] * __b[0]; return __a; }
 __NPKCEE_SSE __m128d _mm_div_pd(__m128d __a, __m128d __b) { return (__m128d)((__v2df)__a / (__v2df)__b); }
 __NPKCEE_SSE __m128d _mm_div_sd(__m128d __a, __m128d __b) { __a[0] = __a[0] / __b[0]; return __a; }
-__NPKCEE_SSE __m128d _mm_sqrt_pd(__m128d __a) { __m128d __r; __asm__("sqrtpd %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
-__NPKCEE_SSE __m128d _mm_sqrt_sd(__m128d __a, __m128d __b) { __asm__("sqrtsd %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128d _mm_min_pd(__m128d __a, __m128d __b) { __asm__("minpd %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128d _mm_min_sd(__m128d __a, __m128d __b) { __asm__("minsd %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128d _mm_max_pd(__m128d __a, __m128d __b) { __asm__("maxpd %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128d _mm_max_sd(__m128d __a, __m128d __b) { __asm__("maxsd %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128d _mm_sqrt_pd(__m128d __a) { __m128d __r; __asm__("%vsqrtpd %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE __m128d _mm_sqrt_sd(__m128d __a, __m128d __b) { __asm__("%vsqrtsd %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128d _mm_min_pd(__m128d __a, __m128d __b) { __asm__("%vminpd %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128d _mm_min_sd(__m128d __a, __m128d __b) { __asm__("%vminsd %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128d _mm_max_pd(__m128d __a, __m128d __b) { __asm__("%vmaxpd %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128d _mm_max_sd(__m128d __a, __m128d __b) { __asm__("%vmaxsd %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
 
 // --- doubles: bits -----------------------------------------------------------------------------------
 __NPKCEE_SSE __m128d _mm_and_pd(__m128d __a, __m128d __b) { return (__m128d)((__v2di)__a & (__v2di)__b); }
@@ -109,13 +112,13 @@ __NPKCEE_SSE void _mm_storeu_pd(double *__p, __m128d __a) { ((struct __npkcee_m1
 __NPKCEE_SSE void _mm_store1_pd(double *__p, __m128d __a) { *(__m128d *)__p = __builtin_shufflevector(__a, __a, 0, 0); }
 __NPKCEE_SSE void _mm_store_pd1(double *__p, __m128d __a) { *(__m128d *)__p = __builtin_shufflevector(__a, __a, 0, 0); }
 __NPKCEE_SSE void _mm_storer_pd(double *__p, __m128d __a) { *(__m128d *)__p = __builtin_shufflevector(__a, __a, 1, 0); }
-__NPKCEE_SSE void _mm_stream_pd(double *__p, __m128d __a) { __asm__("movntpd %1, %0" : "=m"(*(__m128d *)__p) : "x"(__a)); }
+__NPKCEE_SSE void _mm_stream_pd(double *__p, __m128d __a) { __asm__("%vmovntpd %1, %0" : "=m"(*(__m128d *)__p) : "x"(__a)); }
 
 // --- doubles: moving elements about ----------------------------------------------------------------------------
 __NPKCEE_SSE __m128d _mm_move_sd(__m128d __a, __m128d __b) { __a[0] = __b[0]; return __a; }
 __NPKCEE_SSE __m128d _mm_unpackhi_pd(__m128d __a, __m128d __b) { return __builtin_shufflevector(__a, __b, 1, 3); }
 __NPKCEE_SSE __m128d _mm_unpacklo_pd(__m128d __a, __m128d __b) { return __builtin_shufflevector(__a, __b, 0, 2); }
-__NPKCEE_SSE int _mm_movemask_pd(__m128d __a) { int __r; __asm__("movmskpd %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE int _mm_movemask_pd(__m128d __a) { int __r; __asm__("%vmovmskpd %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
 #define _mm_shuffle_pd(__a, __b, __n) __builtin_shufflevector((__m128d)(__a), (__m128d)(__b), (__n) & 1, ((__n) >> 1 & 1) + 2)
 
 // --- from one kind to another ---------------------------------------------------------------------------------------
@@ -129,16 +132,16 @@ __NPKCEE_SSE __m128 _mm_cvtepi32_ps(__m128i __a) { return (__m128)__builtin_conv
 __NPKCEE_SSE __m128d _mm_cvtepi32_pd(__m128i __a) { return (__m128d){ ((__v4si)__a)[0], ((__v4si)__a)[1] }; }
 __NPKCEE_SSE __m128d _mm_cvtps_pd(__m128 __a) { return (__m128d){ __a[0], __a[1] }; }
 __NPKCEE_SSE __m128 _mm_cvtpd_ps(__m128d __a) { return (__m128){ (float)__a[0], (float)__a[1], 0, 0 }; }
-__NPKCEE_SSE __m128i _mm_cvtps_epi32(__m128 __a) { __m128i __r; __asm__("cvtps2dq %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
-__NPKCEE_SSE __m128i _mm_cvttps_epi32(__m128 __a) { __m128i __r; __asm__("cvttps2dq %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
-__NPKCEE_SSE __m128i _mm_cvtpd_epi32(__m128d __a) { __m128i __r; __asm__("cvtpd2dq %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
-__NPKCEE_SSE __m128i _mm_cvttpd_epi32(__m128d __a) { __m128i __r; __asm__("cvttpd2dq %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
-__NPKCEE_SSE int _mm_cvtsd_si32(__m128d __a) { int __r; __asm__("cvtsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
-__NPKCEE_SSE int _mm_cvttsd_si32(__m128d __a) { int __r; __asm__("cvttsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
-__NPKCEE_SSE long long _mm_cvtsd_si64(__m128d __a) { long long __r; __asm__("cvtsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
-__NPKCEE_SSE long long _mm_cvtsd_si64x(__m128d __a) { long long __r; __asm__("cvtsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
-__NPKCEE_SSE long long _mm_cvttsd_si64(__m128d __a) { long long __r; __asm__("cvttsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
-__NPKCEE_SSE long long _mm_cvttsd_si64x(__m128d __a) { long long __r; __asm__("cvttsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE __m128i _mm_cvtps_epi32(__m128 __a) { __m128i __r; __asm__("%vcvtps2dq %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE __m128i _mm_cvttps_epi32(__m128 __a) { __m128i __r; __asm__("%vcvttps2dq %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE __m128i _mm_cvtpd_epi32(__m128d __a) { __m128i __r; __asm__("%vcvtpd2dq %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE __m128i _mm_cvttpd_epi32(__m128d __a) { __m128i __r; __asm__("%vcvttpd2dq %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE int _mm_cvtsd_si32(__m128d __a) { int __r; __asm__("%vcvtsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE int _mm_cvttsd_si32(__m128d __a) { int __r; __asm__("%vcvttsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE long long _mm_cvtsd_si64(__m128d __a) { long long __r; __asm__("%vcvtsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE long long _mm_cvtsd_si64x(__m128d __a) { long long __r; __asm__("%vcvtsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE long long _mm_cvttsd_si64(__m128d __a) { long long __r; __asm__("%vcvttsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE long long _mm_cvttsd_si64x(__m128d __a) { long long __r; __asm__("%vcvttsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
 __NPKCEE_SSE __m128 _mm_cvtsd_ss(__m128 __a, __m128d __b) { __a[0] = (float)__b[0]; return __a; }
 __NPKCEE_SSE __m128d _mm_cvtss_sd(__m128d __a, __m128 __b) { __a[0] = __b[0]; return __a; }
 __NPKCEE_SSE __m128d _mm_cvtsi32_sd(__m128d __a, int __b) { __a[0] = __b; return __a; }
@@ -180,10 +183,10 @@ __NPKCEE_SSE void _mm_storel_epi64(__m128i *__p, __m128i __a) { ((struct __npkce
 __NPKCEE_SSE void _mm_storeu_si64(void *__p, __m128i __a) { ((struct __npkcee_m64_u *)__p)->__v = __a[0]; }
 __NPKCEE_SSE void _mm_storeu_si32(void *__p, __m128i __a) { ((struct __npkcee_i32_u *)__p)->__v = ((__v4si)__a)[0]; }
 __NPKCEE_SSE void _mm_storeu_si16(void *__p, __m128i __a) { ((struct __npkcee_i16_u *)__p)->__v = ((__v8hi)__a)[0]; }
-__NPKCEE_SSE void _mm_stream_si128(__m128i *__p, __m128i __a) { __asm__("movntdq %1, %0" : "=m"(*__p) : "x"(__a)); }
+__NPKCEE_SSE void _mm_stream_si128(__m128i *__p, __m128i __a) { __asm__("%vmovntdq %1, %0" : "=m"(*__p) : "x"(__a)); }
 __NPKCEE_SSE void _mm_stream_si32(int *__p, int __a) { __asm__("movnti %1, %0" : "=m"(*__p) : "r"(__a)); }
 __NPKCEE_SSE void _mm_stream_si64(long long *__p, long long __a) { __asm__("movnti %1, %0" : "=m"(*__p) : "r"(__a)); }
-__NPKCEE_SSE void _mm_maskmoveu_si128(__m128i __a, __m128i __b, char *__p) { __asm__("maskmovdqu %1, %0" : : "x"(__a), "x"(__b), "D"(__p) : "memory"); }
+__NPKCEE_SSE void _mm_maskmoveu_si128(__m128i __a, __m128i __b, char *__p) { __asm__("%vmaskmovdqu %1, %0" : : "x"(__a), "x"(__b), "D"(__p) : "memory"); }
 
 // --- integers: arithmetic, which wraps ----------------------------------------------------------------------------------------
 __NPKCEE_SSE __m128i _mm_add_epi8(__m128i __a, __m128i __b) { return (__m128i)((__v16qu)__a + (__v16qu)__b); }
@@ -198,27 +201,27 @@ __NPKCEE_SSE __m128i _mm_mullo_epi16(__m128i __a, __m128i __b) { return (__m128i
 __NPKCEE_SSE __m128i _mm_mul_epu32(__m128i __a, __m128i __b) { return (__m128i)(((__v2du)__a & 0xffffffff) * ((__v2du)__b & 0xffffffff)); }
 
 // These hold on to the largest or smallest there is, or keep one half.
-__NPKCEE_SSE __m128i _mm_adds_epi8(__m128i __a, __m128i __b) { __asm__("paddsb %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_adds_epi16(__m128i __a, __m128i __b) { __asm__("paddsw %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_adds_epu8(__m128i __a, __m128i __b) { __asm__("paddusb %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_adds_epu16(__m128i __a, __m128i __b) { __asm__("paddusw %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_subs_epi8(__m128i __a, __m128i __b) { __asm__("psubsb %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_subs_epi16(__m128i __a, __m128i __b) { __asm__("psubsw %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_subs_epu8(__m128i __a, __m128i __b) { __asm__("psubusb %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_subs_epu16(__m128i __a, __m128i __b) { __asm__("psubusw %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_mulhi_epi16(__m128i __a, __m128i __b) { __asm__("pmulhw %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_mulhi_epu16(__m128i __a, __m128i __b) { __asm__("pmulhuw %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_madd_epi16(__m128i __a, __m128i __b) { __asm__("pmaddwd %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_avg_epu8(__m128i __a, __m128i __b) { __asm__("pavgb %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_avg_epu16(__m128i __a, __m128i __b) { __asm__("pavgw %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_sad_epu8(__m128i __a, __m128i __b) { __asm__("psadbw %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_min_epi16(__m128i __a, __m128i __b) { __asm__("pminsw %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_max_epi16(__m128i __a, __m128i __b) { __asm__("pmaxsw %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_min_epu8(__m128i __a, __m128i __b) { __asm__("pminub %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_max_epu8(__m128i __a, __m128i __b) { __asm__("pmaxub %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_packs_epi16(__m128i __a, __m128i __b) { __asm__("packsswb %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_packs_epi32(__m128i __a, __m128i __b) { __asm__("packssdw %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
-__NPKCEE_SSE __m128i _mm_packus_epi16(__m128i __a, __m128i __b) { __asm__("packuswb %1, %0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_adds_epi8(__m128i __a, __m128i __b) { __asm__("%vpaddsb %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_adds_epi16(__m128i __a, __m128i __b) { __asm__("%vpaddsw %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_adds_epu8(__m128i __a, __m128i __b) { __asm__("%vpaddusb %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_adds_epu16(__m128i __a, __m128i __b) { __asm__("%vpaddusw %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_subs_epi8(__m128i __a, __m128i __b) { __asm__("%vpsubsb %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_subs_epi16(__m128i __a, __m128i __b) { __asm__("%vpsubsw %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_subs_epu8(__m128i __a, __m128i __b) { __asm__("%vpsubusb %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_subs_epu16(__m128i __a, __m128i __b) { __asm__("%vpsubusw %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_mulhi_epi16(__m128i __a, __m128i __b) { __asm__("%vpmulhw %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_mulhi_epu16(__m128i __a, __m128i __b) { __asm__("%vpmulhuw %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_madd_epi16(__m128i __a, __m128i __b) { __asm__("%vpmaddwd %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_avg_epu8(__m128i __a, __m128i __b) { __asm__("%vpavgb %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_avg_epu16(__m128i __a, __m128i __b) { __asm__("%vpavgw %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_sad_epu8(__m128i __a, __m128i __b) { __asm__("%vpsadbw %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_min_epi16(__m128i __a, __m128i __b) { __asm__("%vpminsw %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_max_epi16(__m128i __a, __m128i __b) { __asm__("%vpmaxsw %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_min_epu8(__m128i __a, __m128i __b) { __asm__("%vpminub %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_max_epu8(__m128i __a, __m128i __b) { __asm__("%vpmaxub %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_packs_epi16(__m128i __a, __m128i __b) { __asm__("%vpacksswb %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_packs_epi32(__m128i __a, __m128i __b) { __asm__("%vpackssdw %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
+__NPKCEE_SSE __m128i _mm_packus_epi16(__m128i __a, __m128i __b) { __asm__("%vpackuswb %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
 
 // --- integers: bits, comparisons and shifts ----------------------------------------------------------------------------------
 __NPKCEE_SSE __m128i _mm_and_si128(__m128i __a, __m128i __b) { return __a & __b; }
@@ -281,7 +284,7 @@ __NPKCEE_SSE __m128i _mm_unpacklo_epi64(__m128i __a, __m128i __b) { return (__m1
 __NPKCEE_SSE __m128i _mm_move_epi64(__m128i __a) { return (__m128i){ __a[0], 0 }; }
 __NPKCEE_SSE int _mm_extract_epi16(__m128i __a, int __n) { return ((__v8hu)__a)[__n & 7]; }
 __NPKCEE_SSE __m128i _mm_insert_epi16(__m128i __a, int __b, int __n) { __v8hi __r = (__v8hi)__a; __r[__n & 7] = (short)__b; return (__m128i)__r; }
-__NPKCEE_SSE int _mm_movemask_epi8(__m128i __a) { int __r; __asm__("pmovmskb %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+__NPKCEE_SSE int _mm_movemask_epi8(__m128i __a) { int __r; __asm__("%vpmovmskb %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
 #define _mm_shuffle_epi32(__a, __n) ((__m128i)__builtin_shufflevector((__v4si)(__m128i)(__a), (__v4si){ 0 }, (__n) & 3, (__n) >> 2 & 3, (__n) >> 4 & 3, (__n) >> 6 & 3))
 #define _mm_shufflelo_epi16(__a, __n) ((__m128i)__builtin_shufflevector((__v8hi)(__m128i)(__a), (__v8hi){ 0 }, \
     (__n) & 3, (__n) >> 2 & 3, (__n) >> 4 & 3, (__n) >> 6 & 3, 4, 5, 6, 7))

@@ -28,6 +28,7 @@ use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "./asked.npk".*;
 use "./builtins.npk".*;
+use "./declaration.npk".*;
 use "./declarator.npk".*;
 use "./specifiers.npk".*;
 use "./initializer.npk".*;
@@ -234,6 +235,7 @@ func:is_signbit = Builtin(Session->:s, SymId:name) never fails {
 };
 
 func:named = ExprId(Session->:s, Token:t) {
+    if (s.syms[t.sym.i].later != 0i64 && s.syms[t.sym.i].decl.i == 0i64) { drop read_later(s, t.sym); }
     DeclId:d = s.syms[t.sym.i].decl;
     if (d.i == 0i64) {
         if (s.syms[t.sym.i].builtin != Builtin.None) { pass relay builtin_name(s, t); }

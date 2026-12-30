@@ -46,6 +46,7 @@ step "structs and calls, against GCC" tests/abi.py $(pick 50 1000) 5000 --other 
 step "structs and calls in Windows' way, against GCC" tests/abi.py $(pick 50 1500) 1 --other gcc --ms
 step "structs and calls with AVX, against Clang" tests/abi.py $(pick 100 3000) 1 --avx
 step "structs and calls with AVX, against GCC" tests/abi.py $(pick 50 1000) 5000 --avx --other gcc
+step "structs and calls with AVX-512, against GCC" tests/abi.py $(pick 50 1000) 500 --avx512 --other gcc
 step "bit-fields without a name in calls" tests/unnamed.py
 step "sums with complex numbers, against Clang" tests/complex.py $(pick 2000 40000)
 step "macros and #if, against Clang and GCC" tests/random_pp.py $(pick 100 1000)
@@ -76,6 +77,8 @@ step "structs that are packed and aligned, against Clang and GCC" tests/layouts.
 step "structs with Windows' bit-fields, against GCC" tests/layouts.py $(pick 400 10000) 1 ms
 step "MMX, SSE and AES, against Clang" tests/sse.py $(pick 4 30)
 step "AVX, AVX2, FMA and F16C, against Clang" tests/avx.py $(pick 4 30)
+step "AVX-512 and later, against Clang" tests/avx512.py $(pick 3 30)
+step "the headers for AVX-512, as the script writes them" scripts/avx512.py --check
 step "every way out of a block, against Clang and GCC" tests/leaving.py $(pick 150 1500)
 step "work with vectors, against Clang" tests/vectors.py $(pick 2000 40000)
 step "how far things are promised to be aligned, against Clang" tests/aligned.py $(pick 2000 20000)

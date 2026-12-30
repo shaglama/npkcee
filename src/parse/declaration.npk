@@ -8,6 +8,7 @@ use "../contracts/c_types.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../contracts/source.npk".Later;
 use "../sema/convert.npk".*;
 use "../sema/exact.npk".*;
 use "../sema/operators.npk".*;
@@ -19,6 +20,7 @@ use "../sema/vector_ops.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
+use "../pp/later.npk".put_ahead;
 use "../lower/asm.npk".register_called;
 use "../lower/copies.npk".*;
 use "../lower/functions.npk".*;
@@ -446,6 +448,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
         if (raw segment_of(s, v.ty) != 0i64) { drop err(s, v.loc, TYP + 355i64, `"&{raw name_of(s, v.name)}" is on the stack, and so in no segment`); }
         v.section = NO_SYM;
         if (a.cleanup.i != 0i64) {
+            if (s.syms[a.cleanup.i].later != 0i64) { drop read_later(s, a.cleanup); }
             v.cleanup = s.syms[a.cleanup.i].decl;
             s.decls[v.cleanup.i].seen = true;
             if (s.decls[v.cleanup.i].kind != DKind.Func) { drop err(s, v.loc, TYP + 146i64, `there's no function "&{raw name_of(s, a.cleanup)}" to clean up with`); v.cleanup = NO_DECL; }
@@ -491,29 +494,88 @@ func:announce_inner = NIL(Session->:s, Decl:v) never fails {
     pass NIL;
 };
 
+// All that's known of the function that's being read, while another one is.
+#[derive(Copy)]
+struct:Waiting = {
+    DeclId:fun; int64:first_param; int64:param_count; int64:cpu; int64:switches; int64:loops; int64:breaks; int64:rounds_from; int64:tags; int64:reach; int64:switch_reach; int64:aside;
+    int64:nest; int64:named; bool:somewhere; bool:no_fusing; bool:passes_on; bool:in_list; bool:tail; int64:packs; ExprId:head_value;
+};
+
+func:made_to_wait = Waiting(Session->:s) never fails {
+    Waiting:w = Waiting{
+        fun: s.fun, first_param: s.first_param, param_count: s.param_count, cpu: s.cpu_here, switches: s.switches, loops: s.loops, breaks: s.breaks, rounds_from: s.rounds_from, tags: s.tags_here,
+        reach: s.reach, switch_reach: s.switch_reach, aside: s.aside, nest: s.nest, named: s.named.count, somewhere: s.rounds_somewhere, no_fusing: s.no_fusing_here, passes_on: s.passes_on,
+        in_list: s.in_list, tail: s.tail_wanted, packs: s.packs, head_value: s.head_value };
+    s.switches = 0i64; s.loops = 0i64; s.breaks = 0i64; s.rounds_from = s.rounds_open.count; s.tags_here = 0i64; s.reach = 0i64; s.switch_reach = 0i64; s.aside = 0i64;
+    pass w;
+};
+
+func:goes_on = NIL(Session->:s, Waiting:w) never fails {
+    s.fun = w.fun;
+    s.fun_count += 1i64;                // the other one's slots are nobody's now
+    s.first_param = w.first_param; s.param_count = w.param_count; s.cpu_here = w.cpu;
+    s.switches = w.switches; s.loops = w.loops; s.breaks = w.breaks; s.rounds_from = w.rounds_from; s.tags_here = w.tags;
+    s.reach = w.reach; s.switch_reach = w.switch_reach; s.aside = w.aside; s.nest = w.nest;
+    drop list_truncate(@s.named, w.named);
+    s.rounds_somewhere = w.somewhere; s.no_fusing_here = w.no_fusing; s.passes_on = w.passes_on; s.in_list = w.in_list; s.tail_wanted = w.tail;
+    s.packs = w.packs;
+    s.head_value = w.head_value;
+    pass NIL;
+};
+
+// Every name stands for what it does out of all functions, or again for what it does here: the bindings hold the one while the symbols have the other.
+func:swap_names = NIL(Session->:s, int64:from, bool:out) never fails {
+    int64:n = s.bindings.count - from;
+    for (int64:k in 0i64...n) {
+        int64:i = from + (is (out) : n - 1i64 - k : k);
+        Binding:b = s.bindings[i];
+        if (b.is_tag) { int64:other = s.syms[b.sym.i].tag.i; s.syms[b.sym.i].tag = RecordId{ i: b.was }; s.bindings[i].was = other; }
+        else { int64:other = s.syms[b.sym.i].decl.i; s.syms[b.sym.i].decl = DeclId{ i: b.was }; s.bindings[i].was = other; }
+    }
+    pass NIL;
+};
+
+// The program names a function of npkcee's own headers for the first time, wherever that is: it's read now, as if it stood before all of this. See pp/later.npk.
+pub func:read_later = NIL(Session->:s, SymId:name) never fails {
+    Later:l = s.laters[s.syms[name.i].later];
+    s.syms[name.i].later = 0i64;
+    Token:tok = s.tok;
+    int64:ahead = s.ahead.count;
+    int64:mark = s.bindings.count;
+    int64:scope = s.scope; int64:lenient = s.lenient; int64:pack = s.pack; int64:cpu = s.opt.cpu; int64:omp_loops = s.omp_loops;
+    bool:rounds = s.rounds; bool:tens = s.tens; bool:no_fusing = s.no_fusing; bool:exact = s.exact; bool:no_string = s.no_string; bool:has_else = s.has_else;
+    ExprId:literal = s.literal; ExprId:literal_before = s.literal_before; ExprId:letter = s.letter;
+    Loc:falling = s.falling;
+    int64:in_force = s.in_force;
+    drop swap_names(s, in_force, true);
+    s.in_force = mark;
+    Waiting:w = raw made_to_wait(s);
+    s.fun = NO_DECL;
+    s.scope = 0i64; s.lenient = 0i64; s.pack = 0i64; s.opt.cpu = l.cpu; s.nest = 0i64; s.omp_loops = 0i64;
+    s.rounds = s.opt.rounding; s.tens = false; s.no_fusing = false; s.exact = false; s.no_string = false; s.falling = NO_LOC;
+    drop put_ahead(s, l);
+    drop advance(s);
+    Result<NIL>:r = external_declaration(s);
+    if (r.is_error) { drop back_to_scope(s, mark, 0i64); }              // which npkcee's tests see to
+    drop goes_on(s, w);
+    drop list_truncate(@s.ahead, ahead);
+    s.tok = tok;
+    s.scope = scope; s.lenient = lenient; s.pack = pack; s.opt.cpu = cpu; s.omp_loops = omp_loops;
+    s.rounds = rounds; s.tens = tens; s.no_fusing = no_fusing; s.exact = exact; s.no_string = no_string; s.has_else = has_else; s.falling = falling;
+    s.literal = literal; s.literal_before = literal_before; s.letter = letter;
+    s.in_force = in_force;
+    drop swap_names(s, in_force, false);
+    pass NIL;
+};
+
 // GNU's function inside this one. All that's known of this one has to wait, and the tree goes on in the same lists. The inner one is made as soon
 // as its body ends, with none of this one's steps there yet: see lower/nested.npk.
 func:inner_function = NIL(Session->:s, Spec->:p, Decl:v, DOp:op, int64:decls) {
     if (raw is_asked(s, v.loc, " pedantic ")) { drop warn_as(s, v.loc, " pedantic ", SYN + 61i64, "only GNU C has functions inside others"); }
     if (p.storage != Storage.None && p.storage != Storage.Auto || p.tls) { drop err(s, v.loc, SYN + 60i64, "that's no way to declare a function inside another: nobody else can know it"); }
-    DeclId:fun = s.fun;
-    int64:first_param = s.first_param; int64:param_count = s.param_count; int64:cpu = s.cpu_here;
-    int64:switches = s.switches; int64:loops = s.loops; int64:breaks = s.breaks; int64:rounds_from = s.rounds_from; int64:tags = s.tags_here;
-    int64:reach = s.reach; int64:switch_reach = s.switch_reach; int64:aside = s.aside; int64:nest = s.nest; int64:named = s.named.count;
-    bool:somewhere = s.rounds_somewhere; bool:no_fusing = s.no_fusing_here; bool:passes_on = s.passes_on; bool:in_list = s.in_list; bool:tail = s.tail_wanted;
-    int64:packs = s.packs;
-    ExprId:head_value = s.head_value;
-    s.switches = 0i64; s.loops = 0i64; s.breaks = 0i64; s.rounds_from = s.rounds_open.count; s.tags_here = 0i64; s.reach = 0i64; s.switch_reach = 0i64; s.aside = 0i64;
+    Waiting:w = raw made_to_wait(s);
     Result<NIL>:r = function_body(s, p, v, op, decls);
-    s.fun = fun;
-    s.fun_count += 1i64;                // the inner one's slots are nobody's now
-    s.first_param = first_param; s.param_count = param_count; s.cpu_here = cpu;
-    s.switches = switches; s.loops = loops; s.breaks = breaks; s.rounds_from = rounds_from; s.tags_here = tags;
-    s.reach = reach; s.switch_reach = switch_reach; s.aside = aside; s.nest = nest;
-    drop list_truncate(@s.named, named);
-    s.rounds_somewhere = somewhere; s.no_fusing_here = no_fusing; s.passes_on = passes_on; s.in_list = in_list; s.tail_wanted = tail;
-    s.packs = packs;
-    s.head_value = head_value;
+    drop goes_on(s, w);
     if (r.is_error) { fail Syntax; }
     pass NIL;
 };
@@ -926,6 +988,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     if ((s.decls[f.i].hints & HINT_INTERRUPT) != 0i64) { drop check_interrupt(s, f); }
     int64:errors = s.errors;
     int64:nest = s.nest;
+    int64:null_asked = s.null_asked.count;
     bool:rounds = s.rounds;
     bool:tens = s.tens;
     s.rounds_somewhere = rounds;
@@ -941,7 +1004,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     s.tens = tens;
     s.no_fusing = no_fusing;
     drop close_scope(s, mark);
-    if (!r.is_error) { drop tell_unused_parameters(s); drop tell_unused_labels(s); drop tell_never_null(s); }
+    if (!r.is_error) { drop tell_unused_parameters(s); drop tell_unused_labels(s); drop tell_never_null(s, null_asked); }
     if (!r.is_error) {
         drop link(s, @c, r ?! Syntax);
         drop check_labels(s);
@@ -986,6 +1049,7 @@ func:external_declaration = NIL(Session->:s) {
         relay asm_name(s, @a);
         relay attributes(s, @a);
         ExprId:ready = is (p.infer) : relay value_for(s, @p, @d) : NO_EXPR;
+        if (s.syms[d.name.i].later != 0i64) { drop read_later(s, d.name); }         // the program declares it itself, or something else with its name
         Decl:v = raw draft(s, @p, d, @a);
         if (v.kind == DKind.Typedef) { drop declare_typedef(s, v); }
         else if (v.kind == DKind.Func) {

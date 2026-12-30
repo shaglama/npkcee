@@ -29,6 +29,39 @@ pub func:in_memory = int64(Session->:s, int64:v) never fails {
     pass at;
 };
 
+// The elements of `a` where the whole number `mask` has a 1, from its lowest bit on, and those of `b` elsewhere.
+pub func:picked_by_mask = int64(Session->:s, int64:mask, int64:a, int64:b) never fails {
+    int64:m = raw type_m(s, a);
+    int64:lanes = raw lanes_m(m);
+    int64:all = is (lanes < 8i64) : 8i64 : lanes;
+    int64:bits = raw op2(s, IOp.Bits, raw vector_m(all, M_I1), raw resized(s, mask, all, true), 0i64);
+    if (lanes < all) {
+        string:list = `<&{lanes} x i32> <i32 0`;
+        for (int64:i in 1i64...lanes) { list = list + `, i32 &{i}`; }
+        Ins:first = raw step(IOp.Shuffle, raw vector_m(lanes, M_I1), bits, bits);
+        first.n = s.cir.texts.count;
+        drop list_push(@s.cir.texts, list + ">");
+        bits = raw add(s, first);
+    }
+    pass raw select_m(s, bits, a, b);
+};
+
+// And the other way: a 1 for each element of the whole numbers `v` that's negative, as the bits of a number with `bits` of them.
+pub func:mask_of = int64(Session->:s, int64:v, int64:bits) never fails {
+    int64:m = raw type_m(s, v);
+    int64:lanes = raw lanes_m(m);
+    int64:signs = raw compare_m(s, Test.Slt, v, raw const_m(s, m, 0u128));
+    if (lanes < bits) {
+        string:list = `<&{bits} x i32> <i32 0`;
+        for (int64:i in 1i64...bits) { list = list + `, i32 &{is (i < lanes) : i : lanes}`; }            // and what the others are is of the second one, which has none
+        Ins:all = raw step(IOp.Shuffle, raw vector_m(bits, M_I1), signs, raw const_m(s, raw vector_m(lanes, M_I1), 0u128));
+        all.n = s.cir.texts.count;
+        drop list_push(@s.cir.texts, list + ">");
+        signs = raw add(s, all);
+    }
+    pass raw op2(s, IOp.Bits, bits, signs, 0i64);
+};
+
 // `a` and `b` by the numbers that come after them.
 pub func:shuffled = int64(Session->:s, Expr:x, int64:a, int64:b) never fails {
     string:list = `<&{x.count - 2i64} x i32> <`;

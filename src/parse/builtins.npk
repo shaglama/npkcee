@@ -175,7 +175,7 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "isfinite", Builtin.IsFinite); drop name_it(s, "isnormal", Builtin.IsNormal); drop name_it(s, "isinf_sign", Builtin.IsInfSign);
     drop name_it(s, "iszero", Builtin.IsZero); drop name_it(s, "issubnormal", Builtin.IsSubnormal); drop name_it(s, "issignaling", Builtin.IsSignaling);
     drop name_it(s, "fpclassify", Builtin.FpClassify); drop name_it(s, "complex", Builtin.Complex);
-    drop name_it(s, "shuffle", Builtin.Shuffle); drop name_it(s, "shufflevector", Builtin.ShuffleVector);
+    drop name_it(s, "shuffle", Builtin.Shuffle); drop name_it(s, "shufflevector", Builtin.ShuffleVector); drop name_it(s, "npkcee_pick", Builtin.PickByMask); drop name_it(s, "npkcee_mask", Builtin.MaskOf);
     string[3]:size = [ "", "f", "l" ];
     for (int64:i in 0i64...3i64) {
         drop name_it(s, "creal" + size[i], Builtin.Creal);
@@ -892,6 +892,33 @@ func:shuffle = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
     pass raw call_builtin(s, Builtin.Shuffle, args, ty, ty.t, loc);
 };
 
+// npkcee's own, for its headers: __builtin_npkcee_pick(mask, a, b) has the elements of `a` where the whole number `mask` has a 1, and those of `b` elsewhere.
+func:pick_by_mask = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
+    relay count_args(s, args, 3i64, 3i64, loc);
+    QT:ty = raw type_of(s, (<-args)[1i64]);
+    QT:by = raw type_of(s, (<-args)[0i64]);
+    if (raw is_bad(ty) || raw is_bad(by)) { pass raw bad_expr(s, loc); }
+    if (!(raw is_vector(s, ty)) || (raw type_of(s, (<-args)[2i64])).t.i != ty.t.i || (raw desc(s, ty)).len > 64i64 || !(raw is_integer(s, by))) {
+        drop err(s, loc, TYP + 175i64, "this takes a whole number, and two vectors of the same type with 64 elements at most");
+        pass raw bad_expr(s, loc);
+    }
+    pass raw call_builtin(s, Builtin.PickByMask, args, raw unqual(ty), ty.t, loc);
+};
+
+// __builtin_npkcee_mask(v) has a 1 for each element of `v` that's negative, and so for each where a comparison was true.
+func:mask_of_signs = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
+    relay count_args(s, args, 1i64, 1i64, loc);
+    QT:ty = raw type_of(s, (<-args)[0i64]);
+    if (raw is_bad(ty)) { pass raw bad_expr(s, loc); }
+    if (!(raw is_vector(s, ty)) || (raw desc(s, ty)).len > 64i64 || !(raw is_integer(s, raw elem_of(s, ty)))) {
+        drop err(s, loc, TYP + 175i64, "this takes a vector of whole numbers with 64 elements at most");
+        pass raw bad_expr(s, loc);
+    }
+    int64:lanes = (raw desc(s, ty)).len;
+    TypeId:t = is (lanes <= 8i64) : T_UCHAR : (is (lanes == 16i64) : T_USHORT : (is (lanes == 32i64) : T_UINT : T_ULONG));
+    pass raw call_builtin(s, Builtin.MaskOf, args, raw plain(t), ty.t, loc);
+};
+
 // Each element of `v` as an element of `ty`.
 pub func:converted_vector = ExprId(Session->:s, ExprId:v, QT:to, Loc:loc) never fails {
     if (raw is_bad_expr(s, v) || raw is_bad(to)) { pass raw bad_expr(s, loc); }
@@ -1390,6 +1417,8 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         },
         (Builtin.Shuffle) { pass relay shuffle(s, args, loc); },
         (Builtin.ShuffleVector) { pass relay shuffle_vector(s, args, loc); },
+        (Builtin.PickByMask) { pass relay pick_by_mask(s, args, loc); },
+        (Builtin.MaskOf) { pass relay mask_of_signs(s, args, loc); },
         (Builtin.Complex) {
             relay count_args(s, args, 2i64, 2i64, loc);
             QT:part = raw joined_type(s, raw type_of(s, (<-args)[0i64]), raw type_of(s, (<-args)[1i64]));
