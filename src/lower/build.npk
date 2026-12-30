@@ -4,6 +4,7 @@
 mod:build;
 
 use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
 use "../contracts/session.npk".*;
 
@@ -124,8 +125,41 @@ pub func:store_m = NIL(Session->:s, int64:to, int64:v, int64:align, bool:is_vola
     pass NIL;
 };
 
+// LLVM has no way to copy a lot of bytes to or from a segment, so they go one after another, up to eight at once.
+
+// So many as the value `size` says, `one` at a time.
+pub func:copy_steps = NIL(Session->:s, int64:to, int64:from, int64:size, int64:one, bool:is_volatile) never fails {
+    int64:at = raw scratch(s, M_I64);
+    int64:head = raw new_block(s);
+    int64:body = raw new_block(s);
+    int64:next = raw new_block(s);
+    drop store_m(s, at, raw number_m(s, M_I64, 0i64), 8i64, false);
+    drop go_to(s, head);
+    drop start_block(s, head);
+    int64:i = raw load_m(s, M_I64, at, 8i64, false);
+    drop go_if(s, raw compare_m(s, Test.Ult, i, size), body, next);
+    drop start_block(s, body);
+    drop store_m(s, raw index_m(s, to, i, 1i64), raw load_m(s, one * 8i64, raw index_m(s, from, i, 1i64), 1i64, is_volatile), 1i64, is_volatile);
+    drop store_m(s, at, raw op2(s, IOp.Add, M_I64, i, raw number_m(s, M_I64, one)), 8i64, false);
+    drop go_to(s, head);
+    pass raw start_block(s, next);
+};
+
+func:copy_across = NIL(Session->:s, int64:to, int64:from, int64:size, bool:is_volatile) never fails {
+    int64:done = 0i64;
+    if (size > 128i64) { done = size / 8i64 * 8i64; drop copy_steps(s, to, from, raw number_m(s, M_I64, done), 8i64, is_volatile); }
+    while (done < size) decreases size - done {
+        int64:left = size - done;
+        int64:one = is (left >= 8i64) : 8i64 : (is (left >= 4i64) : 4i64 : (is (left >= 2i64) : 2i64 : 1i64));
+        drop store_m(s, raw offset_m(s, to, done), raw load_m(s, one * 8i64, raw offset_m(s, from, done), 1i64, is_volatile), 1i64, is_volatile);
+        done += one;
+    }
+    pass NIL;
+};
+
 pub func:copy_bytes = NIL(Session->:s, int64:to, int64:from, int64:size, int64:align, bool:is_volatile) never fails {
     if (size <= 0i64 || to == from) { pass NIL; }
+    if (s.cir.ins[to].op == IOp.InSegment || s.cir.ins[from].op == IOp.InSegment) { pass raw copy_across(s, to, from, size, is_volatile); }
     Ins:i = raw step(IOp.Copy, M_NONE, to, from);
     i.n = size;
     i.m = align;
@@ -156,8 +190,19 @@ pub func:fill_bytes = NIL(Session->:s, int64:at, int64:size, int64:count, int64:
     pass NIL;
 };
 
+// An address in one of the segments has LLVM's kind of pointer for that. What a program has of it is the number alone.
+pub func:in_segment = int64(Session->:s, int64:at, int64:which) never fails {
+    if (which == 0i64 || s.cir.ins[at].op == IOp.InSegment) { pass at; }
+    Ins:i = raw step(IOp.InSegment, M_PTR, at, 0i64);
+    i.n = is ((which & Q_GS) != 0i64) : 256i64 : 257i64;
+    pass raw add(s, i);
+};
+
+pub func:bare_address = int64(Session->:s, int64:at) never fails { pass is (s.cir.ins[at].op == IOp.InSegment) : s.cir.ins[at].a : at; };
+
 pub func:offset_m = int64(Session->:s, int64:from, int64:by) never fails {
     if (by == 0i64) { pass from; }
+    if (s.cir.ins[from].op == IOp.InSegment) { Ins:there = raw step(IOp.InSegment, M_PTR, raw offset_m(s, s.cir.ins[from].a, by), 0i64); there.n = s.cir.ins[from].n; pass raw add(s, there); }
     Ins:i = raw step(IOp.Offset, M_PTR, from, 0i64);
     i.n = by;
     // One after another is one.
@@ -167,6 +212,7 @@ pub func:offset_m = int64(Session->:s, int64:from, int64:by) never fails {
 
 pub func:index_m = int64(Session->:s, int64:from, int64:by, int64:size) never fails {
     if (s.cir.ins[by].op == IOp.Const) { pass raw offset_m(s, from, (s.cir.ins[by].v =>! int64) *% size); }
+    if (s.cir.ins[from].op == IOp.InSegment) { Ins:there = raw step(IOp.InSegment, M_PTR, raw index_m(s, s.cir.ins[from].a, by, size), 0i64); there.n = s.cir.ins[from].n; pass raw add(s, there); }
     Ins:i = raw step(IOp.Index, M_PTR, from, by);
     i.n = size;
     pass raw add(s, i);

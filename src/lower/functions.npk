@@ -3,6 +3,7 @@
 mod:functions;
 
 use "../abi/sysv.npk".*;
+use "../abi/windows.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
@@ -24,6 +25,7 @@ use "./nested.npk".*;
 use "./overflows.npk".*;
 use "./statements.npk".*;
 use "./values.npk".*;
+use "./vectors.npk".same_bits;
 use "./verify.npk".*;
 use "./ways.npk".*;
 
@@ -52,7 +54,7 @@ func:new_param = int64(Session->:s, int64:ty) never fails {
 func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fails {
     QT:ty = raw unqual(s.decls[d.i].ty);
     QT:arrives = is (old_style) : raw default_promoted(s, ty) : ty;
-    How:h = raw take(left, raw how(s, arrives, false));
+    How:h = raw take(left, raw how_for(s, s.decls[s.fun.i].ty, arrives, false));
     int64:slot = raw slot_for(s, d.i);
     int64:align = s.cir.slots[slot].align;
     int64:at = raw slot_address(s, slot);
@@ -62,7 +64,16 @@ func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fai
         (Way.Plain) {
             int64:v = raw new_param(s, h.t1);
             s.cir.params[s.cir.params.count - 1i64].ext = h.ext;
+            if (h.t1 != raw machine(s, arrives)) { v = raw same_bits(s, v, raw machine(s, arrives)); }
             drop store_m(s, at, raw converted_m(s, v, arrives, ty), align, false);
+        },
+        (Way.Reference) {
+            // GCC's copies are only aligned as the stack is where they come to be.
+            int64:from = raw new_param(s, M_PTR);
+            int64:m = raw machine(s, arrives);
+            int64:sure = raw least(h.align, 8i64);
+            if (m == M_NONE) { drop copy_bytes(s, at, from, h.size, raw least(align, sure), false); }
+            else { drop store_m(s, at, raw converted_m(s, raw load_m(s, m, from, sure, false), arrives, ty), align, false); }
         },
         (Way.Pieces) {
             // Whole pieces, which can be longer than the struct is.
@@ -117,7 +128,7 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     }
     drop start_block(s, raw new_block(s));
     QT:ret = raw unqual(raw elem_of(s, s.decls[f.i].ty));
-    How:back = raw how(s, ret, true);
+    How:back = raw how_for(s, s.decls[f.i].ty, ret, true);
     drop check_registers(s, back, s.decls[f.i].loc);
     if (back.way == Way.Memory) {
         int64:p = raw new_param(s, M_PTR);
@@ -144,7 +155,7 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     if (s.decls[f.i].naked) {
         // They're where the caller put them, and the assembly takes them from there.
         for (int64:i in 0i64...s.param_count) {
-            How:h = raw take(@left, raw how(s, raw unqual(s.decls[s.pdecls[s.first_param + i].i].ty), false));
+            How:h = raw take(@left, raw how_for(s, s.decls[f.i].ty, raw unqual(s.decls[s.pdecls[s.first_param + i].i].ty), false));
             if (h.way == Way.Nothing) { continue; }
             discard(raw new_param(s, is (h.way == Way.Memory) : M_PTR : h.t1));
             if (h.way == Way.Pieces && h.t2 != M_NONE) { discard(raw new_param(s, h.t2)); }

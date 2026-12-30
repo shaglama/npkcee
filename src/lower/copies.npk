@@ -83,7 +83,7 @@ func:type_with = QT(Session->:s, QT:was, Expr:x) never fails {
         QT:t = is (i < d.count) : s.params[d.first + i] : raw unqual(raw type_of(s, s.elist[x.n + i]));
         drop list_push(@s.params, t);
     }
-    pass raw function_of(s, d.elem, Proto.Fixed, x.count);
+    pass raw called_as(s, raw function_of(s, d.elem, Proto.Fixed, x.count), d.len);
 };
 
 func:as_known = bool(Session->:s, int64:a, int64:b, int64:count) never fails {

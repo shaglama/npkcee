@@ -79,6 +79,7 @@ func:set_storage = NIL(Session->:s, Spec->:p, Storage:which) never fails {
 
 func:check_member = NIL(Session->:s, Field->:f, bool:is_last) never fails {
     QT:ty = f.m.ty;
+    if (raw segment_of(s, ty) != 0i64) { drop err(s, f.loc, TYP + 355i64, "a member is where its struct is, and says nothing of a segment"); }
     if (raw is_function(s, ty)) {
         drop err(s, f.loc, TYP + 60i64, "a function can't be a member, though a pointer to one can");
         f.m.ty = raw plain(T_BAD);
@@ -186,6 +187,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         drop check_member(s, @f, false);
         if (a.mode != 0i64) { f.m.ty = raw of_mode(s, f.m.ty, a.mode); }
         if (lanes != 0i64) { f.m.ty = raw vector_over(s, f.m.ty, lanes, d.loc); }
+        f.m.ty = raw with_calls(s, f.m.ty, a.calls, d.loc);
         if (d.name.i != 0i64 && raw has_name_in(s, fields, d.name)) {
             drop err(s, d.loc, TYP + 68i64, `there's a member called "&{raw name_of(s, d.name)}" already`);
         }
@@ -219,7 +221,7 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
         }
     }
     if (raw some_vary(s, @fields)) { drop lay_out_varying(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack, s.records[r.i].loc); }
-    else { drop lay_out(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack); }
+    else { drop lay_out(s, r, @fields, a.packed || s.opt.packs, a.d.align, pack, a.layout == 2i64 || s.opt.ms_layout && a.layout != 1i64); }
     for (int64:i in 0i64...fields.count) { if (raw is_modified(s, fields[i].m.ty)) { s.records[r.i].modified = true; } }
     s.records[r.i].transparent = a.transparent;
     drop check_counts(s, r);
@@ -541,6 +543,8 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
             (Tok.KwConst) { drop doubt_twice(s, q, Q_CONST, t); q = q | Q_CONST; },
             (Tok.KwVolatile) { drop doubt_twice(s, q, Q_VOLATILE, t); q = q | Q_VOLATILE; },
             (Tok.KwRestrict) { drop doubt_twice(s, q, Q_RESTRICT, t); q = q | Q_RESTRICT; },
+            (Tok.KwSegFs) { q = q | Q_FS; },
+            (Tok.KwSegGs) { q = q | Q_GS; },
             (Tok.KwAttribute) { relay attributes(s, @p.at); continue; },
             (Tok.LBracket) {
                 if ((raw peek(s)).kind != Tok.LBracket) { break words; }

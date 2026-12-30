@@ -283,9 +283,6 @@ spellcheck-params-2
 strict-flex-array-1
 # npkcee refuses these, and Clang doesn't
 O16384
-attr-ms_struct-packed1
-bf-ms-layout-3
-bf-ms-layout-4
 c2x-has-c-attribute-2
 c2x-has-c-attribute-3
 c90-array-lval-2
@@ -313,8 +310,6 @@ sso-15
 sso-16
 vla-21
 # npkcee's own answer is another one
-bf-ms-layout-2
-bf-ms-layout-5
 c90-digraph-1
 vla-24
 # Clang refuses these too
@@ -347,7 +342,6 @@ builtin-apply4
 builtin-dynamic-object-size-5
 builtin-has-attribute
 builtin-return-1
-builtin-tgmath-1
 builtin-unreachable-1
 builtins-32
 builtins-60

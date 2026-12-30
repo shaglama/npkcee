@@ -125,7 +125,7 @@ pub func:starts_type = bool(Session->:s, Token:t) never fails {
     pick (t.kind) {
         (Tok.KwVoid, Tok.KwChar, Tok.KwShort, Tok.KwInt, Tok.KwLong, Tok.KwFloat, Tok.KwDouble, Tok.KwSigned, Tok.KwUnsigned, Tok.KwBool,
          Tok.KwInt128, Tok.KwFloat128, Tok.KwBitInt, Tok.KwStruct, Tok.KwUnion, Tok.KwEnum, Tok.KwTypeof, Tok.KwTypeofUnqual, Tok.KwConst,
-         Tok.KwVolatile, Tok.KwRestrict, Tok.KwAtomic, Tok.KwComplex, Tok.KwImaginary, Tok.KwAttribute) { pass true; },
+         Tok.KwVolatile, Tok.KwRestrict, Tok.KwSegFs, Tok.KwSegGs, Tok.KwAtomic, Tok.KwComplex, Tok.KwImaginary, Tok.KwAttribute) { pass true; },
         (Tok.Ident) { pass raw is_type_name(s, t); },
         (*) { pass false; }
     }

@@ -4,6 +4,7 @@
 mod:function_text;
 
 use "../abi/sysv.npk".*;
+use "../abi/windows.npk".*;
 use "./coverage.npk".*;
 use "./data_text.npk".*;
 use "./debug.npk".*;
@@ -173,7 +174,15 @@ func:operand = string(Session->:s, int64:v) never fails {
     }
 };
 
-func:typed = string(Session->:s, int64:v) never fails { pass raw machine_name(s.cir.ins[v].ty) + " " + raw operand(s, v); };
+func:typed = string(Session->:s, int64:v) never fails { pass raw kind_word(s, v) + " " + raw operand(s, v); };
+
+// Its type, where a pointer can be one into a segment.
+func:kind_word = string(Session->:s, int64:v) never fails {
+    pass is (s.cir.ins[v].op == IOp.InSegment) : `ptr addrspace(&{s.cir.ins[v].n})` : raw machine_name(s.cir.ins[v].ty) + "";
+};
+
+// How LLVM's functions for bytes say it in their names.
+func:space_name = string(Session->:s, int64:v) never fails { pass is (s.cir.ins[v].op == IOp.InSegment) : `p&{s.cir.ins[v].n}` : "p0"; };
 
 // --- arguments and parameters ----------------------------------------------------------------------
 
@@ -207,7 +216,7 @@ func:put_arguments = NIL(Session->:s, Ins:x) never fails {
 
 // What can be long is written as it comes, and a string is made of the rest.
 func:call_text = string(Session->:s, Ins:x) never fails {
-    string:ret = (is (x.op == IOp.Call && x.ty2 == M_NONE && raw is_float_m(raw elem_m(x.ty))) : raw flags_here(s) : "" + "") + raw ext_name(x.sig.ext) + raw pair_name(x.ty, x.ty2);
+    string:ret = (is (x.op == IOp.Call && x.ty2 == M_NONE && raw is_float_m(raw elem_m(x.ty))) : raw flags_here(s) : "" + "") + (is (x.sig.ms) : "win64cc " : "") + raw ext_name(x.sig.ext) + raw pair_name(x.ty, x.ty2);
     string:t = is (x.op == IOp.Invoke) : "invoke " + ret + " " : (is (x.sig.tail) : "musttail call " : "call ") + ret + " ";
     if (x.sig.variadic) {
         t = t + "(";
@@ -352,14 +361,14 @@ func:whole_name = string(Session->:s, int64:v) never fails {
 };
 
 func:asm_text = string(Session->:s, Ins:x) never fails {
-    string:t = (is (x.op == IOp.AsmGoto) : "callbr " : "call ") + s.cir.texts[x.n + 2i64] + " asm " + (is (x.is_volatile) : "sideeffect " : "");
+    string:t = (is (x.op == IOp.AsmGoto) : "callbr " : "call ") + s.cir.texts[x.n + 2i64] + " asm " + (is (x.is_volatile) : "sideeffect " : "") + (is (s.opt.intel) : "inteldialect " : "");
     t = t + `"&{raw quoted(s.cir.texts[x.n])}", "&{raw quoted(s.cir.texts[x.n + 1i64])}"(`;
     for (int64:i in 0i64...x.count) {
         Pass:p = s.cir.args[x.m + i];
         if (i > 0i64) { t = t + ", "; }
         if (p.byval > 0i64) {
             bool:number = p.byval == 1i64 || p.byval == 2i64 || p.byval == 4i64 || p.byval == 8i64;
-            t = t + (is (number) : `ptr elementtype(i&{p.byval * 8i64}) ` : `ptr elementtype([&{p.byval} x i8]) `) + raw operand(s, p.val);
+            t = t + (is (number) : `&{raw kind_word(s, p.val)} elementtype(i&{p.byval * 8i64}) ` : `&{raw kind_word(s, p.val)} elementtype([&{p.byval} x i8]) `) + raw operand(s, p.val);
         }
         else { t = t + raw typed(s, p.val); }
     }
@@ -470,7 +479,7 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
             bool:shared = x.order != Order.None;
             t = "store " + (is (shared) : "atomic " : "") + vol + `&{raw typed(s, x.b)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}`;
         },
-        (IOp.Copy) { t = `call void @llvm.memcpy.p0.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, ptr align &{x.m} &{raw operand(s, x.b)}, i64 &{x.n}, i1 &{x.is_volatile})`; },
+        (IOp.Copy) { t = `call void @llvm.memcpy.&{raw space_name(s, x.a)}.&{raw space_name(s, x.b)}.i64(&{raw kind_word(s, x.a)} align &{x.m} &{raw operand(s, x.a)}, &{raw kind_word(s, x.b)} align &{x.m} &{raw operand(s, x.b)}, i64 &{x.n}, i1 &{x.is_volatile})`; },
         (IOp.Clear) { t = `call void @llvm.memset.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, i8 &{raw constant_text(M_I8, x.v)}, i64 &{is (x.b != 0i64) : raw operand(s, x.b) : `&{x.n}`}, i1 &{x.is_volatile})`;
             // Without an optimizer that would be a call, for a few bytes.
             if (s.opt.direct && x.b == 0i64 && x.n <= 64i64 && !x.is_volatile) { t = raw clear_directly(s, n, x); }
@@ -479,6 +488,10 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
             t = `call void @llvm.&{is (x.op == IOp.LibCopy) : "memcpy" : "memmove"}.p0.p0.i64(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i1 &{x.is_volatile})`;
         },
         (IOp.LibFill) { t = `call void @llvm.memset.p0.i64(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i1 &{x.is_volatile})`; },
+        (IOp.InSegment) {
+            drop put_code(s, `  %n&{n} = ptrtoint &{raw typed(s, x.a)} to i64` + "\n");
+            t = `inttoptr i64 %n&{n} to ptr addrspace(&{x.n})`;
+        },
         (IOp.Alloca) { t = `alloca i8, &{raw typed(s, x.a)}, align &{x.n}`; },
         (IOp.StackSave) { t = "call ptr @llvm.stacksave.p0()"; },
         (IOp.StackRestore) { t = `call void @llvm.stackrestore.p0(&{raw typed(s, x.a)})`; },
@@ -572,7 +585,7 @@ func:place_of = int64(Session->:s, QT:ty, int64:i) never fails {
     Left:left = raw all_registers(false);
     int64:at = 0i64;
     for (int64:k in 0i64...d.count) {
-        How:h = raw take(@left, raw how(s, s.params[d.first + k], false));
+        How:h = raw take(@left, raw how_for(s, ty, s.params[d.first + k], false));
         if (k == i) { pass is (h.way == Way.Plain && h.t1 <= M_I64) : at : -1i64; }
         at += is (h.way == Way.Nothing) : 0i64 : (is (h.way == Way.Pieces && h.t2 != M_NONE) : 2i64 : 1i64);
     }
@@ -590,7 +603,7 @@ pub func:room_words = string(Session->:s, Decl:d) never fails {
 
 // What goes before what a function returns, in LLVM's words: how it's called, and what's known of a pointer that it returns.
 pub func:return_words = string(Session->:s, Decl:d) never fails {
-    string:t = is ((d.hints & HINT_INTERRUPT) != 0i64) : "x86_intrcc " : "" + "";
+    string:t = is ((d.hints & HINT_INTERRUPT) != 0i64) : "x86_intrcc " : (is (d.kind == DKind.Func && raw is_ms(s, d.ty)) : "win64cc " : "" + "");
     if (d.kind != DKind.Func || !(raw is_pointer(s, raw elem_of(s, d.ty)))) { pass t; }
     if ((d.hints & HINT_NEW) != 0i64) { t = t + "noalias "; }
     if (d.gives_place && !s.opt.null_is_place && (s.opt.sanitize & SAN_NONNULL_RET) == 0i64) { t = t + "nonnull "; }

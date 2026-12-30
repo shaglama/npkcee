@@ -76,6 +76,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     drop tell_shunned(s, p, v);
     if (p.at.mode == 0i64 && a.mode != 0i64) { v.ty = raw of_mode(s, d.ty, a.mode); }
     if (lanes != 0i64) { v.ty = raw vector_over(s, v.ty, lanes, d.loc); }
+    v.ty = raw with_calls(s, v.ty, a.calls, d.loc);
     v.kind = is (raw is_function(s, v.ty)) : DKind.Func : DKind.Var;
     if (p.storage == Storage.Typedef) { v.kind = DKind.Typedef; }
     if (v.kind != DKind.Func) { drop no_function(s, p, v.loc); }
@@ -320,6 +321,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
         }
     }
     else {
+        if (raw segment_of(s, v.ty) != 0i64) { drop err(s, v.loc, TYP + 355i64, `"&{raw name_of(s, v.name)}" is on the stack, and so in no segment`); }
         if (v.section.i != 0i64) { drop warn(s, v.loc, TYP + 145i64, "a variable on the stack is in no section"); v.section = NO_SYM; }
         if (a.cleanup.i != 0i64) {
             v.cleanup = s.syms[a.cleanup.i].decl;

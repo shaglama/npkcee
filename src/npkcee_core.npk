@@ -446,6 +446,19 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-mred-zone")) { s.opt.no_red_zone = false; }
         else if (raw a.eq("-fms-extensions") || raw a.eq("-fplan9-extensions")) { s.opt.ms = true; }
         else if (raw a.eq("-fcommon")) { s.opt.common = true; }
+        else if (raw a.eq("-mlong-double-64")) { s.opt.long_double = 64i64; }
+        else if (raw a.eq("-mlong-double-80")) { s.opt.long_double = 80i64; }
+        else if (raw a.eq("-mlong-double-128")) { s.opt.long_double = 128i64; }
+        else if (raw a.eq("-mms-bitfields")) { s.opt.ms_layout = true; }
+        else if (raw a.eq("-mno-ms-bitfields")) { s.opt.ms_layout = false; }
+        else if (raw starts(a, "-fgnuc-version=")) {
+            s.opt.gnuc = raw part(a, 15i64, a.len);
+            if (!(raw is_version(s.opt.gnuc))) { drop complain(s, `"&{a}" should have a version of GCC, such as 15.2.0, or 0 for none`); }
+        }
+        else if (raw a.eq("-masm=intel")) { s.opt.intel = true; }
+        else if (raw a.eq("-masm=att")) { s.opt.intel = false; }
+        else if (raw a.eq("-mabi=ms")) { s.opt.ms_calls = true; }
+        else if (raw a.eq("-mabi=sysv")) { s.opt.ms_calls = false; }
         else if (raw a.eq("-ftrampoline-impl=heap")) { s.opt.heap_ways = true; }
         else if (raw a.eq("-ftrampoline-impl=stack")) { s.opt.heap_ways = false; }
         else if (raw a.eq("-fno-plt")) { s.opt.no_plt = true; }

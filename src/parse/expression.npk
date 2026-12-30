@@ -73,7 +73,7 @@ func:float_named = TypeId(Session->:s, int64:at, int64:len) never fails {
     for (int64:i in 0i64...9i64) {
         bool:same = len == names[i].len;
         for (int64:k in 0i64...len) { if (same && (s.text[at + k] | 32u8) != names[i].ptr[k]) { same = false; } }
-        if (same) { pass types[i]; }
+        if (same) { pass raw as_told(s, types[i], i == 5i64); }
     }
     pass NO_TYPE;
 };

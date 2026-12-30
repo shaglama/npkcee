@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Random structs and unions whose members are where someone wants them, against Clang and GCC.
 
-    tests/layouts.py [HOW MANY] [SEED]
+    tests/layouts.py [HOW MANY] [SEED] [ms]
 
 Bit-fields of every type with and without a name, `packed` and `aligned` on the whole and on a
 member, and `#pragma pack`: how large each is, how it's aligned, and which bits each member has.
 Where Clang and GCC don't agree there's nothing to compare, and it says how many those are.
+With `ms` they have Windows' bit-fields, by the attribute `ms_struct`, and GCC's answer is the one that counts.
 """
 import concurrent.futures, os, random, subprocess, sys, tempfile
 
@@ -34,7 +35,7 @@ def member(r, k, deep):
     return f"{before}{t} m{k}{'[' + dim if dim else ''}{after};", (f"m{k}[1]" if dim else f"m{k}.c" if t == "struct odd" else f"m{k}!")
 
 
-def program(r, count):
+def program(r, count, ms):
     out = ["#include <stdio.h>", "#include <string.h>", "enum few { ONE, TWO };", "struct odd { short a; char b[3]; long c; };",
            "static void say(int n, const void *p, int size) { const unsigned char *c = p; printf(\"%d \", n); for (int i = 0; i < size; i++) printf(\"%02x\", c[i]); puts(\"\"); }"]
     body = []
@@ -44,6 +45,7 @@ def program(r, count):
             out.append(f"#pragma pack(push, {pack})")
         members = [member(r, k, 0) for k in range(r.randint(1, 7))]
         whole = r.choice(["", "", "", " __attribute__((packed))", " __attribute__((packed, aligned(4)))", f" __attribute__((aligned({r.choice([2, 8, 16])})))"])
+        if ms: whole = " __attribute__((ms_struct))" + whole
         out.append(f"{r.choice(['struct', 'struct', 'struct', 'union'])}{whole} S{n} {{ " + " ".join(m for m, _ in members) + " };")
         out[-1] += f" typedef {out[-1].split(' ')[0].split('__')[0]} S{n} T{n};"
         if pack:
@@ -58,8 +60,8 @@ def program(r, count):
     return "\n".join(out) + "\nint main(void) {\n" + "\n".join(body) + "\nreturn 0; }\n"
 
 
-def one(seed, count, folder):
-    text = program(random.Random(seed), count)
+def one(seed, count, folder, ms):
+    text = program(random.Random(seed), count, ms)
     f = f"{folder}/{seed}"
     open(f + ".c", "w").write(text)
     said = []
@@ -72,7 +74,7 @@ def one(seed, count, folder):
     for a, b, c, g in zip(*said):
         if c != g and c.split()[0] == g.split()[0]:
             unlike += 1
-        if a not in (c, g) or b not in (c, g):
+        if ms and (a != g or b != g) or a not in (c, g) or b not in (c, g):
             wrong.append((a, c, g))
     if wrong:
         n = wrong[0][0].split(":")[0].split(" ")[0]
@@ -85,7 +87,7 @@ def main():
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     bad = unlike = 0
     with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
-        for s, u, said in pool.map(lambda s: one(s, 100, folder), range(seed, seed + max(1, many // 100))):
+        for s, u, said in pool.map(lambda s: one(s, 100, folder, "ms" in sys.argv), range(seed, seed + max(1, many // 100))):
             unlike += u or 0
             if said:
                 bad += 1

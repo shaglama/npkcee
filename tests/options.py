@@ -230,6 +230,46 @@ int main(void) { printf("%d %d %.3f\\n", fib(20), not_me(5), work(100)); return 
 """
 
 
+# Assembly as Intel writes it, and `long double` of every size that there is.
+INTEL = r'''#include <stdio.h>
+__asm__(".text\n.globl twice\ntwice: lea eax, [rdi + rdi]\nret");
+int twice(int); long more(long *, double, short, char, long double *);
+struct s { int a, b; } g = { 5, 6 };
+int main(void) {
+    int a = 5, b, m[4] = { 1, 2, 3, 4 }; long l;
+    __asm__("mov %0, %1\n\tadd %0, 3" : "=r"(b) : "r"(a)); printf("%d ", b);
+    __asm__("mov %0, DWORD PTR [%1 + 4]" : "=r"(b) : "r"(m) : "memory"); printf("%d ", b);
+    __asm__("add %0, 7" : "+m"(a)); printf("%d ", a);
+    __asm__("mov %k0, %1" : "=r"(l) : "m"(g.b)); printf("%d ", (int)l);
+    __asm__("{movl $1, %0|mov %0, 2}" : "=r"(b)); printf("%d ", b);
+    __asm__("mov eax, %1\n imul eax, eax, 3\n mov %0, eax" : "=r"(b) : "i"(14) : "eax", "cc"); printf("%d ", b);
+    __asm__("cpuid" : "=a"(a), "=b"(b) : "0"(0) : "ecx", "edx"); printf("%d ", a > 0);
+    __asm__ goto("test %0, %0\n jne %l1" : : "r"(b) : "cc" : out); printf("no"); out:
+    long p[3] = { 9 }; long double q = 1; printf("%d %ld\n", twice(21), more(p, 1, 2, 3, &q)); return 0;
+}
+typedef float v4 __attribute__((vector_size(16)));
+long more(long *p, double d, short s, char c, long double *l) { long r; __asm__("lea %0, %1\n add %0, %2" : "=&r"(r) : "m"(p[2]), "m"(*p)); __asm__("fld %0\n fstp %0" : "+m"(*l)); __asm__("movsx eax, %0\n movsx ecx, %1" : : "m"(s), "m"(c) : "eax", "ecx"); __asm__("movsd xmm1, %0" : : "m"(d) : "xmm1"); v4 v = { 1 }; __asm__("movaps xmm2, %0\n addps %1, xmm2" : : "m"(v), "x"(v) : "xmm2"); return r - (long)(p + 2); }
+'''
+LONG_DOUBLES = r'''#include <stdio.h>
+#include <stdarg.h>
+#include <float.h>
+#define K(x) _Generic(x, float: 1, double: 2, long double: 3, default: 6)
+struct s { char c; long double l; }; union u { long double l; unsigned char b[16]; };
+__attribute__((noinline)) long double f(long double a, double b, struct s s, ...) { va_list v; va_start(v, s); long double r = va_arg(v, long double) + a * b - s.l; va_end(v); return r; }
+__attribute__((noinline)) _Complex long double g(_Complex long double a) { return a * a + 1.0L; }
+long double tab[] = { 1.5L, 1e300L, 0x1p-1000L }; int cmp(long double a, double b) { return (a < b) + 2 * (a == b); }
+int main(void) {
+    printf("%zu %zu %zu %zu\n", sizeof(long double), _Alignof(long double), sizeof(struct s), sizeof(_Complex long double));
+    struct s s = { 1, 2.25L }; double d = f(1.5L, 3, s, 10.0L), e = tab[1] / 1e298L; _Complex long double z = g(2 + 3i);
+    printf("%g %g %g %g %d %d\n", d, e, (double)__real__ z, (double)__imag__ z, cmp(1, 2), cmp(2, 2));
+    printf("%d %d %d %d %d %d\n", K(1.0L), K(1.0 + 1.0L), K(1.0L + 1.0f), K(1 + 1.0L), LDBL_MANT_DIG, (int)(LDBL_MAX > DBL_MAX));
+    union u u = { .l = 1.1L }; for (int i = 0; i < 8; i++) printf("%02x", u.b[i]); printf(" %d %d\n", (int)(long double)7.9, (int)sizeof(__float80));
+    unsigned long big = 1ul << 63; long double w = big; __int128 h = (__int128)1 << 100; w += h; printf("%g %d\n", (double)w, (int)(__float80)3.7);
+    long double q = 3; q += 1.5; q++; q /= 2; printf("%g %d\n", (double)q, __builtin_isnan(q) || __builtin_isinf(q)); return 0;
+}
+'''
+
+
 def ran(name):
     def it(cc, options, folder):
         place = tempfile.mkdtemp(dir=folder)
@@ -407,7 +447,7 @@ def main():
         mixes.append(m)
     with tempfile.TemporaryDirectory(prefix="npkcee-options-") as folder:
         folder = keep or folder
-        for name, text in {**HEADERS, "sizes.c": SIZES, "functions.c": FUNCTIONS, "at_once.c": AT_ONCE, "large.c": LARGE, "counted.c": COUNTED, "signs.c": SIGNS, "stacks.c": STACKS, "notes.c": NOTES, "powers.c": POWERS, "padded.c": PADDED, "apart.c": APART, "fast.c": FAST, "kept.c": KEPT, "one.c": "int x;\n", **{f"name{i}.c": t + "\n" for i, t in enumerate(NAMES)}}.items():
+        for name, text in {**HEADERS, "sizes.c": SIZES, "functions.c": FUNCTIONS, "at_once.c": AT_ONCE, "large.c": LARGE, "counted.c": COUNTED, "signs.c": SIGNS, "stacks.c": STACKS, "notes.c": NOTES, "intel.c": INTEL, "wide.c": LONG_DOUBLES, "powers.c": POWERS, "padded.c": PADDED, "apart.c": APART, "fast.c": FAST, "kept.c": KEPT, "one.c": "int x;\n", **{f"name{i}.c": t + "\n" for i, t in enumerate(NAMES)}}.items():
             os.makedirs(os.path.dirname(f"{folder}/{name}"), exist_ok=True)
             open(f"{folder}/{name}", "w").write(text)
         jobs = [(beside, "instructions", folder, m, instructions) for m in mixes] + [(changed_macros, o.split(), folder) for o in ABOUT_MACROS]
@@ -421,6 +461,8 @@ def main():
         with open(folder + "/letters.c", "wb") as f: f.write(LETTERS)
         jobs += [(beside, "signs.c", folder, o.split(), ran("signs.c")) for o in ("", "-funsigned-bitfields", "-fno-signed-bitfields -funsigned-char", "-funsigned-bitfields -fsigned-bitfields", "-funsigned-char")]
         jobs += [(beside, "letters.c", folder, o.split(), ran("letters.c")) for o in ("-finput-charset=ISO-8859-1", "-finput-charset=latin1 -fexec-charset=ISO-8859-1", "-finput-charset=WINDOWS-1252 -fexec-charset=ISO-8859-15")]
+        jobs += [(beside, "intel.c", folder, o.split(), ran("intel.c")) for o in ("-masm=intel", "-masm=intel -O2 -g", "-masm=att -masm=intel -Os")]
+        jobs += [(beside, "wide.c", folder, o.split(), ran("wide.c")) for o in ("", "-mlong-double-64", "-mlong-double-64 -O2", "-mlong-double-128 -O2", "-mlong-double-128 -mlong-double-80")]
         jobs += [(beside, "powers.c", folder, o.split(), ran("powers.c")) for o in ("", "-mpc32", "-mpc64", "-mpc80", "-mdaz-ftz", "-ffast-math", "-ffast-math -mno-daz-ftz", "-Ofast -fno-fast-math")] + [(beside, "stacks.c", folder, o.split(), stacks) for o in ("-O0", "-g")]
         jobs += [(beside, "padded.c", folder, o.split(), padding) for o in ("", "-fpatchable-function-entry=5", "-fpatchable-function-entry=16,11", "-fpatchable-function-entry=3,0")]
         jobs += [(beside, "apart.c", folder, o.split(), sections) for o in ("", "-ffunction-sections", "-fdata-sections", "-ffunction-sections -fdata-sections -O2", "-ffunction-sections -fno-function-sections")]

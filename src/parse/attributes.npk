@@ -39,13 +39,15 @@ pub struct:Attrs = {
     bool:falls;         // `fallthrough`, which is a statement's
     bool:tail;          // and `musttail`, a return's
     ExprId:assumed;     // assume(...), which is a statement's too: this is so
+    int64:layout;       // where a struct's bit-fields go: 1 for `gcc_struct` and 2 for `ms_struct`, or 0
+    int64:calls;        // how the function is called: 1 for `sysv_abi` and 2 for `ms_abi`, or 0
     SymId:counted;      // counted_by(NAME)
     Loc:counted_at;
     Loc:loc;
 };
 
 pub func:no_attrs = Attrs() never fails {
-    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
+    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
 };
 
 // What -fzero-call-used-regs= and the attribute zero_call_used_regs take: the registers that a function clears before it goes back.
@@ -211,6 +213,12 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
             a.d.room_by = which[0i64];
             a.d.room_times = is (two) : which[1i64] : 0i64;
             pass NIL;
+        },
+        (Word.MsStruct, Word.GccStruct) { a.layout = is (w == Word.MsStruct) : 2i64 : 1i64; },
+        (Word.MsAbi, Word.SysvAbi) {
+            int64:calls = is (w == Word.MsAbi) : 2i64 : 1i64;
+            if (a.calls != 0i64 && a.calls != calls) { drop err(s, name.loc, TYP + 352i64, "a function can't be called in both ways, that of Windows and that of the others"); }
+            a.calls = calls;
         },
         (Word.Beyond) {
             string:which = raw name_of(s, name.sym) + "";
@@ -420,6 +428,8 @@ pub func:asm_name = NIL(Session->:s, Attrs->:a) {
 // `loc` is where the declaration is that both are about.
 pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never fails {
     if (from.d.align > to.d.align) { to.d.align = from.d.align; }
+    if (from.calls != 0i64 && to.calls != 0i64 && from.calls != to.calls) { drop err(s, loc, TYP + 352i64, "a function can't be called in both ways, that of Windows and that of the others"); }
+    if (to.calls == 0i64) { to.calls = from.calls; }
     to.d.noreturn = to.d.noreturn || from.d.noreturn;
     to.d.naked = to.d.naked || from.d.naked;
     if (from.d.not_called.i != 0i64) { to.d.not_called = from.d.not_called; to.d.disliked = from.d.disliked; }
@@ -461,4 +471,14 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     if (from.cleanup.i != 0i64) { to.cleanup = from.cleanup; }
     if (from.counted.i != 0i64) { to.counted = from.counted; to.counted_at = from.counted_at; }
     pass NIL;
+};
+
+// The type of what's declared, called as the attributes say.
+pub func:with_calls = QT(Session->:s, QT:ty, int64:calls, Loc:loc) never fails {
+    if (calls == 0i64 || raw is_bad(ty)) { pass ty; }
+    QT:t = raw called_as(s, ty, is (calls == 2i64) : MS_CALLS : 0i64);
+    QT:to = ty;
+    while (raw is_pointer(s, to) || raw is_array(s, to)) unbounded { to = raw elem_of(s, to); }             // a type has only so many levels
+    if (!(raw is_function(s, to))) { drop warn_as(s, loc, " attributes ", TYP + 52i64, `the attribute "&{is (calls == 2i64) : "ms_abi" : "sysv_abi"}" is for functions, and does nothing here`); }
+    pass t;
 };

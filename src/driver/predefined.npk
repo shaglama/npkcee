@@ -57,6 +57,32 @@ func:fast_macros = string(Session->:s) never fails {
     pass t;
 };
 
+// Up to three numbers with points between them.
+pub func:is_version = bool(string:t) never fails {
+    int64:points = 0i64;
+    for (int64:i in 0i64...t.len) {
+        uint8:c = t.ptr[i];
+        if (c == 46u8 && i > 0i64 && t.ptr[i - 1i64] != 46u8 && i + 1i64 < t.len) { points += 1i64; }
+        else if (c < 48u8 || c > 57u8) { pass false; }
+    }
+    pass t.len > 0i64 && points <= 2i64;
+};
+
+// The macros for a version of GCC. There are none for 0, as with Clang.
+func:claimed = string(string:version) never fails {
+    if (raw version.eq("0")) { pass ""; }
+    string[3]:names = [ "__GNUC__", "__GNUC_MINOR__", "__GNUC_PATCHLEVEL__" ];
+    string:t = "";
+    int64:from = 0i64;
+    for (int64:k in 0i64...3i64) {
+        int64:stop = from;
+        while (stop < version.len && version.ptr[stop] != 46u8) decreases version.len - stop { stop += 1i64; }
+        t = t + raw def(names[k], is (stop > from) : (string_slice(version, from, stop) ?| "0") + "" : "0");
+        from = is (stop < version.len) : stop + 1i64 : stop;
+    }
+    pass t;
+};
+
 pub func:predefined = string(Session->:s) never fails {
     string:t = raw ones(is (!s.opt.c89 && (s.opt.gnu || s.opt.std >= 11i64)) : "__STDC__ __STDC_UTF_16__ __STDC_UTF_32__" : "__STDC__");
     t = t + raw def("__STDC_EMBED_NOT_FOUND__", "0") + raw def("__STDC_EMBED_FOUND__", "1") + raw def("__STDC_EMBED_EMPTY__", "2");
@@ -71,10 +97,10 @@ pub func:predefined = string(Session->:s) never fails {
     // GNU's modes have names that a program could want for itself.
     if (s.opt.gnu) { t = t + raw ones("linux unix"); }
     else { t = t + raw ones("__STRICT_ANSI__"); }
-    t = t + raw def("__GNUC__", "4") + raw def("__GNUC_MINOR__", "2") + raw def("__GNUC_PATCHLEVEL__", "1");
+    t = t + raw claimed(s.opt.gnuc);
     t = t + raw ones(is (s.opt.gnu_inline) : "__GNUC_GNU_INLINE__" : "__GNUC_STDC_INLINE__");
-    t = t + raw def("__VERSION__", `"4.2.1 Compatible npkcee"`) + raw def("__USER_LABEL_PREFIX__", "") + raw def("__REGISTER_PREFIX__", "") + raw def("__PRAGMA_REDEFINE_EXTNAME", "1");
-    t = t + raw def("__CHAR_BIT__", "8") + raw def("__BIGGEST_ALIGNMENT__", is ((s.opt.cpu & CPU_AVX) != 0i64) : "32" : "16") + raw def("__FLT_EVAL_METHOD__", "0") + raw def("__FLT_RADIX__", "2") + raw def("__DECIMAL_DIG__", "21");
+    t = t + raw def("__VERSION__", `"&{s.opt.gnuc} Compatible npkcee"`) + raw def("__USER_LABEL_PREFIX__", "") + raw ones("__SEG_FS __SEG_GS") + raw def("__REGISTER_PREFIX__", "") + raw def("__PRAGMA_REDEFINE_EXTNAME", "1");
+    t = t + raw def("__CHAR_BIT__", "8") + raw def("__BIGGEST_ALIGNMENT__", is ((s.opt.cpu & CPU_AVX) != 0i64) : "32" : "16") + raw def("__FLT_EVAL_METHOD__", "0") + raw def("__FLT_RADIX__", "2") + raw def("__DECIMAL_DIG__", is (s.opt.long_double == 64i64) : "17" : (is (s.opt.long_double == 128i64) : "36" : "21"));
     t = t + raw def("__ORDER_LITTLE_ENDIAN__", "1234") + raw def("__ORDER_BIG_ENDIAN__", "4321") + raw def("__ORDER_PDP_ENDIAN__", "3412");
     t = t + raw def("__BYTE_ORDER__", "__ORDER_LITTLE_ENDIAN__") + raw def("__FLOAT_WORD_ORDER__", "__ORDER_LITTLE_ENDIAN__") + raw def("__LITTLE_ENDIAN__", "1");
     t = t + raw def("__ATOMIC_RELAXED", "0") + raw def("__ATOMIC_CONSUME", "1") + raw def("__ATOMIC_ACQUIRE", "2") + raw def("__ATOMIC_RELEASE", "3");
@@ -85,7 +111,7 @@ pub func:predefined = string(Session->:s) never fails {
     for (int64:i in 0i64...4i64) { t = t + raw def(`__GCC_HAVE_SYNC_COMPARE_AND_SWAP_&{swap[i]}`, "1"); }
     // sizes
     t = t + raw def("__SIZEOF_SHORT__", "2") + raw def("__SIZEOF_INT__", "4") + raw def("__SIZEOF_LONG__", "8") + raw def("__SIZEOF_LONG_LONG__", "8") + raw def("__SIZEOF_INT128__", "16") + raw def("__BITINT_MAXWIDTH__", "4096");
-    t = t + raw def("__SIZEOF_FLOAT__", "4") + raw def("__SIZEOF_DOUBLE__", "8") + raw def("__SIZEOF_LONG_DOUBLE__", "16") + raw def("__SIZEOF_POINTER__", "8");
+    t = t + raw def("__SIZEOF_FLOAT__", "4") + raw def("__SIZEOF_DOUBLE__", "8") + raw def("__SIZEOF_LONG_DOUBLE__", is (s.opt.long_double == 64i64) : "8" : "16") + raw def("__SIZEOF_POINTER__", "8");
     t = t + raw def("__SIZEOF_SIZE_T__", "8") + raw def("__SIZEOF_PTRDIFF_T__", "8") + raw def("__SIZEOF_WCHAR_T__", is (s.opt.short_wchar) : "2" : "4") + raw def("__SIZEOF_WINT_T__", "4");
     t = t + raw def("__SCHAR_MAX__", "127") + raw def("__SHRT_MAX__", "32767") + raw def("__INT_MAX__", "2147483647") + raw def("__LONG_MAX__", "9223372036854775807L") + raw def("__LONG_LONG_MAX__", "9223372036854775807LL");
     t = t + raw def("__SCHAR_WIDTH__", "8") + raw def("__SHRT_WIDTH__", "16") + raw def("__INT_WIDTH__", "32") + raw def("__LONG_WIDTH__", "64") + raw def("__LLONG_WIDTH__", "64") + raw def("__LONG_LONG_WIDTH__", "64") + raw def("__BOOL_WIDTH__", "8");
@@ -110,14 +136,17 @@ pub func:predefined = string(Session->:s) never fails {
     string:plain = is (s.opt.single) : "L)" : "";
     string:from = is (s.opt.single) : "((double)" : "";
     t = t + raw floating("DBL", plain, "15", "53", "(-1021)", "(-307)", "1024", "308", from + "1.7976931348623157e+308", from + "2.2250738585072014e-308", from + "2.2204460492503131e-16", from + "4.9406564584124654e-324") + raw def("__DBL_DECIMAL_DIG__", "17");
-    t = t + raw floating("LDBL", "L", "18", "64", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176502e+4932", "3.36210314311209350626e-4932", "1.08420217248550443401e-19", "3.64519953188247460253e-4951") + raw def("__LDBL_DECIMAL_DIG__", "21");
+    if (s.opt.long_double == 80i64) { t = t + raw floating("LDBL", "L", "18", "64", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176502e+4932", "3.36210314311209350626e-4932", "1.08420217248550443401e-19", "3.64519953188247460253e-4951") + raw def("__LDBL_DECIMAL_DIG__", "21"); }
+    else if (s.opt.long_double == 64i64) { t = t + raw floating("LDBL", "L", "15", "53", "(-1021)", "(-307)", "1024", "308", "1.79769313486231570814527423731704357e+308", "2.22507385850720138309023271733240406e-308", "2.22044604925031308084726333618164062e-16", "4.94065645841246544176568792868221372e-324") + raw def("__LDBL_DECIMAL_DIG__", "17") + raw ones("__LONG_DOUBLE_64__"); }
+    else { t = t + raw floating("LDBL", "L", "33", "113", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176508575932662800702e+4932", "3.36210314311209350626267781732175260e-4932", "1.92592994438723585305597794258492732e-34", "6.47517511943802511092443895822764655e-4966") + raw def("__LDBL_DECIMAL_DIG__", "36") + raw ones("__LONG_DOUBLE_128__"); }
     // _Float16 to _Float64x
     t = t + raw floating("FLT16", "F16", "3", "11", "(-13)", "(-4)", "16", "4", "6.55040000000000000000000000000000000e+4", "6.10351562500000000000000000000000000e-5", "9.76562500000000000000000000000000000e-4", "5.96046447753906250000000000000000000e-8") + raw def("__FLT16_DECIMAL_DIG__", "5");
     t = t + raw floating("FLT32", "F32", "6", "24", "(-125)", "(-37)", "128", "38", "3.40282346638528859811704183484516925e+38", "1.17549435082228750796873653722224568e-38", "1.19209289550781250000000000000000000e-7", "1.40129846432481707092372958328991613e-45") + raw def("__FLT32_DECIMAL_DIG__", "9");
     t = t + raw floating("FLT64", "F64", "15", "53", "(-1021)", "(-307)", "1024", "308", "1.79769313486231570814527423731704357e+308", "2.22507385850720138309023271733240406e-308", "2.22044604925031308084726333618164062e-16", "4.94065645841246544176568792868221372e-324") + raw def("__FLT64_DECIMAL_DIG__", "17");
     t = t + raw floating("FLT128", "F128", "33", "113", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176508575932662800702e+4932", "3.36210314311209350626267781732175260e-4932", "1.92592994438723585305597794258492732e-34", "6.47517511943802511092443895822764655e-4966") + raw def("__FLT128_DECIMAL_DIG__", "36");
     t = t + raw floating("FLT32X", "F32x", "15", "53", "(-1021)", "(-307)", "1024", "308", "1.79769313486231570814527423731704357e+308", "2.22507385850720138309023271733240406e-308", "2.22044604925031308084726333618164062e-16", "4.94065645841246544176568792868221372e-324") + raw def("__FLT32X_DECIMAL_DIG__", "17");
-    t = t + raw floating("FLT64X", "F64x", "18", "64", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176502126385303097021e+4932", "3.36210314311209350626267781732175260e-4932", "1.08420217248550443400745280086994171e-19", "3.64519953188247460252840593361941982e-4951") + raw def("__FLT64X_DECIMAL_DIG__", "21");
+    if (s.opt.long_double == 80i64) { t = t + raw floating("FLT64X", "F64x", "18", "64", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176502126385303097021e+4932", "3.36210314311209350626267781732175260e-4932", "1.08420217248550443400745280086994171e-19", "3.64519953188247460252840593361941982e-4951") + raw def("__FLT64X_DECIMAL_DIG__", "21"); }
+    else { t = t + raw floating("FLT64X", "F64x", "33", "113", "(-16381)", "(-4931)", "16384", "4932", "1.18973149535723176508575932662800702e+4932", "3.36210314311209350626267781732175260e-4932", "1.92592994438723585305597794258492732e-34", "6.47517511943802511092443895822764655e-4966") + raw def("__FLT64X_DECIMAL_DIG__", "36"); }
     t = t + raw ones("__FLT16_IS_IEC_60559__ __FLT32_IS_IEC_60559__ __FLT64_IS_IEC_60559__ __FLT128_IS_IEC_60559__ __FLT32X_IS_IEC_60559__ __FLT64X_IS_IEC_60559__");
     t = t + raw def("__SIZEOF_FLOAT80__", "16") + raw def("__SIZEOF_FLOAT128__", "16") + raw def("__FLT_EVAL_METHOD_TS_18661_3__", "0");
     if (s.opt.pic) {

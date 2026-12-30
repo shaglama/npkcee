@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Do functions compiled by npkcee and by Clang understand each other?
 
-    tests/abi.py [COUNT] [SEED] [-j N] [--other gcc]
+    tests/abi.py [COUNT] [SEED] [-j N] [--other gcc] [--ms]
 
 Makes COUNT random functions (10,000 if not said), 50 to a program: with records of
 every shape, bit-fields, packed and aligned ones, long doubles and __int128s, some of
@@ -9,7 +9,8 @@ them variadic. Half of those are called through an inline function that passes i
 on, except by Clang, which can't do that. Each program is in two halves, one with the
 functions and one that calls them, and every value that crosses is printed on both sides.
 It's built four ways, with npkcee and the other compiler on either side, and all four
-have to print the same. The sizes and offsets that each half sees are printed too.
+have to print the same. The sizes and offsets that each half sees are printed too. With --ms
+most of the functions are called as Windows' are, with the attribute `ms_abi`.
 """
 import argparse, concurrent.futures, os, random, shutil, subprocess, sys, tempfile
 
@@ -34,6 +35,7 @@ WEIGHTS += [1] * len(WIDTHS)
 OTHERS = {"half": "_Float16", "quad": "__float128", "chalf": "_Complex _Float16", "cquad": "_Complex _Float128"}
 SCALARS += list(OTHERS)
 WEIGHTS += [3, 4, 2, 2]
+SMALL = ["int", "unsigned", "long", "unsigned long", "long long", "double", "void *", "_Complex float", "_Complex int", "v2si", "v2sf", "v4hi", "bits7", "half"]
 WHOLE = {"signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16, "int": 32, "unsigned": 32, "long": 64, "unsigned long": 64, "long long": 64}
 
 
@@ -45,8 +47,8 @@ TELLING = [["double", ("int", 8), ("int", 8)], [("long", 33), "float"], ["float"
 
 
 class Maker:
-    def __init__(self, seed, gcc=False, avx=False):
-        self.seed, self.gcc, self.avx = seed, gcc, avx
+    def __init__(self, seed, gcc=False, avx=False, ms=False):
+        self.seed, self.gcc, self.avx, self.ms = seed, gcc, avx, ms
         self.r = random.Random(seed)
         self.records = []           # (name, C text, size guess, members)
         self.lines = []
@@ -259,9 +261,13 @@ class Maker:
                 # What the default promotions change can't be asked for.
                 promoted = {"char", "signed char", "unsigned char", "short", "unsigned short", "float", "_Bool", "enum small"}
                 rest = [t for t in (self.type(0.4) for _ in range(r.randint(0, 9))) if not (isinstance(t, str) and t in promoted)]
+                # Of what has more than eight bytes the address is passed there, and GCC 15 reads it as if it were the thing itself.
+                if self.ms: rest = [t for t in rest if t in SMALL]
                 if isinstance(params[-1], str) and params[-1] in promoted:
                     params.append("int")
             sig = "%s f%d(%s)" % (self.name(ret) if ret else "void", f, ", ".join("%s a%d" % (self.name(t), i) for i, t in enumerate(params)) + (", ..." if rest is not None else "") or "void")
+            ms = self.ms and r.random() < 0.8
+            if ms: sig = "__attribute__((ms_abi)) " + sig
             header.append(sig + ";")
             body = ['printf("f%d gets");' % f]
             for i, t in enumerate(params):
@@ -283,7 +289,10 @@ class Maker:
             body.append('puts("");')
             if ret:
                 body.append("%s x; state = %d; fill_%s(&x); return x;" % (self.name(ret), r.randrange(1 << 40), self.tag(ret)))
-            callee.append("%s {\n    %s\n}" % (sig, "\n    ".join(body)))
+            text = "%s {\n    %s\n}" % (sig, "\n    ".join(body))
+            if ms:
+                for word in ("va_start", "va_copy", "va_end", "va_list"): text = text.replace(word, "__builtin_ms_" + word)
+            callee.append(text)
             body = ["state = %d;" % r.randrange(1 << 40)]
             args = params + (rest or [])
             for i, t in enumerate(args):
@@ -293,7 +302,7 @@ class Maker:
                 body.append("show_%s(&a%d);" % (self.tag(t), i))
             body.append('puts("");')
             call = "f%d(%s)" % (f, ", ".join("a%d" % i for i in range(len(args))))
-            if rest is not None and f % 2:
+            if rest is not None and f % 2 and not ms:
                 named = ", ".join("a%d" % i for i in range(len(params)))
                 caller.append("#ifdef __clang__\n#define by_f%d f%d\n#else\nstatic inline __attribute__((always_inline)) %s { %sf%d(%s, __builtin_va_arg_pack()); }\n#endif"
                               % (f, f, sig.replace("f%d(" % f, "by_f%d(" % f, 1), "return " if ret else "", f, named))
@@ -309,10 +318,10 @@ class Maker:
         return a, b
 
 
-def check(seed, other, keep, avx):
+def check(seed, other, keep, avx, ms):
     folder = tempfile.mkdtemp(prefix="npkcee-abi-")
     try:
-        a, b = Maker(seed, "gcc" in other, avx).program()
+        a, b = Maker(seed, "gcc" in other, avx, ms).program()
         for name, text in (("a.c", a), ("b.c", b)):
             with open(os.path.join(folder, name), "w") as f:
                 f.write(text)
@@ -323,6 +332,8 @@ def check(seed, other, keep, avx):
         for who, command in (("npkcee", [NPKCEE, "-w", *level]), ("other", [other, "-w", "-std=gnu17", *plain, *level])):
             for half in "ab":
                 r = subprocess.run(command + ["-c", half + ".c", "-o", "%s-%s.o" % (who, half)], cwd=folder, capture_output=True, timeout=120)
+                if ms and who == "other" and b"internal compiler error" in r.stderr:
+                    return seed, None           # GCC 15 fails on some of its own calls of this kind
                 if r.returncode != 0:
                     return seed, "%s can't compile %s.c: %s" % (who, half, r.stderr.decode(errors="replace")[:500])
         wanted = None
@@ -357,12 +368,13 @@ def main():
     p.add_argument("-j", type=int, default=os.cpu_count())
     p.add_argument("--other", default="clang-20")
     p.add_argument("--avx", action="store_true", help="for processors with AVX2, where vectors of 32 bytes go in one register")
+    p.add_argument("--ms", action="store_true", help="Windows' way to call functions")
     p.add_argument("--keep", action="store_true")
     a = p.parse_args()
     files = (a.count + PER_FILE - 1) // PER_FILE
     bad = 0
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
-        for seed, why in pool.map(lambda s: check(s, a.other, a.keep, a.avx), range(a.seed, a.seed + files)):
+        for seed, why in pool.map(lambda s: check(s, a.other, a.keep, a.avx, a.ms), range(a.seed, a.seed + files)):
             if why:
                 bad += 1
                 if bad <= 10:

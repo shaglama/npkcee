@@ -8,6 +8,7 @@ mod:module_text;
 
 use "../../.nitpick/lib/nio.npk".*;
 use "../abi/sysv.npk".*;
+use "../abi/windows.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
@@ -295,14 +296,15 @@ func:returned = string(How:back) never fails {
 // What a function called `name` takes and returns, as the type of `n` has it. `more` is for what comes after its parameters.
 func:signature = string(Session->:s, int64:n, string:name, bool:named, string:more) never fails {
     TypeDesc:d = raw desc(s, s.decls[n].ty);
-    How:back = raw how(s, d.elem, true);
+    QT:fty = s.decls[n].ty;
+    How:back = raw how_for(s, fty, d.elem, true);
     string:t = "(";
     int64:count = 0i64;
     if (back.way == Way.Memory) { t = t + raw one_more(@count, named, `ptr sret([&{back.size} x i8]) align &{back.align}`); }
     Left:left = raw all_registers(back.way == Way.Memory);
     if (d.proto != Proto.Open) {
         for (int64:i in 0i64...d.count) {
-            How:h = raw take(@left, raw how(s, s.params[d.first + i], false));
+            How:h = raw take(@left, raw how_for(s, fty, s.params[d.first + i], false));
             if (h.way == Way.Nothing) { continue; }
             Pass:p = raw plain_pass(h.t1);
             p.ext = h.ext;
@@ -320,7 +322,7 @@ func:signature = string(Session->:s, int64:n, string:name, bool:named, string:mo
 func:passed_on = string(Session->:s, int64:n, string:own) never fails {
     Decl:d = s.decls[n];
     if (d.cpu != 0i64) { s.cpu_here = d.cpu - 1i64; }
-    string:ret = raw returned(raw how(s, (raw desc(s, d.ty)).elem, true));
+    string:ret = raw returned(raw how_for(s, d.ty, (raw desc(s, d.ty)).elem, true));
     bool:nothing = raw ret.eq("void");
     string:more = "";
     for (int64:i in 0i64...62i64) { if (((d.rooms >> i) & 1i64) == 1i64) { more = more + ", i64 -1"; } }
@@ -445,7 +447,10 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     relay nio_put(out, `target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"` + "\n");
     relay nio_put(out, `target triple = "x86_64-unknown-linux-gnu"` + "\n\n");
     if (s.runs_stack) { relay nio_put(out, `module asm "&{raw quoted(".section .note.GNU-stack,\"x\",@progbits")}"` + "\n"); }
-    for (int64:i in 0i64...s.file_asm.count) { relay nio_put(out, `module asm "&{raw quoted(raw name_of(s, s.file_asm[i]))}"` + "\n"); }
+    for (int64:i in 0i64...s.file_asm.count) {
+        string:text = raw quoted(raw name_of(s, s.file_asm[i]));
+        relay nio_put(out, is (s.opt.intel) : `module asm ".intel_syntax noprefix"` + "\n" + `module asm "&{text}"` + "\n" + `module asm ".att_syntax prefix"` + "\n" : `module asm "&{text}"` + "\n");
+    }
     for (int64:i in 0i64...s.globals.count) {
         Decl:d = s.decls[s.globals[i].i];
         if (!(raw gets_versions(s, d))) { continue; }

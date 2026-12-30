@@ -187,8 +187,8 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop word_both(s, "no_profile_instrument_function", Word.Uncounted); drop word_both(s, "patchable_function_entry", Word.Padded); drop word_both(s, "musttail", Word.MustTail); drop word(s, "push_options", Word.PushOptions); drop word(s, "pop_options", Word.PopOptions); drop word(s, "reset_options", Word.ResetOptions); drop word_both(s, "no_sanitize", Word.NoSanitize); drop word_both(s, "no_sanitize_address", Word.NoSanitize); drop word_both(s, "no_sanitize_thread", Word.NoSanitize); drop word_both(s, "no_sanitize_memory", Word.NoSanitize);
     drop word_both(s, "no_sanitize_undefined", Word.NoSanitize); drop word_both(s, "no_sanitize_coverage", Word.NoSanitize); drop word_both(s, "no_address_safety_analysis", Word.NoSanitize); drop word_both(s, "disable_sanitizer_instrumentation", Word.NoSanitize);
     drop word_both(s, "counted_by", Word.CountedBy); drop word(s, "__error__", Word.Err); drop word(s, "__warning__", Word.Warn);
-    drop word_both(s, "no_stack_protector", Word.Unprotected); drop word_both(s, "uninitialized", Word.LeftAlone); drop word_both(s, "zero_call_used_regs", Word.Clears); drop known(s, "sysv_abi"); drop known(s, "gcc_struct"); drop word_both(s, "ifunc", Word.Ifunc);
-    drop word_both(s, "ms_abi", Word.Beyond); drop word_both(s, "ms_struct", Word.Beyond); drop word_both(s, "vectorcall", Word.Beyond); drop word_both(s, "naked", Word.Naked);
+    drop word_both(s, "no_stack_protector", Word.Unprotected); drop word_both(s, "uninitialized", Word.LeftAlone); drop word_both(s, "zero_call_used_regs", Word.Clears); drop word_both(s, "sysv_abi", Word.SysvAbi); drop word_both(s, "gcc_struct", Word.GccStruct); drop word_both(s, "ifunc", Word.Ifunc);
+    drop word_both(s, "ms_abi", Word.MsAbi); drop word_both(s, "ms_struct", Word.MsStruct); drop word_both(s, "vectorcall", Word.Beyond); drop word_both(s, "naked", Word.Naked);
     drop word_both(s, "scalar_storage_order", Word.Beyond); drop word_both(s, "address_space", Word.Beyond); drop word_both(s, "symver", Word.Symver);
     drop known(s, "externally_visible");
     drop known(s, "unsequenced"); drop known(s, "reproducible"); drop known(s, "no_reorder"); drop word_both(s, "target", Word.Target);
@@ -217,7 +217,9 @@ pub func:fill_keywords = NIL(Session->:s) never fails {
     if (!s.opt.c89 || more) { drop key(s, "inline", Tok.KwInline); }
     // GNU's, which are there in every mode
     drop key(s, "__const", Tok.KwConst); drop key(s, "__const__", Tok.KwConst); drop key(s, "__volatile", Tok.KwVolatile);
-    drop key(s, "__volatile__", Tok.KwVolatile); drop key(s, "__restrict", Tok.KwRestrict); drop key(s, "__restrict__", Tok.KwRestrict);
+    drop key(s, "__volatile__", Tok.KwVolatile); drop key(s, "__restrict", Tok.KwRestrict);
+    if (s.opt.gnu) { drop key(s, "__seg_fs", Tok.KwSegFs); drop key(s, "__seg_gs", Tok.KwSegGs); }
+    drop key(s, "__restrict__", Tok.KwRestrict);
     drop key(s, "__inline", Tok.KwInline); drop key(s, "__inline__", Tok.KwInline); drop key(s, "__signed", Tok.KwSigned);
     drop key(s, "__signed__", Tok.KwSigned); drop key(s, "__typeof", Tok.KwTypeof); drop key(s, "__typeof__", Tok.KwTypeof);
     drop key(s, "__typeof_unqual", Tok.KwTypeofUnqual); drop key(s, "__typeof_unqual__", Tok.KwTypeofUnqual);
