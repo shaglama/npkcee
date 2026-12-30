@@ -197,7 +197,8 @@ func:flags_here = string(string:dash) never fails {
         if (t.ptr[stop] == 95u8) { r = r + raw part(t, from, stop) + dash; from = stop + 1i64; }
         stop += 1i64;
     }
-    pass r + raw part(t, from, stop);
+    r = r + raw part(t, from, stop);
+    pass is ((raw find(r, " user" + dash + "shstk")) >= 0i64) : r + " shstk" : r + "";          // GCC's name has no `user_`
 };
 
 // What `model` has as the first `rows` rows of the table tell it, or -1. The first word can be a processor of one further up.
