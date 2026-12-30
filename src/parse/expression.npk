@@ -20,6 +20,7 @@ use "../sema/settled.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
+use "../sema/wide.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
@@ -40,12 +41,16 @@ func:int_literal = ExprId(Session->:s, Token:t) never fails {
         drop err(s, t.loc, LEX + 40i64, `"&{raw spelling(s, t)}" isn't a number that C knows`);
         pass raw int_of(s, 0i64, T_INT, t.loc);
     }
-    if (!n.fits) { drop err(s, t.loc, LEX + 41i64, "this number is too large for any type"); }
+    if (!n.fits && !n.bits) { drop err(s, t.loc, LEX + 41i64, "this number is too large for any type"); }
     uint128:v = n.value => uint128;
     if (n.bits) {
-        int64:bits = 1i64;
-        while ((v >> (bits =>! uint128)) != 0u128) unbounded { bits += 1i64; }      // 64 at most
-        pass raw int_expr(s, v, raw bit_int(s, is (n.uns) : bits : bits + 1i64, n.uns), t.loc);
+        Wide:w = raw wide_of(0u128, true);
+        bool:other = n.base == 16i64 || n.base == 2i64;             // 0x or 0b comes first
+        int64:bits = raw wide_digits(s, t.at + (is (other) : 2i64 : 0i64), t.at + t.len, n.base, @w);
+        if (bits == 0i64) { bits = 1i64; }
+        bits += is (n.uns) : 0i64 : 1i64;
+        if (bits >= 4096i64) { drop err(s, t.loc, LEX + 41i64, "this number is too large for npkcee's _BitInt"); bits = 4095i64; }
+        pass raw wide_expr(s, w, raw bit_int(s, bits, n.uns), t.loc);
     }
     // The first of these that it fits in: C17 6.4.4.1p5.
     TypeId[6]:order = [ T_INT, T_UINT, T_LONG, T_ULONG, T_LLONG, T_ULLONG ];
@@ -320,7 +325,7 @@ func:choose_expr = ExprId(Session->:s) {
     ExprId:c = relay constant(s, "what this chooses by");
     relay expect(s, Tok.Comma, `","`);
     ExprId:e = NO_EXPR;
-    if (s.exprs[c.i].v != 0u128) { e = relay assignment(s); } else { drop skip_argument(s); }
+    if (raw truth_of(s, c) == Truth.Yes) { e = relay assignment(s); } else { drop skip_argument(s); }
     relay expect(s, Tok.Comma, `","`);
     if (e.i == 0i64) { e = relay assignment(s); } else { drop skip_argument(s); }
     relay expect(s, Tok.RParen, `")"`);
@@ -834,8 +839,22 @@ pub func:constant = ExprId(Session->:s, string:what) { pass relay constant_like(
 pub func:constant_like = ExprId(Session->:s, string:what, bool:given) {
     ExprId:e = raw settled(s, raw value_of(s, relay conditional(s)), given);
     if (raw is_int(s, e) && raw is_integer(s, raw type_of(s, e))) { pass e; }
-    if (!(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, CEV + 1i64, `&{what} has to be an integer that's known now, and this isn't`); }
+    if (raw is_big(s, e)) { drop err(s, s.exprs[e.i].loc, CEV + 1i64, `&{what} can't be a number of more than 128 bits`); }
+    else if (!(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, CEV + 1i64, `&{what} has to be an integer that's known now, and this isn't`); }
     pass raw int_of(s, 1i64, T_INT, s.exprs[e.i].loc);
+};
+
+// What a `case` says, in a switch on a `ty`, which can have more bits than others.
+pub func:case_constant = ExprId(Session->:s, QT:ty) {
+    ExprId:e = raw settled(s, raw value_of(s, relay conditional(s)), false);
+    if (!(raw is_big(s, e)) && !(raw is_int(s, e) && raw is_integer(s, raw type_of(s, e)))) {
+        if (!(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, CEV + 1i64, "a case has to be an integer that's known now, and this isn't"); }
+        pass raw int_of(s, 1i64, T_INT, s.exprs[e.i].loc);
+    }
+    if (!(raw is_integer(s, ty)) || !(raw is_big(s, e)) && raw bits_of(s, ty) <= 128i64) { pass e; }
+    ExprId:c = raw cast_to(s, e, ty);
+    if (raw wide_order(raw wide_value(s, c), raw wide_value(s, e), false) != 0i64) { drop warn(s, s.exprs[e.i].loc, TYP + 130i64, `this doesn't fit in "&{raw type_text(s, ty)}", which the switch is about`); }
+    pass c;
 };
 
 pub func:constant_value = int64(Session->:s, string:what) {
@@ -852,7 +871,7 @@ pub func:static_assertion = NIL(Session->:s) {
     if (raw accept(s, Tok.Comma)) { message = raw name_of(s, relay string_name(s)); }
     relay expect(s, Tok.RParen, `")"`);
     relay expect(s, Tok.Semi, `";"`);
-    if (s.exprs[e.i].v == 0u128) {
+    if (raw truth_of(s, e) == Truth.No) {
         drop err(s, loc, CEV + 2i64, is (message.len > 0i64) : `this isn't so: &{message}` : "this isn't so");
     }
     pass NIL;

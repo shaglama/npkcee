@@ -438,6 +438,10 @@ func:from_words = QT(Session->:s, Words->:w, Loc:loc) never fails {
         drop err(s, loc, SYN + 11i64, "these words don't make a type together");
         pass raw plain(T_INT);
     }
+    if (w.bits == 1i64 && !u) {
+        drop err(s, loc, SYN + 12i64, "a _BitInt with a sign has at least 2 bits");
+        w.bits = 2i64;
+    }
     if (w.bits > 0i64) { pass raw bit_int(s, w.bits, u); }
     bool:sized = w.short_one || w.longs > 0i64;
     bool:fine = true;
@@ -546,8 +550,8 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 relay expect(s, Tok.LParen, `"("`);
                 Loc:loc = s.tok.loc;
                 w.bits = relay constant_value(s, "a _BitInt's width");
-                if (w.bits < 1i64 || w.bits > 64i64) {
-                    drop err(s, loc, SYN + 12i64, "npkcee's _BitInt has from 1 to 64 bits");
+                if (w.bits < 1i64 || w.bits > 4096i64) {
+                    drop err(s, loc, SYN + 12i64, "npkcee's _BitInt has from 1 to 4096 bits");
                     w.bits = 32i64;
                 }
                 relay expect(s, Tok.RParen, `")"`);
@@ -618,8 +622,8 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
         q = q & ~Q_RESTRICT;
     }
     p.ty = raw qualified(s, p.ty, q);
-    if ((q & Q_ATOMIC) != 0i64 && !(raw is_scalar(s, p.ty)) && !(raw is_bad(p.ty)) && !(raw is_record(s, p.ty)) && !(raw is_complex(s, p.ty))) {
-        drop err(s, p.loc, SYN + 16i64, `npkcee's _Atomic is for numbers, pointers and structs. This is a "&{raw type_text(s, raw unqual(p.ty))}"`);
+    if ((q & Q_ATOMIC) != 0i64 && !(raw is_scalar(s, p.ty)) && !(raw is_bad(p.ty)) && !(raw is_record(s, p.ty)) && !(raw is_complex(s, p.ty)) && !(raw is_vector(s, p.ty))) {
+        drop err(s, p.loc, SYN + 16i64, `npkcee's _Atomic is for numbers, vectors, pointers and structs. This is a "&{raw type_text(s, raw unqual(p.ty))}"`);
     }
     pass p;
 };

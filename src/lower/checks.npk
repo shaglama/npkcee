@@ -35,7 +35,7 @@ func:handle_of = int64(Session->:s, int64:v, bool:uns) never fails {
     if (m == M_PTR) { pass raw op2(s, IOp.PToI, M_I64, v, 0i64); }
     int64:size = raw m_bytes(m);
     if (size > 8i64) {
-        int64:at = raw slot_address(s, raw new_slot(s, 16i64, 16i64, 0i64, 0i64));
+        int64:at = raw slot_address(s, raw new_slot(s, is (size > 16i64) : size : 16i64, 16i64, 0i64, 0i64));
         drop store_m(s, at, v, 16i64, false);
         pass raw op2(s, IOp.PToI, M_I64, at, 0i64);
     }
@@ -96,7 +96,9 @@ pub func:checked_sum = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never
 
 // The least number of a signed type.
 func:least_of = int64(Session->:s, QT:ty, int64:m) never fails {
-    pass raw const_m(s, m, ~0u128 << ((raw bits_of(s, ty) - 1i64) =>! uint128));
+    int64:bits = raw bits_of(s, ty);
+    if (bits > 128i64) { pass raw op2(s, IOp.Shl, m, raw number_m(s, m, -1i64), raw number_m(s, m, bits - 1i64)); }
+    pass raw const_m(s, m, ~0u128 << ((bits - 1i64) =>! uint128));
 };
 
 // -a, before it's worked out. The least number has none, and of those without a sign only 0 has.
@@ -135,7 +137,7 @@ pub func:checked_shift = int64(Session->:s, EOp:op, int64:a, int64:by, QT:ty) ne
         // What's shifted out, and into the sign, has to be 0.
         int64:good = raw compare_m(s, Test.Ule, by, most);
         int64:rest = raw resized(s, raw op2(s, IOp.And, n, raw op2(s, IOp.Sub, n, most, by), most), m, true);
-        int64:over = is (bits < m) : raw op2(s, IOp.And, m, a, raw const_m(s, m, (1u128 << (bits =>! uint128)) - 1u128)) : a;
+        int64:over = is (bits < m && bits <= 128i64) : raw op2(s, IOp.And, m, a, raw const_m(s, m, (1u128 << (bits =>! uint128)) - 1u128)) : a;
         int64:out = raw compare_m(s, Test.Ne, raw op2(s, IOp.LShr, m, over, rest), raw number_m(s, m, 0i64));
         drop tell_if(s, raw op2(s, IOp.And, M_I1, good, out), SAN_SHIFT_BASE, raw tell_of(s, Check.Shift, ty, s.cir.by), a, uns, by, by_uns);
     }
@@ -147,6 +149,7 @@ pub func:check_float_cast = NIL(Session->:s, int64:v, QT:from, QT:to) never fail
     int64:m = raw type_m(s, v);
     int64:bits = raw bits_of(s, to);
     bool:uns = raw is_unsigned(s, to);
+    if (bits > 128i64) { pass NIL; }               // no float is larger
     int64:digits = is (m == M_F32) : 24i64 : (is (m == M_F64) : 53i64 : 64i64);
     // From whole numbers that LLVM turns into the right constants. 2 to the power of `bits` is one more than the largest, and is there exactly.
     int64:top = is (uns) : bits : bits - 1i64;

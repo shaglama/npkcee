@@ -21,6 +21,7 @@ use "./settled.npk".*;
 use "./softfloat.npk".*;
 use "./types.npk".*;
 use "./vector_ops.npk".*;
+use "./wide.npk".*;
 
 pub func:op_text = string(EOp:op) never fails {
     pick (op) {
@@ -85,6 +86,7 @@ func:fold_integers = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:
     if (!uns && bits <= 64i64 && raw extended(r, bits, false) != r && s.aside == 0i64) {
         drop warn(s, loc, TYP + 12i64, `this is too large for "&{raw type_text(s, ty)}"`);
     }
+    if (!uns && bits > 64i64 && (op == EOp.Add || op == EOp.Sub || op == EOp.Mul || op == EOp.Div)) { pass raw fold_wide(s, op, a, b, ty, loc); }
     pass raw int_expr(s, r, ty, loc);
 };
 
@@ -112,6 +114,10 @@ func:fold_floats = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:lo
 
 // `a` op `b`, which are both of the type that the work is done in.
 pub func:made = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
+    if ((raw is_big(s, a) || raw is_big(s, b)) && (raw is_big(s, a) || raw is_int(s, a)) && (raw is_big(s, b) || raw is_int(s, b))) {
+        ExprId:c = raw fold_wide(s, op, a, b, raw type_of(s, a), loc);
+        if (c.i != 0i64) { pass raw loosened(s, c, s.exprs[a.i].loose || s.exprs[b.i].loose); }
+    }
     if (raw is_int(s, a) && raw is_int(s, b)) {
         ExprId:c = raw fold_integers(s, op, a, b, raw type_of(s, a), loc);
         if (c.i != 0i64) { pass raw loosened(s, c, raw is_loose(s, a) || raw is_loose(s, b)); }
@@ -183,7 +189,7 @@ func:moved = ExprId(Session->:s, ExprId:p, ExprId:by, bool:back, Loc:loc) never 
 
 pub func:negative = ExprId(Session->:s, ExprId:a, Loc:loc) never fails {
     QT:ty = raw type_of(s, a);
-    if (raw is_int(s, a)) { pass raw made(s, EOp.Sub, raw int_expr(s, 0u128, ty, loc), a, ty, loc); }
+    if (raw is_int(s, a) || raw is_big(s, a)) { pass raw made(s, EOp.Sub, raw int_expr(s, 0u128, ty, loc), a, ty, loc); }
     if (s.exprs[a.i].op == EOp.Flt) { pass raw float_expr(s, raw negated(raw real_of(s, a)), ty, loc); }
     pass raw add_expr(s, raw node(EOp.Neg, ty, a, NO_EXPR, loc));
 };
@@ -219,6 +225,7 @@ pub func:inverted = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     drop doubt_inverted(s, a, loc);
     a = raw promoted(s, a);
     QT:ty = raw type_of(s, a);
+    if (raw is_big(s, a)) { pass raw loosened(s, raw wide_inverse(s, a, ty, loc), s.exprs[a.i].loose); }
     if (raw is_int(s, a)) { pass raw loosened(s, raw int_expr(s, ~s.exprs[a.i].v, ty, loc), s.exprs[a.i].loose); }
     pass raw add_expr(s, raw node(EOp.BitNot, ty, a, NO_EXPR, loc));
 };
@@ -407,7 +414,7 @@ pub func:binary = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never
     b = is (op == EOp.Shl || op == EOp.Shr) : raw promoted(s, b) : raw cast_to(s, b, ty);
     if (!(raw is_int(s, a))) {
         drop check_shift(s, op, a, b, loc);
-        if ((op == EOp.Div || op == EOp.Rem) && raw is_zero(s, b) && s.aside == 0i64) { drop warn(s, loc, TYP + 10i64, "this divides by zero"); }
+        drop check_divisor(s, op, b, loc);
     }
     pass raw made(s, op, a, b, is (compares) : raw plain(T_INT) : ty, loc);
 };
@@ -430,7 +437,12 @@ func:doubt_shift = NIL(Session->:s, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fa
 // What a const variable has counts here too.
 func:is_zero = bool(Session->:s, ExprId:e) never fails {
     ExprId:v = raw settled(s, e, true);
-    pass raw is_int(s, v) && s.exprs[v.i].v == 0u128;
+    pass raw is_int(s, v) && s.exprs[v.i].v == 0u128 || raw is_big(s, v) && raw is_nothing(raw wide_value(s, v));
+};
+
+func:check_divisor = NIL(Session->:s, EOp:op, ExprId:b, Loc:loc) never fails {
+    if ((op == EOp.Div || op == EOp.Rem) && raw is_zero(s, b) && s.aside == 0i64) { drop warn(s, loc, TYP + 10i64, "this divides by zero"); }
+    pass NIL;
 };
 
 // A shift by a constant that's no number of places, when what's shifted isn't known.
@@ -626,10 +638,6 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
     }
     if (raw is_complex(s, ty) || raw is_complex(s, raw type_of(s, b))) {
         if (!(raw takes_complex(s, op, was, b))) { pass raw wrong_pair(s, op, was, b, loc); }
-        if (raw is_complex(s, ty) && raw has_q(raw type_of(s, a), Q_ATOMIC)) {
-            drop err(s, loc, SYN + 16i64, "npkcee can read and write an _Atomic complex number, but not change it in one step: atomic_compare_exchange does");
-            pass raw bad_expr(s, loc);
-        }
         QT:both = raw complex_common(s, was, b);
         e.ty2 = both.t;
         e.b = raw complex_side(s, b, both);
@@ -643,6 +651,7 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
     e.b = is (op == EOp.Shl || op == EOp.Shr) : raw promoted(s, b) : raw cast_to(s, b, work);
     drop doubt_change(s, raw add_expr(s, raw node(op, work, raw cast_to(s, was, work), e.b, loc)), ty, loc);
     drop check_shift(s, op, raw promoted(s, was), e.b, loc);
+    drop check_divisor(s, op, e.b, loc);
     pass raw add_expr(s, e);
 };
 

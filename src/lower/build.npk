@@ -191,7 +191,7 @@ pub func:select_m = int64(Session->:s, int64:c, int64:a, int64:b) never fails {
 pub func:resized = int64(Session->:s, int64:v, int64:to, bool:uns) never fails {
     int64:from = raw type_m(s, v);
     if (from == to) { pass v; }
-    pass raw op2(s, is (to < from) : IOp.Trunc : (is (uns) : IOp.ZExt : IOp.SExt), to, v, 0i64);
+    pass raw op2(s, is ((raw bits_m(to)) < raw bits_m(from)) : IOp.Trunc : (is (uns) : IOp.ZExt : IOp.SExt), to, v, 0i64);
 };
 
 pub func:intrinsic = int64(Session->:s, Intrin:which, int64:ty, int64:a, int64:b, int64:c) never fails {

@@ -16,6 +16,7 @@ use "../sema/doubts.npk".*;
 use "../sema/sequence.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/types.npk".*;
+use "../sema/wide.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
@@ -102,20 +103,22 @@ func:case_label = StmtId(Session->:s, bool:in_list) {
     int64:of = s.switches;
     QT:ty = raw type_of(s, s.stmts[of].a);
     int64:errors = s.errors;
-    ExprId:e = relay constant(s, "a case");
+    ExprId:e = relay case_constant(s, ty);
+    bool:wide = raw is_integer(s, ty) && raw bits_of(s, ty) > 128i64;
     bool:counts = s.errors == errors;           // not when it's wrong, or a range with nothing in it
-    Case:c = Case{ low: 0u128, high: 0u128, label: raw new_label(s, NO_SYM, loc), next: s.stmts[of].n, loc: loc };
+    Case:c = Case{ low: 0u128, high: 0u128, first: is (wide) : e : NO_EXPR, last: is (wide) : e : NO_EXPR, label: raw new_label(s, NO_SYM, loc), next: s.stmts[of].n, loc: loc };
     bool:falls = raw follows_on(s, loc);
     s.labels[c.label.i].falls = falls;
-    if (raw is_integer(s, ty)) {
+    if (raw is_integer(s, ty) && !wide) {
         c.low = raw fitted(s, s.exprs[e.i].v, ty);
         if (c.low != s.exprs[e.i].v && raw small_value(s, e) >= 0i64) { drop warn(s, loc, TYP + 130i64, `this doesn't fit in "&{raw type_text(s, ty)}", which the switch is about`); }
     }
     c.high = c.low;
     if (raw accept(s, Tok.Ellipsis)) {
-        ExprId:h = relay constant(s, "a case");
-        if (raw is_integer(s, ty)) { c.high = raw fitted(s, s.exprs[h.i].v, ty); }
-        bool:upside_down = is (raw is_unsigned(s, ty)) : c.high < c.low : (c.high =>! int128) < (c.low =>! int128);
+        ExprId:h = relay case_constant(s, ty);
+        if (raw is_integer(s, ty) && !wide) { c.high = raw fitted(s, s.exprs[h.i].v, ty); }
+        if (wide) { c.last = h; }
+        bool:upside_down = is (wide) : raw wide_order(raw wide_value(s, h), raw wide_value(s, e), raw is_unsigned(s, ty)) < 0i64 : is (raw is_unsigned(s, ty)) : c.high < c.low : (c.high =>! int128) < (c.low =>! int128);
         if (upside_down) { drop warn(s, loc, TYP + 131i64, "this range has nothing in it"); counts = false; }
     }
     relay expect(s, Tok.Colon, `":"`);
@@ -126,8 +129,29 @@ func:case_label = StmtId(Session->:s, bool:in_list) {
     pass relay labeled(s, c.label, in_list, loc);
 };
 
+// The same for those of more than 128 bits: there are few of them.
+func:check_wide_cases = NIL(Session->:s, int64:first, bool:uns) never fails {
+    int64:i = first;
+    while (i != 0i64) unbounded {               // the chain ends
+        Case:c = s.cases[i];
+        i = c.next;
+        int64:k = i;
+        while (k != 0i64) unbounded {           // and so does what's left of it
+            Case:d = s.cases[k];
+            k = d.next;
+            bool:apart = raw wide_order(raw wide_value(s, c.last), raw wide_value(s, d.first), uns) < 0i64 || raw wide_order(raw wide_value(s, d.last), raw wide_value(s, c.first), uns) < 0i64;
+            if (apart) { continue; }
+            drop err(s, c.loc, TYP + 132i64, "this switch has the same case twice");
+            drop note(s, d.loc, "the other is here");
+            break;
+        }
+    }
+    pass NIL;
+};
+
 // No value may be there twice.
 func:check_cases = NIL(Session->:s, int64:first, bool:uns) never fails {
+    if (s.cases[first].first.i != 0i64) { pass raw check_wide_cases(s, first, uns); }
     List<Case>:sorted = raw list_init::<Case>(16i64);
     int64:i = first;
     while (i != 0i64) unbounded {               // the chain ends

@@ -18,13 +18,14 @@ func:bounded = int64(int64:n) pure never fails { pass is (n > 16i64) : 16i64 : n
 // `v`, as what else its bits can be.
 pub func:same_bits = int64(Session->:s, int64:v, int64:to) never fails { pass is (raw type_m(s, v) == to) : v : raw op2(s, IOp.Bits, to, v, 0i64); };
 
-// Where `v` is, when it's a vector: somewhere new. Anything else is what it was.
+// Where `v` is. A struct's value is that already, and a number or a vector is put somewhere new.
 pub func:in_memory = int64(Session->:s, int64:v) never fails {
     int64:m = raw type_m(s, v);
-    if (raw lanes_m(m) == 0i64) { pass v; }
+    if (m == M_PTR) { pass v; }
     int64:size = raw m_bytes(m);
-    int64:at = raw slot_address(s, raw new_slot(s, size, size, m, 0i64));
-    drop store_m(s, at, v, size, false);
+    int64:align = is (raw lanes_m(m) > 0i64) : size : 16i64;
+    int64:at = raw slot_address(s, raw new_slot(s, size, align, m, 0i64));
+    drop store_m(s, at, v, align, false);
     pass at;
 };
 

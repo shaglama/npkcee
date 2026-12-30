@@ -554,9 +554,13 @@ func:atomic_target = QT(Session->:s, List<ExprId>->:args, bool:any_type, Loc:loc
 };
 
 func:atomic_call = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:count, int64:values, QT:ret, Loc:loc) {
+    bool:changes = b != Builtin.AtomicExchangeN && b != Builtin.SyncLockTest && ret.t.i == 0i64 && values == 1i64;
     // `values` of the arguments after the first are of the type that's worked on.
     relay count_args(s, args, count, 64i64, loc);
-    QT:ty = relay atomic_target(s, args, false, loc);
+    QT:to = raw type_of(s, (<-args)[0i64]);
+    // Steps that change it can be on a _BitInt of any size. The others need one of the processor's.
+    bool:wide = changes && raw is_pointer(s, to) && raw kind_of(s, raw elem_of(s, to)) == TKind.BitInt;
+    QT:ty = relay atomic_target(s, args, wide, loc);
     for (int64:i in 1i64..values) { drop converted(s, args, i, is (raw is_pointer(s, ty) && raw is_integer(s, raw type_of(s, (<-args)[i]))) : raw plain(T_LONG) : ty); }
     for (int64:i in values + 1i64...count) { if (raw is_integer(s, raw type_of(s, (<-args)[i]))) { drop converted(s, args, i, raw plain(T_INT)); } }
     pass raw call_builtin(s, b, args, is (ret.t.i == 0i64) : ty : ret, ty.t, loc);

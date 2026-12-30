@@ -46,6 +46,11 @@ func:stops = bool(string:t, string:with_what) never fails {
 func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
 
 // Where the last `c` is, or -1.
+func:first_of = int64(string:t, uint8:c) never fails {
+    for (int64:i in 0i64...t.len) { if (t.ptr[i] == c) { pass i; } }
+    pass -1i64;
+};
+
 func:last_of = int64(string:t, uint8:c) never fails {
     int64:at = -1i64;
     for (int64:i in 0i64...t.len) { if (t.ptr[i] == c) { at = i; } }
@@ -1528,8 +1533,21 @@ func:read_settings = NIL(Work->:w, cstring[]:argv) never fails {
     if (w.home.len == 0i64) {
         w.home = raw folder_of(me);
         if (!(raw starts(w.home, "/"))) { w.home = raw here(w) + "/" + w.home; }
+        if (!(raw exists(w.home + "/npkcee_core"))) { w.home = raw own_folder(w.home); }
     }
     pass NIL;
+};
+
+// Where this program itself is, when it was started by a link to it: the first line that Linux has of a program's memory ends with its path.
+// `otherwise` if that says nothing.
+func:own_folder = string(string:otherwise) never fails {
+    string:maps = raw whole_file("/proc/self/maps");
+    int64:stop = raw first_of(maps, 10u8);
+    int64:from = raw first_of(maps, 47u8);
+    if (from < 0i64 || from > stop) { pass otherwise + ""; }
+    string:folder = raw folder_of(raw part(maps, from, stop));
+    if (raw exists(folder + "/npkcee_core")) { pass folder; }
+    pass otherwise + "";
 };
 
 func:nikos_program = string(Work->:w, string:name) {

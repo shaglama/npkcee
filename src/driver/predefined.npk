@@ -71,7 +71,7 @@ pub func:predefined = string(Session->:s) never fails {
     string[4]:swap = [ "1", "2", "4", "8" ];
     for (int64:i in 0i64...4i64) { t = t + raw def(`__GCC_HAVE_SYNC_COMPARE_AND_SWAP_&{swap[i]}`, "1"); }
     // sizes
-    t = t + raw def("__SIZEOF_SHORT__", "2") + raw def("__SIZEOF_INT__", "4") + raw def("__SIZEOF_LONG__", "8") + raw def("__SIZEOF_LONG_LONG__", "8") + raw def("__SIZEOF_INT128__", "16");
+    t = t + raw def("__SIZEOF_SHORT__", "2") + raw def("__SIZEOF_INT__", "4") + raw def("__SIZEOF_LONG__", "8") + raw def("__SIZEOF_LONG_LONG__", "8") + raw def("__SIZEOF_INT128__", "16") + raw def("__BITINT_MAXWIDTH__", "4096");
     t = t + raw def("__SIZEOF_FLOAT__", "4") + raw def("__SIZEOF_DOUBLE__", "8") + raw def("__SIZEOF_LONG_DOUBLE__", "16") + raw def("__SIZEOF_POINTER__", "8");
     t = t + raw def("__SIZEOF_SIZE_T__", "8") + raw def("__SIZEOF_PTRDIFF_T__", "8") + raw def("__SIZEOF_WCHAR_T__", is (s.opt.short_wchar) : "2" : "4") + raw def("__SIZEOF_WINT_T__", "4");
     t = t + raw def("__SCHAR_MAX__", "127") + raw def("__SHRT_MAX__", "32767") + raw def("__INT_MAX__", "2147483647") + raw def("__LONG_MAX__", "9223372036854775807L") + raw def("__LONG_LONG_MAX__", "9223372036854775807LL");

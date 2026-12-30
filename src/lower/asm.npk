@@ -245,6 +245,7 @@ func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:
 // What a register takes. A struct as wide as one goes in it as an integer.
 func:asm_machine = int64(Session->:s, QT:ty) never fails {
     int64:m = raw machine(s, ty);
+    if (m < 0i64) { pass M_NONE; }                  // more than 128 bits
     if (m != M_NONE) { pass m; }
     pick (raw size_of(s, ty)) { (1i64) { pass M_I8; }, (2i64) { pass M_I16; }, (4i64) { pass M_I32; }, (8i64) { pass M_I64; }, (16i64) { pass M_I128; }, (*) { pass M_NONE; } }
 };

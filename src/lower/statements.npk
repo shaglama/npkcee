@@ -270,7 +270,31 @@ func:case_for = int64(Session->:s, Stmt:st, uint128:v, int64:m, int64:otherwise)
     pass otherwise;
 };
 
+// One after the other, for more than 128 bits.
+func:choose_wide = NIL(Session->:s, Stmt:st, int64:v, int64:m, int64:otherwise) never fails {
+    int64:i = st.n;
+    while (i != 0i64) unbounded {               // the chain ends
+        Case:c = s.cases[i];
+        i = c.next;
+        int64:low = raw value(s, c.first);
+        int64:is_it = 0i64;
+        if (c.first.i == c.last.i) { is_it = raw compare_m(s, Test.Eq, v, low); }
+        else {
+            int64:from_low = raw op2(s, IOp.Sub, m, v, low);
+            s.cir.ins[from_low].wraps = true;
+            int64:room = raw op2(s, IOp.Sub, m, raw value(s, c.last), low);
+            s.cir.ins[room].wraps = true;
+            is_it = raw compare_m(s, Test.Ule, from_low, room);
+        }
+        int64:next = raw new_block(s);
+        drop go_if(s, is_it, raw block_of(s, c.label.i), next);
+        drop start_block(s, next);
+    }
+    pass raw go_to(s, otherwise);
+};
+
 func:choose = NIL(Session->:s, Stmt:st, int64:v, int64:m, int64:otherwise) never fails {
+    if (m < 0i64) { pass raw choose_wide(s, st, v, m, otherwise); }
     // LLVM's has no ranges: short ones are written out, and long ones are looked at first.
     List<Arm>:arms = raw list_init::<Arm>(16i64);
     int64:i = st.n;
@@ -305,7 +329,7 @@ func:switch_to = NIL(Session->:s, Stmt:st) never fails {
     int64:m = raw type_m(s, v);
     int64:done = raw new_block(s);
     int64:otherwise = is (st.label.i != 0i64) : raw block_of(s, st.label.i) : done;
-    if (s.cir.ins[v].op == IOp.Const) { drop go_to(s, raw case_for(s, st, s.cir.ins[v].v, m, otherwise)); } else { drop choose(s, st, v, m, otherwise); }
+    if (s.cir.ins[v].op == IOp.Const && m > 0i64) { drop go_to(s, raw case_for(s, st, s.cir.ins[v].v, m, otherwise)); } else { drop choose(s, st, v, m, otherwise); }
     drop push_leave(s, done, -1i64);
     s.cir.did = NO_LOC;
     int64:before = s.cir.open_before;

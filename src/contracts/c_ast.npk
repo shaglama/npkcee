@@ -19,6 +19,7 @@ use "./handles.npk".*;
 pub enum:EOp = {
     Bad;                // it was wrong, which has been said
     Int;                // `v`, for a pointer's type too
+    Big;                // a _BitInt's with more than 128 bits: the `count` limbs from `n` in the session's `limbs`
     Flt;                // `v` is its bits
     Pair;               // a complex number: the real part `a` and the imaginary part `b`
     // things that have an address
@@ -120,7 +121,11 @@ pub fixed Stmt:BLANK_STMT = Stmt{
 
 // One value of a switch, or a range of them.
 #[derive(Copy)]
-pub struct:Case = { uint128:low; uint128:high; LabelId:label; int64:next; Loc:loc; };
+pub struct:Case = {
+    uint128:low; uint128:high;
+    ExprId:first; ExprId:last;      // where the switch is on more than 128 bits, they are these
+    LabelId:label; int64:next; Loc:loc;
+};
 
 #[derive(Copy)]
 pub struct:Label = {
