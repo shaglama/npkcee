@@ -42,7 +42,7 @@ func:has_it = bool(Session->:s, Decl:d, QT:ty, Attrs->:a, Token:name, bool:alone
     int64:which = s.syms[name.sym.i].attribute;
     pick (w) {
         (Word.Aligned) {
-            int64:align = is (d.align > 0i64) : d.align : (is ((ty.q & Q_ALIGN) != 0i64) : raw align_of(s, ty) : (is (raw is_given(which, r.attrs, r.attrs_too)) : raw align_of(s, in_it) : 0i64));
+            int64:align = is (d.align > 0i64) : d.align : (is ((ty.q & Q_ALIGN) > Q_ANYWHERE) : raw align_of(s, ty) : (is (raw is_given(which, r.attrs, r.attrs_too)) : raw align_of(s, in_it) : 0i64));
             pass align > 0i64 && (alone || align == a.d.align);
         },
         (Word.Packed) { pass raw is_given(which, d.attrs, d.attrs_too) || raw is_record(s, in_it) && r.packed; },

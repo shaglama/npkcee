@@ -118,7 +118,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Debugging | gdb says the same of npkcee's programs as of Clang's, word for word, in [four talks](tests/debug) about lines, scopes, variables and types, one of them with a program in assembly |
 | [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads npkcee's code. Its own 436 tests in C have the right answers, but for two where [npkcee's code says more or less than Clang's](tests/nikos.py) |
 | Being stopped | INT, TERM and HUP at any moment, to npkcee alone or to all that it runs: [no folder, no program and no half of a file](tests/stopping.py) is left |
-| Broken C | 2,362 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
+| Broken C | 2,441 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 | Date and time | `__TIMESTAMP__` is right at [278,000 times](tests/clock.py) from 1901 to 2242, in 1,198 time zones, by as many random rules and with as many made-up files: it's what the C library says |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.

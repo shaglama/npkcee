@@ -11,10 +11,12 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../source/diag.npk".*;
 use "../source/warnings.npk".*;
+use "./beside_cpp.npk".*;
 use "./called.npk".*;
 use "./changes.npk".*;
 use "./doubts.npk".*;
 use "./orders.npk".*;
+use "./seldom.npk".*;
 use "./settled.npk".*;
 use "./decimal.npk".*;
 use "./softfloat.npk".*;
@@ -528,6 +530,7 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
         drop doubt_number(s, e, to, 0i64);
         drop doubt_change(s, e, to, x.loc);
         drop doubt_enums(s, e, to);
+        if (s.beside_cpp) { drop doubt_enum(s, raw enum_of(s, is (x.op == EOp.Cond && (raw enum_of(s, x.b)).t.i == (raw enum_of(s, x.c)).t.i) : x.b : e), to, x.loc); }
         if (raw number_kind(s, to) == TKind.Bool && raw number_kind(s, x.ty) != TKind.Bool) { drop doubt_truth(s, e, e); }
         pass raw cast_to(s, e, to);
     }
@@ -544,9 +547,10 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
     bool:from_pointer = raw is_pointer(s, x.ty);
     if (raw number_kind(s, to) == TKind.Bool && (from_pointer || raw kind_of(s, x.ty) == TKind.Nullptr)) { drop doubt_truth(s, e, e); pass raw cast_to(s, e, to); }
     if (t == TKind.Pointer || t == TKind.Nullptr) {
-        if (raw is_null(s, e)) { pass raw cast_to(s, e, to); }
+        if (raw is_null(s, e)) { drop doubt_zero(s, e); pass raw cast_to(s, e, to); }
         if (t == TKind.Pointer && from_pointer) {
             drop doubt_room(s, e, to);
+            drop doubt_void(s, x.ty, to, x.loc);
             drop doubt_packed(s, e, raw elem_of(s, to));
             QT:p = raw elem_of(s, to);
             QT:q = raw elem_of(s, x.ty);

@@ -167,6 +167,7 @@ pub struct:Reach = {
     bool:in_expression;
     bool:by_defer;      // it begins with a `defer`, and not with something of variable size
     bool:by_omp;        // it's what a directive of OpenMP is about: there's no jumping out either
+    bool:by_value;      // it begins with a variable that has a first value, which only -Wjump-misses-init minds
 };
 
 // A goto, seen before its label may have been.

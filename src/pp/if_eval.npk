@@ -54,7 +54,12 @@ func:rank = int64(Tok:k) pure never fails {
 };
 
 // `defined X` and `defined ( X )`, after the word.
+fixed string:FROM_MACRO = " expansion-to-defined pedantic extra ";
+
 func:defined = Num(Session->:s, Reading->:r) {
+    if (raw is_expansion(r.t.loc) && raw is_asked(s, r.t.loc, FROM_MACRO)) {
+        drop warn_as(s, r.t.loc, FROM_MACRO, PP + 70i64, `this "defined" is from a macro, and by the standard a compiler can take that for what it likes`);
+    }
     Token:t = raw next_plain(s);
     bool:open = t.kind == Tok.LParen;
     if (open) { t = raw next_plain(s); }

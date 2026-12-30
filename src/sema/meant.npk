@@ -1,0 +1,116 @@
+// Whoever wrote a name that nobody declared may have meant one that's like it. That's looked for when there's a mistake already, and can take its time.
+
+mod:meant;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../source/alike.npk".slip;
+use "../source/intern.npk".*;
+use "./types.npk".*;
+
+pub enum:Meant = { Thing; Function; Type; Tag; };          // a variable, constant or function; a function alone; a typedef or a word for a type; what stands after `struct`
+
+// Which header has a name of C's or POSIX's library. These are the ones that programs forget.
+func:header_of = string(string:name) never fails {
+    string[44]:all = [
+        "<stdio.h>", " printf fprintf sprintf snprintf vprintf vfprintf vsprintf vsnprintf scanf fscanf sscanf puts fputs putchar putc fputc getchar getc fgetc fgets gets fopen fclose fread fwrite fseek ftell rewind fflush feof ferror clearerr perror remove rename tmpfile setvbuf setbuf ungetc getline getdelim fileno fdopen popen pclose dprintf asprintf FILE stdin stdout stderr EOF BUFSIZ SEEK_SET SEEK_CUR SEEK_END ",
+        "<stdlib.h>", " malloc calloc realloc free aligned_alloc posix_memalign exit abort atexit _Exit quick_exit atoi atol atoll atof strtol strtoll strtoul strtoull strtod strtof strtold rand srand random srandom qsort bsearch abs labs llabs div ldiv getenv setenv unsetenv system mkstemp realpath EXIT_SUCCESS EXIT_FAILURE RAND_MAX ",
+        "<string.h>", " strlen strnlen strcpy strncpy strcat strncat strcmp strncmp strcoll strchr strrchr strstr strtok strtok_r strdup strndup strerror strspn strcspn strpbrk memcpy memmove memset memcmp memchr mempcpy stpcpy strsep strlcpy strlcat ",
+        "<strings.h>", " strcasecmp strncasecmp bzero bcopy ffs ",
+        "<ctype.h>", " isalpha isdigit isalnum isspace isupper islower ispunct isprint isgraph iscntrl isxdigit isblank toupper tolower ",
+        "<math.h>", " sin cos tan asin acos atan atan2 sinh cosh tanh exp exp2 log log2 log10 log1p pow sqrt cbrt hypot fabs floor ceil round trunc fmod remainder fmin fmax fma lround llround nearbyint rint isnan isinf isfinite signbit sinf cosf sqrtf fabsf powf floorf ceilf INFINITY NAN HUGE_VAL M_PI M_E ",
+        "<stdint.h>", " int8_t int16_t int32_t int64_t uint8_t uint16_t uint32_t uint64_t intptr_t uintptr_t intmax_t uintmax_t INT8_MAX INT16_MAX INT32_MAX INT64_MAX UINT8_MAX UINT16_MAX UINT32_MAX UINT64_MAX INT32_MIN INT64_MIN SIZE_MAX INTPTR_MAX UINTPTR_MAX INT64_C UINT64_C ",
+        "<inttypes.h>", " PRId64 PRIu64 PRIx64 PRId32 PRIu32 PRIx32 PRIdPTR PRIuPTR PRIxPTR ",
+        "<stddef.h>", " size_t ptrdiff_t wchar_t max_align_t NULL offsetof nullptr_t ",
+        "<stdbool.h>", " bool true false ",
+        "<stdarg.h>", " va_list va_start va_arg va_end va_copy ",
+        "<limits.h>", " INT_MAX INT_MIN UINT_MAX LONG_MAX LONG_MIN ULONG_MAX LLONG_MAX LLONG_MIN ULLONG_MAX CHAR_BIT CHAR_MAX SCHAR_MAX UCHAR_MAX SHRT_MAX USHRT_MAX PATH_MAX ",
+        "<float.h>", " FLT_MAX FLT_MIN FLT_EPSILON DBL_MAX DBL_MIN DBL_EPSILON LDBL_MAX LDBL_EPSILON ",
+        "<assert.h>", " assert static_assert ",
+        "<errno.h>", " errno ENOENT EINVAL ENOMEM EINTR EAGAIN EEXIST ERANGE EACCES EIO EPIPE ",
+        "<signal.h>", " signal raise sigaction sigemptyset sigaddset sigprocmask kill SIGINT SIGTERM SIGSEGV SIGKILL SIGCHLD SIGPIPE SIGHUP SIG_DFL SIG_IGN sig_atomic_t sigset_t ",
+        "<setjmp.h>", " setjmp longjmp jmp_buf sigsetjmp siglongjmp ",
+        "<time.h>", " time clock difftime mktime strftime gmtime localtime asctime ctime gmtime_r localtime_r clock_gettime nanosleep time_t clock_t CLOCKS_PER_SEC CLOCK_MONOTONIC CLOCK_REALTIME ",
+        "<unistd.h>", " read write close lseek unlink rmdir chdir getcwd access dup dup2 pipe fork execv execve execvp execl execlp getpid getppid getuid sleep usleep isatty readlink symlink link fsync ftruncate sysconf getopt optarg optind STDIN_FILENO STDOUT_FILENO STDERR_FILENO ssize_t pid_t ",
+        "<fcntl.h>", " open openat creat fcntl O_RDONLY O_WRONLY O_RDWR O_CREAT O_TRUNC O_APPEND O_EXCL O_CLOEXEC O_NONBLOCK F_GETFL F_SETFL ",
+        "<pthread.h>", " pthread_create pthread_join pthread_detach pthread_mutex_init pthread_mutex_lock pthread_mutex_unlock pthread_cond_wait pthread_cond_signal pthread_t pthread_mutex_t pthread_cond_t PTHREAD_MUTEX_INITIALIZER ",
+        "<stdatomic.h>", " atomic_int atomic_bool atomic_load atomic_store atomic_fetch_add atomic_fetch_sub atomic_exchange atomic_compare_exchange_strong atomic_flag ATOMIC_FLAG_INIT memory_order_relaxed memory_order_acquire memory_order_release memory_order_seq_cst " ];
+    string:word = " " + name + " ";
+    for (int64:i in 0i64...22i64) { if (raw holds(all[2i64 * i + 1i64], word)) { pass all[2i64 * i] + ""; } }
+    pass "";
+};
+
+func:holds = bool(string:all, string:word) never fails {
+    for (int64:i in 0i64..all.len - word.len) {
+        int64:k = 0i64;
+        while (k < word.len && all.ptr[i + k] == word.ptr[k]) decreases word.len - k { k += 1i64; }
+        if (k == word.len) { pass true; }
+    }
+    pass false;
+};
+
+func:in_words = string(string:name) never fails { pass is (name.len == 0i64) : "" + "" : `. Is it "&{name}"?`; };
+
+// Names that begin with _ belong to the compiler and the library, and are only meant by one that does too.
+func:is_theirs = bool(string:name) never fails { pass name.len == 0i64 || name.ptr[0i64] == 95u8; };
+
+func:fits = bool(Session->:s, int64:i, Meant:want) never fails {
+    Symbol:x = s.syms[i];
+    Decl:d = s.decls[x.decl.i];
+    if (x.decl.i != 0i64 && raw is_bad(d.ty)) { pass false; }                // nobody declared that one either
+    pick (want) {
+        (Meant.Thing) { pass x.decl.i != 0i64 && d.kind != DKind.Typedef && !d.implied || x.macro_id.i != 0i64 && x.decl.i == 0i64; },
+        (Meant.Function) { pass x.decl.i != 0i64 && d.kind == DKind.Func && !d.implied || x.macro_id.i != 0i64 && s.macros[x.macro_id.i].is_function; },
+        (Meant.Type) { pass x.decl.i != 0i64 && d.kind == DKind.Typedef || raw is_type_word(x.tok); },
+        (Meant.Tag) { pass x.tag.i != 0i64; }
+    }
+};
+
+func:is_type_word = bool(Tok:t) never fails {
+    pick (t) {
+        (Tok.KwInt, Tok.KwChar, Tok.KwLong, Tok.KwShort, Tok.KwUnsigned, Tok.KwSigned, Tok.KwFloat, Tok.KwDouble, Tok.KwVoid, Tok.KwBool, Tok.KwConst, Tok.KwStatic, Tok.KwStruct, Tok.KwUnion,
+         Tok.KwEnum, Tok.KwTypedef, Tok.KwExtern, Tok.KwInline, Tok.KwVolatile, Tok.KwRegister) { pass true; },
+        (*) { pass false; }
+    }
+};
+
+// `. Is it "NAME"?`, or nothing.
+pub func:meant_name = string(Session->:s, SymId:name, Meant:want) never fails {
+    string:said = raw name_of(s, name) + "";
+    string:header = raw header_of(said);
+    if (header.len > 0i64) { pass `: it's in &{header}`; }
+    int64:best = 1000000i64;
+    int64:found = 0i64;
+    for (int64:i in 1i64...s.syms.count) {
+        if (i == name.i || !(raw fits(s, i, want))) { continue; }
+        string:one = raw name_of(s, SymId{ i: i });
+        if (raw is_theirs(one) && !(raw is_theirs(said))) { continue; }
+        int64:far = raw slip(said, one);
+        if (far >= 0i64 && far < best) { best = far; found = i; }
+    }
+    pass is (found == 0i64) : "" + "" : raw in_words(raw name_of(s, SymId{ i: found }));
+};
+
+func:look_in = NIL(Session->:s, string:said, QT:ty, int64->:best, int64->:found, int64:deep) never fails {
+    Record:r = s.records[(raw desc(s, ty)).rec.i];
+    for (int64:i in 0i64...r.count) {
+        Member:m = s.members[r.first + i];
+        if (m.name.i == 0i64) { if (raw is_record(s, m.ty) && deep < 20i64) { drop look_in(s, said, m.ty, best, found, deep + 1i64); } continue; }
+        int64:far = raw slip(said, raw name_of(s, m.name));
+        if (far >= 0i64 && far < <-best) { <-best = far; <-found = m.name.i; }
+    }
+    pass NIL;
+};
+
+// The same for a member of `ty`.
+pub func:meant_member = string(Session->:s, SymId:name, QT:ty) never fails {
+    if (!(raw is_record(s, ty))) { pass ""; }
+    int64:best = 1000000i64;
+    int64:found = 0i64;
+    drop look_in(s, raw name_of(s, name) + "", ty, @best, @found, 0i64);
+    pass is (found == 0i64) : "" + "" : raw in_words(raw name_of(s, SymId{ i: found }));
+};

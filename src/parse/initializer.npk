@@ -14,8 +14,10 @@ use "../contracts/c_types.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../sema/beside_cpp.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/exact.npk".*;
+use "../sema/meant.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/sequence.npk".*;
 use "../sema/static_data.npk".*;
@@ -231,6 +233,7 @@ func:put_string = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
     int64:len = (raw desc(s, raw type_of(s, e))).len;
     TypeDesc:d = raw desc(s, at.ty);
     if (d.len == UNKNOWN_LEN) { drop open_ended(s, f, at.ty, at.offset, s.exprs[e.i].loc); }
+    if (d.len >= 0i64 && len - 1i64 == d.len && !s.no_string && !(raw is_asked(s, s.exprs[e.i].loc, UNENDED))) { drop doubt_no_end(s, s.exprs[e.i].loc); }
     if (d.len >= 0i64 && len - 1i64 == d.len && !s.no_string && raw is_asked(s, s.exprs[e.i].loc, UNENDED)) {
         drop warn_as(s, s.exprs[e.i].loc, UNENDED, TYP + 270i64, `there's no room for the 0 at the end of this string, and nothing says that it needs none: the attribute "nonstring" does`);
     }
@@ -338,7 +341,7 @@ func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, List<Range>->:m
             if (!colon) { drop advance(s); }
             SymId:name = relay expect_name(s, "the name of a member");
             if (!(raw to_member(s, f, steps, name))) {
-                drop err(s, loc, TYP + 30i64, `a "&{raw type_text(s, ty)}" has no member called "&{raw name_of(s, name)}"`);
+                drop err(s, loc, TYP + 30i64, `a "&{raw type_text(s, ty)}" has no member called "&{raw name_of(s, name)}"&{raw meant_member(s, name, ty)}`);
                 fail Syntax;
             }
             if (colon) { drop tell_extension(s, loc, SYN + 103i64, "`name:` is GNU's old way to write `.name =`"); pass relay expect(s, Tok.Colon, `":"`); }

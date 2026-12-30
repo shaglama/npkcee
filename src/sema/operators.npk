@@ -13,11 +13,14 @@ use "../parse/scope.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
+use "./beside_cpp.npk".*;
 use "./complex_ops.npk".*;
 use "./changes.npk".*;
 use "./convert.npk".*;
 use "./doubts.npk".*;
+use "./meant.npk".*;
 use "./orders.npk".*;
+use "./seldom.npk".*;
 use "./settled.npk".*;
 use "./decimal.npk".*;
 use "./softfloat.npk".*;
@@ -391,6 +394,7 @@ func:pointers_compared = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc
     }
     else if (pa && raw is_null(s, b) || pb && raw is_null(s, a)) {
         if (op != EOp.Eq && op != EOp.Ne && raw is_asked(s, loc, " pedantic extra ")) { drop warn_as(s, loc, " pedantic extra ", TYP + 359i64, "no pointer is less than a null pointer, or more: C only says whether they're the same"); }
+        drop doubt_zero(s, is (pa) : b : a);
         if (pa) { b = raw cast_to(s, b, p); } else { a = raw cast_to(s, a, q); }
     }
     else if (raw is_null(s, a) && raw is_null(s, b)) {
@@ -533,8 +537,8 @@ func:pointer_choice = QT(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
     QT:q = raw type_of(s, b);
     bool:pa = raw is_pointer(s, p);
     bool:pb = raw is_pointer(s, q);
-    if (pa && raw is_null(s, b)) { pass p; }
-    if (pb && raw is_null(s, a)) { pass q; }
+    if (pa && raw is_null(s, b)) { drop doubt_zero(s, b); pass p; }
+    if (pb && raw is_null(s, a)) { drop doubt_zero(s, a); pass q; }
     if (pa && pb) {
         QT:u = raw elem_of(s, p);
         QT:v = raw elem_of(s, q);
@@ -596,6 +600,7 @@ pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) nev
     }
     if (y.i != 0i64) {
         drop doubt_sides(s, a, b, ty);
+        if (s.beside_cpp) { drop doubt_two_enums(s, raw enum_of(s, a), raw enum_of(s, b), loc); }
         drop doubt_choice(s, a, b, loc);
         if (raw is_number(s, p) && raw is_number(s, q)) { drop doubt_side(s, a, ty, s.exprs[a.i].loc); drop doubt_side(s, b, ty, s.exprs[b.i].loc); }
     }
@@ -663,6 +668,7 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
     if (!(raw can_change(s, a, loc)) || raw is_bad_expr(s, b)) { pass raw bad_expr(s, loc); }
     QT:ty = raw unqual(raw type_of(s, a));
     if (raw is_complex(s, ty) && s.exprs[b.i].op == EOp.Int && s.exprs[b.i].loc.v == loc.v) { drop tell_newer(s, 26i64, loc, TYP + 359i64, "`++` and `--` for a complex number"); }
+    if (s.beside_cpp && raw kind_of(s, ty) == TKind.Enum) { if (s.exprs[b.i].loc.v == loc.v) { drop doubt_enum_steps(s, ty, loc); } else { drop doubt_enum(s, NO_QT, ty, loc); } }
     Expr:e = raw node(is (post) : EOp.PostOp : EOp.AssignOp, ty, a, b, loc);
     e.op2 = op;
     if (raw is_pointer(s, ty) && (op == EOp.Add || op == EOp.Sub) && raw is_integer(s, raw type_of(s, b))) {
@@ -793,7 +799,7 @@ pub func:member = ExprId(Session->:s, ExprId:x, SymId:name, bool:arrow, Loc:loc)
     ExprId:m = raw find_member(s, of, name, loc);
     if (s.exprs[m.i].op == EOp.Member && s.members[s.exprs[m.i].n].shunned != 0i64) { drop shun_member(s, s.members[s.exprs[m.i].n], loc); }
     if (m.i == 0i64) {
-        drop err(s, loc, TYP + 30i64, `a "&{raw type_text(s, ty)}" has no member called "&{raw name_of(s, name)}"`);
+        drop err(s, loc, TYP + 30i64, `a "&{raw type_text(s, ty)}" has no member called "&{raw name_of(s, name)}"&{raw meant_member(s, name, ty)}`);
         pass raw bad_expr(s, loc);
     }
     pass m;
@@ -818,6 +824,7 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
     ExprId:a = raw value_of(s, x);
     if (raw is_bad_expr(s, a)) { pass a; }
     QT:from = raw type_of(s, a);
+    drop doubt_useless(s, from, ty, loc);
     if (raw is_void(s, ty)) { pass raw add_expr(s, raw node(EOp.Cast, ty, a, NO_EXPR, loc)); }
     if (raw is_record(s, ty) && ty.t.i == from.t.i) { pass a; }        // GNU's
     if (raw is_record(s, ty) && raw is_record(s, from) && raw compatible(s, raw unqual(ty), raw unqual(from))) { pass raw as_twin(s, a, ty); }

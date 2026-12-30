@@ -53,6 +53,7 @@ step "macros and #if, against Clang and GCC" tests/random_pp.py $(pick 100 1000)
 step "headers of its own and the system's, against Clang and GCC" tests/random_headers.py $(pick 200 3000)
 step "what the -W options and #pragma say of warnings, against GCC and Clang" tests/diagnostics.py $(pick 200 3000)
 step "warnings, against GCC and Clang" tests/doubts.py $(pick 1000 20000)
+step "warnings that few ask for, against GCC" tests/seldom.py $(pick 300 6000)
 step "types in messages, against Clang" tests/type_texts.py $(pick 1000 10000)
 step "what GCC only compiles" tests/compiles.py $(pick 1/12 1/1)
 step "what came with which C, against GCC" tests/pedantic.py

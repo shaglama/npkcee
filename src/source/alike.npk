@@ -1,0 +1,38 @@
+// Names that differ by a slip of the fingers.
+
+mod:alike;
+
+func:least = int64(int64:a, int64:b) pure never fails { pass is (a < b) : a : b; };
+
+// How many letters have to be put in, taken out, changed, or changed over with the one after them, to make `b` of `a`. A letter that's only large where
+// the other is small counts for half as much: this is twice the number.
+func:steps_between = int64(string:a, string:b) never fails {
+    // What came of the two rows before this one is enough.
+    List<int64>:older = raw list_init::<int64>(b.len + 1i64);
+    List<int64>:last = raw list_init::<int64>(b.len + 1i64);
+    List<int64>:now = raw list_init::<int64>(b.len + 1i64);
+    for (int64:k in 0i64..b.len) { drop list_push(@older, 0i64); drop list_push(@last, 2i64 * k); drop list_push(@now, 0i64); }
+    for (int64:i in 0i64...a.len) {
+        now[0i64] = 2i64 * (i + 1i64);
+        for (int64:k in 0i64...b.len) {
+            uint8:x = a.ptr[i];
+            uint8:y = b.ptr[k];
+            int64:change = is (x == y) : 0i64 : (is ((x | 32u8) == (y | 32u8)) : 1i64 : 2i64);
+            int64:best = raw least(last[k] + change, raw least(last[k + 1i64], now[k]) + 2i64);
+            if (i > 0i64 && k > 0i64 && x == b.ptr[k - 1i64] && a.ptr[i - 1i64] == y) { best = raw least(best, older[k - 1i64] + 2i64); }
+            now[k + 1i64] = best;
+        }
+        for (int64:k in 0i64..b.len) { older[k] = last[k]; last[k] = now[k]; }
+    }
+    pass last[b.len];
+};
+
+// How far `b` is from `a`, or -1 where nobody would take the one for the other: a third of the letters can be wrong.
+pub func:slip = int64(string:a, string:b) never fails {
+    int64:most = is (a.len > b.len) : a.len : b.len;
+    int64:apart = a.len + b.len - 2i64 * (raw least(a.len, b.len));
+    int64:room = is (most < 2i64) : 0i64 : (is (most < 6i64) : 2i64 : most / 3i64 * 2i64);
+    if (most > 200i64 || 2i64 * apart > room) { pass -1i64; }
+    int64:steps = raw steps_between(a, b);
+    pass is (steps > room) : -1i64 : steps;
+};

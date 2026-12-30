@@ -81,7 +81,7 @@ pub func:qualified = QT(Session->:s, QT:t, int64:q) never fails {
         pass raw make_array(s, elem, d.len, d.vla);
     }
     if (d.kind == TKind.Function) { pass t; }
-    int64:mine = is ((q & Q_ALIGN) != 0i64) : t.q & ~Q_ALIGN : t.q;
+    int64:mine = is ((q & Q_ALIGN) > Q_ANYWHERE) : t.q & ~Q_ALIGN | t.q & Q_ANYWHERE : t.q;           // one alignment takes the place of another
     pass QT{ t: t.t, q: mine | q };
 };
 
@@ -248,7 +248,7 @@ pub func:new_record = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_en
     d.depth = 0i64;
     drop list_push(@s.types, d);
     drop list_push(@s.records, Record{
-        tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false, squeezed: false, swapped: false,
+        tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false, squeezed: false, swapped: false, anywhere: false, inside: false,
         flexible: false, transparent: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, attrs: 0i64, attrs_too: 0i64, varies: false, modified: false, size_in: NO_DECL });
     pass RecordId{ i: r };
 };

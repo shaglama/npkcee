@@ -1,0 +1,172 @@
+// Warnings that hardly anybody has without asking for them by name: a 0 for a null pointer, a cast that changes nothing, padding, a struct that a function
+// returns. And one that -Wall has: a number that's read as if it were of another type.
+
+mod:seldom;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+use "./types.npk".*;
+
+// Has anybody asked for anything?
+func:is_quiet_here = bool(Session->:s) never fails { pass s.opt.quiet || s.opt.wishes.count == 0i64 && s.changes.count == 0i64; };
+
+fixed string:ZERO = " zero-as-null-pointer-constant ";
+
+// `e` becomes a null pointer.
+pub func:doubt_zero = NIL(Session->:s, ExprId:e) never fails {
+    if (raw is_quiet_here(s) || !(raw is_integer(s, s.exprs[e.i].ty))) { pass NIL; }
+    Loc:loc = s.exprs[e.i].loc;
+    if (raw is_asked(s, loc, ZERO)) { drop warn_as(s, loc, ZERO, TYP + 398i64, `this number is a null pointer here: "&{is (s.opt.std >= 23i64) : "nullptr" : "NULL"}" would say so`); }
+    pass NIL;
+};
+
+fixed string:USELESS = " useless-cast ";
+
+pub func:doubt_useless = NIL(Session->:s, QT:from, QT:to, Loc:loc) never fails {
+    if (raw is_quiet_here(s) || from.t.i != to.t.i || !(raw is_asked(s, loc, USELESS))) { pass NIL; }
+    pass raw warn_as(s, loc, USELESS, TYP + 399i64, `this is a "&{raw type_text(s, raw unqual(to))}" already, so the cast changes nothing`);
+};
+
+fixed string:WHOLE_ONES = " aggregate-return ";
+
+pub func:doubt_aggregate = NIL(Session->:s, QT:ty, Loc:loc, bool:is_call) never fails {
+    if (raw is_quiet_here(s) || !(raw is_record(s, ty)) || !(raw is_asked(s, loc, WHOLE_ONES))) { pass NIL; }
+    pass raw warn_as(s, loc, WHOLE_ONES, TYP + 401i64, is (is_call) : "what this call gives is a struct or union" : "this function returns a struct or union");
+};
+
+fixed string:LARGE = " larger-than ";
+
+pub func:doubt_size = NIL(Session->:s, Decl:v) never fails {
+    if (raw is_quiet_here(s) || s.opt.most_size < 0i64 || !(raw is_complete(s, v.ty)) || raw is_variable(s, v.ty) || raw size_of(s, v.ty) <= s.opt.most_size || !(raw is_asked(s, v.loc, LARGE))) { pass NIL; }
+    pass raw warn_as(s, v.loc, LARGE, TYP + 402i64, `"&{raw name_of(s, v.name)}" takes &{raw size_of(s, v.ty)} bytes, and -Wlarger-than= says &{s.opt.most_size}`);
+};
+
+fixed string:NO_ONE_KNOWS = " missing-variable-declarations ";
+
+// A variable that other files can use, and that nothing in a header has told them of.
+pub func:doubt_unknown_variable = NIL(Session->:s, Decl:v, bool:known) never fails {
+    if (known || raw is_quiet_here(s) || !(raw is_asked(s, v.loc, NO_ONE_KNOWS))) { pass NIL; }
+    pass raw warn_as(s, v.loc, NO_ONE_KNOWS, TYP + 275i64, `nothing before this says that there's a variable "&{raw name_of(s, v.name)}". If it's only for this file, it can be "static"`);
+};
+
+// --- structs ----------------------------------------------------------------------------------------------------
+
+fixed string:PADDED = " padded ";
+fixed string:NOT_AT_END = " flex-array-member-not-at-end ";
+
+// Bytes in the record `r` that belong to no member. `locs` is where its members are written.
+pub func:doubt_padding = NIL(Session->:s, RecordId:r, List<Loc>->:locs) never fails {
+    if (raw is_quiet_here(s)) { pass NIL; }
+    Record:x = s.records[r.i];
+    if (x.varies || !x.complete) { pass NIL; }
+    int64:at = 0i64;                    // in bits
+    int64:most = 0i64;
+    for (int64:i in 0i64...x.count) {
+        Member:m = s.members[x.first + i];
+        Loc:loc = (<-locs)[i];
+        bool:last = i + 1i64 == x.count;
+        if (raw is_record(s, m.ty) && !last && !x.is_union && raw ends_open(s, m.ty) && raw is_asked(s, loc, NOT_AT_END)) {
+            drop warn_as(s, loc, NOT_AT_END, TYP + 404i64, "a struct that ends in an array of no stated length isn't the last thing in this one, so what the array has is in the way of what comes next");
+        }
+        if (!(raw is_complete(s, m.ty))) { continue; }
+        if (x.is_union) { at = 0i64; }
+        int64:here = m.offset * 8i64 + (is (m.is_bits) : m.bit : 0i64);
+        if (here > at && raw is_asked(s, loc, PADDED)) {
+            string:name = is (m.name.i != 0i64) : `"&{raw name_of(s, m.name)}"` : "this member" + "";
+            drop warn_as(s, loc, PADDED, TYP + 403i64, `there's room before &{name} that nothing uses, so that it's aligned`);
+        }
+        at = here + (is (m.is_bits) : m.width : raw size_of(s, m.ty) * 8i64);
+        if (at > most) { most = at; }
+    }
+    int64:rest = s.types[x.ty.i].size * 8i64 - (is (x.is_union) : (most + 7i64) / 8i64 * 8i64 : most);
+    if (rest > 0i64 && raw is_asked(s, x.loc, PADDED)) {
+        string:many = is (rest < 8i64) : `&{rest} bit&{is (rest == 1i64) : "" : "s"}` : `&{rest / 8i64} byte&{is (rest / 8i64 == 1i64) : "" : "s"}`;
+        drop warn_as(s, x.loc, PADDED, TYP + 403i64, `the last &{many} of this &{is (x.is_union) : "union" : "struct"} are there so that the next one is aligned`);
+    }
+    pass NIL;
+};
+
+// Does the last thing in it have no stated length?
+func:ends_open = bool(Session->:s, QT:ty) never fails {
+    QT:t = ty;
+    while (raw is_record(s, t)) unbounded {             // each is in the one before
+        Record:r = s.records[(raw desc(s, t)).rec.i];
+        if (r.flexible) { pass true; }
+        if (r.count == 0i64 || r.is_union) { pass false; }
+        t = s.members[r.first + r.count - 1i64].ty;
+    }
+    pass false;
+};
+
+// --- numbers read as others ---------------------------------------------------------------------------------------
+
+fixed string:ALIAS = " strict-aliasing all ";
+
+// The same number for types that a compiler takes to be able to be in the same place: a sign makes no difference, and an enum is what it's stored as.
+func:sort_of = int64(Session->:s, QT:ty) never fails {
+    pick (raw number_kind(s, ty)) {
+        (TKind.Bool) { pass 1i64; },
+        (TKind.Short, TKind.UShort) { pass 2i64; },
+        (TKind.Int, TKind.UInt) { pass 3i64; },
+        (TKind.Long, TKind.ULong) { pass 4i64; },
+        (TKind.LLong, TKind.ULLong) { pass 5i64; },
+        (TKind.Int128, TKind.UInt128) { pass 6i64; },
+        (TKind.Float, TKind.Double, TKind.LDouble, TKind.Half, TKind.Quad, TKind.Brain, TKind.Dec32, TKind.Dec64, TKind.Dec128, TKind.BitInt, TKind.Nullptr) { pass 1000i64 + (raw unqual(ty)).t.i; },
+        (*) { pass 0i64; }                  // a character, or nothing that's known here: that can be anywhere
+    }
+};
+
+func:is_character = bool(Session->:s, QT:ty) never fails {
+    TKind:k = raw kind_of(s, ty);
+    pass k == TKind.Char || k == TKind.SChar || k == TKind.UChar;
+};
+
+// Can a `part` be in a `whole`?
+func:can_be_in = bool(Session->:s, QT:part, QT:whole, int64:deep) never fails {
+    if (part.t.i == whole.t.i || deep > 8i64 || raw is_character(s, part) || raw is_character(s, whole)) { pass true; }
+    TypeDesc:d = raw desc(s, whole);
+    pick (d.kind) {
+        (TKind.Array, TKind.Complex, TKind.Vector) { pass raw can_be_in(s, part, d.elem, deep + 1i64); },
+        (TKind.Record) {
+            Record:r = s.records[d.rec.i];
+            if (!r.complete) { pass true; }
+            for (int64:i in 0i64...r.count) { if (raw can_be_in(s, part, s.members[r.first + i].ty, deep + 1i64)) { pass true; } }
+            pass false;
+        },
+        (TKind.Pointer) {
+            if (!(raw is_pointer(s, part))) { pass false; }
+            QT:to = raw elem_of(s, part);
+            pass raw is_void(s, to) || raw is_void(s, d.elem) || raw compatible(s, raw without(s, to), raw without(s, d.elem));
+        },
+        (*) { }
+    }
+    if (raw is_record(s, part) || raw is_pointer(s, part)) { pass false; }          // the other way round is asked for too
+    int64:a = raw sort_of(s, part);
+    int64:b = raw sort_of(s, whole);
+    pass a == 0i64 || b == 0i64 || a == b;
+};
+
+// `*(float *)&i`, or `((struct t *)&s)->a`. npkcee reads what's there, whatever its type is. Others take it that a float is never where an int is.
+pub func:doubt_alias = NIL(Session->:s, ExprId:e) never fails {
+    if (raw is_quiet_here(s) || !s.opt.optimize) { pass NIL; }
+    Expr:x = s.exprs[e.i];
+    if (x.op != EOp.Cast || x.written != EOp.Cast || !(raw is_pointer(s, x.ty))) { pass NIL; }
+    Expr:a = s.exprs[x.a.i];
+    bool:element = a.op == EOp.PtrAdd && a.count == 1i64;       // the address of one
+    if (element) { a = s.exprs[a.a.i]; }
+    if (a.op != EOp.AddrOf || !(raw is_pointer(s, a.ty))) { pass NIL; }
+    QT:to = raw elem_of(s, x.ty);
+    QT:from = s.exprs[a.a.i].ty;
+    while (raw is_array(s, from)) unbounded { from = raw elem_of(s, from); }            // a type has only so many levels
+    if (raw is_record(s, to) && s.records[(raw desc(s, to)).rec.i].anywhere) { pass NIL; }
+    if (raw is_void(s, to) || raw is_function(s, to) || raw is_function(s, from) || raw has_q(to, Q_ANYWHERE) || !(raw is_complete(s, to)) || !(raw is_asked(s, x.loc, ALIAS))) { pass NIL; }
+    if (raw can_be_in(s, to, from, 0i64) || raw can_be_in(s, from, to, 0i64)) { pass NIL; }
+    pass raw warn_as(s, x.loc, ALIAS, TYP + 405i64, `there's a "&{raw type_text(s, raw unqual(from))}" here, and this takes it for a "&{raw type_text(s, raw unqual(to))}". Other compilers don't expect that. memcpy is sure to work`);
+};

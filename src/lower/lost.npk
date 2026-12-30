@@ -1,0 +1,284 @@
+// Two more things that come of the ways through a function: a pointer that's null where it's used, and a variable that has lost its value when longjmp comes
+// back to where setjmp was called.
+//
+// For the first it's followed what each pointer that has no address of its own is on every way to a block: null since somebody made it that, null since
+// a condition has just said so, or something else.
+
+mod:lost;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+use "./followed.npk".Trail;
+use "./ways.npk".successors;
+
+fixed string:NOTHING = " null-dereference ";
+fixed string:CLOBBERED = " clobbered extra ";
+
+// What a pointer can be, as bits.
+fixed uint8:MADE_NULL = 1u8;
+fixed uint8:SAID_NULL = 2u8;
+fixed uint8:OTHER = 4u8;
+
+func:slot_read = int64(Session->:s, int64:v) never fails {
+    if (v <= 0i64 || s.cir.ins[v].op != IOp.Load || s.cir.ins[v].is_volatile || s.cir.ins[s.cir.ins[v].a].op != IOp.SlotAddr) { pass 0i64; }
+    pass s.cir.ins[s.cir.ins[v].a].n;
+};
+
+// The slot whose pointer leads to the address `v`, or 0.
+func:leads_from = int64(Session->:s, int64:v) never fails {
+    int64:at = v;
+    while (at > 0i64 && (s.cir.ins[at].op == IOp.Offset || s.cir.ins[at].op == IOp.Index)) unbounded { at = s.cir.ins[at].a; }         // each is after what it's made of
+    pass raw slot_read(s, at);
+};
+
+// Is the condition `c` that the pointer in a slot isn't null? The slot, or minus it if the condition is that it's null, or 0.
+func:asks_of = int64(Session->:s, int64:c) never fails {
+    int64:at = c;
+    bool:turned = false;
+    while (s.cir.ins[at].op == IOp.Xor && s.cir.ins[s.cir.ins[at].b].op == IOp.Const && s.cir.ins[at].ty == M_I1) unbounded { turned = !turned; at = s.cir.ins[at].a; }
+    Ins:x = s.cir.ins[at];
+    if (x.op != IOp.ICmp || x.test != Test.Eq && x.test != Test.Ne) { pass 0i64; }
+    int64:slot = is (s.cir.ins[x.b].op == IOp.Null) : raw slot_read(s, x.a) : (is (s.cir.ins[x.a].op == IOp.Null) : raw slot_read(s, x.b) : 0i64);
+    pass is ((x.test == Test.Ne) != turned) : slot : 0i64 - slot;
+};
+
+func:is_null_step = bool(Session->:s, int64:v) never fails { pass v > 0i64 && s.cir.ins[v].op == IOp.Null; };
+
+// What's put in a pointer's slot.
+func:sort_of = uint8(Session->:s, int64:v) never fails {
+    if (raw is_null_step(s, v)) { pass MADE_NULL; }
+    if (s.cir.ins[v].op == IOp.Choose && (raw is_null_step(s, s.cir.ins[v].b) != raw is_null_step(s, s.cir.ins[v].c))) { pass MADE_NULL | OTHER; }
+    // `c ? &x : 0` is put somewhere on both ways, and taken from there.
+    int64:slot = raw slot_read(s, v);
+    if (slot == 0i64 || s.cir.slots[slot].decl != 0i64) { pass OTHER; }
+    uint8:both = 0u8;
+    for (int64:b in 1i64...s.cir.blocks.count) {
+        if (!s.cir.blocks[b].reached) { continue; }
+        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+            Ins:x = s.cir.ins[i];
+            if (x.op == IOp.Store && s.cir.ins[x.a].op == IOp.SlotAddr && s.cir.ins[x.a].n == slot) { both = both | (is (raw is_null_step(s, x.b)) : MADE_NULL : OTHER); }
+        }
+    }
+    pass is (both == 0u8) : OTHER : both;
+};
+
+// What the pointer in `slot` is after the block `b`, when it was `before`. With `tells` it says what it finds on the way.
+func:through = uint8(Session->:s, int64:b, int64:slot, uint8:before, bool:tells, bool:merges) never fails {
+    uint8:now = before;
+    bool:at_once = merges;                  // no condition was in between, which could go together with the one that made it null
+    for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+        Ins:x = s.cir.ins[i];
+        if (x.op != IOp.Load && x.op != IOp.Store) { continue; }
+        if (x.op == IOp.Store && s.cir.ins[x.a].op == IOp.SlotAddr && s.cir.ins[x.a].n == slot) { now = raw sort_of(s, x.b); at_once = true; continue; }
+        if (raw leads_from(s, x.a) != slot) { continue; }
+        // Each way with a null pointer ends here.
+        if (tells && now != 0u8 && now != OTHER && x.loc.v != 0i64 && ((now & OTHER) == 0u8 || (now & MADE_NULL) != 0u8 && at_once) && raw is_asked(s, x.loc, NOTHING)) {
+            int64:d = s.cir.slots[slot].decl;
+            string:name = is (d > 0i64 && s.decls[d].name.i != 0i64) : `"&{raw name_of(s, s.decls[d].name)}"` : "this pointer" + "";
+            drop warn_as(s, x.loc, NOTHING, TYP + 406i64, is ((now & OTHER) == 0u8) : `&{name} is a null pointer here, so it points at nothing` : `&{name} can be a null pointer here, and then it points at nothing`);
+        }
+        now = OTHER;
+    }
+    pass now;
+};
+
+func:follow_pointer = NIL(Session->:s, int64:slot, List<uint8>->:state) never fails {
+    for (int64:b in 0i64...s.cir.blocks.count) { (<-state)[b] = 0u8; }
+    List<int64>:left = raw list_init::<int64>(16i64);
+    (<-state)[1i64] = OTHER;
+    drop list_push(@left, 1i64);
+    while (left.count > 0i64) unbounded {               // a block comes again only when more is known of it, three times at most
+        int64:b = left[left.count - 1i64];
+        drop list_truncate(@left, left.count - 1i64);
+        uint8:out = raw through(s, b, slot, (<-state)[b], false, false);
+        List<int64>:next = raw list_init::<int64>(4i64);
+        drop successors(s, b, @next);
+        Ins:e = s.cir.ins[s.cir.blocks[b].stop - 1i64];
+        int64:asked = is (e.op == IOp.CondBr && next.count == 2i64 && next[0i64] != next[1i64]) : raw asks_of(s, e.a) : 0i64;
+        for (int64:i in 0i64...next.count) {
+            uint8:one = out;
+            if (asked == slot || asked == 0i64 - slot) {
+                bool:is_null_here = (asked < 0i64) == (i == 0i64);
+                if (is_null_here) { one = is ((out & MADE_NULL) != 0u8) : MADE_NULL : SAID_NULL; }
+                else { one = out & OTHER; if (one == 0u8) { continue; } }       // nobody comes this way
+            }
+            uint8:both = (<-state)[next[i]] | one;
+            if (both != (<-state)[next[i]]) { (<-state)[next[i]] = both; drop list_push(@left, next[i]); }
+        }
+    }
+    for (int64:o in 0i64...s.cir.order.count) {
+        int64:b = s.cir.order[o];
+        if (s.cir.blocks[b].reached && (<-state)[b] != 0u8 && (<-state)[b] != OTHER || b == 1i64 || raw makes_null(s, b, slot)) { discard(raw through(s, b, slot, (<-state)[b], true, raw merges_here(s, b, slot, state))); }
+    }
+    pass NIL;
+};
+
+// Do ways come together in this block, of which one brings a null pointer and another one doesn't? Or in one that only goes on to this one.
+func:merges_here = bool(Session->:s, int64:b, int64:slot, List<uint8>->:state) never fails {
+    int64:at = b;
+    for (int64:turn in 0i64...8i64) {
+        int64:nulls = 0i64;
+        int64:others = 0i64;
+        int64:only = 0i64;
+        int64:count = 0i64;
+        for (int64:p in 1i64...s.cir.blocks.count) {
+            if (!s.cir.blocks[p].reached || (<-state)[p] == 0u8 && p != 1i64) { continue; }
+            List<int64>:next = raw list_init::<int64>(4i64);
+            drop successors(s, p, @next);
+            bool:leads = false;
+            for (int64:i in 0i64...next.count) { if (next[i] == at) { leads = true; } }
+            if (!leads) { continue; }
+            uint8:out = raw through(s, p, slot, (<-state)[p], false, false);
+            if (out == MADE_NULL) { nulls += 1i64; } else if ((out & OTHER) != 0u8) { others += 1i64; }
+            count += 1i64;
+            only = is (next.count == 1i64) : p : 0i64;
+        }
+        if (nulls > 0i64 && others > 0i64) { pass true; }
+        if (count != 1i64 || only == 0i64) { pass false; }
+        at = only;
+    }
+    pass false;
+};
+
+func:makes_null = bool(Session->:s, int64:b, int64:slot) never fails {
+    if (!s.cir.blocks[b].reached) { pass false; }
+    for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+        Ins:x = s.cir.ins[i];
+        if (x.op == IOp.Store && s.cir.ins[x.a].op == IOp.SlotAddr && s.cir.ins[x.a].n == slot && raw sort_of(s, x.b) != OTHER) { pass true; }
+    }
+    pass false;
+};
+
+// Is null ever put in one of these, or asked about?
+pub func:tell_of_nothing = NIL(Session->:s, DeclId:f, Trail->:t) never fails {
+    if (!(raw is_asked(s, s.decls[f.i].loc, NOTHING)) || s.copying >= 0i64) { pass NIL; }
+    List<bool>:wanted = raw list_init::<bool>(s.cir.slots.count);
+    for (int64:i in 0i64...s.cir.slots.count) { drop list_push(@wanted, false); }
+    for (int64:b in 1i64...s.cir.blocks.count) {
+        if (!s.cir.blocks[b].reached) { continue; }
+        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+            Ins:x = s.cir.ins[i];
+            if (x.op == IOp.Store && raw sort_of(s, x.b) != OTHER && s.cir.ins[x.a].op == IOp.SlotAddr) { wanted[s.cir.ins[x.a].n] = true; }
+            if (x.op == IOp.CondBr) { int64:slot = raw asks_of(s, x.a); wanted[is (slot < 0i64) : 0i64 - slot : slot] = true; }
+        }
+    }
+    List<uint8>:state = raw list_init::<uint8>(s.cir.blocks.count);
+    for (int64:b in 0i64...s.cir.blocks.count) { drop list_push(@state, 0u8); }
+    for (int64:i in 1i64...s.cir.slots.count) { if (wanted[i] && !t.open[i]) { drop follow_pointer(s, i, @state); } }
+    pass NIL;
+};
+
+// --- longjmp -----------------------------------------------------------------------------------------------------------------
+
+// From just after the step `from` in the block `b`: which blocks can be come to?
+func:reach_from = NIL(Session->:s, int64:b, List<bool>->:been) never fails {
+    List<int64>:left = raw list_init::<int64>(16i64);
+    drop successors(s, b, @left);
+    while (left.count > 0i64) unbounded {               // each block is gone through once
+        int64:at = left[left.count - 1i64];
+        drop list_truncate(@left, left.count - 1i64);
+        if ((<-been)[at]) { continue; }
+        (<-been)[at] = true;
+        drop successors(s, at, @left);
+    }
+    pass NIL;
+};
+
+func:touches = bool(Session->:s, Ins:x, int64:slot, IOp:how) never fails {
+    pass x.op == how && s.cir.ins[x.a].op == IOp.SlotAddr && s.cir.ins[x.a].n == slot;
+};
+
+// Is the slot read on some way from after the step `from` of the block `b`, before something new is put there?
+func:is_read_after = bool(Session->:s, int64:b, int64:from, int64:slot) never fails {
+    List<bool>:been = raw list_init::<bool>(s.cir.blocks.count);
+    for (int64:i in 0i64...s.cir.blocks.count) { drop list_push(@been, false); }
+    List<int64>:left = raw list_init::<int64>(16i64);
+    drop list_push(@left, b);
+    bool:begins = true;
+    while (left.count > 0i64) unbounded {
+        int64:at = left[left.count - 1i64];
+        drop list_truncate(@left, left.count - 1i64);
+        if (!begins && been[at]) { continue; }
+        if (!begins) { been[at] = true; }
+        bool:over = false;
+        for (int64:i in (is (begins) : from + 1i64 : s.cir.blocks[at].first)...s.cir.blocks[at].stop) {
+            if (raw touches(s, s.cir.ins[i], slot, IOp.Load)) { pass true; }
+            if (raw touches(s, s.cir.ins[i], slot, IOp.Store)) { over = true; break; }
+        }
+        begins = false;
+        if (!over) { drop successors(s, at, @left); }
+    }
+    pass false;
+};
+
+// Something new is put in the slot after the step `from`, and then a function is called, which can jump back.
+func:changes_after = bool(Session->:s, int64:b, int64:from, int64:slot, List<bool>->:after) never fails {
+    for (int64:at in 1i64...s.cir.blocks.count) {
+        if (!s.cir.blocks[at].reached || !(<-after)[at] && at != b) { continue; }
+        for (int64:i in (is (at == b && !(<-after)[at]) : from + 1i64 : s.cir.blocks[at].first)...s.cir.blocks[at].stop) {
+            if (!(raw touches(s, s.cir.ins[i], slot, IOp.Store))) { continue; }
+            for (int64:k in i + 1i64...s.cir.blocks[at].stop) { if (s.cir.ins[k].op == IOp.Call) { pass true; } }
+            List<bool>:next = raw list_init::<bool>(s.cir.blocks.count);
+            for (int64:k in 0i64...s.cir.blocks.count) { drop list_push(@next, false); }
+            drop reach_from(s, at, @next);
+            for (int64:n in 1i64...s.cir.blocks.count) {
+                if (!next[n] || !s.cir.blocks[n].reached) { continue; }
+                for (int64:k in s.cir.blocks[n].first...s.cir.blocks[n].stop) { if (s.cir.ins[k].op == IOp.Call) { pass true; } }
+            }
+        }
+    }
+    pass false;
+};
+
+// The value of such a variable can be in a register that longjmp puts back, so C says that only `volatile` ones are sure to have it.
+pub func:tell_of_clobbered = NIL(Session->:s, DeclId:f, Trail->:t) never fails {
+    if (!s.opt.optimize || !(raw is_asked(s, s.decls[f.i].loc, CLOBBERED)) || s.copying >= 0i64) { pass NIL; }
+    for (int64:b in 1i64...s.cir.blocks.count) {
+        if (!s.cir.blocks[b].reached) { continue; }
+        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+            Ins:x = s.cir.ins[i];
+            if (x.op != IOp.Call || !x.sig.returns_twice) { continue; }
+            List<bool>:after = raw list_init::<bool>(s.cir.blocks.count);
+            for (int64:k in 0i64...s.cir.blocks.count) { drop list_push(@after, false); }
+            drop reach_from(s, b, @after);
+            for (int64:slot in 1i64...s.cir.slots.count) {
+                int64:d = s.cir.slots[slot].decl;
+                if (d == 0i64 || s.decls[d].name.i == 0i64 || s.cir.slots[slot].ty == 0i64 || raw is_let_out(s, slot) || raw has_q(s.decls[d].ty, Q_VOLATILE)) { continue; }
+                if (!(raw is_read_after(s, b, i, slot)) || !(raw changes_after(s, b, i, slot, @after)) || !(raw is_asked(s, s.decls[d].loc, CLOBBERED))) { continue; }
+                drop warn_as(s, s.decls[d].loc, CLOBBERED, TYP + 407i64, `"&{raw name_of(s, s.decls[d].name)}" gets another value after "setjmp" was called, and may have lost it when "longjmp" comes back there: only a "volatile" one is sure to keep it`);
+            }
+            pass NIL;               // one of them is enough
+        }
+    }
+    pass NIL;
+};
+
+// Has anybody the address of the slot? Then it's in memory, and keeps what it has.
+func:is_let_out = bool(Session->:s, int64:slot) never fails {
+    for (int64:b in 1i64...s.cir.blocks.count) {
+        if (!s.cir.blocks[b].reached) { continue; }
+        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+            Ins:x = s.cir.ins[i];
+            if (x.op == IOp.Load || x.op == IOp.SlotAddr || x.op == IOp.Const) { continue; }
+            if (x.op == IOp.Store) { if (raw is_at(s, x.b, slot)) { pass true; } continue; }
+            if (x.op == IOp.Intrinsic && (x.which == Intrin.LifeStart || x.which == Intrin.LifeEnd)) { continue; }
+            if (raw is_at(s, x.a, slot) || raw is_at(s, x.b, slot) || raw is_at(s, x.c, slot)) { pass true; }
+            int64:from = is (x.op == IOp.Asm || x.op == IOp.AsmGoto) : x.m : x.n;
+            if (x.op == IOp.Call || x.op == IOp.Invoke || x.op == IOp.Intrinsic || x.op == IOp.Asm || x.op == IOp.AsmGoto) {
+                for (int64:k in 0i64...x.count) { if (raw is_at(s, s.cir.args[from + k].val, slot)) { pass true; } }
+            }
+        }
+    }
+    pass false;
+};
+
+func:is_at = bool(Session->:s, int64:v, int64:slot) never fails { pass v > 0i64 && s.cir.ins[v].op == IOp.SlotAddr && s.cir.ins[v].n == slot; };

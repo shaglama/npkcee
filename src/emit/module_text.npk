@@ -128,7 +128,13 @@ pub func:end_of_file = NIL(Session->:s) never fails {
         else if (s.decls[to.i].alias.i == 0i64 && raw only_here_too(s, s.decls[to.i])) {
             drop err(s, v.loc, TYP + 161i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", which is only "inline" here, so it's another file that defines it`);
         }
-        else { s.decls[s.globals[i].i].slot = to.i; }
+        else {
+            s.decls[s.globals[i].i].slot = to.i;
+            Decl:its = s.decls[to.i];
+            if (v.kind == DKind.Func && its.kind == DKind.Func && !v.chosen && !v.weakref && s.errors == 0i64 && !(raw compatible(s, v.ty, its.ty))) {
+                drop warn_as(s, v.loc, " attribute-alias ", TYP + 408i64, `"&{raw name_of(s, v.name)}" is a "&{raw type_text(s, v.ty)}", and stands for "&{raw name_of(s, v.alias)}", which is a "&{raw type_text(s, its.ty)}"`);
+            }
+        }
         if (to.i != 0i64 && s.decls[to.i].kind != v.kind) {
             drop err(s, v.loc, TYP + 183i64, `"&{raw name_of(s, v.name)}" and "&{raw name_of(s, v.alias)}" can't be the same: one is a function, and the other a variable`);
         }

@@ -31,7 +31,7 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | Variables of the whole program that are a register: `register long sp asm("rsp");` | there for `rsp`. LLVM can't keep any other register of x86-64 out of use |
 | AVX-512 and later | there, with all sets up to AMX and AVX10.2. As with Clang, a vector of 32 or 64 bytes that's a named parameter of a function with `...` isn't passed as GCC does it |
 | `-Wpedantic` and `-pedantic-errors` | there. A few rare extensions are still taken without a word (*quiet*): among 1,217 lines of GCC's tests there are 171 |
-| Warnings | those of `-Wall`, `-Wextra` and many more are there. Pointers are followed from one statement to the next, and numbers aren't, so GCC finds some that depend on those. Not yet: `-Wstrict-aliasing`, `-Wtrigraphs`, `-Wc++-compat`, `-Wtraditional`. A name that npkcee doesn't know adds none (*quiet*) |
+| Warnings | those of `-Wall`, `-Wextra` and many more are there. Pointers are followed from one statement to the next, and numbers aren't, so GCC finds some that depend on those. Not yet: `-Wtraditional` and `-Wtraditional-conversion`, `-Wvla-larger-than=` and `-Walloca-larger-than=`, and what `-fanalyzer` finds. A name that npkcee doesn't know adds none (*quiet*) |
 | OpenMP | there, up to 5.0 and much of 5.1 and 5.2. Not yet: `tile` and `interchange`, `interop` and `dispatch`, and `begin declare variant` |
 | What's refused with a message: `-fopenacc`, `-m32`, `-fsplit-stack` | not begun |
 | GCC's `__builtin_apply`, `__builtin_apply_args` and `__builtin_return` | not there |

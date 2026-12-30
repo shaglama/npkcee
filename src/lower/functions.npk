@@ -28,6 +28,7 @@ use "./statements.npk".*;
 use "./values.npk".*;
 use "./vectors.npk".same_bits;
 use "./verify.npk".*;
+use "./lost.npk".*;
 use "./ways.npk".*;
 
 func:fresh_code = NIL(Session->:s) never fails {
@@ -235,6 +236,8 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         Trail:trail = raw new_trail(s);
         drop tell_overflows(s, @trail);
         drop tell_followed(s, @trail);
+        drop tell_of_nothing(s, f, @trail);
+        drop tell_of_clobbered(s, f, @trail);
     }
     drop tell_of_strays(s);
     if (raw asks_of_ways(s)) {
@@ -242,6 +245,7 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         drop tell_of_falls(s);
         drop tell_of_no_value(s);
         drop tell_of_endless(s, f);
+        drop tell_of_no_return(s, f);
     }
     drop verify(s, f);
     pass raw write_function(s, f, notes);
