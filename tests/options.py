@@ -62,13 +62,17 @@ def macros(cc, options, folder):
     return dict((line.split(" ", 2) + [""])[1:3] for line in p.stdout.splitlines())
 
 
-# GCC asks the processor itself what it has. Linux doesn't say so of this one where it makes no use of it, and that's all that npkcee knows.
-UNTOLD = {"__SHSTK__"} if "shstk" not in open("/proc/cpuinfo").read() else set()
-
-
 def instructions(cc, options, folder):
     m = macros(cc, options, folder)
-    return m if m == "refused" else " ".join(sorted((INSTRUCTIONS & m.keys()) - (UNTOLD if "-march=native" in options else set())))
+    return m if m == "refused" else " ".join(sorted(INSTRUCTIONS & m.keys()))
+
+
+def here(options, folder):
+    """-march=native. GCC asks the processor itself, and npkcee knows what Linux tells of it, which can be less."""
+    gcc, npkcee = (set(instructions(cc, options, folder).split()) for cc in ("gcc", NPKCEE))
+    told = re.search(r"^flags\s*:(.*)$", open("/proc/cpuinfo").read(), re.M)[1].replace("_", "")
+    missing = {m for m in gcc - npkcee if m.replace("_", "").lower() in told}
+    if missing or npkcee - gcc: wrong.append(f"instructions with {' '.join(options)}: npkcee doesn't have {missing}, and has {npkcee - gcc}, which GCC hasn't")
 
 
 PLAIN = {}
@@ -463,7 +467,7 @@ def main():
         for name, text in {**HEADERS, "sizes.c": SIZES, "functions.c": FUNCTIONS, "at_once.c": AT_ONCE, "large.c": LARGE, "counted.c": COUNTED, "signs.c": SIGNS, "stacks.c": STACKS, "notes.c": NOTES, "intel.c": INTEL, "wide.c": LONG_DOUBLES, "powers.c": POWERS, "padded.c": PADDED, "apart.c": APART, "fast.c": FAST, "kept.c": KEPT, "one.c": "int x;\n", **{f"name{i}.c": t + "\n" for i, t in enumerate(NAMES)}}.items():
             os.makedirs(os.path.dirname(f"{folder}/{name}"), exist_ok=True)
             open(f"{folder}/{name}", "w").write(text)
-        jobs = [(beside, "instructions", folder, m, instructions) for m in mixes] + [(changed_macros, o.split(), folder) for o in ABOUT_MACROS]
+        jobs = [(here, m, folder) if "-march=native" in m else (beside, "instructions", folder, m, instructions) for m in mixes] + [(changed_macros, o.split(), folder) for o in ABOUT_MACROS]
         jobs += [(beside, "sizes.c", folder, o.split(), numbers) for o in ABOUT_NUMBERS]
         jobs += [(beside, NAMES[i], folder, [f"-std={s}", *o.split(), "-c", f"name{i}.c", "-o", "/dev/null"], taken) for i in range(len(NAMES)) for s in ("c89", "gnu89", "c99", "gnu99", "c17", "gnu17", "c23") for o in ("", "-fno-asm", "-fno-asm -fasm")]
         jobs += [(beside, "functions.c", folder, o.split(), functions) for o in ABOUT_FUNCTIONS] + [(beside, "functions.c", folder, o.split(), tables) for o in ABOUT_TABLES]
