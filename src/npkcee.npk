@@ -13,9 +13,11 @@ use "../.nitpick/lib/nsys.npk".sys_cwd;
 use "./contracts/debug_words.npk".*;
 use "./driver/assembling.npk".*;
 use "./driver/leftover.npk".*;
+use "./driver/machine.npk".*;
 use "./driver/profiles.npk".*;
 use "./driver/running.npk".*;
 use "./driver/sanitizers.npk".*;
+use "./driver/usage.npk".*;
 use "./driver/writing.npk".*;
 use "./source/clock.npk".seconds_now;
 
@@ -120,9 +122,15 @@ struct:Work = {
     bool:hushed;                    // -w itself. `quiet` is also what keeps away npkcee's own warnings, and nobody else's
     bool:counted;                   // -pg
     Sanitize:checks;                // -fsanitize= and its like
+    Machine:machine;                // what -mno-sse and its like say
     Profile:profile;                // --coverage, -fprofile-generate and -fprofile-use
     string:counts;                  // for that last one: the file with what was counted, or ""
     bool:traced;                    // -finstrument-functions
+    bool:stack_usage;               // -fstack-usage
+    bool:functions_apart;           // -ffunction-sections: each has a section of its own, so that the linker can leave out what nobody needs
+    bool:data_apart;                // and -fdata-sections
+    string:frames;                  // what npkcee_core says of functions for that,
+    string:usage_to;                // and the file that says it, of the file that's compiled now
     string:code_model;              // what -mcmodel= says, and -mlarge-data-threshold=
     string:large;
     string:question;                // -dumpmachine, -print-file-name=... and the like
@@ -391,14 +399,16 @@ func:read_all_words = NIL(Work->:w, cstring[]:argv) {
 };
 
 // GCC's long names for options, as the short ones.
-fixed string[27]:LONG = [ "--dependencies", "--user-dependencies", "--write-dependencies", "--write-user-dependencies", "--print-missing-file-dependencies", "--std=", "--output=", "--optimize=", "--optimize", "--debug", "--define-macro=", "--undefine-macro=", "--include-directory=", "--include-directory-after=", "--library-directory=", "--language=",
-    "--compile", "--assemble", "--preprocess", "--shared", "--static", "--verbose", "--no-warnings", "--all-warnings", "--extra-warnings", "--pedantic", "--pedantic-errors" ];
-fixed string[27]:SHORT = [ "-M", "-MM", "-MD", "-MMD", "-MG", "-std=", "-o", "-O", "-O", "-g", "-D", "-U", "-I", "-idirafter", "-L", "-x",
-    "-c", "-S", "-E", "-shared", "-static", "-v", "-w", "-Wall", "-Wextra", "-pedantic", "-pedantic-errors" ];
+fixed string[36]:LONG = [ "--dependencies", "--user-dependencies", "--write-dependencies", "--write-user-dependencies", "--print-missing-file-dependencies", "--std=", "--output=", "--optimize=", "--optimize", "--debug", "--define-macro=", "--undefine-macro=", "--include-directory=", "--include-directory-after=", "--library-directory=", "--language=",
+    "--compile", "--assemble", "--preprocess", "--shared", "--static", "--verbose", "--no-warnings", "--all-warnings", "--extra-warnings", "--pedantic", "--pedantic-errors",
+    "--ansi", "--comments", "--comments-in-macros", "--trigraphs", "--no-standard-includes", "--no-standard-libraries", "--no-line-commands", "--profile", "--trace-includes" ];
+fixed string[36]:SHORT = [ "-M", "-MM", "-MD", "-MMD", "-MG", "-std=", "-o", "-O", "-O", "-g", "-D", "-U", "-I", "-idirafter", "-L", "-x",
+    "-c", "-S", "-E", "-shared", "-static", "-v", "-w", "-Wall", "-Wextra", "-pedantic", "-pedantic-errors",
+    "-ansi", "-C", "-CC", "-trigraphs", "-nostdinc", "-nostdlib", "-P", "-p", "-H" ];
 
 func:short_name = string(string:a) never fails {
     if (raw starts(a, "--")) {
-        for (int64:i in 0i64...27i64) {
+        for (int64:i in 0i64...36i64) {
             int64:n = LONG[i].len;
             if (raw a.eq(LONG[i]) && LONG[i].ptr[n - 1i64] != 61u8) { pass SHORT[i] + ""; }
             if (LONG[i].ptr[n - 1i64] == 61u8 && raw starts(a, LONG[i])) { pass SHORT[i] + raw part(a, n, a.len); }
@@ -471,6 +481,9 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("-E")) { drop stop_at(w, Stage.Preprocess); drop list_push(@w.core, move(a)); }
         else if (raw a.eq("-fsyntax-only")) { drop stop_at(w, Stage.Check); drop list_push(@w.core, move(a)); }
         else if (raw a.eq("-emit-llvm")) { w.llvm_text = true; }
+        else if (raw a.eq("-C") || raw a.eq("-CC")) { drop list_push(@w.core, "-C"); }
+        else if (raw a.eq("-fstack-usage")) { w.stack_usage = true; }
+        else if (raw a.eq("-fno-stack-usage")) { w.stack_usage = false; }
         else if (raw a.eq("-v")) { w.show = true; }
         else if (raw a.eq("-###")) { w.show = true; w.only_told = true; }
         else if (raw a.eq("-save-temps") || raw a.eq("--save-temps")) { w.saves = true; }
@@ -593,8 +606,10 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else {
             if (raw starts(a, "-fno-pi") || raw starts(a, "-fno-PI")) { w.pic = false; w.pie = false; }
             if (raw a.eq("-w")) { w.quiet = true; w.hushed = true; }
-            if (raw a.eq("-pg") || raw a.eq("-p")) { w.counted = true; }
-            if (raw read_sanitizer(@w.checks, a)) { }
+            if (raw a.eq("-pg") || raw a.eq("-p") || raw a.eq("-fprofile")) { w.counted = true; }
+            if (raw read_sanitizer(@w.checks, a) || raw read_machine(@w.machine, a)) { }
+            if (raw a.eq("-ffunction-sections") || raw a.eq("-fno-function-sections")) { w.functions_apart = raw a.eq("-ffunction-sections"); }
+            if (raw a.eq("-fdata-sections") || raw a.eq("-fno-data-sections")) { w.data_apart = raw a.eq("-fdata-sections"); }
             if (raw a.eq("-finstrument-functions") || raw a.eq("-fno-instrument-functions")) { w.traced = raw a.eq("-finstrument-functions"); }
             if (raw starts(a, "-mcmodel=")) { w.code_model = raw part(a, 9i64, a.len); }
             if (raw starts(a, "-mlarge-data-threshold=")) { w.large = raw part(a, 23i64, a.len); }
@@ -987,6 +1002,7 @@ func:front = NIL(Work->:w, string:path, string:kind, string:from, string:to) {
         if (w.deps_added) { drop list_push(@words, "--deps-added"); }
         if (w.deps_rest) { drop list_push(@words, "--deps-rest"); }
     }
+    if (w.usage_to.len > 0i64) { w.frames = raw between(w, path, ".frames"); drop list_push(@words, "--frames=" + w.frames); }
     if ((w.profile.arcs || w.profile.notes) && w.stage != Stage.Preprocess && w.stage != Stage.Check && w.stage != Stage.Verify) { relay ask_to_count(w, path, @words); }
     if (w.stage == Stage.Verify) { drop list_push(@words, "-g"); }          // NIKOS has the types from there
     if (raw w.level.eq("0") && w.stage != Stage.Verify) { drop list_push(@words, "--direct"); }
@@ -1032,14 +1048,19 @@ func:translate = NIL(Work->:w, string:from, bool:careful, bool:text, bool:apart,
         drop list_push(@words, "--split-dwarf-file=" + w.dwo);
         if (!text) { drop list_push(@words, "--split-dwarf-output=" + w.dwo); }
     }
-    drop list_push(@words, "--function-sections=false");
+    drop list_push(@words, `--function-sections=&{w.functions_apart}`);
+    drop list_push(@words, `--data-sections=&{w.data_apart}`);
+    if (w.machine.traps) { drop list_push(@words, "--trap-unreachable"); drop list_push(@words, "--no-trap-after-noreturn"); }
     // LLVM's quick way to give out registers loses results of an `asm goto` that jumps.
     if (raw w.level.eq("0") && careful) { drop list_push(@words, "-optimize-regalloc"); drop list_push(@words, "-regalloc=greedy"); }
     drop list_push(@words, from + "");
     drop list_push(@words, "-o");
     drop list_push(@words, to + "");
-    if (text) { pass relay run(w, llc, @words, makes); }
-    pass relay run_for_both(w, llc, @words, makes);
+    string:notes = is (w.usage_to.len > 0i64 && makes.len > 0i64) : raw between(w, from, ".yaml") : "";
+    if (notes.len > 0i64) { drop list_push(@words, "--pass-remarks-output=" + notes); drop list_push(@words, "--pass-remarks-filter=prologepilog"); }
+    if (text) { relay run(w, llc, @words, makes); } else { relay run_for_both(w, llc, @words, makes); }
+    if (notes.len == 0i64 || w.only_told) { pass NIL; }
+    pass relay put_in(w.usage_to, raw usage_text(raw whole_file(notes), raw whole_file(w.frames)));
 };
 
 // For -fprofile-use: one file with all that was counted, by LLVM's llvm-profdata unless somebody has made it already. As with GCC it's fine if there's none.
@@ -1235,6 +1256,8 @@ func:compile = string(Work->:w, int64:i) {
     // What npkcee runs has no standard input.
     string:from = is (raw path.eq("-")) : relay typed_in(w, "." + (is (by_core) : "c" : kind + "")) : path + "";
     w.now = raw seconds_now();
+    w.usage_to = is (w.stack_usage && is_c && !no_further && !w.llvm_text && w.stage != Stage.Verify) : raw saved_name(w, path, ".su") : "";
+    if (w.usage_to.len > 0i64) { relay spare(w, "what the stack is used for", w.usage_to); }
     if (raw w.kinds[i].eq("c")) {
         string:text = relay to_save(w, path, ".i", outcome);
         if (text.len > 0i64) { relay save_text(w, path, from, text); }
@@ -1395,6 +1418,8 @@ func:link = NIL(Work->:w, List<string>->:made) {
         drop list_push(@words, raw start_file(w, lib, "crti.o"));
         drop list_push(@words, raw start_file(w, gcc + "/", is (w.is_static && !w.pie) : "crtbeginT.o" : (is (w.pie || w.shared) : "crtbeginS.o" : "crtbegin.o")));
     }
+    if (w.machine.flushes && !w.shared && !w.no_start) { drop list_push(@words, raw start_file(w, gcc + "/", "crtfastmath.o")); }
+    if (w.machine.precision.len > 0i64 && !w.shared && !w.no_start) { drop list_push(@words, raw start_file(w, gcc + "/", `crtprec&{w.machine.precision}.o`)); }
     bool:has_checks = relay link_checks(w, gcc, @words);
     // Everything in the order it was given in: a library is looked in for what came before it.
     int64:next = 0i64;
@@ -1679,7 +1704,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, no_start: false,
-        output: "", level: "0", keep: "", counted: false, checks: raw no_sanitizers(), profile: raw no_profile(), counts: "", traced: false, code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", keep: "", counted: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, stack_usage: false, functions_apart: false, data_apart: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

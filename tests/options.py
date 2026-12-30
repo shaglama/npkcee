@@ -39,7 +39,7 @@ def beside(what, folder, options, ask):
 
 # --- macros ------------------------------------------------------------------------------------------------------------
 
-INSTRUCTIONS = {f"__{k}__" for k in "SSE3 SSSE3 SSE4_1 SSE4_2 POPCNT CRC32 LZCNT ABM AES PCLMUL BMI BMI2 LAHF_SAHF MOVBE RDRND RDSEED ADX".split()} | {"__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16"}
+INSTRUCTIONS = {f"__{k}__" for k in "SSE3 SSSE3 SSE4_1 SSE4_2 POPCNT CRC32 LZCNT ABM AES PCLMUL BMI BMI2 LAHF_SAHF MOVBE RDRND RDSEED ADX AVX AVX2 FMA F16C".split()} | {"__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16"}
 FLAGS = "sse3 ssse3 sse4.1 sse4.2 sse4 sse4a popcnt crc32 lzcnt abm aes pclmul bmi bmi2 cx16 sahf movbe rdrnd rdseed adx avx avx2 fma f16c fma4 xop avx512f vaes".split()
 
 ABOUT_MACROS = ["-undef", "-undef -std=c99", "-undef -std=c23", "-std=c99", "-ansi", "-std=gnu89", "-std=gnu99", "-std=c11", "-std=c23", "-std=gnu23", "-ffreestanding", "-fno-hosted", "-ffreestanding -fhosted", "-fno-freestanding -ffreestanding", "-nostdinc",
@@ -246,6 +246,106 @@ def ran(name):
     return it
 
 
+# Programs for one option each, which print what it's about.
+SIGNS = """#include <stdio.h>
+typedef int T; typedef signed int U; enum e { A = -1, B };
+struct s { int a : 3; signed b : 3; char c : 3; signed char d : 2; long e : 40; unsigned f : 2; T g : 3; U h : 3; enum e i : 3; short j : 5; };
+int main(void) { struct s s; s.a = s.b = s.c = s.d = s.e = s.g = s.h = s.j = -1; s.f = 3; s.i = A;
+    printf("%d %d %d %d %lld %d %d %d %d %d\\n", s.a, s.b, s.c, s.d, (long long)s.e, s.f, s.g, s.h, s.i, s.j); return 0; }
+"""
+LETTERS = b"""#include <stdio.h>
+const char s[] = "\xe9\xb5", *w = "\\u00e9"; int c = (unsigned char)'\xe9'; const unsigned char u[] = u8"\xe9\\u00fc";
+int main(void) { for (const char *p = s; *p; p++) printf("%02x ", (unsigned char)*p); for (; *w; w++) printf("%02x ", (unsigned char)*w); for (int i = 0; u[i]; i++) printf("%02x ", u[i]); printf("%x %s\\n", c, __GNUC_EXECUTION_CHARSET_NAME); return 0; }
+"""
+STACKS = """#include <alloca.h>
+int g(void *);
+static int f(int x)
+{ int a[10]; return g(a) + x; }
+int v(int n) { char b[n]; return g(b); }
+int al(int n) { return g(alloca(n)); }
+int main(void) { return f(1) + v(2); }
+"""
+NOTES = """a /* one */ b // two
+/* three
+ four */ c
+#define F(x) [x] /* in */
+F(1 /* arg */ + 2 // end
+) G /* after */
+#if 0
+/* no */
+#endif
+/* q */ #define Z
+  /* i */ Z x
+/* tail */
+"""
+POWERS = """#include <stdio.h>
+int main(void) { unsigned short cw; unsigned m; __asm__("fnstcw %0; stmxcsr %1" : "=m"(cw), "=m"(m)); printf("%x %x\\n", cw, m & ~63u); return 0; }
+"""
+APART = """int a = 1; int b; const int c = 3; static int d = 5; int f(void) { return d++; } static int g(void) { return b; } int (*h)(void) = g;
+__attribute__((section("mine"))) int m(void) { return 1; } _Thread_local int t = 3; int k __attribute__((section("yours"))) = 3; int main(void) { return a; }
+"""
+PADDED = """int plain(int x) { return x; }
+__attribute__((patchable_function_entry(9, 4))) int own(int x) { return x; }
+__attribute__((patchable_function_entry(0))) int none(int x) { return x; }
+"""
+
+
+# Which functions a file says something of, and if what they take grows. How much it is, is each compiler's own affair.
+def stacks(cc, options, folder):
+    out = f"stacks.{'n' if cc == NPKCEE else 'g'}"
+    r = run(cc, [*options, "-fstack-usage", "-c", "stacks.c", "-o", out + ".o"], folder)
+    if r.returncode: return r.stderr
+    with open(f"{folder}/{out}.su") as f:
+        return [re.sub(r"\t\d+\t", " ", l) for l in f]
+
+
+# Which sections there are, with and without one for each function and variable.
+def sections(cc, options, folder):
+    out = f"apart.{'n' if cc == NPKCEE else 'g'}{abs(hash(tuple(options)))}.o"
+    r = run(cc, [*options, "-c", "apart.c", "-o", out], folder)
+    if r.returncode: return r.stderr
+    names = re.findall(r"\] (\S+) ", subprocess.run(["readelf", "-SW", out], cwd=folder, capture_output=True, text=True).stdout)
+    # GCC has a kind of its own for data with addresses in it.
+    return sorted(n.replace(".local", "").replace(".data.rel.", ".data.").replace(".text.startup.", ".text.") for n in names if n.count(".") > 1 and n not in (".data.rel", ".data.rel.local") and not n.startswith((".rela", ".note", ".rodata.str")) or n in ("mine", "yours", ".text.f"))
+
+
+# How far into its section each function begins, and how many places the file has a list of.
+def padding(cc, options, folder):
+    out = f"padded.{'n' if cc == NPKCEE else 'g'}{abs(hash(tuple(options)))}.o"
+    r = run(cc, [*options, "-O2", "-ffunction-sections", "-c", "padded.c", "-o", out], folder)
+    if r.returncode: return r.stderr
+    symbols = subprocess.run(["nm", out], cwd=folder, capture_output=True, text=True).stdout
+    lists = subprocess.run(["readelf", "-SW", out], cwd=folder, capture_output=True, text=True).stdout
+    return sorted(l[8:] for l in symbols.splitlines() if " T " in l), sum(int(m[1], 16) for m in re.finditer(r" __patchable_function_entries\s+PROGBITS\s+\w+ \w+ (\w+)", lists))
+
+
+# Only Clang leaves out the comments in a macro's call, and npkcee does it as well.
+def notes(cc, options, folder):
+    said = run("clang-20" if cc == "gcc" else cc, ["-E", *options, "notes.c"], folder).stdout.splitlines()
+    return said[max([0] + [i for i, l in enumerate(said) if l.startswith("# 1 ")]) + 1:] if "-P" not in options else [l for l in said if l]
+
+
+# What npkcee refuses of all that GCC's own list has: it's for another machine, or would change what a program does.
+REFUSED = re.compile(r"""--(embed-dir|include-prefix|include-with-prefix|include-barrier|target-help|traditional-cpp|help)|-(A|J|fada-|fcallgraph-info|fchecking|fcilkplus|fcondition-coverage|fdirectives-only|fgimple
+    |fgnu-tm|fhardcfr|fharden|fhelp|finstrument-functions-once|fleading-underscore|fopenacc|fopenmp$|fpath-coverage|fno-preprocessed|fprofile-info|fprofile-report|fsanitize-sections|fsearch-include-path|fsplit-stack
+    |fsso-struct|fstack-limit|fstrub|ftarget-help|fversion|fvtv|gbtf|gctf|gprune-btf|gcoff|iplugindir|m16|m32|mx32|mandroid|mbionic|mforce-indirect-call|mlong-double-|mms-bitfields|mmusl|mnop-mcount|mrecord-
+    |msseregparm|mstack-arg-probe|muclibc|remap|traditional-cpp|dletters|fcall-saved|fcall-used|ffixed|fhandle-|fno-handle-|mdump-tune|msse5|fcheck-pointer-bounds|mintel-syntax|mno-intel-syntax|masm=intel|mabi=ms)""", re.X)
+
+
+def all_taken(folder):
+    text = "".join(subprocess.run(["gcc", f"--help={h}"], capture_output=True, text=True).stdout for h in ("common", "target", "optimizers", "c", "joined", "separate", "undocumented"))
+    options = set()
+    for o in re.findall(r"^  (-[-\w+.=<>\[\]|,]+)", text, re.M):
+        o = re.sub(r"<([^>]*)>", lambda m: "1" if m[1] in ("number", "byte-size", "n", "count") or "number" in m[1] else m[1].split("|")[0].strip("[]"), o)
+        options.add(re.sub(r"\[([^\]]*)\]", lambda m: m[1].split("|")[0], o))
+        if re.match(r"-[fmW]", o) and "=" not in o and not re.match(r"-[fmW]no-", o): options.add(o[:2] + "no-" + o[2:])
+    def refuses(o): return not REFUSED.match(o) and run(NPKCEE, [o, "-c", "one.c", "-o", "/dev/null"], folder).returncode != 0 and run("gcc", [o, "-c", "one.c", "-o", "/dev/null"], folder).returncode == 0
+    with ThreadPoolExecutor(6) as pool:
+        for o, refused in zip(sorted(options), pool.map(refuses, sorted(options))):
+            if refused: wrong.append(f"GCC takes {o}, and npkcee refuses it")
+    return len(options)
+
+
 def main():
     args = sys.argv[1:]
     keep = args[args.index("--keep") + 1] if "--keep" in args else None
@@ -262,7 +362,7 @@ def main():
         mixes.append(m)
     with tempfile.TemporaryDirectory(prefix="npkcee-options-") as folder:
         folder = keep or folder
-        for name, text in {**HEADERS, "sizes.c": SIZES, "functions.c": FUNCTIONS, "at_once.c": AT_ONCE, "large.c": LARGE, "counted.c": COUNTED, **{f"name{i}.c": t + "\n" for i, t in enumerate(NAMES)}}.items():
+        for name, text in {**HEADERS, "sizes.c": SIZES, "functions.c": FUNCTIONS, "at_once.c": AT_ONCE, "large.c": LARGE, "counted.c": COUNTED, "signs.c": SIGNS, "stacks.c": STACKS, "notes.c": NOTES, "powers.c": POWERS, "padded.c": PADDED, "apart.c": APART, "one.c": "int x;\n", **{f"name{i}.c": t + "\n" for i, t in enumerate(NAMES)}}.items():
             os.makedirs(os.path.dirname(f"{folder}/{name}"), exist_ok=True)
             open(f"{folder}/{name}", "w").write(text)
         jobs = [(beside, "instructions", folder, m, instructions) for m in mixes] + [(changed_macros, o.split(), folder) for o in ABOUT_MACROS]
@@ -273,10 +373,18 @@ def main():
         jobs += [(beside, "at_once.c", folder, o.split(), ran("at_once.c")) for o in ("", "-mcx16", "-O2 -march=x86-64-v2", "-O2 -march=native", "-O2 -march=x86-64-v2 -mno-cx16")]
         jobs += [(beside, "large.c", folder, o.split(), ran("large.c")) for o in ("", "-mcmodel=medium", "-mcmodel=large -O2", "-mcmodel=medium -O2 -fno-pie -no-pie", "-mcmodel=medium -static")]
         jobs += [(beside, "counted.c", folder, o.split(), ran("counted.c")) for o in ("-pg", "-O2 -pg", "-O2 -pg -mfentry", "-O2 -p -static", "-O2 -pg -static-pie")]
+        with open(folder + "/letters.c", "wb") as f: f.write(LETTERS)
+        jobs += [(beside, "signs.c", folder, o.split(), ran("signs.c")) for o in ("", "-funsigned-bitfields", "-fno-signed-bitfields -funsigned-char", "-funsigned-bitfields -fsigned-bitfields", "-funsigned-char")]
+        jobs += [(beside, "letters.c", folder, o.split(), ran("letters.c")) for o in ("-finput-charset=ISO-8859-1", "-finput-charset=latin1 -fexec-charset=ISO-8859-1", "-finput-charset=WINDOWS-1252 -fexec-charset=ISO-8859-15")]
+        jobs += [(beside, "powers.c", folder, o.split(), ran("powers.c")) for o in ("", "-mpc32", "-mpc64", "-mpc80", "-mdaz-ftz")] + [(beside, "stacks.c", folder, o.split(), stacks) for o in ("-O0", "-g")]
+        jobs += [(beside, "padded.c", folder, o.split(), padding) for o in ("", "-fpatchable-function-entry=5", "-fpatchable-function-entry=16,11", "-fpatchable-function-entry=3,0")]
+        jobs += [(beside, "apart.c", folder, o.split(), sections) for o in ("", "-ffunction-sections", "-fdata-sections", "-ffunction-sections -fdata-sections -O2", "-ffunction-sections -fno-function-sections")]
+        jobs += [(beside, "notes.c", folder, o.split(), notes) for o in ("-C", "-C -P")]
         change("gcc", [], folder); change(NPKCEE, [], folder)
         with ThreadPoolExecutor(max(2, min(6, os.cpu_count() // 2))) as pool:
             for job in [pool.submit(*j) for j in jobs]: job.result()
-    print(f"{len(jobs)} mixes of options beside GCC, {len(wrong)} wrong")
+        options = all_taken(folder)
+    print(f"{len(jobs)} mixes of options beside GCC, and {options} that GCC lists, {len(wrong)} wrong")
     print("".join(f"  {w}\n" for w in wrong[:12]), end="")
     return bool(wrong)
 

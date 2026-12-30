@@ -557,6 +557,8 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op) {
     QT:ret = raw elem_of(s, said);
     if (!(raw is_void(s, ret)) && !(raw is_complete(s, ret))) { drop err(s, v.loc, TYP + 151i64, `a function can't return a "&{raw type_text(s, ret)}", whose size isn't known`); }
     s.fun = f;
+    s.cpu_here = is (s.decls[f.i].cpu != 0i64) : s.decls[f.i].cpu - 1i64 : s.opt.cpu;
+    s.decls[f.i].cpu = s.cpu_here + 1i64;
     s.fun_count += 1i64;
     s.first_param = op.first;
     s.param_count = op.count;

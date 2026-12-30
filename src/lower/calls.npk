@@ -7,6 +7,7 @@ use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../driver/sanitizers.npk".*;
@@ -14,6 +15,7 @@ use "../sema/convert.npk".*;
 use "../sema/counted.npk".*;
 use "../sema/room.npk".*;
 use "../sema/types.npk".*;
+use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./build.npk".*;
 use "./checks.npk".*;
@@ -129,7 +131,22 @@ func:count_at = int64(Session->:s, ExprId:e, Loc:loc) never fails {
     pass is (room.i == 0i64) : raw number_m(s, M_I64, -1i64) : raw value(s, room);
 };
 
+// Without SSE there's no register for a floating-point number to be passed or returned in, and the C library's functions expect it in one all the same.
+pub func:check_registers = NIL(Session->:s, How:h, Loc:loc) never fails {
+    if (!s.opt.no_sse2 && !s.opt.no_x87) { pass NIL; }
+    bool:sse = h.sse > 0i64 && (s.opt.no_sse || h.t1 == M_F64 || h.t2 == M_F64);
+    if (!sse && !(s.opt.no_x87 && h.t1 == M_F80 && h.way != Way.Memory)) { pass NIL; }
+    pass raw err(s, loc, TYP + 331i64, "a floating-point number is passed or returned here, and that needs a register which the options say isn't there");
+};
+
+// The function that's being made is for processors without what `what` needs.
+pub func:not_here = NIL(Session->:s, Loc:loc, string:what) never fails {
+    pass raw err(s, loc, TYP + 333i64, `&{what} needs instructions that this function isn't made for: an option such as -mavx2 allows them, and so does the attribute target("avx2")`);
+};
+
 pub func:call = int64(Session->:s, Expr:x) never fails {
+    bool:tail = s.cir.tail;
+    s.cir.tail = false;
     int64:n = raw called(s, x);
     int64:copy = is (n != 0i64) : raw copy_for(s, x, n) : -1i64;
     int64:to = is (copy >= 0i64) : s.copies[copy].decl : (is (n != 0i64) : raw marker(s, n, x.loc) : 0i64);
@@ -137,11 +154,13 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     TypeDesc:d = raw desc(s, fty);
     QT:ret = raw unqual(d.elem);
     How:back = raw how(s, ret, true);
+    drop check_registers(s, back, x.loc);
+    if (n != 0i64 && s.decls[n].inline_always && s.decls[n].cpu != 0i64 && ((s.decls[n].cpu - 1i64) & ~s.cpu_here) != 0i64) { drop not_here(s, x.loc, `"&{raw name_of(s, s.decls[n].name)}"`); }
     int64:f = is (to != n) : raw global_address(s, to) : raw value(s, x.a);
     List<Pass>:args = raw list_init::<Pass>(x.count + 2i64);
     int64:room = 0i64;
     if (back.way == Way.Memory) {
-        room = raw slot_address(s, raw new_slot(s, back.size, back.align, 0i64, 0i64));
+        room = is (tail) : s.cir.back_as : raw slot_address(s, raw new_slot(s, back.size, back.align, 0i64, 0i64));
         Pass:p = raw pass_of(room, M_PTR);
         p.sret = back.size;
         p.align = back.align;
@@ -160,6 +179,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         if (i == writes_to) { where_to = v; }
         if (i < 62i64 && ((s.decls[n].nonnull >> i) & 1i64) == 1i64 && raw is_pointer(s, s.exprs[e.i].ty) && raw wants(s, SAN_NONNULL_ARG)) { drop check_argument(s, n, i, v, s.exprs[e.i].loc); }
         How:h = raw take(@left, raw how(s, s.exprs[e.i].ty, false));
+        drop check_registers(s, h, s.exprs[e.i].loc);
         drop push_argument(s, @args, v, h);
     }
     c.sig.real = raw is_real(s, x.a);
@@ -203,6 +223,16 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     c.count = args.count;
     c.loc = x.loc;
     for (int64:i in 0i64...args.count) { drop list_push(@s.cir.args, args[i]); }
+    if (tail) {
+        drop undo_to(s, 0i64);          // the variables of blocks are gone before that
+        c.sig.tail = true;
+        Ins:out = raw step(IOp.Ret, c.ty, raw add(s, c), 0i64);
+        out.ty2 = c.ty2;
+        out.n = 1i64;
+        if (out.ty == M_NONE) { out.a = 0i64; }
+        drop end_with(s, out);
+        pass 0i64;
+    }
     int64:r = raw add_call(s, c);
     if (copy >= 0i64) { drop calls_copy(s, copy, x.loc); }
     if (c.sig.noreturn && raw wants(s, SAN_UNREACHABLE)) { drop tell_unreachable(s, x.loc); }
@@ -246,6 +276,22 @@ pub func:call_with_address = NIL(Session->:s, DeclId:f, int64:at) never fails {
     c.sig.nothrow = s.decls[f.i].nothrow;
     drop list_push(@s.cir.args, raw pass_of(at, M_PTR));
     discard(raw add_call(s, c));
+    pass NIL;
+};
+
+// `return f(x);` with the attribute `musttail`. What has to be cleaned up after the call would make that impossible.
+pub func:return_call = NIL(Session->:s, ExprId:e, Loc:loc) never fails {
+    int64:u = s.cir.undo_now;
+    while (u != 0i64) unbounded {               // the chain ends
+        int64:d = s.cir.undo[u].decl;
+        if (s.decls[d].cleanup.i != 0i64 || raw is_variable(s, s.decls[d].ty)) { pass raw err(s, loc, TYP + 332i64, "musttail can't be done here, since something has to be cleaned up after the call"); }
+        u = s.cir.undo[u].outer;
+    }
+    ExprId:p = e;
+    while (s.exprs[p.i].op == EOp.Cast) unbounded { p = s.exprs[p.i].a; }          // to the same type, and the tree ends
+    s.cir.tail = true;
+    discard(raw value(s, p));
+    s.cir.tail = false;
     pass NIL;
 };
 
@@ -300,7 +346,7 @@ pub func:next_argument = int64(Session->:s, Expr:x) never fails {
     int64:m = raw machine(s, x.ty);
     int64:at = 0i64;
     if (h.way == Way.Nothing) { pass raw slot_address(s, raw new_slot(s, h.size, h.align, 0i64, 0i64)); }
-    if (h.way == Way.Memory || h.whole + h.sse == 0i64) { at = raw from_stack(s, list, h); }
+    if (h.way == Way.Memory || h.whole + h.sse == 0i64 || h.size == 32i64 && h.sse == 1i64) { at = raw from_stack(s, list, h); }
     else {
         int64:found_at = raw scratch(s, M_PTR);
         int64:saved = raw new_block(s);

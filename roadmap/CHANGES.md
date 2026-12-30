@@ -421,3 +421,20 @@ The documents in [research/](../research) are the plan as it was written, and st
     - **`-fprofile-generate` and `-fprofile-use`** let the optimizer go by what a program did when it was run. They take LLVM's passes and its library `libclang_rt.profile`. The program writes to the folder that it was compiled in, wherever it's run, and `-fprofile-use` looks there and puts it together by itself, so it's as easy as with GCC.
     - **`-finstrument-functions`** calls `__cyg_profile_func_enter` and `__cyg_profile_func_exit`, also for functions that end up inside others, with `-finstrument-functions-exclude-function-list=` and `-exclude-file-list=`.
     - `tests/coverage.py` is new: gcov's numbers for each line, against GCC's.
+137. **Options that were refused or passed over.** `tests/options.py` now goes through all of the 2,500 that GCC lists. npkcee takes every one that GCC does, but for some 80 that are for another machine or debug format, or that would change what a program does.
+    - *Quiet until now:* **`-ffunction-sections` and `-fdata-sections`** did nothing, so `-Wl,--gc-sections` left everything in a program. Each function and variable has a section of its own now.
+    - *Quiet until now:* **`'\u00e9'`**, a character constant with a universal character name, had a wrong value.
+    - **`-C` and `-CC`** keep comments with `-E`. As with Clang those in a macro's call are left out, and with `-CC` those in a macro too.
+    - **`-finput-charset=` and `-fexec-charset=`** with ISO-8859-1, ISO-8859-15, Windows-1252 and ASCII, besides UTF-8.
+    - **`-funsigned-bitfields`**, `-fno-dollars-in-identifiers`, `-fpcc-struct-return`, `-fvisibility=protected`, `-funreachable-traps`, `-fstack-check`, `-mpc32`, `-mpc64`, `-mpc80`, `-mdaz-ftz` and `-fopenmp-simd`.
+    - **`-fstack-usage`** writes how much of the stack each function takes, in a `.su` file.
+    - **For kernels**: `-mno-sse`, `-mno-sse2`, `-mno-mmx`, `-mno-80387`, `-msoft-float`, `-mgeneral-regs-only`, `-mpreferred-stack-boundary=`, `-mstack-protector-guard=` and its siblings, `-mindirect-branch=`, `-mfunction-return=thunk-extern`, `-mharden-sls=`, `-fpatchable-function-entry=` and the attribute of that name. Without SSE a floating-point number that would have to go in one of its registers is an error, as with GCC.
+    - An option that's for C++ or another language gets GCC's warning, and no error. GNU's long names, such as `--comments` and `--trigraphs`, are known.
+138. **`R"(…)"`, GNU's raw strings,** in GNU's modes from C99 on, with every prefix, over more than one line, and in macros.
+139. **The attribute `musttail`**: `__attribute__((musttail)) return f(x);` promises that `f` takes the place of its caller on the stack. LLVM can do that where both functions take and return the same, and otherwise it's an error. An attribute can stand before any statement of a block now.
+140. **AVX, AVX2, FMA and F16C.** Until now a program was told that they aren't there, whatever `-march=` said.
+    - `<immintrin.h>` has all 410 of their functions, and what was missing of MMX. `tests/avx.py` is new: each of them gives what Clang's gives.
+    - `-mavx2` and its like, and each `-march=` for a processor that has them, let LLVM use them anywhere, and `__AVX2__` and the other macros say so. `-march=native` makes full use of a processor up to there. AVX-512 is still passed over.
+    - A vector of 32 bytes goes in one register then, also out of a struct or union, as with GCC. `tests/abi.py --avx` has such functions called between npkcee's code, GCC's and Clang's. One case is as with Clang and not as with GCC: such a vector as a named parameter of a function with `...`, which LLVM passes in memory.
+    - **The attribute `target`** and **`#pragma GCC target`**, with `push_options`, `pop_options` and `reset_options`, are for single functions, and change the macros. *Quiet until now:* they did nothing. A function that's always inlined and needs more than the one that it's called from is an error, as with GCC.
+    - `__builtin_cpu_supports` knows all of GCC's names now, also `"f16c"`, `"sha"` and `"x86-64-v3"`.

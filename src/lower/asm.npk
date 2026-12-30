@@ -12,6 +12,7 @@ use "../contracts/cir.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../driver/processor.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/types.npk".*;
@@ -263,6 +264,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
         Wanted:w = raw constraint(s, x, o, true, s.exprs[o.e.i].loc);
         Place:p = raw place_of(s, o.e);
         int64:m = raw asm_machine(s, p.ty);
+        if (raw is_vector(s, p.ty) && raw size_of(s, p.ty) == 32i64 && (s.cpu_here & CPU_AVX) == 0i64) { drop not_here(s, x.loc, "an operand of this asm"); }
         if (list.len > 0i64) { list = list + ","; }
         list = list + "=" + w.text;
         if (w.memory || m == M_NONE) {

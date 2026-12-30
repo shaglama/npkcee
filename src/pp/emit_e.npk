@@ -101,7 +101,7 @@ pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
             fresh = true;
             if (t.kind != Tok.PragmaLine) { for (int64:i in 1i64...p.column) { relay nio_put(out, " "); } }
         }
-        else if ((t.flags & AFTER_WS) != 0i64 || !fresh && raw would_join(s, last, t)) { relay nio_put(out, " "); }
+        else if ((t.flags & AFTER_WS) != 0i64 || !fresh && last.kind != Tok.Comment && t.kind != Tok.Comment && raw would_join(s, last, t)) { relay nio_put(out, " "); }
         pragma = t.kind == Tok.PragmaLine;
         if (pragma) {
             relay nio_put(out, (is ((t.flags & STRINGIFY) != 0i64) : "#" : "#pragma ") + raw text_of(s, t.at, t.len) + "\n");
@@ -117,6 +117,7 @@ pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
             }
         }
         else { relay nio_put(out, raw text_of(s, t.at, t.len)); }
+        if (t.kind == Tok.Comment || t.kind == Tok.Str) { for (int64:i in t.at...t.at + t.len) { if (s.text[i] == 10u8) { line += 1i64; } } }
         fresh = false;
         last = t;
     }

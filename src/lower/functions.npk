@@ -103,6 +103,7 @@ func:receive_rooms = NIL(Session->:s, int64:f) never fails {
 
 pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     drop fresh_code(s);
+    if (s.decls[f.i].cpu != 0i64) { s.cpu_here = s.decls[f.i].cpu - 1i64; }
     int64:notes = s.dbg.own.count;
     if (s.opt.debug) {
         s.cir.function = raw open_function(s, f);
@@ -112,12 +113,14 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     drop start_block(s, raw new_block(s));
     QT:ret = raw unqual(raw elem_of(s, s.decls[f.i].ty));
     How:back = raw how(s, ret, true);
+    drop check_registers(s, back, s.decls[f.i].loc);
     if (back.way == Way.Memory) {
         int64:p = raw new_param(s, M_PTR);
         s.cir.params[0i64].sret = back.size;
         s.cir.params[0i64].align = back.align;
         if (!s.decls[f.i].naked) {
             s.cir.back = raw new_slot(s, 8i64, 8i64, M_PTR, 0i64);
+            s.cir.back_as = p;
             drop store_m(s, raw slot_address(s, s.cir.back), p, 8i64, false);
         }
     }
@@ -135,6 +138,7 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         }
     }
     else {
+        for (int64:i in 0i64...(is (s.opt.no_sse2 || s.opt.no_x87) : s.param_count : 0i64)) { Decl:p = s.decls[s.pdecls[s.first_param + i].i]; drop check_registers(s, raw how(s, raw unqual(p.ty), false), p.loc); }
         for (int64:i in 0i64...s.param_count) { drop receive(s, s.pdecls[s.first_param + i], @left, s.decls[f.i].old_style); }
         drop receive_rooms(s, f.i);
     }

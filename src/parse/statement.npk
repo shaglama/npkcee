@@ -243,9 +243,24 @@ func:rest_of_for = StmtId(Session->:s, Loc:loc) {
 
 // --- return ----------------------------------------------------------------------------------------------------------
 
+// The attribute `musttail`: the function that's called takes the place of this one on the stack. LLVM can promise that if both take the same and
+// return the same.
+func:check_tail = bool(Session->:s, ExprId:e, ExprId:returned, Loc:loc) never fails {
+    if (raw is_bad_expr(s, e) || raw is_bad_expr(s, returned)) { pass false; }
+    if (s.exprs[e.i].op != EOp.Call) { drop err(s, loc, TYP + 332i64, "musttail is for a return of what a call gives, and of nothing else"); pass false; }
+    TypeDesc:own = raw desc(s, s.decls[s.fun.i].ty);
+    TypeDesc:other = raw desc(s, raw elem_of(s, raw type_of(s, s.exprs[e.i].a)));
+    bool:fine = own.proto == Proto.Fixed && other.proto == Proto.Fixed && own.count == other.count && raw compatible(s, raw unqual(own.elem), raw unqual(other.elem));
+    if (fine) { for (int64:i in 0i64...own.count) { if (!(raw compatible(s, raw unqual(s.params[own.first + i]), raw unqual(s.params[other.first + i])))) { fine = false; } } }
+    if (!fine) { drop err(s, loc, TYP + 332i64, "npkcee can only do what musttail asks for where the function that's called takes and returns the same as this one"); pass false; }
+    pass true;
+};
+
 func:return_statement = StmtId(Session->:s, Loc:loc) {
     Stmt:st = raw new_stmt(SOp.Return, loc);
     QT:ret = raw elem_of(s, s.decls[s.fun.i].ty);
+    bool:tail = s.tail_wanted;
+    s.tail_wanted = false;
     if (!(raw at(s, Tok.Semi))) {
         ExprId:e = raw value_of(s, relay expression(s));
         drop doubt_order(s, e);
@@ -255,6 +270,7 @@ func:return_statement = StmtId(Session->:s, Loc:loc) {
             st.a = raw cast_to(s, e, raw plain(T_VOID));
         }
         else { st.a = raw assign_to(s, e, ret, "what's returned"); }
+        if (tail && raw check_tail(s, e, st.a, loc)) { st.n = 1i64; }
     }
     else if (!(raw is_void(s, ret))) { drop once_fine(s, loc, is (s.opt.c89) : " return-mismatch return-type all " : OLD_RETURN + "", TYP + 135i64, `this function returns a "&{raw type_text(s, ret)}", and there's nothing here`); }
     relay expect(s, Tok.Semi, `";"`);
@@ -387,7 +403,7 @@ func:block_item = NIL(Session->:s, Chain->:c) {
     Spec:before = raw no_spec(s.tok.loc);       // what comes first can belong to a declaration, and to a statement too
     while (true) unbounded {
         if (raw accept(s, Tok.KwExtension)) { continue; }
-        if (!(raw at(s, Tok.LBracket)) || (raw peek(s)).kind != Tok.LBracket) { break; }
+        if (!(raw at(s, Tok.KwAttribute)) && (!(raw at(s, Tok.LBracket)) || (raw peek(s)).kind != Tok.LBracket)) { break; }
         relay attributes(s, @before.at);
     }
     // `T: x;` is a label even when T is a type.
@@ -404,6 +420,7 @@ func:block_item = NIL(Session->:s, Chain->:c) {
         pass raw link(s, c, raw add_stmt(s, goes));
     }
     s.in_list = true;
+    s.tail_wanted = before.at.tail && raw at(s, Tok.KwReturn);
     StmtId:st = relay statement(s);
     drop link(s, c, st);
     pass NIL;
@@ -620,6 +637,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
                 Attrs:a = raw no_attrs();
                 relay attributes(s, @a);
                 if (a.falls && raw accept(s, Tok.Semi)) { Stmt:goes = raw new_stmt(SOp.Empty, loc); goes.n = 1i64; pass raw add_stmt(s, goes); }
+                s.tail_wanted = a.tail && raw at(s, Tok.KwReturn);
                 pass relay statement(s);
             }
         },

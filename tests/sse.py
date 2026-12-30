@@ -10,7 +10,7 @@ the largest and the smallest. A number that has to be a constant is tried with a
 import os, random, re, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-NOT_THESE = {"undefined_ps", "undefined_pd", "undefined_si128", "sfence", "lfence", "mfence", "pause", "getcsr", "setcsr", "clflush"}
+NOT_THESE = {"undefined_ps", "undefined_pd", "undefined_si128", "sfence", "lfence", "mfence", "pause", "getcsr", "setcsr", "clflush", "monitor", "mwait"}
 MACROS = {"shuffle_ps": ("__m128", ["__m128", "__m128"], range(0, 256, 5)), "shuffle_pd": ("__m128d", ["__m128d", "__m128d"], range(4)),
           "shuffle_epi32": ("__m128i", ["__m128i"], range(0, 256, 7)), "shufflelo_epi16": ("__m128i", ["__m128i"], range(0, 256, 7)),
           "shufflehi_epi16": ("__m128i", ["__m128i"], range(0, 256, 7)), "slli_si128": ("__m128i", ["__m128i"], range(18)), "srli_si128": ("__m128i", ["__m128i"], range(18)),

@@ -11,6 +11,7 @@ use "../contracts/session.npk".*;
 use "../lex/literals.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/types.npk".*;
+use "../source/charsets.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./tokens.npk".*;
@@ -21,24 +22,16 @@ func:put = NIL(Session->:s, int64:v, int64:width) never fails {
     pass NIL;
 };
 
-func:put_character = NIL(Session->:s, int64:c, int64:width) never fails {
+func:put_character = NIL(Session->:s, int64:c, int64:width, Charset:in_set, Loc:loc) never fails {
     if (width == 4i64) { pass raw put(s, c, 4i64); }
     if (width == 2i64) {
         if (c < 65536i64) { pass raw put(s, c, 2i64); }
         drop put(s, 55296i64 + ((c - 65536i64) >> 10i64), 2i64);
         pass raw put(s, 56320i64 + ((c - 65536i64) & 1023i64), 2i64);
     }
-    if (c < 128i64) { pass raw put(s, c, 1i64); }
-    if (c < 2048i64) { drop put(s, 192i64 | (c >> 6i64), 1i64); }
-    else {
-        if (c < 65536i64) { drop put(s, 224i64 | (c >> 12i64), 1i64); }
-        else {
-            drop put(s, 240i64 | (c >> 18i64), 1i64);
-            drop put(s, 128i64 | ((c >> 12i64) & 63i64), 1i64);
-        }
-        drop put(s, 128i64 | ((c >> 6i64) & 63i64), 1i64);
-    }
-    pass raw put(s, 128i64 | (c & 63i64), 1i64);
+    Encoded:e = raw encoded(in_set, c);
+    if (e.count == 0i64) { drop err(s, loc, LEX + 32i64, "a character in this string isn't there in the character set that -fexec-charset= names"); }
+    pass raw put(s, e.bytes, e.count);
 };
 
 // The bytes of the strings that the parser is at, with a zero element at the end.
@@ -62,9 +55,18 @@ func:read_strings = StrLit(Session->:s, Prefix->:which) never fails {
         Token:t = parts[i];
         int64:p = t.at + raw prefix_length(raw prefix_of(s, t)) + 1i64;
         int64:stop = t.at + t.len - 1i64;
+        bool:is_raw = raw is_raw_string(s, t);
+        if (is_raw) {
+            // R"mark( ... )mark"
+            int64:mark = 0i64;
+            p += 1i64;
+            while (p + mark < stop && s.text[p + mark] != 40u8) decreases stop - p - mark { mark += 1i64; }
+            p = p + mark + 1i64;
+            stop = stop - mark - 1i64;
+        }
         while (p < stop) decreases stop - p {
-            Unit:u = raw unit_at(s, p, width, t.loc);
-            if (u.code_point) { drop put_character(s, u.value, width); } else { drop put(s, u.value, width); }
+            Unit:u = is (is_raw) : raw utf8_at(s, p) : raw unit_at(s, p, width, t.loc);
+            if (u.code_point) { drop put_character(s, u.value, width, is (prefix == Prefix.Utf8) : Charset.Utf8 : s.opt.strings_in, t.loc); } else { drop put(s, u.value, width); }
             p = u.next;
         }
     }

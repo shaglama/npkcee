@@ -11,6 +11,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../contracts/source.npk".*;
 use "../contracts/words.npk".*;
+use "../driver/processor.npk".*;
 use "../lex/literals.npk".*;
 use "../sema/linker_names.npk".*;
 use "../source/clock.npk".*;
@@ -346,8 +347,8 @@ func:unknown = NIL(Session->:s, string:name, Loc:loc) never fails {
 
 // The ones after `GCC` that npkcee does nothing with, and that only ask for speed or are for C++.
 func:one_of_gnus = bool(string:t) never fails {
-    string[11]:known = [ "optimize", "push_options", "pop_options", "reset_options", "target", "ivdep", "unroll", "novector", "java_exceptions", "interface", "implementation" ];
-    for (int64:i in 0i64...11i64) { if (raw t.eq(known[i])) { pass true; } }
+    string[7]:known = [ "optimize", "ivdep", "unroll", "novector", "java_exceptions", "interface", "implementation" ];
+    for (int64:i in 0i64...7i64) { if (raw t.eq(known[i])) { pass true; } }
     pass false;
 };
 
@@ -376,6 +377,7 @@ func:pragma = NIL(Session->:s) never fails {
             if (w == Word.SystemHeader) { if (s.now.file.i == NO_FILE.i) { s.files[NO_FILE.i].system = true; } else { drop system_from_here(s, t.loc); } }
             if (w == Word.Visibility) { drop visibility(s); }
             if (w == Word.Poison) { drop poison(s); }
+            if (w == Word.Target || w == Word.PushOptions || w == Word.PopOptions || w == Word.ResetOptions) { drop options_pragma(s, w, t.loc); }
             if (w == Word.Warn || w == Word.Err) { drop complain(s, w, t.loc); }
             if (w == Word.Diagnostic) { drop diagnostic(s, t.loc); }
             if (w == Word.Dependency) { drop dependency(s, t.loc); }
@@ -397,6 +399,43 @@ func:pragma = NIL(Session->:s) never fails {
 };
 
 // #pragma STDC FENV_ACCESS ON: C17 7.6.1. The other two say what's so anyway, or what npkcee doesn't do.
+// The macros that tell a program what its processor has, as it is now. All of them were defined at the start.
+pub func:show_cpu = NIL(Session->:s) never fails {
+    int64:i = 0i64;
+    while ((raw cpu_macro(i)).len > 0i64) unbounded {           // the list ends
+        SymId:name = raw intern(s, raw cpu_macro(i));
+        if (s.cpu_ids.count <= i) { drop list_push(@s.cpu_ids, s.syms[name.i].macro_id.i); }
+        s.syms[name.i].macro_id = MacroId{ i: is ((s.opt.cpu >> i & 1i64) != 0i64) : s.cpu_ids[i] : 0i64 };
+        i += 1i64;
+    }
+    pass NIL;
+};
+
+// #pragma GCC target("avx2,bmi"), for the functions that come next, and the three that put such things away and get them back.
+func:options_pragma = NIL(Session->:s, Word:which, Loc:loc) never fails {
+    pick (which) {
+        (Word.PushOptions) { drop list_push(@s.cpu_before, s.opt.cpu); pass NIL; },
+        (Word.PopOptions) {
+            if (s.cpu_before.count == 0i64) { drop warn(s, loc, PP + 65i64, "there's no #pragma GCC push_options for this pop_options"); pass NIL; }
+            s.opt.cpu = s.cpu_before[s.cpu_before.count - 1i64];
+            drop list_truncate(@s.cpu_before, s.cpu_before.count - 1i64);
+        },
+        (Word.ResetOptions) { s.opt.cpu = s.base_cpu; },
+        (*) {
+            string:all = "";
+            Token:t = raw lex(s);
+            while (t.kind != Tok.Newline && t.kind != Tok.Eof) unbounded {          // the line has an end
+                if (t.kind == Tok.Str) { all = all + (is (all.len > 0i64) : "," : "") + (string_slice(raw spelling(s, t), 1i64, t.len - 1i64) ?| ""); }
+                t = raw lex(s);
+            }
+            string:unknown = "";
+            s.opt.cpu = raw cpu_after(s.opt.cpu, all, @unknown);
+            if (unknown.len > 0i64) { drop warn(s, loc, PP + 65i64, `npkcee doesn't know the "&{unknown}" in this #pragma GCC target`); }
+        }
+    }
+    pass raw show_cpu(s);
+};
+
 func:standard_pragma = NIL(Session->:s) never fails {
     Token:what = raw lex(s);
     if (what.kind != Tok.Ident || !(raw sym_reads(s, what.sym, "FENV_ACCESS"))) {
@@ -424,7 +463,7 @@ func:whose = Whose(Session->:s) never fails {
     s.keep_unknown = false;
     s.now = was;
     bool:of_macros = w == Word.PushMacro || w == Word.PopMacro;
-    bool:for_both = second == Word.Diagnostic;
+    bool:for_both = second == Word.Diagnostic || second == Word.Target || second == Word.PushOptions || second == Word.PopOptions || second == Word.ResetOptions;
     bool:ours = w == Word.Once || of_macros || for_both || second == Word.SystemHeader || second == Word.Poison || second == Word.Warn || second == Word.Err || second == Word.Dependency;
     pass Whose{
         ours: ours, passed: s.opt.keep_pragmas && (!ours || for_both || of_macros && s.opt.keep_defines),

@@ -1,0 +1,62 @@
+// -fstack-usage: a file that says how many bytes of the stack each function takes, as GCC writes it. LLVM's llc notes how many it is, and
+// npkcee_core which function that's about and where it's from.
+
+mod:usage;
+
+func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
+func:starts = bool(string:t, string:with_what) never fails { pass t.len >= with_what.len && raw with_what.eq(string_slice(t, 0i64, with_what.len) ?| ""); };
+
+func:line_end = int64(string:t, int64:from) never fails {
+    int64:at = from;
+    while (at < t.len && t.ptr[at] != 10u8) decreases t.len - at { at += 1i64; }
+    pass at;
+};
+
+// What comes after the first `:` of a line, without the spaces and the quotes around it.
+func:said_in = string(string:line) never fails {
+    int64:from = 0i64;
+    while (from < line.len && line.ptr[from] != 58u8) decreases line.len - from { from += 1i64; }
+    from += 1i64;
+    while (from < line.len && (line.ptr[from] == 32u8 || line.ptr[from] == 39u8 || line.ptr[from] == 34u8)) decreases line.len - from { from += 1i64; }
+    int64:stop = line.len;
+    while (stop > from && (line.ptr[stop - 1i64] == 39u8 || line.ptr[stop - 1i64] == 34u8)) decreases stop { stop -= 1i64; }
+    pass is (from >= line.len) : "" : raw part(line, from, stop);
+};
+
+func:number = int64(string:t) never fails {
+    int64:v = 0i64;
+    for (int64:i in 0i64...t.len) { if (t.ptr[i] >= 48u8 && t.ptr[i] <= 57u8 && v < 100000000000000i64) { v = v * 10i64 + (t.ptr[i] => int64) - 48i64; } }
+    pass v;
+};
+
+// A line for each function that llc has `notes` of. `functions` has its name for the linker, a tab, and what to write, up to the size and after it.
+pub func:usage_text = string(string:notes, string:functions) never fails {
+    List<string>:names = raw list_init::<string>(16i64);
+    List<int64>:sizes = raw list_init::<int64>(16i64);
+    int64:at = 0i64;
+    string:name = "";
+    while (at < notes.len) decreases notes.len - at {
+        int64:stop = raw line_end(notes, at);
+        string:line = raw part(notes, at, stop);
+        at = stop + 1i64;
+        if (raw starts(line, "Function:")) { name = raw said_in(line); }
+        if (raw starts(line, "  - NumStackBytes:")) { drop list_push(@names, name + ""); drop list_push(@sizes, raw number(raw said_in(line))); }
+    }
+    string:t = "";
+    at = 0i64;
+    while (at < functions.len) decreases functions.len - at {
+        int64:stop = raw line_end(functions, at);
+        string:line = raw part(functions, at, stop);
+        at = stop + 1i64;
+        int64[2]:tabs = [ line.len, line.len ];
+        int64:n = 0i64;
+        for (int64:i in 0i64...line.len) { if (line.ptr[i] == 9u8 && n < 2i64) { tabs[n] = i; n += 1i64; } }
+        if (n < 2i64) { continue; }
+        string:own = raw part(line, 0i64, tabs[0i64]);
+        for (int64:k in 0i64...names.count) {
+            // With the address of where it goes back to, which LLVM doesn't count and GCC does.
+            if (raw names[k].eq(own)) { t = t + raw part(line, tabs[0i64] + 1i64, tabs[1i64] + 1i64) + `&{sizes[k] + 8i64}` + raw part(line, tabs[1i64], line.len) + "\n"; }
+        }
+    }
+    pass t;
+};

@@ -109,13 +109,77 @@ pub func:check_poison = NIL(Session->:s, Token:t) never fails {
 
 func:has_unicode = bool(Session->:s) never fails { pass !s.opt.c89 && (s.opt.gnu || s.opt.std >= 11i64); };
 
+// R, LR, uR, UR or u8R.
+func:is_raw_prefix = bool(Session->:s, int64:at, int64:len) never fails {
+    uint8:c = s.text[at];
+    pass len == 1i64 || len == 2i64 && (c == 76u8 || c == 117u8 || c == 85u8) || len == 3i64 && c == 117u8 && s.text[at + 1i64] == 56u8;
+};
+
+// R"mark(...)mark", which can go over lines. Nothing in it is an escape, and a \ at the end of a line stays there: the text has such lines joined, and where
+// that was is known by where its lines begin. The whole of it is put at the end of the text then, as it was.
+func:raw_string = Token(Session->:s, int64:flags, int64:at, int64:quote) never fails {
+    int64:mark = 0i64;
+    while (mark < 17i64 && s.text[quote + 1i64 + mark] != 40u8) decreases 17i64 - mark {
+        uint8:c = s.text[quote + 1i64 + mark];
+        if (c == 32u8 || c == 41u8 || c == 92u8 || c == 34u8 || c >= 9u8 && c <= 13u8) { mark = 16i64; }
+        mark += 1i64;
+    }
+    if (mark >= 17i64) {
+        if (!s.keep_unknown) { drop err(s, raw here(s, quote), LEX + 33i64, "between the quote of a raw string and its ( there can be 16 characters at most, and no blank, \\ or )"); }
+        pass raw made(s, Tok.Other, flags, NO_SYM, at, quote + 1i64 - at);
+    }
+    int64:p = quote + mark + 2i64;
+    int64:stop = 0i64;
+    while (p < s.now.stop && stop == 0i64) decreases s.now.stop - p {
+        if (s.text[p] == 41u8 && s.text[p + 1i64 + mark] == 34u8) {
+            bool:same = true;
+            for (int64:i in 0i64...mark) { if (s.text[p + 1i64 + i] != s.text[quote + 1i64 + i]) { same = false; } }
+            if (same) { stop = p + mark + 2i64; }
+        }
+        p += 1i64;
+    }
+    if (stop == 0i64) {
+        if (!s.keep_unknown) { drop err(s, raw here(s, quote), LEX + 34i64, "this raw string is never closed"); }
+        pass raw made(s, Tok.Other, flags, NO_SYM, at, s.now.stop - 1i64 - at);
+    }
+    // Were any of its lines joined?
+    bool:joined = false;
+    if (s.now.file.i != 0i64) {
+        int64:base = s.files[s.now.file.i].at;
+        int64:first = s.files[s.now.file.i].first_line;
+        int64:low = first;
+        int64:high = first + s.files[s.now.file.i].line_count;
+        while (low < high) decreases high - low { int64:mid = low + (high - low) / 2i64; if (s.lines[mid] + base <= at) { low = mid + 1i64; } else { high = mid; } }
+        int64:line = low;
+        int64:end_of_lines = first + s.files[s.now.file.i].line_count;
+        for (int64:k in line...end_of_lines) { if (s.lines[k] + base >= stop) { break; } if (s.text[s.lines[k] + base - 1i64] != 10u8) { joined = true; } }
+        if (joined) {
+            int64:to = s.text.count;
+            int64:k = line;
+            for (int64:i in at...stop) {
+                while (k < end_of_lines && s.lines[k] + base == i) unbounded {
+                    if (s.text[i - 1i64] != 10u8) { drop list_push(@s.text, 92u8); drop list_push(@s.text, 10u8); }
+                    k += 1i64;
+                }
+                drop list_push(@s.text, s.text[i]);
+            }
+            Token:t = raw made(s, Tok.Str, flags, NO_SYM, at, stop - at);
+            t.at = to;
+            t.len = s.text.count - to;
+            drop list_push(@s.text, 10u8);
+            pass t;
+        }
+    }
+    pass raw made(s, Tok.Str, flags, NO_SYM, at, stop - at);
+};
+
 func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
     uint64:h = HASH_START;
     int64:p = at;
     bool:numbered = false;                      // some letter is written as a number
     while (true) unbounded {                    // the text ends with a newline
         uint8:c = s.text[p];
-        if (raw in_name(c) && !(c == 36u8 && s.opt.assembly)) { h = raw hash_byte(h, c); p += 1i64; continue; }
+        if (raw in_name(c) && !(c == 36u8 && (s.opt.assembly || s.opt.no_dollars))) { h = raw hash_byte(h, c); p += 1i64; continue; }
         if (c != 92u8) { break; }
         int64:n = raw universal(s, p);
         if (n == 0i64) { break; }
@@ -123,6 +187,8 @@ func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
         p += n;
     }
     uint8:next = s.text[p];
+    // GCC has R"(...)" in GNU's modes from C99 on.
+    if (next == 34u8 && s.text[p - 1i64] == 82u8 && s.opt.gnu && !s.opt.c89 && raw is_raw_prefix(s, at, p - at)) { pass raw raw_string(s, flags, at, p); }
     if (next == 34u8 || next == 39u8) {
         // L"", and with C11 and GNU's C99 u"", U"" and u8"" too, and u8'' from C23 on. Before that they're names, which can be macros.
         uint8:c = s.text[at];
@@ -227,6 +293,21 @@ struct:Blank = { int64:pos; int64:flags; };
 
 fixed string:IN_COMMENT = " comment comments all ";
 
+func:at_comment = bool(Session->:s, int64:p) never fails {
+    if (s.text[p] != 47u8) { pass false; }
+    // `a //**/ b` divides in C90, which has only the other kind.
+    pass s.text[p + 1i64] == 42u8 || s.text[p + 1i64] == 47u8 && !(s.opt.c89 && !s.opt.gnu && s.text[p + 2i64] == 42u8);
+};
+
+// For -C a comment is a token.
+func:comment_token = Token(Session->:s, int64:flags, int64:at) never fails {
+    bool:long = s.text[at + 1i64] == 42u8;
+    int64:q = at + 2i64;
+    while (q < s.now.stop && !(is (long) : s.text[q] == 42u8 && s.text[q + 1i64] == 47u8 : s.text[q] == 10u8)) decreases s.now.stop - q { q += 1i64; }
+    if (long && q >= s.now.stop) { drop err(s, raw here(s, at), LEX + 2i64, "this comment is never closed"); }
+    pass raw made(s, Tok.Comment, flags, NO_SYM, at, is (q >= s.now.stop) : s.now.stop - at : q - at + (is (long) : 2i64 : 0i64));
+};
+
 // Past the white space and comments. In a directive it stops at the end of the line.
 func:skip_blank = Blank(Session->:s, int64:from, int64:given) never fails {
     int64:p = from;
@@ -239,6 +320,7 @@ func:skip_blank = Blank(Session->:s, int64:from, int64:given) never fails {
             p += 1i64;
             flags = AT_BOL;
         }
+        else if (s.opt.comments && !s.in_directive && raw at_comment(s, p)) { break; }
         else if (c == 47u8 && s.text[p + 1i64] == 42u8) {
             int64:q = p + 2i64;
             while (q < s.now.stop && !(s.text[q] == 42u8 && s.text[q + 1i64] == 47u8)) decreases s.now.stop - q {
@@ -277,10 +359,11 @@ pub func:lex = Token(Session->:s) never fails {
         pass Token{ kind: is (s.in_directive) : Tok.Newline : Tok.Eof, flags: b.flags, sym: NO_SYM, at: p, len: 0i64, loc: raw here(s, p) };
     }
     uint8:c = s.text[p];
-    if (c == 36u8 && s.opt.assembly) { pass raw made(s, Tok.Other, b.flags, NO_SYM, p, 1i64); }
+    if (c == 36u8 && (s.opt.assembly || s.opt.no_dollars)) { pass raw made(s, Tok.Other, b.flags, NO_SYM, p, 1i64); }
     if (raw starts_name(c)) { pass raw name_token(s, b.flags, p); }
     if (raw is_digit(c) || c == 46u8 && raw is_digit(s.text[p + 1i64])) { pass raw number_token(s, b.flags, p); }
     if (c == 34u8 || c == 39u8) { pass raw quoted(s, b.flags, p, p); }
+    if (c == 47u8 && s.opt.comments && !s.in_directive && raw at_comment(s, p)) { pass raw comment_token(s, b.flags, p); }
     if (c == 92u8 && raw universal(s, p) > 0i64) { pass raw name_token(s, b.flags, p); }
     // A 0 follows the text, so the characters after this one are there to be looked at.
     uint8:d = s.text[p + 1i64];

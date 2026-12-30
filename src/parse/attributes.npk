@@ -10,6 +10,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../contracts/words.npk".*;
+use "../driver/processor.npk".*;
 use "../driver/sanitizers.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/formats.npk".*;
@@ -34,13 +35,14 @@ pub struct:Attrs = {
     int64:vector;       // the bytes of a vector_size, or 0
     SymId:cleanup;
     bool:falls;         // `fallthrough`, which is a statement's
+    bool:tail;          // and `musttail`, a return's
     SymId:counted;      // counted_by(NAME)
     Loc:counted_at;
     Loc:loc;
 };
 
 pub func:no_attrs = Attrs() never fails {
-    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, falls: false, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
+    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, cleanup: NO_SYM, falls: false, tail: false, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
 };
 
 // What -fzero-call-used-regs= and the attribute zero_call_used_regs take: the registers that a function clears before it goes back.
@@ -173,6 +175,15 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
         (Word.LeftAlone) { a.d.left_alone = true; },
         (Word.GivesPlace) { a.d.gives_place = true; },
         (Word.Uncounted) { a.d.uncounted = true; },
+        (Word.Padded) {
+            relay expect(s, Tok.LParen, `"("`);
+            int64[2]:n = [ relay constant_value(s, "an attribute's argument"), 0i64 ];
+            if (raw accept(s, Tok.Comma)) { n[1i64] = relay constant_value(s, "an attribute's argument"); }
+            relay expect(s, Tok.RParen, `")"`);
+            if (n[0i64] < 0i64 || n[0i64] > 65535i64 || n[1i64] < 0i64 || n[1i64] > n[0i64]) { drop err(s, name.loc, TYP + 52i64, "patchable_function_entry takes a number up to 65535, and maybe one more that's no larger"); pass NIL; }
+            a.d.padded = n[0i64] + 1i64;
+            a.d.padded_before = n[1i64];
+        },
         (Word.NoSanitize) { pass relay without_checks(s, a, name); },
         (Word.Clears) {
             string:t = raw name_of(s, relay string_argument(s)) + "";
@@ -266,6 +277,20 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
             pass NIL;
         },
         (Word.Fallthrough) { a.falls = true; },
+        (Word.MustTail) { a.tail = true; },
+        (Word.Target) {
+            relay expect(s, Tok.LParen, `"("`);
+            string:all = "";
+            while (true) unbounded {                    // each turn reads a string
+                all = all + "," + raw name_of(s, relay string_name(s));
+                if (!(raw accept(s, Tok.Comma))) { break; }
+            }
+            relay expect(s, Tok.RParen, `")"`);
+            string:unknown = "";
+            a.d.cpu = raw cpu_after(s.opt.cpu, all, @unknown) + 1i64;
+            if (unknown.len > 0i64) { drop warn_as(s, name.loc, " attributes ", TYP + 52i64, `npkcee doesn't know the "&{unknown}" in this "target"`); }
+            pass NIL;
+        },
         (Word.Nodiscard, Word.MustUse) { a.d.must_use = true; },
         (Word.NonString) { a.d.no_string = true; },
         (Word.CountedBy) {
@@ -400,6 +425,8 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     to.d.unchecked = to.d.unchecked | from.d.unchecked;
     to.d.gives_place = to.d.gives_place || from.d.gives_place;
     to.d.uncounted = to.d.uncounted || from.d.uncounted;
+    if (from.d.cpu != 0i64) { to.d.cpu = from.d.cpu; }
+    if (from.d.padded != 0i64) { to.d.padded = from.d.padded; to.d.padded_before = from.d.padded_before; }
     if (from.d.clears.i != 0i64) { to.d.clears = from.d.clears; }
     if (from.d.room_by != 0i64) { to.d.room_by = from.d.room_by; to.d.room_times = from.d.room_times; }
     to.weakref = to.weakref || from.weakref;

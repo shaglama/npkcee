@@ -80,7 +80,8 @@ func:stringized = Token(Session->:s, int64:from, int64:to, bool:in_pool, Token:l
         for (int64:j in 0i64...t.len) {
             uint8:c = s.text[t.at + j];
             if (careful && (c == 92u8 || c == 34u8)) { drop list_push(@s.text, 92u8); }
-            // A string can't have a line end in it, and a token never has.
+            // A string can't have a line end in it, and only a raw one does.
+            if (c == 10u8) { drop list_push(@s.text, 92u8); drop list_push(@s.text, 110u8); continue; }
             drop list_push(@s.text, c);
         }
     }
@@ -154,6 +155,7 @@ func:collect = bool(Session->:s, MacroId:m, Token:name) never fails {
     Token:t = NO_TOKEN;
     while (true) unbounded {                    // each turn reads a token
         t = raw next_plain(s);
+        if (t.kind == Tok.Comment) { s.carry |= AFTER_WS; continue; }           // with -C as with Clang: those in a call are left out
         // In a directive nothing comes after the end of the line, which is there again and again.
         if (t.kind == Tok.Eof || t.kind == Tok.Newline) {
             drop err(s, name.loc, PP + 12i64, `the call of the macro "&{raw name_of(s, name.sym)}" has no ) to end it`);
@@ -443,6 +445,7 @@ func:enter = bool(Session->:s, MacroId:m, Token:name) never fails {
     if (s.macros[m.i].is_function) {
         s.collecting += 1i64;
         Token:t = raw next_plain(s);
+        while (t.kind == Tok.Comment) unbounded { t = raw next_plain(s); }          // the file ends
         bool:called = t.kind == Tok.LParen;
         bool:fine = false;
         if (called) { fine = raw collect(s, m, name); }

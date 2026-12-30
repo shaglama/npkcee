@@ -6,6 +6,7 @@ use "../contracts/c_tokens.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../contracts/source.npk".*;
+use "./charsets.npk".*;
 use "./intern.npk".*;
 
 fixed uint8:NEWLINE = 10u8;
@@ -65,6 +66,12 @@ func:take_in = NIL(Session->:s, string:from) never fails {
         if (c == RETURN) {
             if (i < from.len && from.ptr[i] == NEWLINE) { i += 1i64; }
             c = NEWLINE;
+        }
+        if (c >= 128u8 && s.opt.files_in != Charset.Utf8) {
+            int64:which = raw character_of(s.opt.files_in, c => int64);
+            Encoded:e = raw encoded(Charset.Utf8, is (which < 0i64) : 65533i64 : which);
+            for (int64:k in 0i64...e.count) { drop list_push(@s.text, ((e.bytes >> (8i64 * k)) & 255i64) =>! uint8); }
+            continue;
         }
         drop list_push(@s.text, c);
         if (c == NEWLINE) { drop list_push(@s.lines, s.text.count - start); }

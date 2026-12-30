@@ -660,8 +660,9 @@ func:is_known = bool(Session->:s, ExprId:e) never fails {
 
 func:infinite = ExprId(Session->:s, TypeId:ty, Loc:loc) never fails { pass raw float_expr(s, raw real_infinity(false), raw plain(ty), loc); };
 
-// What libgcc has found out of the processor: `extern unsigned __cpu_model[4]`, whose last is a bit for each of these.
-fixed string:CPU_CAN = " cmov mmx popcnt sse sse2 sse3 ssse3 sse4.1 sse4.2 avx avx2 sse4a fma4 xop fma avx512f bmi bmi2 aes pclmul avx512vl avx512bw avx512dq avx512cd avx512er avx512pf avx512vbmi avx512ifma avx5124vnniw avx5124fmaps avx512vpopcntdq avx512vbmi2 ";
+// What libgcc has found out of the processor: `extern unsigned __cpu_model[4]`, whose last is a bit for each of the first 32, and
+// `extern unsigned __cpu_features2[4]`, which has the others.
+fixed string:CPU_CAN = " cmov mmx popcnt sse sse2 sse3 ssse3 sse4.1 sse4.2 avx avx2 sse4a fma4 xop fma avx512f bmi bmi2 aes pclmul avx512vl avx512bw avx512dq avx512cd avx512er avx512pf avx512vbmi avx512ifma avx5124vnniw avx5124fmaps avx512vpopcntdq avx512vbmi2 gfni vpclmulqdq avx512vnni avx512bitalg avx512bf16 avx512vp2intersect 3dnow 3dnowp adx abm cldemote clflushopt clwb clzero cmpxchg16b cmpxchg8b enqcmd f16c fsgsbase fxsave hle ibt lahf_lm lm lwp lzcnt movbe movdir64b movdiri mwaitx osxsave pconfig pku - prfchw ptwrite rdpid rdrnd rdseed rtm serialize sgx sha shstk tbm tsxldtrk vaes waitpkg wbnoinvd xsave xsavec xsaveopt xsaves amx-tile amx-int8 amx-bf16 uintr hreset kl - widekl avxvnni avx512fp16 x86-64 x86-64-v2 x86-64-v3 x86-64-v4 avxifma ";
 
 func:cpu_supports = ExprId(Session->:s, SymId:what, Loc:loc) never fails {
     string:wanted = raw name_of(s, what) + "";
@@ -680,7 +681,7 @@ func:cpu_supports = ExprId(Session->:s, SymId:what, Loc:loc) never fails {
     }
     Decl:d = BLANK_DECL;
     d.kind = DKind.Var;
-    d.name = raw intern(s, "__cpu_model");
+    d.name = raw intern(s, is (found < 32i64) : "__cpu_model" : "__cpu_features2");
     d.ty = raw array_of(s, raw plain(T_UINT), 4i64);
     d.is_extern = true;
     d.lasting = true;
@@ -689,8 +690,10 @@ func:cpu_supports = ExprId(Session->:s, SymId:what, Loc:loc) never fails {
     DeclId:known = s.syms[d.name.i].shared;
     if (known.i == 0i64) { known = raw declare_unseen(s, d); }
     if (!(raw is_array(s, s.decls[known.i].ty))) { pass raw bad_expr(s, loc); }
-    ExprId:all = raw target(s, raw binary(s, EOp.Add, raw variable(s, known, loc), raw int_of(s, 3i64, T_INT, loc), loc), loc);
-    pass raw binary(s, EOp.BitAnd, all, raw int_expr(s, 1u128 << (found =>! uint128), raw plain(T_UINT), loc), loc);
+    ExprId:all = raw target(s, raw binary(s, EOp.Add, raw variable(s, known, loc), raw int_of(s, is (found < 32i64) : 3i64 : found / 32i64 - 1i64, T_INT, loc), loc), loc);
+    ExprId:one = raw binary(s, EOp.BitAnd, all, raw int_expr(s, 1u128 << ((found % 32i64) =>! uint128), raw plain(T_UINT), loc), loc);
+    // The highest bit would be a number below 0.
+    pass is (found % 32i64 == 31i64) : raw binary(s, EOp.Ne, one, raw int_of(s, 0i64, T_INT, loc), loc) : one;
 };
 
 func:built = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc:loc) {

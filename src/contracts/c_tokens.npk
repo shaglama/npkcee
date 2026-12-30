@@ -48,6 +48,7 @@ pub enum:Tok = {
     MacroArg;           // in a macro's body: a parameter
     VaOpt;              // in a macro's body: `__VA_OPT__`, up to the matching VaEnd
     VaEnd;
+    Comment;            // only with -E -C
     Blob;               // the bytes of an #embed: `at` is its place in the session's `blobs`
     PragmaLine;         // for -E: a #pragma that's passed on
     // punctuators

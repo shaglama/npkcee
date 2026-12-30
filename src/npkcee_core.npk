@@ -10,9 +10,11 @@ use "./contracts/handles.npk".*;
 use "./contracts/session.npk".*;
 use "./contracts/source.npk".*;
 use "./driver/dependencies.npk".*;
+use "./driver/machine.npk".*;
 use "./driver/predefined.npk".*;
 use "./driver/processor.npk".*;
 use "./driver/sanitizers.npk".*;
+use "./driver/taken.npk".*;
 use "./driver/writing.npk".*;
 use "./emit/module_text.npk".*;
 use "./lower/overflows.npk".*;
@@ -23,7 +25,9 @@ use "./parse/tokens.npk".*;
 use "./pp/directives.npk".*;
 use "./pp/emit_e.npk".*;
 use "./pp/macro_expand.npk".*;
+use "./pp/pragmas.npk".show_cpu;
 use "./sema/types.npk".*;
+use "./source/charsets.npk".*;
 use "./source/diag.npk".*;
 use "./source/intern.npk".*;
 use "./source/source_map.npk".*;
@@ -43,6 +47,7 @@ struct:Job = {
     string:called;              // its name in messages, when that's another
     string:output;
     string:deps;                // the file that says what this one is made from, or nothing
+    string:frames;              // the file that says which functions there are, for -fstack-usage
     string:careful;             // the file to make when registers have to be given out with care
     string:outside;             // and the one when there's `asm` outside of functions
     string:deps_for;            // and what it says that of
@@ -85,8 +90,8 @@ func:set_standard = NIL(Session->:s, string:name) never fails {
     s.opt.gnu_inline = s.opt.old_inline;
     if (raw name.eq("c23") || raw name.eq("c2x") || raw name.eq("gnu23") || raw name.eq("gnu2x") || raw name.eq("c2y") || raw name.eq("gnu2y")) { s.opt.std = 23i64; s.opt.trigraphs = false; }
     else if (raw name.eq("c17") || raw name.eq("c18") || raw name.eq("gnu17") || raw name.eq("gnu18") || raw name.eq("iso9899:2017") || raw name.eq("iso9899:2018")) { s.opt.std = 17i64; }
-    else if (raw name.eq("c11") || raw name.eq("gnu11") || raw name.eq("iso9899:2011")) { s.opt.std = 11i64; }
-    else if (raw name.eq("c99") || raw name.eq("gnu99") || raw name.eq("iso9899:1999")) { s.opt.std = 9i64; }
+    else if (raw name.eq("c11") || raw name.eq("c1x") || raw name.eq("gnu11") || raw name.eq("gnu1x") || raw name.eq("iso9899:2011")) { s.opt.std = 11i64; }
+    else if (raw name.eq("c99") || raw name.eq("c9x") || raw name.eq("gnu99") || raw name.eq("gnu9x") || raw name.eq("iso9899:199x") || raw name.eq("iso9899:1999")) { s.opt.std = 9i64; }
     // Older ones are read as C99 with GNU's additions: nothing they have is missing from it but `int` that isn't written.
     else if (raw name.eq("c89") || raw name.eq("c90") || raw name.eq("gnu89") || raw name.eq("gnu90") || raw name.eq("ansi") || raw name.eq("iso9899:1990") || raw name.eq("iso9899:199409")) { s.opt.std = 9i64; s.opt.c89 = true; s.opt.gnu_inline = true; }
     else { drop complain(s, `npkcee knows C17 and C23, and not "-std=&{name}"`); }
@@ -115,22 +120,6 @@ func:long_number_after = int64(Session->:s, string:a, int64:from, int64:most) ne
     pass v;
 };
 
-// These change what a program means, so doing nothing about them would be wrong.
-func:is_beyond = bool(string:a) never fails {
-    string[26]:known = [
-        "-fopenmp", "-fopenacc",
-        "-fnested-functions", "-m32", "-mx32", "-m16", "-mlong-double-64", "-mlong-double-128", "-funsigned-bitfields", "-fno-signed-bitfields",
-        "-fprofile", "-fcoverage", "-fsplit-stack", "-fgnu-tm", "-fblocks", "-mno-sse", "-msoft-float",
-        "-fleading-underscore", "-fpcc-struct-return", "-freg-struct-return", "-fsso-struct", "-fcheck-pointer-bounds",
-        "-fno-dollars-in-identifiers", "-fwide-exec-charset", "-gbtf", "-gctf" ];
-    for (int64:i in 0i64...26i64) { if (raw starts(a, known[i])) { pass true; } }
-    if (raw starts(a, "-fexec-charset=") || raw starts(a, "-finput-charset=")) {
-        string:t = raw part(a, is (raw starts(a, "-fe")) : 15i64 : 16i64, a.len);
-        pass !(raw t.eq("utf-8")) && !(raw t.eq("UTF-8")) && !(raw t.eq("utf8")) && !(raw t.eq("UTF8"));
-    }
-    pass false;
-};
-
 // The same folder by one name: from the root, without `//`, `/./` or a last `/`. `..` stays, because
 // of links.
 func:plain_path = string(string:path, string:here) never fails {
@@ -144,39 +133,6 @@ func:plain_path = string(string:path, string:here) never fails {
         if (one.len > 0i64 && !(raw one.eq("."))) { r = r + "/" + one; }
     }
     pass r;
-};
-
-// Options of GCC's and Clang's that ask for what npkcee does anyway, or for what changes no program:
-// speed, the way messages look, instructions that may be used. Without `-f` and `no-`, and with a
-// `*` for any end.
-fixed string:HARMLESS_F = " exec-charset input-charset PIC PIE addrsig aggressive-loop-optimizations allocation-dce allow-parameterless-variadic-functions allow-store-data-races ansi-escape-codes approx-func asan-shadow-offset associative-math assume-sane-operator-new auto-inc-dec autolink bit-tests bracket-depth branch-count-reg branch-target-load-optimize branch-target-load-optimize2 btr-bb-exclusive builtin caller-saves canon-prefix-map canonical-system-headers caret-diagnostics cf-protection check-data-deps check-new code-hoisting color-diagnostics combine-stack-adjustments common compare-elim cond-mismatch conserve-stack cprop-registers cx-fortran-rules cx-limited-range cxx-exceptions data-sections dce debug-compilation-dir debug-types-section defer-pop delayed-branch direct-access-external-data dse early-inlining excess-precision expensive-optimizations experimental-new-pass-manager extended-identifiers fast-math fat-lto-objects finite-loops finite-math-only float-store fold-simple-inlines force-addr forward-propagate fp-contract fp-int-builtin-inexact freestanding function-cse function-sections gnat-encodings gnu-unique gnu89-inline guess-branch-probability honor-infinities honor-nans hosted ident indirect-inlining inhibit-size-directive inline-functions integrated-as ivopts jump-tables large-source-files lax-vector-conversions lifetime-dse limit-debug-info limit-function-alignment live-patching live-range-shrinkage macro-backtrace-limit math-errno max-errors max-include-depth mem-report mem-report-wpa move-loop-invariants move-loop-stores ms-extensions multiflags nothrow-opt opt-info optimize-sibling-calls partial-inlining pascal-strings pch-deps pch-preprocess peel-loops peephole peephole2 pic pie plan9-extensions plt post-ipa-mem-report pre-ipa-mem-report predictive-commoning printf-return-value random-seed reciprocal-math ree regmove rename-registers report-bug reschedule-modulo-scheduled-loops save-optimization-record section-anchors semantic-interposition show-column show-source-location signaling-nans signed-char signed-zeros simd-cost-model slp-vectorize spell-checking stack-clash-protection stack-protector stack-protector-all stack-protector-strong stack-reuse stack-size-section standalone-debug stdarg-opt store-merging strength-reduce strict-aliasing strict-overflow strict-return strict-volatile-bitfields sync-libcalls tabstop template-backtrace-limit thread-jumps threadsafe-statics tls-model toplevel-reorder tracer trampolines trapping-math unconstrained-commons unique-section-names unit-at-a-time unsigned-char unswitch-loops use-line-directives use-linker-plugin variable-expansion-in-unroller vect-cost-model vectorize verbose-asm version-loops-for-strides visibility vpt web whole-program working-directory wrapv wrapv-pointer zero-initialized-in-bss align-* analyzer* diagnostics-* dump-* ipa-* ira-* lto* sched* tree-* split-* loop-* cse-* gcse* sel-sched-* devirtualize* delete-* isolate-* merge-* argument-* crossjumping* graphite* hoist-* if-conversion* inline* keep-* lra-* modulo-sched* optimize-* reorder-* rerun-* selective-* shrink-wrap* ssa-* track-* unroll-* unsafe-* var-tracking* message-* time-report* emit-* eliminate-* record-* prefetch-* ";
-fixed string:HARMLESS_M = " sse sse2 sse3 ssse3 sse4 sse4.1 sse4.2 sse4a mmx 3dnow 3dnowa avx avx2 avxvnni avxifma avxvnniint8 avxneconvert fma fma4 f16c xop abm lzcnt popcnt bmi bmi2 tbm aes vaes pclmul vpclmulqdq sha gfni adx cx16 sahf movbe crc32 fxsr xsave xsaveopt xsavec xsaves rdrnd rdseed rdpid rtm hle prfchw clflushopt clwb fsgsbase ptwrite serialize shstk 64 80387 hard-float fancy-math-387 fpmath=* accumulate-outgoing-args push-args tls-direct-seg-refs tls-dialect=* stringop-strategy=* inline-all-stringops inline-stringops-dynamically memcpy-strategy=* memset-strategy=* branch-cost=* large-data-threshold=* vzeroupper prefer-vector-width=* prefer-avx128 recip recip=* ieee-fp long-double-80 128bit-long-double glibc relax-all cld 8bit-idiv veclibabi=* align-double sse2avx implicit-float avx512* ";
-
-func:has_name = bool(string:list, string:name) never fails {
-    int64:from = 1i64;
-    for (int64:i in 1i64...list.len) {
-        if (list.ptr[i] != 32u8) { continue; }
-        int64:len = i - from;
-        bool:open = len > 0i64 && list.ptr[i - 1i64] == 42u8;
-        if (open) { len -= 1i64; }
-        if (len > 0i64 && (name.len == len || open && name.len > len)) {
-            int64:k = 0i64;
-            while (k < len && list.ptr[from + k] == name.ptr[k]) decreases len - k { k += 1i64; }
-            if (k == len) { pass true; }
-        }
-        from = i + 1i64;
-    }
-    pass false;
-};
-
-// Is `a` an option that there's nothing to do about?
-func:is_harmless = bool(string:a) never fails {
-    if (raw a.eq("-pedantic") || raw a.eq("-pedantic-errors") || raw a.eq("-pipe")) { pass true; }
-    if (raw starts(a, "-m")) { pass raw has_name(HARMLESS_M, raw part(a, is (raw starts(a, "-mno-")) : 5i64 : 2i64, a.len)); }
-    if (!(raw starts(a, "-f"))) { pass false; }
-    int64:stop = 2i64;
-    while (stop < a.len && a.ptr[stop] != 61u8) decreases a.len - stop { stop += 1i64; }                // up to a `=`
-    pass raw has_name(HARMLESS_F, raw part(a, is (raw starts(a, "-fno-")) : 5i64 : 2i64, stop));
 };
 
 // An option that starts with -W, but for -Werror and -Wno-error. Nothing comes of the name of a warning that npkcee doesn't have.
@@ -277,7 +233,9 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     int64:exceptions = 0i64;                                        // 1 for -fexceptions, 2 for -fno-exceptions, 0 if it goes by the next one
     bool:at_faults = false;                                         // -fnon-call-exceptions
     bool:counted = false;                                           // -pg
+    bool:keeps = false;                                             // -C, which is only for -E
     Sanitize:checks = raw no_sanitizers();
+    Machine:machine = raw any_machine();
     bool:at_entry = false;                                          // -mfentry: before the function has done anything
     bool:without_leaves = false;                                    // -momit-leaf-frame-pointer
     int64:i = 1i64;
@@ -325,6 +283,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("--only-options")) { job.only_options = true; }
         else if (raw a.eq("--direct")) { s.opt.direct = true; }
         else if (raw starts(a, "--called=")) { job.called = raw part(a, 9i64, a.len); }
+        else if (raw starts(a, "--frames=")) { job.frames = raw part(a, 9i64, a.len); }
         else if (raw starts(a, "--careful-registers=")) { job.careful = raw part(a, 20i64, a.len); }
         else if (raw starts(a, "--asm-outside=")) { job.outside = raw part(a, 14i64, a.len); }
         else if (raw starts(a, "--deps=")) { job.deps = raw part(a, 7i64, a.len); }
@@ -342,6 +301,9 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("--deps-added")) { job.deps_added = true; }
         else if (raw a.eq("--deps-rest")) { job.deps_rest = true; }
         else if (raw a.eq("-P")) { job.marks = false; }
+        else if (raw a.eq("-C")) { keeps = true; }
+        else if (raw a.eq("-funsigned-bitfields") || raw a.eq("-fno-signed-bitfields")) { s.opt.bits_unsigned = true; }
+        else if (raw a.eq("-fsigned-bitfields") || raw a.eq("-fno-unsigned-bitfields")) { s.opt.bits_unsigned = false; }
         else if (raw a.eq("-fsyntax-only")) { job.only_check = true; }
         else if (raw a.eq("-w")) { s.opt.quiet = true; }
         else if (raw a.eq("-Werror")) { s.opt.strict = true; }
@@ -355,7 +317,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-fmacro-prefix-map=")) { drop map_paths(s, a, @s.opt.macro_paths); }
         else if (raw starts(a, "-fdebug-prefix-map=")) { drop map_paths(s, a, @s.opt.debug_paths); }
         else if (raw a.eq("-ansi")) { drop set_standard(s, "ansi"); }
-        else if (raw starts(a, "-std=")) { drop set_standard(s, raw part(a, 5i64, a.len)); }
+        else if (raw starts(a, "-std=") && !(raw is_for_others(a))) { drop set_standard(s, raw part(a, 5i64, a.len)); }
         else if (raw starts(a, "-O")) { s.opt.optimize = !(raw a.eq("-O0")); s.opt.small = is (raw a.eq("-Os")) : 1i64 : (is (raw a.eq("-Oz")) : 2i64 : 0i64); }
         // Of -fwrapv and -ftrapv the last one counts, as with GCC.
         else if (raw a.eq("-fwrapv") || raw a.eq("-fno-strict-overflow")) { s.opt.wrapv = true; s.opt.trapv = false; }
@@ -388,7 +350,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             bool:all = t.len == 0i64 || raw t.eq("=full");
             s.opt.guards_jumps = all || raw t.eq("=branch");
             s.opt.guards_returns = all || raw t.eq("=return");
-            if (!all && !s.opt.guards_jumps && !s.opt.guards_returns && !(raw t.eq("=none"))) { drop complain(s, `npkcee doesn't know the "&{t}" in "&{a}"`); }
+            if (!all && !s.opt.guards_jumps && !s.opt.guards_returns && !(raw t.eq("=none")) && !(raw t.eq("=check"))) { drop complain(s, `npkcee doesn't know the "&{t}" in "&{a}"`); }
         }
         else if (raw a.eq("-fstrict-flex-arrays")) { s.opt.strict_ends = 3i64; }
         else if (raw a.eq("-fno-strict-flex-arrays")) { s.opt.strict_ends = 0i64; }
@@ -399,7 +361,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-fgnu89-inline")) { s.opt.gnu_inline = true; s.opt.old_inline = true; }
         else if (raw starts(a, "-fvisibility=")) {
             s.opt.hides = raw a.eq("-fvisibility=hidden") || raw a.eq("-fvisibility=internal");
-            if (!s.opt.hides && !(raw a.eq("-fvisibility=default"))) { drop complain(s, `npkcee doesn't do what "&{a}" asks for`); }
+            s.opt.protects_names = raw a.eq("-fvisibility=protected");
+            if (!s.opt.hides && !s.opt.protects_names && !(raw a.eq("-fvisibility=default"))) { drop complain(s, `npkcee doesn't do what "&{a}" asks for`); }
         }
         else if (raw a.eq("-fstack-protector-explicit")) { s.opt.protector = ""; s.opt.protects_asked = true; }
         else if (raw a.eq("-fshort-enums") || raw a.eq("-fno-short-enums")) { s.opt.short_enums = raw a.eq("-fshort-enums"); }
@@ -422,7 +385,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             for (int64:k in 0i64...4i64) { if (raw t.eq(models[k])) { s.opt.code_model = k; } }
             if (s.opt.code_model < 0i64) { drop complain(s, `"&{a}" isn't -mcmodel= with small, medium, large or kernel after it`); }
         }
-        else if (raw a.eq("-pg") || raw a.eq("-p")) { counted = true; }
+        else if (raw a.eq("-pg") || raw a.eq("-p") || raw a.eq("-fprofile")) { counted = true; }
         else if (raw a.eq("-mfentry") || raw a.eq("-mno-fentry")) { at_entry = raw a.eq("-mfentry"); }
         else if (raw a.eq("-fomit-frame-pointer") || raw a.eq("-fno-omit-frame-pointer")) { s.opt.frames = is (raw a.eq("-fomit-frame-pointer")) : "none" : "all"; }
         else if (raw a.eq("-momit-leaf-frame-pointer") || raw a.eq("-mno-omit-leaf-frame-pointer")) { without_leaves = raw a.eq("-momit-leaf-frame-pointer"); }
@@ -452,7 +415,11 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-fmax-errors=")) { int64:n = raw number_after(s, a, 13i64); s.opt.max_errors = is (n == 0i64) : 1000000000i64 : n; }
         else if (raw starts(a, "--max-expansions=")) { s.opt.max_steps = raw number_after(s, a, 17i64); }
         else if (raw a.eq("-march=") || raw a.eq("-mtune=") || raw a.eq("-mcpu=")) { drop complain(s, `"&{a}" needs the name of a processor after it`); }
+        else if (raw read_machine(@machine, a)) { }
         else if (raw starts(a, "-m") && raw ask_cpu(@cpu, a)) { }
+        else if (raw a.eq("-fdollars-in-identifiers") || raw a.eq("-fno-dollars-in-identifiers")) { s.opt.no_dollars = raw a.eq("-fno-dollars-in-identifiers"); }
+        else if (raw a.eq("-fpcc-struct-return") || raw a.eq("-freg-struct-return")) { s.opt.all_in_memory = raw a.eq("-fpcc-struct-return"); }
+        else if (raw starts(a, "-fstack-check") && !(raw a.eq("-fstack-check=no"))) { s.opt.probes = true; }
         else if (raw a.eq("-undef")) { s.opt.nameless = true; }
         else if (raw a.eq("-nostdinc")) { s.opt.no_headers = true; }
         else if (raw read_sanitizer(@checks, a)) { }
@@ -461,8 +428,14 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-fno-instrument-functions")) { s.opt.watched = ""; }
         else if (raw starts(a, "-finstrument-functions-exclude-function-list=")) { s.opt.unwatched = raw part(a, 45i64, a.len); }
         else if (raw starts(a, "-finstrument-functions-exclude-file-list=")) { s.opt.unwatched_files = raw part(a, 41i64, a.len); }
-        else if (raw is_beyond(a)) { drop complain(s, `npkcee doesn't do what "&{a}" asks for`); }
+        else if (raw starts(a, "-finput-charset=")) { if (!(raw charset_called(raw part(a, 16i64, a.len), @s.opt.files_in))) { drop complain(s, `npkcee doesn't know the character set in "&{a}": it has UTF-8, ASCII, ISO-8859-1, ISO-8859-15 and Windows-1252`); } }
+        else if (raw starts(a, "-fexec-charset=")) {
+            s.opt.strings_named = raw part(a, 15i64, a.len);
+            if (!(raw charset_called(s.opt.strings_named, @s.opt.strings_in))) { drop complain(s, `npkcee doesn't know the character set in "&{a}": it has UTF-8, ASCII, ISO-8859-1, ISO-8859-15 and Windows-1252`); }
+        }
+        else if (raw is_for_others(a)) { if (!job.only_options && !s.opt.quiet) { drop warn(s, NO_LOC, 3i64, `"&{a}" is for another language, and does nothing for C`); } }
         else if (raw is_harmless(a)) { }
+        else if (raw is_beyond(a)) { drop complain(s, `npkcee doesn't do what "&{a}" asks for`); }
         else if (raw starts(a, "-") && a.len > 1i64) { drop complain(s, `npkcee doesn't know the option "&{a}"`); }
         else if (job.input.len > 0i64) { drop complain(s, `one file at a time: "&{job.input}", and not "&{a}" too`); }
         else { job.input = move(a); }
@@ -482,7 +455,17 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     if ((checks.asked & SAN_STRICT) != 0i64) { s.opt.strict_ends = 3i64; }
     s.opt.exceptions = exceptions == 1i64 || exceptions == 0i64 && at_faults;
     s.opt.no_tables = !any_time && !at_calls && !s.opt.exceptions;
-    s.opt.cpu = raw cpu_has(@cpu);
+    s.opt.comments = keeps && job.only_pp;
+    if (machine.wrong.len > 0i64) { drop complain(s, machine.wrong); }
+    s.opt.no_sse = machine.no_sse;
+    s.opt.no_sse2 = machine.no_sse2;
+    s.opt.no_x87 = machine.no_x87;
+    s.opt.features = raw machine_features(@machine);
+    s.opt.more_words = machine.words + "";
+    for (int64:j in 0i64...machine.flags.count) { drop list_push(@s.opt.more_flags, machine.flags[j] + ""); }
+    s.opt.padded = machine.padded;
+    s.opt.padded_before = machine.padded_before;
+    s.opt.cpu = is (machine.no_sse2) : 0i64 : raw cpu_has(@cpu);
     if (counted) { s.opt.counts = is (at_entry) : ` "fentry-call"="true"` : ` "instrument-function-entry-inlined"="mcount"`; }
     if (s.opt.frames.len == 0i64) { s.opt.frames = is (s.opt.optimize) : "none" : "all"; }
     if (without_leaves && raw s.opt.frames.eq("all")) { s.opt.frames = "non-leaf"; }
@@ -538,6 +521,9 @@ func:start = NIL(Session->:s, Job->:job) never fails {
     drop define_special(s, "__INCLUDE_LEVEL__", Special.IncludeLevel);
     // What's preprocessed has had these already, and what -include and -imacros name. A name in it is no macro any more.
     drop read_setup(s, "<built-in>", is (s.opt.preprocessed) : "" : raw predefined(s));
+    s.base_cpu = s.opt.cpu;
+    s.cpu_here = s.opt.cpu;
+    drop show_cpu(s);
     // The C library has something to say of itself before a program begins, and only its headers know what. The macros that they use don't count
     // among those that --max-expansions is about.
     s.steps = -1000i64;
@@ -591,6 +577,7 @@ func:make_files = NIL(Session->:s, Job->:job) {
         string:notes = string_concat("", string_from_bytes(view.ptr, view.len));
         relay put_in(s, s.opt.notes_to, notes, false);
     }
+    if (job.frames.len > 0i64 && s.errors == 0i64) { relay put_in(s, job.frames, raw frames_text(s), false); }
     // These two are empty: that they're there says it.
     if (job.careful.len > 0i64 && s.careful_registers && s.errors == 0i64) { relay put_in(s, job.careful, "", false); }
     if (job.outside.len > 0i64 && s.file_asm.count > 0i64 && s.errors == 0i64) { relay put_in(s, job.outside, "", false); }
@@ -609,7 +596,7 @@ func:make_files = NIL(Session->:s, Job->:job) {
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", careful: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, deps_added: false, deps_rest: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", frames: "", careful: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, deps_added: false, deps_rest: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
     if (!s.stopped && job.only_options) { nio_end(@s.err) ?! CannotWrite; exit EXIT_OK; }
     if (!s.stopped && job.input.len == 0i64) {

@@ -29,14 +29,14 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | Changing an `_Atomic` complex number with `+=` and the like, and `_Atomic` vectors | not begun. The other complex numbers and structs of any size work, with `-latomic` |
 | `_BitInt` above 64 bits, decimal floating point, `__float128` and the `_FloatN` types | not begun |
 | Functions inside functions, members with a variable length, declarations of parameters ahead of the list | GNU's, and not begun |
-| `R"(…)"`, a string as it stands, which GNU has from C99 on, and C2y's additions but for the few that are there | not begun |
+| C2y's additions but for the few that are there | not begun |
 | Variables of the whole program that are a register: `register long sp asm("rsp");` | not begun |
-| AVX and later | not begun. MMX, SSE to SSE4.2, AES, BMI are there |
+| AVX-512 and later | not begun. MMX, SSE to SSE4.2, AES, BMI, AVX, AVX2, FMA and F16C are there. As with Clang, a vector of 32 bytes that's a named parameter of a function with `...` isn't passed as GCC does it |
 | `-pedantic-errors` | *quiet*: most extensions are taken without a word |
 | Warnings | those of `-Wall`, `-Wextra` and many more are there. Pointers are followed from one statement to the next, and numbers aren't, so GCC finds some that depend on those. Not yet: `-Wformat-truncation`, `-Wdangling-pointer`, `-Wuse-after-free`, `-Wstrict-aliasing`, `-Wtrigraphs`. A name that npkcee doesn't know adds none (*quiet*) |
-| What's refused with a message: `-fopenmp`, `-m32`, `-C`, `-funsigned-bitfields`, `-mno-sse` | not begun |
+| What's refused with a message: `-fopenmp`, `-m32`, `-mlong-double-64`, `-fsplit-stack`, `-mabi=ms`, `-masm=intel` | not begun |
 | `-fsanitize=function` | *quiet*: it's taken and finds nothing |
-| The attribute `musttail`, `scalar_storage_order` and `ms_struct`, `__builtin_clear_padding`, and small ones that few programs use: `__builtin_addc`, `clzg`, `ctzg`, `stdc_rotate_left`, `iseqsig`, `remquo` | not there |
+| The attributes `scalar_storage_order` and `ms_struct`, `__builtin_clear_padding`, and small ones that few programs use: `__builtin_addc`, `clzg`, `ctzg`, `stdc_rotate_left`, `iseqsig`, `remquo` | not there |
 | The tests in `tests/*_known.txt` | each has its reason beside it |
 
 After that: a game inspired by DOOM, once in Nitpick and once in C, with the C built by npkcee and by a standard compiler, and all of them compared.

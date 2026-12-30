@@ -1,0 +1,66 @@
+// How characters are written as bytes: -finput-charset= says it of the files, and -fexec-charset= of the strings in the program. Both are UTF-8 unless
+// something else is said, and npkcee's own text always is. The others here have one byte for each character.
+
+mod:charsets;
+
+use "../contracts/session.npk".*;
+
+// Which characters the bytes from 128 to 159 are in Windows-1252, or 0.
+fixed int64[32]:IN_WINDOWS = [ 8364i64, 0i64, 8218i64, 402i64, 8222i64, 8230i64, 8224i64, 8225i64, 710i64, 8240i64, 352i64, 8249i64, 338i64, 0i64, 381i64, 0i64,
+    0i64, 8216i64, 8217i64, 8220i64, 8221i64, 8226i64, 8211i64, 8212i64, 732i64, 8482i64, 353i64, 8250i64, 339i64, 0i64, 382i64, 376i64 ];
+// Where ISO 8859-15 differs from 8859-1: the bytes, and which characters they are there.
+fixed int64[8]:BYTES = [ 164i64, 166i64, 168i64, 180i64, 184i64, 188i64, 189i64, 190i64 ];
+fixed int64[8]:IN_LATIN9 = [ 8364i64, 352i64, 353i64, 381i64, 382i64, 338i64, 339i64, 376i64 ];
+
+// The one called `name`, in letters large or small. False if it's none of these.
+pub func:charset_called = bool(string:name, Charset->:to) never fails {
+    string:SMALL = "abcdefghijklmnopqrstuvwxyz";
+    string:t = "";
+    for (int64:i in 0i64...name.len) {
+        uint8:c = name.ptr[i];
+        if (c == 45u8 || c == 95u8) { continue; }               // - and _
+        int64:k = is (c >= 65u8 && c <= 90u8) : (c => int64) - 65i64 : -1i64;
+        t = t + (is (k >= 0i64) : string_slice(SMALL, k, k + 1i64) ?| "" : string_slice(name, i, i + 1i64) ?| "");
+    }
+    string[16]:names = [ "utf8", "ascii", "usascii", "ansix3.41968", "646", "iso88591", "latin1", "l1", "iso8859.1", "iso885915", "latin9", "l9", "windows1252", "cp1252", "msansi", "iso885911987" ];
+    Charset[16]:sets = [ Charset.Utf8, Charset.Ascii, Charset.Ascii, Charset.Ascii, Charset.Ascii, Charset.Latin1, Charset.Latin1, Charset.Latin1, Charset.Latin1, Charset.Latin9, Charset.Latin9, Charset.Latin9, Charset.Windows, Charset.Windows, Charset.Windows, Charset.Latin1 ];
+    for (int64:i in 0i64...16i64) { if (raw names[i].eq(t)) { <-to = sets[i]; pass true; } }
+    pass false;
+};
+
+// The character that the byte `b` is, or -1.
+pub func:character_of = int64(Charset:of, int64:b) never fails {
+    if (b < 128i64) { pass b; }
+    pick (of) {
+        (Charset.Utf8, Charset.Ascii) { pass -1i64; },
+        (Charset.Latin1) { pass b; },
+        (Charset.Latin9) { for (int64:i in 0i64...8i64) { if (BYTES[i] == b) { pass IN_LATIN9[i]; } } pass b; },
+        (Charset.Windows) {
+            if (b > 159i64) { pass b; }
+            pass is (IN_WINDOWS[b - 128i64] == 0i64) : -1i64 : IN_WINDOWS[b - 128i64];
+        }
+    }
+};
+
+// The byte for the character `c`, or -1.
+func:byte_for = int64(Charset:of, int64:c) never fails {
+    if (c < 128i64) { pass c; }
+    for (int64:b in 128i64...256i64) { if (raw character_of(of, b) == c) { pass b; } }
+    pass -1i64;
+};
+
+// The bytes of the character `c`, the first one lowest, and how many there are, or 0 if there's no such character in it.
+pub struct:Encoded = { int64:bytes; int64:count; };
+
+pub func:encoded = Encoded(Charset:in_set, int64:c) never fails {
+    if (in_set != Charset.Utf8) {
+        int64:b = raw byte_for(in_set, c);
+        pass is (b < 0i64) : Encoded{ bytes: 0i64, count: 0i64 } : Encoded{ bytes: b, count: 1i64 };
+    }
+    if (c < 128i64) { pass Encoded{ bytes: c, count: 1i64 }; }
+    int64:last = 128i64 | (c & 63i64);
+    if (c < 2048i64) { pass Encoded{ bytes: 192i64 | (c >> 6i64) | (last << 8i64), count: 2i64 }; }
+    int64:middle = 128i64 | ((c >> 6i64) & 63i64);
+    if (c < 65536i64) { pass Encoded{ bytes: 224i64 | (c >> 12i64) | (middle << 8i64) | (last << 16i64), count: 3i64 }; }
+    pass Encoded{ bytes: 240i64 | (c >> 18i64) | ((128i64 | ((c >> 12i64) & 63i64)) << 8i64) | (middle << 16i64) | (last << 24i64), count: 4i64 };
+};

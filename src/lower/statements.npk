@@ -469,7 +469,7 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
             drop go_to(s, s.cir.leaves[n]);
             drop it_is_meant(s);
         },
-        (SOp.Return) { drop return_value(s, st.a); },
+        (SOp.Return) { if (st.n == 1i64) { drop return_call(s, st.a, st.loc); } else { drop return_value(s, st.a); } },
         (SOp.Asm) { drop asm_steps(s, st.n); },
         (SOp.VlaSize) {
             int64:v = raw value(s, st.a);

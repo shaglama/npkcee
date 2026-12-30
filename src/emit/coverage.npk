@@ -90,7 +90,7 @@ func:arc_by = NIL(Session->:s, Graph->:g, int64:from, int64:edge, int64:flags) n
 // May this call never come back, though nothing says so? Then what comes after it can run less often than what's before. C's own functions that say
 // `nothrow` do come back, and others that say it can still end the program. With libgcov's `fork` all counts begin anew.
 func:splits = bool(Session->:s, Ins:x) never fails {
-    if (x.op != IOp.Call || x.sig.noreturn) { pass false; }
+    if (x.op != IOp.Call || x.sig.noreturn || x.sig.tail) { pass false; }
     if (!x.sig.nothrow || x.sig.returns_twice || s.cir.ins[x.a].op != IOp.Global) { pass true; }
     string:name = raw name_of(s, s.decls[s.cir.ins[x.a].n].name) + "";
     if (raw name.eq("fork")) { pass true; }
@@ -210,7 +210,7 @@ func:make_arcs = NIL(Session->:s, Graph->:g, int64:count, int64:first_block) nev
                         drop arc_by(s, g, n, way, 0i64);
                     }
                 },
-                (IOp.Ret) { drop arc(g, n, 1i64, 0i64, i, false, false); },
+                (IOp.Ret) { drop arc(g, n, 1i64, 0i64, is (x.n == 1i64) : i - 1i64 : i, false, false); },
                 (IOp.IndirectBr) {
                     if (jumps == 0i64) { jumps = g.nodes; g.nodes += 1i64; }
                     drop arc(g, n, jumps, 0i64, i, false, false);
