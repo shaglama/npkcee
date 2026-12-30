@@ -140,7 +140,7 @@ pub enum:Intrin = {
     None;
     VaStart; VaEnd; VaCopy; Trap; Abort; DebugTrap; Pause; LoadFence; StoreFence; FullFence; TimeStamp;
     // Atomic work on `n` bytes that no instruction does at once: libatomic's.
-    BigLoad; BigStore; BigExchange; BigSwap; Bswap; Ctpop; Ctlz; Cttz; Fabs; Copysign; Expect; ExpectSo; ReturnAddress; FrameAddress; Prefetch; Apart; IsConstant; ObjectSize; Setjmp; Longjmp;
+    BigLoad; BigStore; BigExchange; BigSwap; Bswap; Ctpop; Ctlz; Cttz; Fabs; Copysign; Expect; ExpectSo; ReturnAddress; FrameAddress; Prefetch; Apart; IsConstant; FrameEnd; UnwindInit; EhReturn; ObjectSize; Setjmp; Longjmp;
     ReadTop; WriteTop;          // the stack pointer, for a variable that's in it
     MakeWay; Way;               // the instructions at `a` that go to the function `b` with `c`, and the address to call them by
     LifeStart; LifeEnd;         // of the `n` bytes at `a`, which are a slot's
@@ -166,7 +166,7 @@ pub struct:Ins = {
     Order:order;
     Order:otherwise;    // a Cas's, when it doesn't swap
     bool:is_volatile;
-    bool:wraps;         // signed arithmetic that may go round
+    bool:wraps;         // signed arithmetic that may go round, or an asm that's written in Intel's way
     Sig:sig;            // of a call
     Loc:loc;
     int64:scope;

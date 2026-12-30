@@ -20,6 +20,24 @@ __NPKCEE_SYSTEM void _serialize(void) { __asm__ __volatile__("serialize" : : : "
 __NPKCEE_SYSTEM void _ptwrite32(unsigned __a) { __asm__ __volatile__("ptwritel %0" : : "r"(__a)); }
 __NPKCEE_SYSTEM void _ptwrite64(unsigned long long __a) { __asm__ __volatile__("ptwriteq %0" : : "r"(__a)); }
 __NPKCEE_SYSTEM void _hreset(unsigned __a) { __asm__ __volatile__("hreset $0" : : "a"(__a)); }
+// `urdmsr %rdi, %rax`: LLVM 20's assembler mixes up the two registers.
+__NPKCEE_SYSTEM unsigned long long _urdmsr(unsigned long long __a) { unsigned long long __r; __asm__ __volatile__(".byte 0xf2, 0x0f, 0x38, 0xf8, 0xf8" : "=a"(__r) : "D"(__a)); return __r; }
+__NPKCEE_SYSTEM void _uwrmsr(unsigned long long __a, unsigned long long __b) { __asm__ __volatile__("uwrmsr %1, %0" : : "r"(__a), "r"(__b)); }
+
+// What one of these does is in eax, and rbx, rcx and rdx are for more, both ways.
+#define __NPKCEE_LEAF(__what) \
+    unsigned __r; __asm__ __volatile__(__what : "=a"(__r), "=b"(__d[0]), "=c"(__d[1]), "=d"(__d[2]) : "a"(__a), "b"(__d[0]), "c"(__d[1]), "d"(__d[2]) : "memory", "cc"); return __r;
+__NPKCEE_SYSTEM unsigned _encls_u32(const unsigned __a, unsigned long __d[]) { __NPKCEE_LEAF("encls") }
+__NPKCEE_SYSTEM unsigned _enclu_u32(const unsigned __a, unsigned long __d[]) { __NPKCEE_LEAF("enclu") }
+__NPKCEE_SYSTEM unsigned _enclv_u32(const unsigned __a, unsigned long __d[]) { __NPKCEE_LEAF("enclv") }
+__NPKCEE_SYSTEM unsigned _pconfig_u32(const unsigned __a, unsigned long __d[]) { __NPKCEE_LEAF("pconfig") }
+
+// --- interrupts for a thread ----------------------------------------------------------------------------------------
+struct __uintr_frame { unsigned long long rip, rflags, rsp; };
+__NPKCEE_SYSTEM void _clui(void) { __asm__ __volatile__("clui" : : : "memory"); }
+__NPKCEE_SYSTEM void _stui(void) { __asm__ __volatile__("stui" : : : "memory"); }
+__NPKCEE_SYSTEM unsigned char _testui(void) { unsigned char __r; __asm__ __volatile__("testui" : "=@ccc"(__r)); return __r; }
+__NPKCEE_SYSTEM void _senduipi(unsigned long long __a) { __asm__ __volatile__("senduipi %0" : : "r"(__a)); }
 
 // --- the stack of return addresses ----------------------------------------------------------------------------------------
 __NPKCEE_SYSTEM unsigned long long _get_ssp(void) { unsigned long long __r = 0; __asm__ __volatile__("rdsspq %0" : "+r"(__r)); return __r; }
@@ -40,13 +58,14 @@ __NPKCEE_SYSTEM void _setssbsy(void) { __asm__ __volatile__("setssbsy" : : : "me
 __NPKCEE_SYSTEM void _clrssbsy(void *__p) { __asm__ __volatile__("clrssbsy %0" : "+m"(*(unsigned long long *)__p)); }
 
 // --- where a thread's own memory is ----------------------------------------------------------------------------------------
-#define __NPKCEE_BASE(__s) \
-    __NPKCEE_SYSTEM unsigned _read##__s##base_u32(void) { unsigned __r; __asm__ __volatile__("rd" #__s "base %0" : "=r"(__r)); return __r; } \
-    __NPKCEE_SYSTEM unsigned long long _read##__s##base_u64(void) { unsigned long long __r; __asm__ __volatile__("rd" #__s "base %0" : "=r"(__r)); return __r; } \
-    __NPKCEE_SYSTEM void _write##__s##base_u32(unsigned __a) { __asm__ __volatile__("wr" #__s "base %0" : : "r"(__a) : "memory"); } \
-    __NPKCEE_SYSTEM void _write##__s##base_u64(unsigned long long __a) { __asm__ __volatile__("wr" #__s "base %0" : : "r"(__a) : "memory"); }
-__NPKCEE_BASE(fs)
-__NPKCEE_BASE(gs)
+__NPKCEE_SYSTEM unsigned _readfsbase_u32(void) { unsigned __r; __asm__ __volatile__("rdfsbase %0" : "=r"(__r)); return __r; }
+__NPKCEE_SYSTEM void _writefsbase_u32(unsigned __a) { __asm__ __volatile__("wrfsbase %0" : : "r"(__a) : "memory"); }
+__NPKCEE_SYSTEM unsigned long long _readfsbase_u64(void) { unsigned long long __r; __asm__ __volatile__("rdfsbase %0" : "=r"(__r)); return __r; }
+__NPKCEE_SYSTEM void _writefsbase_u64(unsigned long long __a) { __asm__ __volatile__("wrfsbase %0" : : "r"(__a) : "memory"); }
+__NPKCEE_SYSTEM unsigned _readgsbase_u32(void) { unsigned __r; __asm__ __volatile__("rdgsbase %0" : "=r"(__r)); return __r; }
+__NPKCEE_SYSTEM void _writegsbase_u32(unsigned __a) { __asm__ __volatile__("wrgsbase %0" : : "r"(__a) : "memory"); }
+__NPKCEE_SYSTEM unsigned long long _readgsbase_u64(void) { unsigned long long __r; __asm__ __volatile__("rdgsbase %0" : "=r"(__r)); return __r; }
+__NPKCEE_SYSTEM void _writegsbase_u64(unsigned long long __a) { __asm__ __volatile__("wrgsbase %0" : : "r"(__a) : "memory"); }
 
 // --- the caches ----------------------------------------------------------------------------------------
 __NPKCEE_SYSTEM void _mm_clflushopt(void *__p) { __asm__ __volatile__("clflushopt %0" : "+m"(*(char *)__p)); }
@@ -58,6 +77,14 @@ __NPKCEE_SYSTEM void _m_prefetchw(void *__p) { __asm__ __volatile__("prefetchw %
 __NPKCEE_SYSTEM void _m_prefetch(void *__p) { __asm__ __volatile__("prefetch %0" : : "m"(*(const char *)__p)); }
 __NPKCEE_SYSTEM void _wbinvd(void) { __asm__ __volatile__("wbinvd" : : : "memory"); }
 __NPKCEE_SYSTEM void _wbnoinvd(void) { __asm__ __volatile__("wbnoinvd" : : : "memory"); }
+
+#define _m_prefetchit0(__p) __npkcee_ahead("prefetchit0", __p)
+#define _m_prefetchit1(__p) __npkcee_ahead("prefetchit1", __p)
+#define _m_prefetchrs(__p) __npkcee_ahead("prefetchrst2", __p)
+__NPKCEE_SYSTEM char _movrs_i8(const void *__p) { char __r; __asm__ __volatile__("movrsb %1, %0" : "=r"(__r) : "m"(*(const char *)__p)); return __r; }
+__NPKCEE_SYSTEM short _movrs_i16(const void *__p) { short __r; __asm__ __volatile__("movrsw %1, %0" : "=r"(__r) : "m"(*(const short *)__p)); return __r; }
+__NPKCEE_SYSTEM int _movrs_i32(const void *__p) { int __r; __asm__ __volatile__("movrsl %1, %0" : "=r"(__r) : "m"(*(const int *)__p)); return __r; }
+__NPKCEE_SYSTEM long long _movrs_i64(const void *__p) { long long __r; __asm__ __volatile__("movrsq %1, %0" : "=r"(__r) : "m"(*(const long long *)__p)); return __r; }
 
 // --- past the caches ----------------------------------------------------------------------------------------
 __NPKCEE_SYSTEM void _directstoreu_u32(void *__p, unsigned __a) { __asm__ __volatile__("movdiri %1, %0" : "=m"(*(unsigned *)__p) : "r"(__a)); }
@@ -89,29 +116,53 @@ __NPKCEE_SYSTEM void _mm_mwaitx(unsigned __a, unsigned __b, unsigned __c) { __as
 __NPKCEE_SYSTEM unsigned _xbegin(void) { unsigned __r = _XBEGIN_STARTED; __asm__ __volatile__("xbegin 1f; 1:" : "+a"(__r) : : "memory"); return __r; }
 __NPKCEE_SYSTEM void _xend(void) { __asm__ __volatile__("xend" : : : "memory"); }
 __NPKCEE_SYSTEM int _xtest(void) { char __r; __asm__ __volatile__("xtest" : "=@ccnz"(__r)); return __r; }
-#define _xabort(__n) __asm__ __volatile__("xabort %0" : : "i"(__n) : "memory")
+#define _xabort(__n) (__extension__({ __asm__ __volatile__("xabort %0" : : "i"(__n) : "memory"); (void)0; }))
 __NPKCEE_SYSTEM void _xsusldtrk(void) { __asm__ __volatile__("xsusldtrk"); }
 __NPKCEE_SYSTEM void _xresldtrk(void) { __asm__ __volatile__("xresldtrk"); }
+
+// --- changes that nobody can come between ----------------------------------------------------------------------------------------
+__NPKCEE_SYSTEM void _aadd_i32(int *__p, int __a) { __asm__ __volatile__("aaddl %1, %0" : "+m"(*__p) : "r"(__a)); }
+__NPKCEE_SYSTEM void _aand_i32(int *__p, int __a) { __asm__ __volatile__("aandl %1, %0" : "+m"(*__p) : "r"(__a)); }
+__NPKCEE_SYSTEM void _aor_i32(int *__p, int __a) { __asm__ __volatile__("aorl %1, %0" : "+m"(*__p) : "r"(__a)); }
+__NPKCEE_SYSTEM void _axor_i32(int *__p, int __a) { __asm__ __volatile__("axorl %1, %0" : "+m"(*__p) : "r"(__a)); }
+__NPKCEE_SYSTEM void _aadd_i64(long long *__p, long long __a) { __asm__ __volatile__("aaddq %1, %0" : "+m"(*__p) : "r"(__a)); }
+__NPKCEE_SYSTEM void _aand_i64(long long *__p, long long __a) { __asm__ __volatile__("aandq %1, %0" : "+m"(*__p) : "r"(__a)); }
+__NPKCEE_SYSTEM void _aor_i64(long long *__p, long long __a) { __asm__ __volatile__("aorq %1, %0" : "+m"(*__p) : "r"(__a)); }
+__NPKCEE_SYSTEM void _axor_i64(long long *__p, long long __a) { __asm__ __volatile__("axorq %1, %0" : "+m"(*__p) : "r"(__a)); }
+
+// *__p is compared with __b, and gets __c added to it if the condition holds. What it was before is what comes back.
+typedef enum {
+    _CMPCCX_O, _CMPCCX_NO, _CMPCCX_B, _CMPCCX_NB, _CMPCCX_Z, _CMPCCX_NZ, _CMPCCX_BE, _CMPCCX_NBE,
+    _CMPCCX_S, _CMPCCX_NS, _CMPCCX_P, _CMPCCX_NP, _CMPCCX_L, _CMPCCX_NL, _CMPCCX_LE, _CMPCCX_NLE
+} _CMPCCX_ENUM;
+#define __NPKCEE_IF(__n, __c) case __n: __asm__ __volatile__("cmp" __c "xadd %2, %1, %0" : "+m"(*__p), "+r"(__b) : "r"(__d) : "cc"); break;
+#define __NPKCEE_CMPCCXADD() \
+    switch (__n) { \
+        __NPKCEE_IF(0, "o") __NPKCEE_IF(1, "no") __NPKCEE_IF(2, "b") __NPKCEE_IF(3, "nb") __NPKCEE_IF(4, "z") __NPKCEE_IF(5, "nz") __NPKCEE_IF(6, "be") __NPKCEE_IF(7, "nbe") \
+        __NPKCEE_IF(8, "s") __NPKCEE_IF(9, "ns") __NPKCEE_IF(10, "p") __NPKCEE_IF(11, "np") __NPKCEE_IF(12, "l") __NPKCEE_IF(13, "nl") __NPKCEE_IF(14, "le") __NPKCEE_IF(15, "nle") \
+    } \
+    return __b;
+__NPKCEE_SYSTEM int _cmpccxadd_epi32(int *__p, int __b, int __d, const _CMPCCX_ENUM __n) { __NPKCEE_CMPCCXADD() }
+__NPKCEE_SYSTEM long long _cmpccxadd_epi64(long long *__p, long long __b, long long __d, const _CMPCCX_ENUM __n) { __NPKCEE_CMPCCXADD() }
 
 // --- all registers, kept and brought back ----------------------------------------------------------------------------------------
 __NPKCEE_SYSTEM void _fxsave(void *__p) { __asm__ __volatile__("fxsave %0" : "=m"(*(char (*)[512])__p)); }
 __NPKCEE_SYSTEM void _fxsave64(void *__p) { __asm__ __volatile__("fxsave64 %0" : "=m"(*(char (*)[512])__p)); }
 __NPKCEE_SYSTEM void _fxrstor(void *__p) { __asm__ __volatile__("fxrstor %0" : : "m"(*(const char (*)[512])__p) : "memory"); }
 __NPKCEE_SYSTEM void _fxrstor64(void *__p) { __asm__ __volatile__("fxrstor64 %0" : : "m"(*(const char (*)[512])__p) : "memory"); }
-#define __NPKCEE_SAVE(__name, __what) \
-    __NPKCEE_SYSTEM void __name(void *__p, long long __m) { __asm__ __volatile__(__what " (%0)" : : "r"(__p), "a"((unsigned)__m), "d"((unsigned)(__m >> 32)) : "memory"); }
-__NPKCEE_SAVE(_xsave, "xsave")
-__NPKCEE_SAVE(_xsave64, "xsave64")
-__NPKCEE_SAVE(_xsaveopt, "xsaveopt")
-__NPKCEE_SAVE(_xsaveopt64, "xsaveopt64")
-__NPKCEE_SAVE(_xsavec, "xsavec")
-__NPKCEE_SAVE(_xsavec64, "xsavec64")
-__NPKCEE_SAVE(_xsaves, "xsaves")
-__NPKCEE_SAVE(_xsaves64, "xsaves64")
-__NPKCEE_SAVE(_xrstor, "xrstor")
-__NPKCEE_SAVE(_xrstor64, "xrstor64")
-__NPKCEE_SAVE(_xrstors, "xrstors")
-__NPKCEE_SAVE(_xrstors64, "xrstors64")
+#define __NPKCEE_SAVE(__what) __asm__ __volatile__(__what " (%0)" : : "r"(__p), "a"((unsigned)__m), "d"((unsigned)(__m >> 32)) : "memory");
+__NPKCEE_SYSTEM void _xsave(void *__p, long long __m) { __NPKCEE_SAVE("xsave") }
+__NPKCEE_SYSTEM void _xsave64(void *__p, long long __m) { __NPKCEE_SAVE("xsave64") }
+__NPKCEE_SYSTEM void _xsaveopt(void *__p, long long __m) { __NPKCEE_SAVE("xsaveopt") }
+__NPKCEE_SYSTEM void _xsaveopt64(void *__p, long long __m) { __NPKCEE_SAVE("xsaveopt64") }
+__NPKCEE_SYSTEM void _xsavec(void *__p, long long __m) { __NPKCEE_SAVE("xsavec") }
+__NPKCEE_SYSTEM void _xsavec64(void *__p, long long __m) { __NPKCEE_SAVE("xsavec64") }
+__NPKCEE_SYSTEM void _xsaves(void *__p, long long __m) { __NPKCEE_SAVE("xsaves") }
+__NPKCEE_SYSTEM void _xsaves64(void *__p, long long __m) { __NPKCEE_SAVE("xsaves64") }
+__NPKCEE_SYSTEM void _xrstor(void *__p, long long __m) { __NPKCEE_SAVE("xrstor") }
+__NPKCEE_SYSTEM void _xrstor64(void *__p, long long __m) { __NPKCEE_SAVE("xrstor64") }
+__NPKCEE_SYSTEM void _xrstors(void *__p, long long __m) { __NPKCEE_SAVE("xrstors") }
+__NPKCEE_SYSTEM void _xrstors64(void *__p, long long __m) { __NPKCEE_SAVE("xrstors64") }
 __NPKCEE_SYSTEM long long _xgetbv(unsigned __a) { unsigned __l, __h; __asm__ __volatile__("xgetbv" : "=a"(__l), "=d"(__h) : "c"(__a)); return (long long)((unsigned long long)__h << 32 | __l); }
 __NPKCEE_SYSTEM void _xsetbv(unsigned __a, long long __b) { __asm__ __volatile__("xsetbv" : : "c"(__a), "a"((unsigned)__b), "d"((unsigned)(__b >> 32)) : "memory"); }
 
@@ -119,6 +170,43 @@ __NPKCEE_SYSTEM void _xsetbv(unsigned __a, long long __b) { __asm__ __volatile__
 __NPKCEE_SYSTEM unsigned _rdpkru_u32(void) { unsigned __r, __d; __asm__ __volatile__("rdpkru" : "=a"(__r), "=d"(__d) : "c"(0)); return __r; }
 __NPKCEE_SYSTEM void _wrpkru(unsigned __a) { __asm__ __volatile__("wrpkru" : : "a"(__a), "c"(0), "d"(0) : "memory"); }
 __NPKCEE_SYSTEM void _invpcid(unsigned __a, void *__p) { __asm__ __volatile__("invpcid %1, %0" : : "r"((unsigned long long)__a), "m"(*(const char (*)[16])__p) : "memory"); }
+
+// --- keys that a program only has in a wrapped form ----------------------------------------------------------------------------------------
+__NPKCEE_SYSTEM void _mm_loadiwkey(unsigned __a, __m128i __b, __m128i __c, __m128i __d) { __asm__ __volatile__("loadiwkey %1, %2" : : "Yz"(__b), "x"(__c), "x"(__d), "a"(__a) : "cc"); }
+__NPKCEE_SYSTEM unsigned _mm_encodekey128_u32(unsigned __a, __m128i __b, void *__p) {
+    register __m128i __r0 __asm__("xmm0") = __b; register __m128i __r1 __asm__("xmm1"); register __m128i __r2 __asm__("xmm2"); unsigned __r;
+    __asm__ __volatile__("encodekey128 %4, %0" : "=r"(__r), "+x"(__r0), "=x"(__r1), "=x"(__r2) : "r"(__a) : "xmm4", "xmm5", "xmm6", "cc");
+    _mm_storeu_si128((__m128i *)__p, __r0); _mm_storeu_si128((__m128i *)__p + 1, __r1); _mm_storeu_si128((__m128i *)__p + 2, __r2);
+    return __r;
+}
+__NPKCEE_SYSTEM unsigned _mm_encodekey256_u32(unsigned __a, __m128i __b, __m128i __c, void *__p) {
+    register __m128i __r0 __asm__("xmm0") = __b; register __m128i __r1 __asm__("xmm1") = __c; register __m128i __r2 __asm__("xmm2"); register __m128i __r3 __asm__("xmm3"); unsigned __r;
+    __asm__ __volatile__("encodekey256 %5, %0" : "=r"(__r), "+x"(__r0), "+x"(__r1), "=x"(__r2), "=x"(__r3) : "r"(__a) : "xmm4", "xmm5", "xmm6", "cc");
+    _mm_storeu_si128((__m128i *)__p, __r0); _mm_storeu_si128((__m128i *)__p + 1, __r1); _mm_storeu_si128((__m128i *)__p + 2, __r2); _mm_storeu_si128((__m128i *)__p + 3, __r3);
+    return __r;
+}
+#define __NPKCEE_KEY(__what, __size) \
+    unsigned char __r; __asm__ __volatile__(__what " %2, %1" : "=@ccz"(__r), "+x"(__a) : "m"(*(const char (*)[__size])__p)); \
+    _mm_storeu_si128(__q, __r ? (__m128i){ 0, 0 } : __a); \
+    return __r;
+__NPKCEE_SYSTEM unsigned char _mm_aesenc128kl_u8(__m128i *__q, __m128i __a, const void *__p) { __NPKCEE_KEY("aesenc128kl", 48) }
+__NPKCEE_SYSTEM unsigned char _mm_aesdec128kl_u8(__m128i *__q, __m128i __a, const void *__p) { __NPKCEE_KEY("aesdec128kl", 48) }
+__NPKCEE_SYSTEM unsigned char _mm_aesenc256kl_u8(__m128i *__q, __m128i __a, const void *__p) { __NPKCEE_KEY("aesenc256kl", 64) }
+__NPKCEE_SYSTEM unsigned char _mm_aesdec256kl_u8(__m128i *__q, __m128i __a, const void *__p) { __NPKCEE_KEY("aesdec256kl", 64) }
+#define __NPKCEE_WIDE_KEY(__what, __size) \
+    register __m128i __r0 __asm__("xmm0") = _mm_loadu_si128(__a); register __m128i __r1 __asm__("xmm1") = _mm_loadu_si128(__a + 1); register __m128i __r2 __asm__("xmm2") = _mm_loadu_si128(__a + 2); \
+    register __m128i __r3 __asm__("xmm3") = _mm_loadu_si128(__a + 3); register __m128i __r4 __asm__("xmm4") = _mm_loadu_si128(__a + 4); register __m128i __r5 __asm__("xmm5") = _mm_loadu_si128(__a + 5); \
+    register __m128i __r6 __asm__("xmm6") = _mm_loadu_si128(__a + 6); register __m128i __r7 __asm__("xmm7") = _mm_loadu_si128(__a + 7); \
+    unsigned char __r; \
+    __asm__ __volatile__(__what " %9" : "=@ccz"(__r), "+x"(__r0), "+x"(__r1), "+x"(__r2), "+x"(__r3), "+x"(__r4), "+x"(__r5), "+x"(__r6), "+x"(__r7) : "m"(*(const char (*)[__size])__p)); \
+    __m128i __all = __r ? (__m128i){ 0, 0 } : (__m128i){ -1, -1 }; \
+    _mm_storeu_si128(__q, __r0 & __all); _mm_storeu_si128(__q + 1, __r1 & __all); _mm_storeu_si128(__q + 2, __r2 & __all); _mm_storeu_si128(__q + 3, __r3 & __all); \
+    _mm_storeu_si128(__q + 4, __r4 & __all); _mm_storeu_si128(__q + 5, __r5 & __all); _mm_storeu_si128(__q + 6, __r6 & __all); _mm_storeu_si128(__q + 7, __r7 & __all); \
+    return __r;
+__NPKCEE_SYSTEM unsigned char _mm_aesencwide128kl_u8(__m128i __q[8], const __m128i __a[8], const void *__p) { __NPKCEE_WIDE_KEY("aesencwide128kl", 48) }
+__NPKCEE_SYSTEM unsigned char _mm_aesdecwide128kl_u8(__m128i __q[8], const __m128i __a[8], const void *__p) { __NPKCEE_WIDE_KEY("aesdecwide128kl", 48) }
+__NPKCEE_SYSTEM unsigned char _mm_aesencwide256kl_u8(__m128i __q[8], const __m128i __a[8], const void *__p) { __NPKCEE_WIDE_KEY("aesencwide256kl", 64) }
+__NPKCEE_SYSTEM unsigned char _mm_aesdecwide256kl_u8(__m128i __q[8], const __m128i __a[8], const void *__p) { __NPKCEE_WIDE_KEY("aesdecwide256kl", 64) }
 
 // --- SSE4a, which only AMD's processors have ----------------------------------------------------------------------------------------
 __NPKCEE_SYSTEM void _mm_stream_ss(float *__p, __m128 __a) { __asm__ __volatile__("movntss %1, %0" : "=m"(*__p) : "x"(__a)); }

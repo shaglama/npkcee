@@ -354,6 +354,9 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
         (Intrin.Copysign) { pass `call &{t} @llvm.copysign.&{f}(&{a}, &{raw typed(s, x.b)})`; },
         (Intrin.ReturnAddress) { pass `call ptr @llvm.returnaddress(&{a})`; },
         (Intrin.FrameAddress) { pass `call ptr @llvm.frameaddress.p0(&{a})`; },
+        (Intrin.FrameEnd) { pass `call ptr @llvm.eh.dwarf.cfa(&{a})`; },
+        (Intrin.UnwindInit) { pass "call void @llvm.eh.unwind.init()"; },
+        (Intrin.EhReturn) { pass `call void @llvm.eh.return.i64(&{a}, &{raw typed(s, x.b)})`; },
         (*) { pass "unknown"; }
     }
 };
@@ -367,7 +370,7 @@ func:whole_name = string(Session->:s, int64:v) never fails {
 };
 
 func:asm_text = string(Session->:s, Ins:x) never fails {
-    string:t = (is (x.op == IOp.AsmGoto) : "callbr " : "call ") + s.cir.texts[x.n + 2i64] + " asm " + (is (x.is_volatile) : "sideeffect " : "") + (is (s.opt.intel) : "inteldialect " : "");
+    string:t = (is (x.op == IOp.AsmGoto) : "callbr " : "call ") + s.cir.texts[x.n + 2i64] + " asm " + (is (x.is_volatile) : "sideeffect " : "") + (is (x.wraps) : "inteldialect " : "");
     t = t + `"&{raw quoted(s.cir.texts[x.n])}", "&{raw quoted(s.cir.texts[x.n + 1i64])}"(`;
     for (int64:i in 0i64...x.count) {
         Pass:p = s.cir.args[x.m + i];

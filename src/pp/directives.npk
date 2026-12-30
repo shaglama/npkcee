@@ -18,6 +18,7 @@ use "../source/warnings.npk".*;
 use "./embed.npk".*;
 use "./if_eval.npk".*;
 use "./macro_expand.npk".*;
+use "./unseen.npk".*;
 use "./later.npk".*;
 use "./pp_lexer.npk".*;
 use "./pragmas.npk".*;
@@ -75,7 +76,7 @@ func:start_reading = NIL(Session->:s, FileId:f) never fails {
 };
 
 func:note_passage = NIL(Session->:s, int64:which) never fails {
-    if (!s.opt.keep_pragmas) { pass NIL; }
+    if (!s.opt.keep_pragmas || s.files[s.now.file.i].unseen) { pass NIL; }
     // What comes next, after a #include, is on the line after it.
     int64:at = s.now.pos + (is (which == 2i64 && s.now.pos < s.now.stop && s.text[s.now.pos] == 10u8) : 1i64 : 0i64);
     drop list_push(@s.passages, Passage{ loc: raw loc_in_file(s.now.file, at - s.files[s.now.file.i].at), which: which });
@@ -86,7 +87,7 @@ pub func:enter_file = NIL(Session->:s, FileId:f) never fails {
     drop list_push(@s.outer, s.now);
     drop start_reading(s, f);
     drop note_passage(s, 1i64);
-    pass NIL;
+    pass raw with_names(s, f);
 };
 
 // The file being read has come to its end.
@@ -96,7 +97,8 @@ func:leave_file = NIL(Session->:s) never fails {
         drop err(s, c.loc, PP + 2i64, "there's no #endif for this");
     }
     if (s.now.guard == Fence.Closed) { s.files[s.now.file.i].guard = s.now.guard_name; }
-    if (s.outer.count > 0i64) { s.now = raw list_pop(@s.outer); drop note_passage(s, 2i64); }
+    bool:unseen = s.files[s.now.file.i].unseen;
+    if (s.outer.count > 0i64) { s.now = raw list_pop(@s.outer); if (!unseen) { drop note_passage(s, 2i64); } }
     pass NIL;
 };
 
@@ -162,8 +164,8 @@ pub func:find_header = FoundFile(Session->:s, string:name, bool:quoted, bool:aft
 };
 
 // A file that the program's own files and the system's ask for is there twice, since it counts as the system's only for those.
-func:file_at = FileId(Session->:s, SymId:path, bool:system) never fails {
-    for (int64:i in 1i64...s.files.count) { if (s.files[i].path.i == path.i && s.files[i].system == system) { pass FileId{ i: i }; } }
+func:file_at = FileId(Session->:s, SymId:path, bool:system, bool:unseen) never fails {
+    for (int64:i in 1i64...s.files.count) { if (s.files[i].path.i == path.i && s.files[i].system == system && s.files[i].unseen == unseen) { pass FileId{ i: i }; } }
     pass NO_FILE;
 };
 
@@ -220,6 +222,24 @@ pub func:can_miss = bool(Session->:s, HeaderName:h) never fails {
     pass true;
 };
 
+// A header of npkcee's own, for the names that GCC has in the compiler: see src/pp/unseen.npk. It's read before the first file with such a name. For -E that's
+// all that happens: what comes out has the names as they are.
+func:with_names = NIL(Session->:s, FileId:f) never fails {
+    if (s.has_names || s.files[f.i].system || !(raw has_names(s, f))) { pass NIL; }
+    s.has_names = true;
+    FoundFile:h = raw find_header(s, "builtinintrin.h", false, false);
+    if (!h.found) { pass NIL; }                                 // -nostdinc
+    SymId:path = raw intern(s, h.path);
+    FileId:id = raw add_file(s, path, path, h.content, h.root, true, NO_LOC);
+    s.files[id.i].unseen = true;
+    drop enter_file(s, id);
+    if (!s.opt.keep_pragmas) { pass NIL; }
+    s.alone = s.outer.count - 1i64;
+    while ((raw pp_next(s)).kind != Tok.Eof) unbounded { }      // each turn reads a token
+    s.alone = -1i64;
+    pass NIL;
+};
+
 func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
     HeaderName:h = raw header_name(s, raw lex_header(s));
     if (!h.fine) {
@@ -244,13 +264,15 @@ func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
     if (!f.found && raw can_miss(s, h)) { pass NIL; }
     if (!f.found) { pass raw unreadable(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" in the folders for headers`); }
     SymId:path = raw intern(s, f.path);
-    FileId:id = raw file_at(s, path, f.system);
-    FileId:twin = raw file_at(s, path, !f.system);
+    bool:unseen = s.files[s.now.file.i].unseen;
+    FileId:id = raw file_at(s, path, f.system, unseen);
+    FileId:twin = raw file_at(s, path, !f.system, unseen);
     bool:known = id.i != 0i64 || twin.i != 0i64;
     if (id.i == 0i64) {
         if (s.text.count + f.content.len > MAX_TEXT) { pass raw unreadable(s, hash.loc, SRC + 1i64, "this is more source text than npkcee can hold: 1 GiB"); }
         id = raw add_file(s, path, path, f.content, f.root, f.system, hash.loc);
         s.files[id.i].guard = s.files[twin.i].guard;
+        s.files[id.i].unseen = unseen;
     }
     if (known && (once || s.endless) || s.files[id.i].once || raw same_as_once(s, id)) { s.files[id.i].once = true; pass NIL; }
     SymId:guard = s.files[id.i].guard;
@@ -266,7 +288,7 @@ func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
 // isn't shown, nor what those ask for.
 func:show_include = NIL(Session->:s, SymId:path) never fails {
     int64:at = is (s.outer.count > 0i64) : s.outer[0i64].pos : s.now.pos;
-    if (!s.opt.shows_files || s.main_file.i == 0i64 || at - s.files[s.main_file.i].at <= s.before) { pass NIL; }
+    if (!s.opt.shows_files || s.main_file.i == 0i64 || s.files[s.now.file.i].unseen || at - s.files[s.main_file.i].at <= s.before) { pass NIL; }
     string:t = ".";
     for (int64:i in 0i64...s.outer.count) { t = t + "."; }
     Result<NIL>:r = nio_put(@s.err, `&{t} &{raw name_of(s, path)}` + "\n");
@@ -794,7 +816,7 @@ pub func:next_from_file = Token(Session->:s) never fails {
             if (s.collecting > 0i64 || s.outer.count == 0i64 && s.conds.count == 0i64) { pass t; }
             bool:last = s.outer.count == 0i64;
             drop leave_file(s);
-            if (last) { pass t; }
+            if (last || s.outer.count == s.alone) { pass t; }
             continue;
         }
         if (t.kind == Tok.Hash && (t.flags & AT_BOL) != 0i64) {
@@ -824,5 +846,6 @@ pub func:read_setup = NIL(Session->:s, string:name, string:content) never fails 
 pub func:start_main = NIL(Session->:s, FileId:f) never fails {
     s.main_file = f;
     drop start_reading(s, f);
-    pass raw note_passage(s, 0i64);
+    drop note_passage(s, 0i64);
+    pass raw with_names(s, f);
 };

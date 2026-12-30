@@ -74,7 +74,7 @@ pub func:dependencies = string(Session->:s, string:target, bool:own, bool:phony,
             drop add(s, @r, s.embedded[next].path);
             next += 1i64;
         }
-        if (i < s.files.count && !(own && s.files[i].system)) { drop add(s, @r, s.files[i].path); }
+        if (i < s.files.count && !(own && s.files[i].system) && !s.files[i].unseen) { drop add(s, @r, s.files[i].path); }
     }
     pass is (rest_only && raw r.t.eq(target + ":")) : "" : r.t + "\n" + r.rest;
 };

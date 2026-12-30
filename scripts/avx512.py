@@ -492,7 +492,7 @@ def write_f():
     section("numbers put together")
     for t, v in ("__m512", "ps"), ("__m512d", "pd"), ("__m512i", "si512"), ("__m512i", "epi32"):
         fn("F", t, f"_mm512_setzero_{v}", [], f"return ({t}){{ 0 }};")
-        if v != "si512": fn("F", t, "_mm512_undefined_" + v, [], f"return ({t}){{ 0 }};")
+        fn("F", t, "_mm512_undefined_" + v, [], f"return ({t}){{ 0 }};")
     fn("F", "__m512", "_mm512_setzero", [], "return (__m512){ 0 };")
     fn("F", "__m512", "_mm512_undefined", [], "return (__m512){ 0 };")
     for kind, v, lanes in ("epi8", "__v64qi", 64), ("epi16", "__v32hi", 32), ("epi32", "__v16si", 16), ("epi64", "__v8di", 8), ("ps", "__v16sf", 16), ("pd", "__v8df", 8):
@@ -924,7 +924,7 @@ def write_more():
         fn(s, k, f"{px(n)}_bitshuffle_epi64_mask", [f"{t} __a", f"{t} __b"], f'__NPKCEE_K2({k}, "vpshufbitqmb ")')
         fn(s, k, f"{px(n)}_mask_bitshuffle_epi64_mask", [f"{k} __u", f"{t} __a", f"{t} __b"], f'__NPKCEE_K2M({k}, "vpshufbitqmb ")')
     section("BF16: floats with the upper half of their bits")
-    raw("typedef __bf16 __m128bh __attribute__((__vector_size__(16), __may_alias__));\ntypedef __bf16 __m256bh __attribute__((__vector_size__(32), __may_alias__));\ntypedef __bf16 __m512bh __attribute__((__vector_size__(64), __may_alias__));")
+    raw("typedef __bf16 __bfloat16;\ntypedef __bf16 __m128bh __attribute__((__vector_size__(16), __may_alias__));\ntypedef __bf16 __m256bh __attribute__((__vector_size__(32), __may_alias__));\ntypedef __bf16 __m512bh __attribute__((__vector_size__(64), __may_alias__));")
     all_widths("BF16", "cvtne2ps_pbh", "vcvtne2ps2bf16", "bh", ["ps", "ps"])
     for n in SIZES:
         s, to, t = by_size("BF16", n), vec("bh", max(128, n // 2)), vec("ps", n)
@@ -953,22 +953,23 @@ def write_more():
 def write_fp16():
     begin("avx512fp16intrin.h", "AVX-512's _Float16.", [("FP16", "avx512fp16")])
     for n in 128, 256, 512: raw(f"typedef _Float16 __m{n}h __attribute__((__vector_size__({n // 8}), __may_alias__));\ntypedef __m{n}h __m{n}h_u __attribute__((__aligned__(1)));")
+    for n in 128, 256, 512: raw(f"typedef _Float16 __v{n // 16}hf __attribute__((__vector_size__({n // 8})));\ntypedef __bf16 __v{n // 16}bf __attribute__((__vector_size__({n // 8})));")
     section("numbers put together")
     for n in SIZES:
         s, t, lanes = by_size("FP16", n), vec("ph", n), n // 16
         params = [f"_Float16 __e{i}" for i in range(lanes)]
         values = ", ".join(f"__e{i}" for i in range(lanes))
-        fn(s, t, f"{px(n)}_set_ph", params[::-1], f"return ({t}){{ {values} }};")
-        fn(s, t, f"{px(n)}_setr_ph", params, f"return ({t}){{ {values} }};")
-        fn(s, t, f"{px(n)}_set1_ph", ["_Float16 __a"], f"return ({t}){{ {', '.join(['__a'] * lanes)} }};")
+        fn("FP16", t, f"{px(n)}_set_ph", params[::-1], f"return ({t}){{ {values} }};")
+        fn("FP16", t, f"{px(n)}_setr_ph", params, f"return ({t}){{ {values} }};")
+        fn("FP16", t, f"{px(n)}_set1_ph", ["_Float16 __a"], f"return ({t}){{ {', '.join(['__a'] * lanes)} }};")
         fn(s, t, f"{px(n)}_set1_pch", ["_Float16 _Complex __a"], f"_Float16 __r = __real__ __a, __i = __imag__ __a; return ({t}){{ {', '.join(['__r, __i'] * (lanes // 2))} }};")
-        fn(s, t, f"{px(n)}_setzero_ph", [], f"return ({t}){{ 0 }};")
-        fn(s, t, f"{px(n)}_undefined_ph", [], f"return ({t}){{ 0 }};")
-        fn(s, "_Float16", f"{px(n)}_cvtsh_h", [f"{t} __a"], "return __a[0];")
-        fn(s, t, f"{px(n)}_load_ph", ["const void *__p"], f"return *(const {t} *)__p;")
-        fn(s, t, f"{px(n)}_loadu_ph", ["const void *__p"], f"return *(const {t}_u *)__p;")
-        fn(s, "void", f"{px(n)}_store_ph", ["void *__p", f"{t} __a"], f"*({t} *)__p = __a;")
-        fn(s, "void", f"{px(n)}_storeu_ph", ["void *__p", f"{t} __a"], f"*({t}_u *)__p = __a;")
+        fn("FP16", t, f"{px(n)}_setzero_ph", [], f"return ({t}){{ 0 }};")
+        fn("FP16", t, f"{px(n)}_undefined_ph", [], f"return ({t}){{ 0 }};")
+        fn("FP16", "_Float16", f"{px(n)}_cvtsh_h", [f"{t} __a"], "return __a[0];")
+        fn("FP16", t, f"{px(n)}_load_ph", ["const void *__p"], f"return *(const {t} *)__p;")
+        fn("FP16", t, f"{px(n)}_loadu_ph", ["const void *__p"], f"return *(const {t}_u *)__p;")
+        fn("FP16", "void", f"{px(n)}_store_ph", ["void *__p", f"{t} __a"], f"*({t} *)__p = __a;")
+        fn("FP16", "void", f"{px(n)}_storeu_ph", ["void *__p", f"{t} __a"], f"*({t}_u *)__p = __a;")
         for v, other in ("ps", f"__m{n}"), ("pd", f"__m{n}d"), (f"si{n}", f"__m{n}i"):
             fn(s, other, f"{px(n)}_castph_{v}", [f"{t} __a"], f"return ({other})__a;")
             fn(s, t, f"{px(n)}_cast{v}_ph", [f"{other} __a"], f"return ({t})__a;")
@@ -1088,6 +1089,93 @@ def squeezes(sets, kind, insn):
         fn(s, t, f"{px(n)}_maskz_expandloadu_{kind}", [f"{k} __u", "const void *__p"], f'__NPKCEE_LZ({t}, "{out} ", {t}_u)')
 
 
+def write_avx10():
+    begin("avx10intrin.h", "AVX10.2, and MOVRS and SM4 with 64 bytes: no processor has them yet.", [("TEN", "avx10.2"), ("MOVRS", "movrs,avx512bw"), ("SM4", "sm4,avx512f")])
+    T, half = "TEN", lambda n: max(128, n // 2)
+    section("work with __bf16")
+    for n in SIZES:
+        t, lanes = vec("bh", n), n // 16
+        for op in "add", "sub", "mul", "div", "max", "min", "scalef": forms(T, n, f"{op}_pbh", f"v{op}bf16", t, [t, t], lanes)
+        for op in "rsqrt", "sqrt", "rcp", "getexp": forms(T, n, f"{op}_pbh", f"v{op}bf16", t, [t], lanes)
+        for op, insn in ("roundscale", "vrndscale"), ("reduce", "vreduce"): forms(T, n, f"{op}_pbh", f"{insn}bf16 %[n], ", t, [t], lanes, const=("__n",))
+        for op in "fmadd", "fmsub", "fnmadd", "fnmsub": forms(T, n, f"{op}_pbh", f"v{op}213bf16", t, [t] * 3, lanes, dest=True, m3=f"v{op}231bf16")
+        k, both = mask(lanes), "((__s) << 2 | (__m))"
+        macro(f"{px(n)}_getmant_pbh", ["__a", "__m", "__s"], f'__NPKCEE_1N({t}, "vgetmantbf16 %[n], ", ({t})(__a), {both})')
+        macro(f"{px(n)}_mask_getmant_pbh", ["__w", "__u", "__a", "__m", "__s"], f'__NPKCEE_1NM({t}, "vgetmantbf16 %[n], ", ({t})(__w), ({k})(__u), ({t})(__a), {both})')
+        macro(f"{px(n)}_maskz_getmant_pbh", ["__u", "__a", "__m", "__s"], f'__NPKCEE_1NZ({t}, "vgetmantbf16 %[n], ", ({k})(__u), ({t})(__a), {both})')
+        letter = {512: "z", 256: "y", 128: "x"}[n]
+        macro(f"{px(n)}_fpclass_pbh_mask", ["__a", "__n"], f'__NPKCEE_K1N({k}, "vfpclassbf16{letter} %[n], ", ({t})(__a), (__n))')
+        macro(f"{px(n)}_mask_fpclass_pbh_mask", ["__u", "__a", "__n"], f'__NPKCEE_K1NM({k}, "vfpclassbf16{letter} %[n], ", ({k})(__u), ({t})(__a), (__n))')
+        macro(f"{px(n)}_cmp_pbh_mask", ["__a", "__b", "__n"], f'__NPKCEE_K2N({k}, "vcmpbf16 %[n], ", ({t})(__a), ({t})(__b), (__n))')
+        macro(f"{px(n)}_mask_cmp_pbh_mask", ["__u", "__a", "__b", "__n"], f'__NPKCEE_K2NM({k}, "vcmpbf16 %[n], ", ({k})(__u), ({t})(__a), ({t})(__b), (__n))')
+    # The flags say which one is above the other, or that there's no telling.
+    for word, first, second, flag in ("gt", "__a", "__b", "a"), ("ge", "__a", "__b", "ae"), ("lt", "__b", "__a", "a"), ("le", "__b", "__a", "ae"):
+        fn(T, "int", f"_mm_comi{word}_sbh", ["__m128bh __a", "__m128bh __b"], f'char __r; __asm__("vcomisbf16 %2, %1" : "=@cc{flag}"(__r) : "v"({first}), "v"({second})); return __r;')
+    fn(T, "int", "_mm_comieq_sbh", ["__m128bh __a", "__m128bh __b"], 'char __r, __p; __asm__("vcomisbf16 %3, %2" : "=@cce"(__r), "=@ccnp"(__p) : "v"(__a), "v"(__b)); return __r & __p;')
+    fn(T, "int", "_mm_comineq_sbh", ["__m128bh __a", "__m128bh __b"], 'char __r, __p; __asm__("vcomisbf16 %3, %2" : "=@ccne"(__r), "=@ccp"(__p) : "v"(__a), "v"(__b)); return __r | __p;')
+    section("other formats: bf8 and hf8 are two of 8 bits")
+    for n in SIZES:
+        small, whole_, ph, ps, lanes = vec("i", half(n)), vec("i", n), vec("ph", n), vec("ps", n), n // 16
+        forms(T, n, "cvtx2ps_ph", "vcvt2ps2phx", ph, [ps, ps], lanes)
+        if n == 512: forms(T, n, "cvtx_round2ps_ph", "vcvt2ps2phx %R[n]", ph, [ps, ps], lanes, const=("__n",))
+        for to in "bf8", "hf8":
+            for s, s_ in ("", ""), ("s", "s_"):
+                forms(T, n, f"cvt{s_}biasph_{to}", f"vcvtbiasph2{to}{s}", small, [whole_, ph], lanes)
+                forms(T, n, f"cvt{s_}2ph_{to}", f"vcvt2ph2{to}{s}", whole_, [ph, ph], n // 8)
+                forms(T, n, f"cvt{s_}ph_{to}", f"vcvtph2{to}{s}", small, [ph], lanes)
+        forms(T, n, "cvthf8_ph", "vcvthf82ph", ph, [small], lanes)
+        # the upper half of an _Float16 with the same exponent
+        fn(T, ph, f"{px(n)}_cvtbf8_ph", [f"{small} __a"], f"return ({ph}){px(n)}_slli_epi16({px(n)}_cvtepi8_epi16(__a), 8);")
+        fn(T, ph, f"{px(n)}_mask_cvtbf8_ph", [f"{ph} __w", f"{mask(lanes)} __u", f"{small} __a"], f"return __builtin_npkcee_pick(__u, {px(n)}_cvtbf8_ph(__a), __w);")
+        fn(T, ph, f"{px(n)}_maskz_cvtbf8_ph", [f"{mask(lanes)} __u", f"{small} __a"], f"return __builtin_npkcee_pick(__u, {px(n)}_cvtbf8_ph(__a), ({ph}){{ 0 }});")
+    section("sums of products")
+    for n in SIZES:
+        i, which = vec("i", n), "pmz" if n == 512 else "mz"
+        for signs in "bssd", "bssds", "bsud", "bsuds", "buud", "buuds", "wsud", "wsuds", "wusd", "wusds", "wuud", "wuuds":
+            forms(T, n, f"dp{signs}_epi32", f"vpdp{signs}", i, [i] * 3, n // 32, dest=True, which=which)
+        forms(T, n, "dpph_ps", "vdpphps", vec("ps", n), [vec("ps", n), vec("ph", n), vec("ph", n)], n // 32, dest=True)
+        forms(T, n, "mpsadbw_epu8", "vmpsadbw %[n], ", i, [i, i], n // 16, const=("__n",), which=which)
+    section("the smaller and the larger one, in all the ways that IEEE 754 has for it")
+    for kind, insn in ("pbh", "bf16"), ("ph", "ph"), ("ps", "ps"), ("pd", "pd"):
+        for n in SIZES:
+            t = vec("bh" if kind == "pbh" else kind, n)
+            forms(T, n, f"minmax_{kind}", f"vminmax{insn} %[n], ", t, [t, t], n // (16 if kind == "pbh" else width(kind)), const=("__n",))
+            if n == 512 and kind != "pbh": forms(T, n, f"minmax_round_{kind}", f"vminmax{insn} %[i], %r[n]", t, [t, t], n // width(kind), const=("__m", "__n"))
+    for kind in "sh", "ss", "sd": scalar(T, "minmax", f"vminmax{kind}", kind, const=("__n",))
+    section("whole numbers, where what doesn't fit is the largest or the smallest there is")
+    for n in SIZES:
+        i = vec("i", n)
+        for kind, name in ("bh", "bf16"), ("ph", "ph"), ("ps", "ps"):
+            for cut, letter in ("", "R"), ("t", "r"):
+                for to, end in ("epi8", "ibs"), ("epu8", "iubs"):
+                    insn, lanes = f"vcvt{cut}{name}2{end}", n // width(kind)
+                    forms(T, n, f"ipcvt{cut}s_{name}_{to}", insn, i, [vec(kind, n)], lanes)
+                    if n == 512 and kind != "bh": forms(T, n, f"ipcvt{cut}s_round{name}_{to}", f"{insn} %{letter}[n]", i, [vec(kind, n)], lanes, const=("__n",))
+        for kind in "pd", "ps":
+            for to, end in ("epi32", "dqs"), ("epu32", "udqs"), ("epi64", "qqs"), ("epu64", "uqqs"):
+                wide = max(width(kind), width(to))
+                takes, gives, lanes = vec(kind, max(128, n * width(kind) // wide)), vec("i", max(128, n * width(to) // wide)), n // wide
+                forms(T, n, f"cvtts_{kind}_{to}", f"vcvtt{kind}2{end}", gives, [takes], lanes)
+                if n == 512: forms(T, n, f"cvtts_round{kind}_{to}", f"vcvtt{kind}2{end} %r[n]", gives, [takes], lanes, const=("__n",))
+    for kind in "sd", "ss":
+        t = vec(kind, 128)
+        for to, end, gives in ("epi32", "sis", "int"), ("epu32", "usis", "unsigned"), ("epi64", "sis", "long long"), ("epu64", "usis", "unsigned long long"):
+            fn(T, gives, f"_mm_cvtts_{kind}_{to}", [f"{t} __a"], f'{gives} __r; __asm__("vcvtt{kind}2{end} %1, %0" : "=r"(__r) : "v"(__a)); return __r;')
+            macro(f"_mm_cvtts_round{kind}_{to}", ["__a", "__n"], f'(__extension__({{ {gives} __r; __asm__("vcvtt{kind}2{end} %r[n]%1, %0" : "=r"(__r) : "v"(({t})(__a)), [n] "i"(__n)); __r; }}))')
+    section("one element, with zeros above it")
+    fn(T, "__m128i", "_mm_move_epi32", ["__m128i __a"], "return (__m128i)(__v4si){ ((__v4si)__a)[0], 0, 0, 0 };")
+    fn(T, "__m128i", "_mm_move_epi16", ["__m128i __a"], "return (__m128i)(__v8hi){ ((__v8hi)__a)[0], 0, 0, 0, 0, 0, 0, 0 };")
+    section("MOVRS: from memory that others read too, and SM4")
+    for n in SIZES:
+        s, i = by_size("MOVRS", n), vec("i", n)
+        for kind, letter in ("epi8", "b"), ("epi16", "w"), ("epi32", "d"), ("epi64", "q"):
+            k = mask(n // width(kind))
+            fn(s, i, f"{px(n)}_loadrs_{kind}", ["const void *__p"], f'{i} __r; __asm__("vmovrs{letter} %1, %0" : "=v"(__r) : "m"(*(const {i}_u *)__p)); return __r;')
+            fn(s, i, f"{px(n)}_mask_loadrs_{kind}", [f"{i} __w", f"{k} __u", "const void *__p"], f'__NPKCEE_LM({i}_u, "vmovrs{letter} ")')
+            fn(s, i, f"{px(n)}_maskz_loadrs_{kind}", [f"{k} __u", "const void *__p"], f'__NPKCEE_LZ({i}, "vmovrs{letter} ", {i}_u)')
+    for name in "sm4key4", "sm4rnds4": forms("SM4", 512, f"{name}_epi32", f"v{name}", "__m512i", ["__m512i"] * 2, 16, which="p")
+
+
 def main():
     write_f()
     write_bw()
@@ -1095,6 +1183,7 @@ def main():
     write_cd()
     write_more()
     write_fp16()
+    write_avx10()
     bad = 0
     for name, lines in files.items():
         text = "\n".join(lines) + "\n\n#endif\n"

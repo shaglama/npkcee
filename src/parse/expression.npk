@@ -33,6 +33,7 @@ use "./declarator.npk".*;
 use "./specifiers.npk".*;
 use "./initializer.npk".*;
 use "./openmp.npk".*;
+use "./omp_variants.npk".variant_of;
 use "./scope.npk".*;
 use "./statement.npk".*;
 use "./strings.npk".*;
@@ -283,7 +284,7 @@ func:named = ExprId(Session->:s, Token:t) {
                 own.sym = raw intern(s, "__builtin_" + raw name_of(s, t.sym));
                 pass relay builtin_name(s, own);
             }
-            pass raw function_node(s, d, t.loc);
+            pass raw function_node(s, is (s.omp_variants.count > 0i64 && raw at(s, Tok.LParen)) : raw variant_of(s, d, t.loc) : d, t.loc);
         },
         (DKind.Var) {
             if (raw is_bad(x.ty)) { pass raw bad_expr(s, t.loc); }
@@ -673,7 +674,9 @@ func:postfix = ExprId(Session->:s, ExprId:first) {
             },
             (Tok.Inc, Tok.Dec) {
                 drop advance(s);
+                ExprId:what = e;
                 e = raw update(s, is (t.kind == Tok.Inc) : EOp.Add : EOp.Sub, e, raw one_for(s, e, t.loc), true, t.loc);
+                if (s.omp_marks.count > 0i64) { e = raw marked(s, what, e, t.loc); }
             },
             (*) { break suffixes; }
         }
@@ -861,7 +864,8 @@ pub func:unary = ExprId(Session->:s) {
             drop advance(s);
             ExprId:e = relay unary(s);
             s.nest -= 1i64;
-            pass raw update(s, is (t.kind == Tok.Inc) : EOp.Add : EOp.Sub, e, raw one_for(s, e, t.loc), false, t.loc);
+            ExprId:r = raw update(s, is (t.kind == Tok.Inc) : EOp.Add : EOp.Sub, e, raw one_for(s, e, t.loc), false, t.loc);
+            pass is (s.omp_marks.count > 0i64) : raw marked(s, e, r, t.loc) : r;
         },
         (Tok.AndAnd) {
             drop advance(s);
@@ -976,6 +980,25 @@ func:assign_op = EOp(Tok:k) pure never fails {
     }
 };
 
+// `e` gives `what` a value. If that's the x of a `lastprivate(conditional: x)`, in the loop or the sections that it's about, it's put down which turn does that.
+func:marked = ExprId(Session->:s, ExprId:what, ExprId:e, Loc:loc) never fails {
+    if (s.exprs[what.i].op != EOp.Var || raw is_bad_expr(s, e)) { pass e; }
+    SymId:name = s.decls[s.exprs[what.i].n].name;
+    for (int64:i in 0i64...s.omp_open.count) {
+        int64:k = s.omp_bodies[s.omp_open[i].body].k;
+        for (int64:j in 0i64...s.omp_marks.count) {
+            if (s.omp_marks[j].name.i != name.i || s.omp_marks[j].k != k) { continue; }
+            DeclId:set = s.syms[(raw intern(s, `__omp_set_&{k}_&{raw name_of(s, name)}`)).i].decl;
+            DeclId:turn = s.syms[(raw intern(s, `__omp_it_&{k}`)).i].decl;
+            // Not a variable of the program's own in there, which came later.
+            if (set.i == 0i64 || turn.i == 0i64 || s.exprs[what.i].n > set.i) { continue; }
+            ExprId:next = raw binary(s, EOp.Add, raw variable(s, turn, loc), raw int_of(s, 1i64, T_INT, loc), loc);
+            pass raw comma(s, raw assign(s, raw variable(s, set, loc), next, loc), e, loc);
+        }
+    }
+    pass e;
+};
+
 pub func:assignment = ExprId(Session->:s) {
     ExprId:a = relay conditional(s);
     Token:t = s.tok;
@@ -987,7 +1010,7 @@ pub func:assignment = ExprId(Session->:s) {
     s.nest -= 1i64;
     ExprId:e = is (t.kind == Tok.Eq) : raw assign(s, a, b, t.loc) : raw update(s, op, a, b, false, t.loc);
     s.exprs[e.i].written = is (t.kind == Tok.Eq) : EOp.Assign : EOp.AssignOp;
-    pass e;
+    pass is (s.omp_marks.count > 0i64) : raw marked(s, a, e, t.loc) : e;
 };
 
 pub func:expression = ExprId(Session->:s) {

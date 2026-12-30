@@ -11,6 +11,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../contracts/source.npk".*;
 use "../source/intern.npk".*;
+use "./unseen.npk".*;
 use "./macro_expand.npk".*;
 use "./pp_lexer.npk".*;
 
@@ -23,13 +24,14 @@ func:has_ours = bool(Session->:s, int64:at) never fails {
 
 // `t` is the first token of a line. True when a function starts here that can wait: then the text goes on after it.
 pub func:put_off = bool(Session->:s, Token:t) never fails {
-    if (t.kind != Tok.Ident || !s.files[s.now.file.i].later || s.opt.keep_pragmas || !(raw has_ours(s, t.at))) { pass false; }
+    if (t.kind != Tok.Ident || !s.files[s.now.file.i].later || s.opt.keep_pragmas && !s.files[s.now.file.i].unseen || !(raw has_ours(s, t.at))) { pass false; }
     int64:p = t.at;
     while (s.text[p] != 40u8 && s.text[p] != 10u8) unbounded { p += 1i64; }             // the line has an end
     int64:from = p;
     while (raw in_name(s.text[from - 1i64])) unbounded { from -= 1i64; }                // a space comes before the name
     if (s.text[p] != 40u8 || from == p || from == t.at) { pass false; }                 // a macro that makes functions
     SymId:name = raw intern_at(s, from, p - from);
+    if (s.files[s.now.file.i].unseen) { name = raw unseen_name(s, name); }
     if (s.syms[name.i].shared.i != 0i64) { pass false; }
     while (s.text[p] != 10u8) unbounded { p += 1i64; }
     if (s.text[p - 1i64] == 123u8) {
@@ -50,6 +52,9 @@ func:set_active = NIL(Session->:s, bool:on_again) never fails {
     for (int64:i in 0i64...s.contexts.count) { if (s.contexts[i].which.i != 0i64) { s.macros[s.contexts[i].which.i].active = on_again; } }
     pass NIL;
 };
+
+// Is it one of those that only -E leaves alone, or the only kind that's looked for in what's preprocessed?
+pub func:is_unseen = bool(Session->:s, MacroId:m) never fails { pass s.has_names && s.files[(raw loc_file(s.macros[m.i].loc)).i].unseen; };
 
 // The tokens of what was put off, in front of all that the parser is still to read, with a `;` after them.
 pub func:put_ahead = NIL(Session->:s, Later:l) never fails {

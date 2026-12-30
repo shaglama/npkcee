@@ -10,15 +10,15 @@ extern "C" {
 typedef struct { _Alignas(4) unsigned char __room[4]; } omp_lock_t;
 typedef struct { _Alignas(8) unsigned char __room[16]; } omp_nest_lock_t;
 
-typedef enum {
+typedef enum omp_sched_t {
     omp_sched_static = 1, omp_sched_dynamic = 2, omp_sched_guided = 3, omp_sched_auto = 4, omp_sched_monotonic = 0x80000000U
 } omp_sched_t;
 
-typedef enum {
+typedef enum omp_proc_bind_t {
     omp_proc_bind_false = 0, omp_proc_bind_true = 1, omp_proc_bind_primary = 2, omp_proc_bind_master = omp_proc_bind_primary, omp_proc_bind_close = 3, omp_proc_bind_spread = 4
 } omp_proc_bind_t;
 
-typedef enum {
+typedef enum omp_sync_hint_t {
     omp_sync_hint_none = 0, omp_lock_hint_none = omp_sync_hint_none, omp_sync_hint_uncontended = 1, omp_lock_hint_uncontended = omp_sync_hint_uncontended,
     omp_sync_hint_contended = 2, omp_lock_hint_contended = omp_sync_hint_contended, omp_sync_hint_nonspeculative = 4, omp_lock_hint_nonspeculative = omp_sync_hint_nonspeculative,
     omp_sync_hint_speculative = 8, omp_lock_hint_speculative = omp_sync_hint_speculative
@@ -26,26 +26,26 @@ typedef enum {
 typedef omp_sync_hint_t omp_lock_hint_t;
 
 typedef struct { _Alignas(8) char __room[16]; } omp_depend_t;
-typedef enum : __UINTPTR_TYPE__ { __omp_event_handle_t_max__ = __UINTPTR_MAX__ } omp_event_handle_t;
-typedef enum { omp_pause_soft = 1, omp_pause_hard = 2, omp_pause_stop_tool = 3 } omp_pause_resource_t;
+typedef enum omp_event_handle_t : __UINTPTR_TYPE__ { __omp_event_handle_t_max__ = __UINTPTR_MAX__ } omp_event_handle_t;
+typedef enum omp_pause_resource_t { omp_pause_soft = 1, omp_pause_hard = 2, omp_pause_stop_tool = 3 } omp_pause_resource_t;
 enum { omp_initial_device = -1, omp_invalid_device = -4 };
 
-typedef enum : __UINTPTR_TYPE__ {
+typedef enum omp_allocator_handle_t : __UINTPTR_TYPE__ {
     omp_null_allocator = 0, omp_default_mem_alloc = 1, omp_large_cap_mem_alloc = 2, omp_const_mem_alloc = 3, omp_high_bw_mem_alloc = 4, omp_low_lat_mem_alloc = 5,
     omp_cgroup_mem_alloc = 6, omp_pteam_mem_alloc = 7, omp_thread_mem_alloc = 8, __omp_allocator_handle_t_max__ = __UINTPTR_MAX__
 } omp_allocator_handle_t;
-typedef enum : __UINTPTR_TYPE__ {
+typedef enum omp_memspace_handle_t : __UINTPTR_TYPE__ {
     omp_default_mem_space = 0, omp_large_cap_mem_space = 1, omp_const_mem_space = 2, omp_high_bw_mem_space = 3, omp_low_lat_mem_space = 4, __omp_memspace_handle_t_max__ = __UINTPTR_MAX__
 } omp_memspace_handle_t;
-typedef enum {
+typedef enum omp_alloctrait_key_t {
     omp_atk_sync_hint = 1, omp_atk_alignment = 2, omp_atk_access = 3, omp_atk_pool_size = 4, omp_atk_fallback = 5, omp_atk_fb_data = 6, omp_atk_pinned = 7, omp_atk_partition = 8
 } omp_alloctrait_key_t;
-typedef enum {
+typedef enum omp_alloctrait_value_t {
     omp_atv_default = (__UINTPTR_TYPE__) -1, omp_atv_false = 0, omp_atv_true = 1, omp_atv_contended = 3, omp_atv_uncontended = 4, omp_atv_serialized = 5, omp_atv_private = 6, omp_atv_all = 7,
     omp_atv_thread = 8, omp_atv_pteam = 9, omp_atv_cgroup = 10, omp_atv_default_mem_fb = 11, omp_atv_null_fb = 12, omp_atv_abort_fb = 13, omp_atv_allocator_fb = 14, omp_atv_environment = 15,
     omp_atv_nearest = 16, omp_atv_blocked = 17, omp_atv_interleaved = 18
 } omp_alloctrait_value_t;
-typedef struct { omp_alloctrait_key_t key; __UINTPTR_TYPE__ value; } omp_alloctrait_t;
+typedef struct omp_alloctrait_t { omp_alloctrait_key_t key; __UINTPTR_TYPE__ value; } omp_alloctrait_t;
 
 /* threads and teams */
 extern void omp_set_num_threads(int) __attribute__((__nothrow__));

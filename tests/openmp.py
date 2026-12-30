@@ -13,7 +13,7 @@ import concurrent.futures, glob, os, random, re, shutil, subprocess, sys, tempfi
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NPKCEE = ROOT + "/build/npkcee"
 SUITE = ROOT + "/build/suites/gcc-tests/libgomp/testsuite"
-MOST = 22
+MOST = 0
 # Tasks that read a variable which the thread that made them goes on to change: what comes of it depends on who's first.
 RACES = {"pr80809-1.c", "pr80809-2.c", "pr80809-3.c", "task-reduction-1.c"}
 # What isn't one program in C for this machine and its processor.

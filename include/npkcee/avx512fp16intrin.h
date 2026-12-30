@@ -14,6 +14,12 @@ typedef _Float16 __m256h __attribute__((__vector_size__(32), __may_alias__));
 typedef __m256h __m256h_u __attribute__((__aligned__(1)));
 typedef _Float16 __m512h __attribute__((__vector_size__(64), __may_alias__));
 typedef __m512h __m512h_u __attribute__((__aligned__(1)));
+typedef _Float16 __v8hf __attribute__((__vector_size__(16)));
+typedef __bf16 __v8bf __attribute__((__vector_size__(16)));
+typedef _Float16 __v16hf __attribute__((__vector_size__(32)));
+typedef __bf16 __v16bf __attribute__((__vector_size__(32)));
+typedef _Float16 __v32hf __attribute__((__vector_size__(64)));
+typedef __bf16 __v32bf __attribute__((__vector_size__(64)));
 
 // --- numbers put together -----------------------------------------------------------------------------------------
 __NPKCEE_FP16 __m512h _mm512_set_ph(_Float16 __e31, _Float16 __e30, _Float16 __e29, _Float16 __e28, _Float16 __e27, _Float16 __e26, _Float16 __e25, _Float16 __e24, _Float16 __e23, _Float16 __e22, _Float16 __e21, _Float16 __e20, _Float16 __e19, _Float16 __e18, _Float16 __e17, _Float16 __e16, _Float16 __e15, _Float16 __e14, _Float16 __e13, _Float16 __e12, _Float16 __e11, _Float16 __e10, _Float16 __e9, _Float16 __e8, _Float16 __e7, _Float16 __e6, _Float16 __e5, _Float16 __e4, _Float16 __e3, _Float16 __e2, _Float16 __e1, _Float16 __e0) { return (__m512h){ __e0, __e1, __e2, __e3, __e4, __e5, __e6, __e7, __e8, __e9, __e10, __e11, __e12, __e13, __e14, __e15, __e16, __e17, __e18, __e19, __e20, __e21, __e22, __e23, __e24, __e25, __e26, __e27, __e28, __e29, __e30, __e31 }; }
@@ -44,17 +50,17 @@ __NPKCEE_FP16 __m512h _mm512_permutexvar_ph(__m512i __a, __m512h __b) { __NPKCEE
 __NPKCEE_FP16 __m512h _mm512_conj_pch(__m512h __a) { return (__m512h)((__m512i)__a ^ (long long)0x8000000080000000); }
 __NPKCEE_FP16 __m512h _mm512_mask_conj_pch(__m512h __w, __mmask16 __u, __m512h __a) { return (__m512h)__builtin_npkcee_pick(__u, (__v16sf)_mm512_conj_pch(__a), (__v16sf)__w); }
 __NPKCEE_FP16 __m512h _mm512_maskz_conj_pch(__mmask16 __u, __m512h __a) { return (__m512h)__builtin_npkcee_pick(__u, (__v16sf)_mm512_conj_pch(__a), (__v16sf){ 0 }); }
-__NPKCEE_FP16VL __m256h _mm256_set_ph(_Float16 __e15, _Float16 __e14, _Float16 __e13, _Float16 __e12, _Float16 __e11, _Float16 __e10, _Float16 __e9, _Float16 __e8, _Float16 __e7, _Float16 __e6, _Float16 __e5, _Float16 __e4, _Float16 __e3, _Float16 __e2, _Float16 __e1, _Float16 __e0) { return (__m256h){ __e0, __e1, __e2, __e3, __e4, __e5, __e6, __e7, __e8, __e9, __e10, __e11, __e12, __e13, __e14, __e15 }; }
-__NPKCEE_FP16VL __m256h _mm256_setr_ph(_Float16 __e0, _Float16 __e1, _Float16 __e2, _Float16 __e3, _Float16 __e4, _Float16 __e5, _Float16 __e6, _Float16 __e7, _Float16 __e8, _Float16 __e9, _Float16 __e10, _Float16 __e11, _Float16 __e12, _Float16 __e13, _Float16 __e14, _Float16 __e15) { return (__m256h){ __e0, __e1, __e2, __e3, __e4, __e5, __e6, __e7, __e8, __e9, __e10, __e11, __e12, __e13, __e14, __e15 }; }
-__NPKCEE_FP16VL __m256h _mm256_set1_ph(_Float16 __a) { return (__m256h){ __a, __a, __a, __a, __a, __a, __a, __a, __a, __a, __a, __a, __a, __a, __a, __a }; }
+__NPKCEE_FP16 __m256h _mm256_set_ph(_Float16 __e15, _Float16 __e14, _Float16 __e13, _Float16 __e12, _Float16 __e11, _Float16 __e10, _Float16 __e9, _Float16 __e8, _Float16 __e7, _Float16 __e6, _Float16 __e5, _Float16 __e4, _Float16 __e3, _Float16 __e2, _Float16 __e1, _Float16 __e0) { return (__m256h){ __e0, __e1, __e2, __e3, __e4, __e5, __e6, __e7, __e8, __e9, __e10, __e11, __e12, __e13, __e14, __e15 }; }
+__NPKCEE_FP16 __m256h _mm256_setr_ph(_Float16 __e0, _Float16 __e1, _Float16 __e2, _Float16 __e3, _Float16 __e4, _Float16 __e5, _Float16 __e6, _Float16 __e7, _Float16 __e8, _Float16 __e9, _Float16 __e10, _Float16 __e11, _Float16 __e12, _Float16 __e13, _Float16 __e14, _Float16 __e15) { return (__m256h){ __e0, __e1, __e2, __e3, __e4, __e5, __e6, __e7, __e8, __e9, __e10, __e11, __e12, __e13, __e14, __e15 }; }
+__NPKCEE_FP16 __m256h _mm256_set1_ph(_Float16 __a) { return (__m256h){ __a, __a, __a, __a, __a, __a, __a, __a, __a, __a, __a, __a, __a, __a, __a, __a }; }
 __NPKCEE_FP16VL __m256h _mm256_set1_pch(_Float16 _Complex __a) { _Float16 __r = __real__ __a, __i = __imag__ __a; return (__m256h){ __r, __i, __r, __i, __r, __i, __r, __i, __r, __i, __r, __i, __r, __i, __r, __i }; }
-__NPKCEE_FP16VL __m256h _mm256_setzero_ph(void) { return (__m256h){ 0 }; }
-__NPKCEE_FP16VL __m256h _mm256_undefined_ph(void) { return (__m256h){ 0 }; }
-__NPKCEE_FP16VL _Float16 _mm256_cvtsh_h(__m256h __a) { return __a[0]; }
-__NPKCEE_FP16VL __m256h _mm256_load_ph(const void *__p) { return *(const __m256h *)__p; }
-__NPKCEE_FP16VL __m256h _mm256_loadu_ph(const void *__p) { return *(const __m256h_u *)__p; }
-__NPKCEE_FP16VL void _mm256_store_ph(void *__p, __m256h __a) { *(__m256h *)__p = __a; }
-__NPKCEE_FP16VL void _mm256_storeu_ph(void *__p, __m256h __a) { *(__m256h_u *)__p = __a; }
+__NPKCEE_FP16 __m256h _mm256_setzero_ph(void) { return (__m256h){ 0 }; }
+__NPKCEE_FP16 __m256h _mm256_undefined_ph(void) { return (__m256h){ 0 }; }
+__NPKCEE_FP16 _Float16 _mm256_cvtsh_h(__m256h __a) { return __a[0]; }
+__NPKCEE_FP16 __m256h _mm256_load_ph(const void *__p) { return *(const __m256h *)__p; }
+__NPKCEE_FP16 __m256h _mm256_loadu_ph(const void *__p) { return *(const __m256h_u *)__p; }
+__NPKCEE_FP16 void _mm256_store_ph(void *__p, __m256h __a) { *(__m256h *)__p = __a; }
+__NPKCEE_FP16 void _mm256_storeu_ph(void *__p, __m256h __a) { *(__m256h_u *)__p = __a; }
 __NPKCEE_FP16VL __m256 _mm256_castph_ps(__m256h __a) { return (__m256)__a; }
 __NPKCEE_FP16VL __m256h _mm256_castps_ph(__m256 __a) { return (__m256h)__a; }
 __NPKCEE_FP16VL __m256d _mm256_castph_pd(__m256h __a) { return (__m256d)__a; }
@@ -69,17 +75,17 @@ __NPKCEE_FP16VL __m256h _mm256_permutexvar_ph(__m256i __a, __m256h __b) { __NPKC
 __NPKCEE_FP16VL __m256h _mm256_conj_pch(__m256h __a) { return (__m256h)((__m256i)__a ^ (long long)0x8000000080000000); }
 __NPKCEE_FP16VL __m256h _mm256_mask_conj_pch(__m256h __w, __mmask8 __u, __m256h __a) { return (__m256h)__builtin_npkcee_pick(__u, (__v8sf)_mm256_conj_pch(__a), (__v8sf)__w); }
 __NPKCEE_FP16VL __m256h _mm256_maskz_conj_pch(__mmask8 __u, __m256h __a) { return (__m256h)__builtin_npkcee_pick(__u, (__v8sf)_mm256_conj_pch(__a), (__v8sf){ 0 }); }
-__NPKCEE_FP16VL __m128h _mm_set_ph(_Float16 __e7, _Float16 __e6, _Float16 __e5, _Float16 __e4, _Float16 __e3, _Float16 __e2, _Float16 __e1, _Float16 __e0) { return (__m128h){ __e0, __e1, __e2, __e3, __e4, __e5, __e6, __e7 }; }
-__NPKCEE_FP16VL __m128h _mm_setr_ph(_Float16 __e0, _Float16 __e1, _Float16 __e2, _Float16 __e3, _Float16 __e4, _Float16 __e5, _Float16 __e6, _Float16 __e7) { return (__m128h){ __e0, __e1, __e2, __e3, __e4, __e5, __e6, __e7 }; }
-__NPKCEE_FP16VL __m128h _mm_set1_ph(_Float16 __a) { return (__m128h){ __a, __a, __a, __a, __a, __a, __a, __a }; }
+__NPKCEE_FP16 __m128h _mm_set_ph(_Float16 __e7, _Float16 __e6, _Float16 __e5, _Float16 __e4, _Float16 __e3, _Float16 __e2, _Float16 __e1, _Float16 __e0) { return (__m128h){ __e0, __e1, __e2, __e3, __e4, __e5, __e6, __e7 }; }
+__NPKCEE_FP16 __m128h _mm_setr_ph(_Float16 __e0, _Float16 __e1, _Float16 __e2, _Float16 __e3, _Float16 __e4, _Float16 __e5, _Float16 __e6, _Float16 __e7) { return (__m128h){ __e0, __e1, __e2, __e3, __e4, __e5, __e6, __e7 }; }
+__NPKCEE_FP16 __m128h _mm_set1_ph(_Float16 __a) { return (__m128h){ __a, __a, __a, __a, __a, __a, __a, __a }; }
 __NPKCEE_FP16VL __m128h _mm_set1_pch(_Float16 _Complex __a) { _Float16 __r = __real__ __a, __i = __imag__ __a; return (__m128h){ __r, __i, __r, __i, __r, __i, __r, __i }; }
-__NPKCEE_FP16VL __m128h _mm_setzero_ph(void) { return (__m128h){ 0 }; }
-__NPKCEE_FP16VL __m128h _mm_undefined_ph(void) { return (__m128h){ 0 }; }
-__NPKCEE_FP16VL _Float16 _mm_cvtsh_h(__m128h __a) { return __a[0]; }
-__NPKCEE_FP16VL __m128h _mm_load_ph(const void *__p) { return *(const __m128h *)__p; }
-__NPKCEE_FP16VL __m128h _mm_loadu_ph(const void *__p) { return *(const __m128h_u *)__p; }
-__NPKCEE_FP16VL void _mm_store_ph(void *__p, __m128h __a) { *(__m128h *)__p = __a; }
-__NPKCEE_FP16VL void _mm_storeu_ph(void *__p, __m128h __a) { *(__m128h_u *)__p = __a; }
+__NPKCEE_FP16 __m128h _mm_setzero_ph(void) { return (__m128h){ 0 }; }
+__NPKCEE_FP16 __m128h _mm_undefined_ph(void) { return (__m128h){ 0 }; }
+__NPKCEE_FP16 _Float16 _mm_cvtsh_h(__m128h __a) { return __a[0]; }
+__NPKCEE_FP16 __m128h _mm_load_ph(const void *__p) { return *(const __m128h *)__p; }
+__NPKCEE_FP16 __m128h _mm_loadu_ph(const void *__p) { return *(const __m128h_u *)__p; }
+__NPKCEE_FP16 void _mm_store_ph(void *__p, __m128h __a) { *(__m128h *)__p = __a; }
+__NPKCEE_FP16 void _mm_storeu_ph(void *__p, __m128h __a) { *(__m128h_u *)__p = __a; }
 __NPKCEE_FP16VL __m128 _mm_castph_ps(__m128h __a) { return (__m128)__a; }
 __NPKCEE_FP16VL __m128h _mm_castps_ph(__m128 __a) { return (__m128h)__a; }
 __NPKCEE_FP16VL __m128d _mm_castph_pd(__m128h __a) { return (__m128d)__a; }

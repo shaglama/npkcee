@@ -97,7 +97,24 @@ pub func:predefined = string(Session->:s) never fails {
     if (s.opt.c94) { t = t + raw def("__STDC_VERSION__", "199409L"); }
     if (!s.opt.c89) { t = t + raw def("__STDC_VERSION__", is (s.opt.std >= 26i64) : "202500L" : is (s.opt.std >= 23i64) : "202311L" : (is (s.opt.std >= 17i64) : "201710L" : (is (s.opt.std >= 11i64) : "201112L" : "199901L"))); }
     if (s.opt.nameless) { pass t; }
-    t = t + raw ones("__NPKCEE__ _LP64 __LP64__ __x86_64__ __x86_64 __amd64__ __amd64 __k8 __k8__ __linux__ __linux __gnu_linux__ __unix__ __unix __ELF__ __NO_MATH_INLINES __GCC_ASM_FLAG_OUTPUTS__");
+    t = t + raw ones("__NPKCEE__ _LP64 __LP64__ __x86_64__ __x86_64 __amd64__ __amd64 __linux__ __linux __gnu_linux__ __unix__ __unix __ELF__ __NO_MATH_INLINES __GCC_ASM_FLAG_OUTPUTS__");
+    // __k8__ is there where no other processor is named, too.
+    string:model = is (s.opt.model.len > 0i64) : s.opt.model + "" : "k8";
+    int64:begun = 0i64;
+    for (int64:i in 0i64..model.len) {
+        if (i < model.len && model.ptr[i] != 32u8) { continue; }
+        string:name = "__" + (string_slice(model, begun, i) ?| "");
+        t = t + raw ones(name + " " + name + "__");
+        begun = i + 1i64;
+    }
+    begun = 0i64;
+    for (int64:i in 0i64..s.opt.tuned.len) {
+        if (i < s.opt.tuned.len && s.opt.tuned.ptr[i] != 32u8) { continue; }
+        if (i > begun) { t = t + raw ones("__tune_" + (string_slice(s.opt.tuned, begun, i) ?| "") + "__"); }
+        begun = i + 1i64;
+    }
+    t = t + raw rarer_macros(s.opt.rarer);
+    if (!s.opt.no_sse2) { t = t + raw ones("__MMX_WITH_SSE__"); }
     if (!s.opt.no_sse) { t = t + raw ones("__SSE__ __SSE_MATH__"); }
     if (!s.opt.no_sse2) { t = t + raw ones("__SSE2__ __SSE2_MATH__"); }
     if (s.opt.no_x87) { t = t + raw ones("_SOFT_FLOAT"); }
@@ -107,11 +124,13 @@ pub func:predefined = string(Session->:s) never fails {
     t = t + raw claimed(s.opt.gnuc);
     t = t + raw ones(is (s.opt.gnu_inline) : "__GNUC_GNU_INLINE__" : "__GNUC_STDC_INLINE__");
     t = t + raw def("__VERSION__", `"&{s.opt.gnuc} Compatible npkcee"`) + raw def("__USER_LABEL_PREFIX__", "") + raw ones("__SEG_FS __SEG_GS") + raw def("__REGISTER_PREFIX__", "") + raw def("__PRAGMA_REDEFINE_EXTNAME", "1");
-    t = t + raw def("__CHAR_BIT__", "8") + raw def("__BIGGEST_ALIGNMENT__", is ((s.opt.cpu & CPU_AVX) != 0i64) : "32" : "16") + raw def("__FLT_EVAL_METHOD__", "0") + raw def("__FLT_RADIX__", "2") + raw def("__DECIMAL_DIG__", is (s.opt.long_double == 64i64) : "17" : (is (s.opt.long_double == 128i64) : "36" : "21"));
+    // 16 says that work with _Float16 is as exact as that, and a float's as exact as a float. The other two are for the registers of a long double.
+    string:how_exact = is ((s.opt.cpu & CPU_FP16) != 0i64) : "16" : (is (s.opt.no_sse && !s.opt.no_x87) : "2" : (is (s.opt.no_sse2 && !s.opt.no_sse) : "-1" : "0"));
+    t = t + raw def("__CHAR_BIT__", "8") + raw def("__BIGGEST_ALIGNMENT__", is ((s.opt.cpu & CPU_AVX512) != 0i64) : "64" : (is ((s.opt.cpu & CPU_AVX) != 0i64) : "32" : "16")) + raw def("__FLT_EVAL_METHOD__", how_exact) + raw def("__FLT_RADIX__", "2") + raw def("__DECIMAL_DIG__", is (s.opt.long_double == 64i64) : "17" : (is (s.opt.long_double == 128i64) : "36" : "21"));
     t = t + raw def("__ORDER_LITTLE_ENDIAN__", "1234") + raw def("__ORDER_BIG_ENDIAN__", "4321") + raw def("__ORDER_PDP_ENDIAN__", "3412");
     t = t + raw def("__BYTE_ORDER__", "__ORDER_LITTLE_ENDIAN__") + raw def("__FLOAT_WORD_ORDER__", "__ORDER_LITTLE_ENDIAN__") + raw def("__LITTLE_ENDIAN__", "1");
     t = t + raw def("__ATOMIC_RELAXED", "0") + raw def("__ATOMIC_CONSUME", "1") + raw def("__ATOMIC_ACQUIRE", "2") + raw def("__ATOMIC_RELEASE", "3");
-    t = t + raw def("__ATOMIC_ACQ_REL", "4") + raw def("__ATOMIC_SEQ_CST", "5") + raw def("__GCC_ATOMIC_TEST_AND_SET_TRUEVAL", "1");
+    t = t + raw def("__ATOMIC_ACQ_REL", "4") + raw def("__ATOMIC_SEQ_CST", "5") + raw def("__ATOMIC_HLE_ACQUIRE", "65536") + raw def("__ATOMIC_HLE_RELEASE", "131072") + raw def("__GCC_ATOMIC_TEST_AND_SET_TRUEVAL", "1");
     string[10]:free = [ "BOOL", "CHAR", "CHAR16_T", "CHAR32_T", "WCHAR_T", "SHORT", "INT", "LONG", "LLONG", "POINTER" ];
     for (int64:i in 0i64...10i64) { t = t + raw def(`__GCC_ATOMIC_&{free[i]}_LOCK_FREE`, "2"); }
     string[4]:swap = [ "1", "2", "4", "8" ];
@@ -129,7 +148,7 @@ pub func:predefined = string(Session->:s) never fails {
     t = t + raw integer("INTMAX", "long int", big, "64") + raw integer("UINTMAX", "long unsigned int", huge, "64") + raw integer("INTPTR", "long int", big, "64") + raw integer("UINTPTR", "long unsigned int", huge, "64");
     t = t + raw def("__INTMAX_C(c)", "c##L") + raw def("__UINTMAX_C(c)", "c##UL") + raw def("__WCHAR_MIN__", is (s.opt.short_wchar) : "0" : "(-__WCHAR_MAX__ - 1)") + raw def("__WINT_MIN__", "0U");
     t = t + raw integer("SIG_ATOMIC", "int", "2147483647", "32") + raw def("__SIG_ATOMIC_MIN__", "(-__SIG_ATOMIC_MAX__ - 1)");
-    t = t + raw def("__CHAR16_TYPE__", "short unsigned int") + raw def("__CHAR32_TYPE__", "unsigned int");
+    t = t + raw def("__CHAR16_TYPE__", "short unsigned int") + raw def("__CHAR32_TYPE__", "unsigned int") + raw def("__GXX_ABI_VERSION", "1020") + raw def("__HAVE_SPECULATION_SAFE_VALUE", "1");
     if (s.opt.std >= 23i64) { t = t + raw def("__CHAR8_TYPE__", "unsigned char") + raw def("__GCC_ATOMIC_CHAR8_T_LOCK_FREE", "2"); }
     t = t + raw sized("8", "signed char", "unsigned char", "127", "255", "", "") + raw sized("16", "short", "unsigned short", "32767", "65535", "", "");
     t = t + raw sized("32", "int", "unsigned int", "2147483647", "4294967295U", "", "U") + raw sized("64", "long int", "long unsigned int", big, huge, "L", "UL");
@@ -162,7 +181,7 @@ pub func:predefined = string(Session->:s) never fails {
     string:tiny = "0.000000000000000000000000000000001E-6143";
     t = t + raw tenfold("DEC128", "DL", "34", "6145", "(-6142)", nines, "1E-6143", "1E-33", tiny) + raw tenfold("DEC64X", "D64x", "34", "6145", "(-6142)", nines, "1E-6143", "1E-33", tiny);
     t = t + raw def("__DEC_EVAL_METHOD__", "2") + raw def("__DECIMAL_BID_FORMAT__", "1");
-    t = t + raw def("__SIZEOF_FLOAT80__", "16") + raw def("__SIZEOF_FLOAT128__", "16") + raw def("__FLT_EVAL_METHOD_TS_18661_3__", "0");
+    t = t + raw def("__SIZEOF_FLOAT80__", "16") + raw def("__SIZEOF_FLOAT128__", "16") + raw def("__FLT_EVAL_METHOD_TS_18661_3__", how_exact);
     if (s.opt.pic) {
         string:how = is (s.opt.small_pic) : "1" : "2";
         t = t + raw def("__pic__", how) + raw def("__PIC__", how) + (is (s.opt.pie) : raw def("__pie__", how) + raw def("__PIE__", how) : "");

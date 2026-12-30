@@ -134,6 +134,7 @@ __NPKCEE_F __m512 _mm512_undefined_ps(void) { return (__m512){ 0 }; }
 __NPKCEE_F __m512d _mm512_setzero_pd(void) { return (__m512d){ 0 }; }
 __NPKCEE_F __m512d _mm512_undefined_pd(void) { return (__m512d){ 0 }; }
 __NPKCEE_F __m512i _mm512_setzero_si512(void) { return (__m512i){ 0 }; }
+__NPKCEE_F __m512i _mm512_undefined_si512(void) { return (__m512i){ 0 }; }
 __NPKCEE_F __m512i _mm512_setzero_epi32(void) { return (__m512i){ 0 }; }
 __NPKCEE_F __m512i _mm512_undefined_epi32(void) { return (__m512i){ 0 }; }
 __NPKCEE_F __m512 _mm512_setzero(void) { return (__m512){ 0 }; }

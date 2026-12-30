@@ -116,7 +116,7 @@ pub func:kind_at = Kind(int64:i) never fails {
 };
 
 #[derive(Copy)]
-pub struct:Clause = { Of:of; Loc:loc; int64:first; int64:count; };                 // what's in the brackets, in `omp_tokens`
+pub struct:Clause = { Of:of; Loc:loc; int64:first; int64:count; bool:chosen; };    // what's in the brackets, in `omp_tokens`. `chosen`: `lastprivate(conditional: x)`
 
 // The head of a loop: `for (T name = from; name how to; name += step)`.
 #[derive(Copy)]
@@ -269,9 +269,59 @@ pub func:next_of = int64(Session->:s, int64:from, int64:stop, Tok:k) never fails
     pass stop;
 };
 
+// `allocate(h: x, y)`, or `allocate(allocator(h), align(64): x)`: the threads' own x and y are in memory that `h` gives. See put_new.
+func:read_rooms = NIL(Session->:s, Clause:c) {
+    int64:stop = c.first + c.count;
+    int64:colon = raw next_of(s, c.first, stop, Tok.Colon);
+    OmpRoom:r = OmpRoom{ name: NO_SYM, first: 0i64, count: 0i64, align: 0i64, align_count: 0i64 };
+    int64:i = c.first;
+    while (i < colon && colon < stop) unbounded {               // each turn reads one
+        int64:next = raw next_of(s, i, colon, Tok.Comma);
+        bool:align = raw reads(s, i, colon, "align");
+        bool:named = align || raw reads(s, i, colon, "allocator");
+        if (named && raw is_kind(s, i + 1i64, colon, Tok.LParen) && raw past_brackets(s, i + 1i64, colon) == next) { i += 2i64; } else { named = false; }
+        int64:count = next - i - (is (named) : 1i64 : 0i64);
+        if (named && align) { r.align = i; r.align_count = count; } else { r.first = i; r.count = count; }
+        i = next + 1i64;
+    }
+    i = is (colon < stop) : colon + 1i64 : c.first;
+    while (i < stop) unbounded {                                // each turn reads a name
+        if (s.omp_tokens[i].kind != Tok.Ident) { drop err(s, s.omp_tokens[i].loc, SYN + 111i64, "there should be the name of a variable here"); fail Syntax; }
+        r.name = s.omp_tokens[i].sym;
+        drop list_push(@s.omp_rooms, r);
+        i = (raw next_of(s, i, stop, Tok.Comma)) + 1i64;
+    }
+    pass NIL;
+};
+
+// The pointer `to` gets `size` bytes of the memory that `name` is to be in, up to the end of this block.
+pub func:put_memory = NIL(Session->:s, SymId:name, string:to, string:size) never fails {
+    OmpRoom:r = OmpRoom{ name: NO_SYM, first: 0i64, count: 0i64, align: 0i64, align_count: 0i64 };
+    for (int64:i in 0i64...s.omp_rooms.count) { if (s.omp_rooms[i].name.i == name.i) { r = s.omp_rooms[i]; } }
+    string:n = `&{raw fresh(s)}`;
+    drop put(s, "extern void *GOMP_alloc(unsigned long, unsigned long, unsigned long); extern void GOMP_free(void *, unsigned long);");
+    drop put(s, `unsigned long __omp_from_&{n} = `);
+    if (r.count > 0i64) { drop put(s, "(unsigned long) ("); drop put_own(s, r.first, r.count); drop put(s, ")"); } else { drop put(s, "0"); }
+    drop put(s, `, __omp_even_&{n} = __alignof__(*&{to});`);
+    if (r.align_count > 0i64) {
+        drop put(s, `if (__omp_even_&{n} < (`);
+        drop put_own(s, r.align, r.align_count);
+        drop put(s, `)) __omp_even_&{n} = `);
+        drop put_own(s, r.align, r.align_count);
+        drop put(s, ";");
+    }
+    pass raw put(s, `&{to} = GOMP_alloc(__omp_even_&{n}, &{size}, __omp_from_&{n}); _Defer GOMP_free(&{to}, __omp_from_&{n});`);
+};
+
+pub func:has_room_for = bool(Session->:s, SymId:name) never fails {
+    for (int64:i in 0i64...s.omp_rooms.count) { if (s.omp_rooms[i].name.i == name.i) { pass true; } }
+    pass false;
+};
+
 // The clauses from `i` on, up to the end of the line.
 pub func:read_clauses = NIL(Session->:s, Directive->:d, int64:from, int64:stop) {
     int64:i = from;
+    drop list_clear(@s.omp_rooms);
     while (i < stop) unbounded {                        // each turn reads one
         if (s.omp_tokens[i].kind == Tok.Comma) { i += 1i64; if (i == stop) { break; } }
         Token:t = s.omp_tokens[i];
@@ -281,7 +331,7 @@ pub func:read_clauses = NIL(Session->:s, Directive->:d, int64:from, int64:stop) 
         while (k.has >= 0i64 && !(raw name.eq(k.name))) unbounded { n += 1i64; k = raw kind_at(n); }            // the list ends
         if (k.has < 0i64) { drop err(s, t.loc, SYN + 111i64, `OpenMP has no clause "&{name}"`); fail Syntax; }
         if ((k.parts & d.parts) == 0i64) { drop err(s, t.loc, SYN + 111i64, `the clause "&{name}" isn't for this directive`); fail Syntax; }
-        Clause:c = Clause{ of: k.of, loc: t.loc, first: i + 1i64, count: 0i64 };
+        Clause:c = Clause{ of: k.of, loc: t.loc, first: i + 1i64, count: 0i64, chosen: false };
         i += 1i64;
         if (raw is_kind(s, i, stop, Tok.LParen) && k.has > 0i64) {
             int64:past = raw past_brackets(s, i, stop);
@@ -291,8 +341,13 @@ pub func:read_clauses = NIL(Session->:s, Directive->:d, int64:from, int64:stop) 
             i = past;
         }
         else if (k.has == 1i64) { drop err(s, t.loc, SYN + 111i64, `the clause "&{name}" has to say something in brackets`); fail Syntax; }
-        if (k.of == Of.Allocate && raw next_of(s, c.first, c.first + c.count, Tok.Colon) < c.first + c.count) { drop err(s, t.loc, SYN + 113i64, "npkcee can't give a thread's own variables another place"); fail Syntax; }
-        if (k.of == Of.Last && raw reads(s, c.first, c.first + c.count, "conditional") && raw is_kind(s, c.first + 1i64, c.first + c.count, Tok.Colon)) { drop err(s, t.loc, SYN + 113i64, "npkcee has no lastprivate with a condition"); fail Syntax; }
+        if (k.of == Of.Allocate) { relay read_rooms(s, c); }
+        if (k.of == Of.Last && raw reads(s, c.first, c.first + c.count, "conditional") && raw is_kind(s, c.first + 1i64, c.first + c.count, Tok.Colon)) {
+            if ((d.parts & (FOR | SIMD | SECTIONS)) == 0i64 || (d.parts & (DISTRIBUTE | TASKLOOP)) != 0i64) { drop err(s, t.loc, SYN + 111i64, "there's no condition for a `lastprivate` of this directive"); fail Syntax; }
+            c.chosen = true;
+            c.first += 2i64;
+            c.count -= 2i64;
+        }
         bool:once = true;
         pick (k.of) {
             (Of.Private, Of.First, Of.Last, Of.Shared, Of.Reduction, Of.Copyin, Of.Copyprivate, Of.If, Of.Linear, Of.Aligned, Of.Nontemporal, Of.Depend, Of.Doacross, Of.Affinity, Of.InReduction, Of.TaskReduction, Of.Map,
@@ -374,6 +429,13 @@ pub func:fresh = int64(Session->:s) never fails { s.omp_count += 1i64; pass s.om
 // `x` from here on is another variable of the same type.
 pub func:put_new = NIL(Session->:s, SymId:name) never fails {
     int64:align = (raw decl_of(s, name)).align;
+    if (raw has_room_for(s, name)) {
+        string:n = `&{raw fresh(s)}`;
+        drop put_around(s, "__typeof_unqual__(", name, `) *__omp_room_&{n};`);
+        drop put_memory(s, name, "__omp_room_" + n, "sizeof *__omp_room_" + n);
+        drop put_token(s, Token{ kind: Tok.OmpPlaced, flags: FROM_OMP, sym: name, at: 0i64, len: 0i64, loc: s.omp_loc });
+        pass raw put(s, `__omp_room_&{n};`);
+    }
     drop put_around(s, "__typeof_unqual__(", name, ")");
     pass raw put_around(s, "", name, is (align > 0i64) : ` __attribute__((aligned(&{align})));` : ";");
 };
@@ -390,7 +452,7 @@ pub func:put_copy = NIL(Session->:s, SymId:name) never fails {
     }
     drop put_around(s, "__typeof_unqual__(", name, `) __omp_old_&{n} = `);
     drop put_around(s, "", name, ";");
-    drop put_around(s, "__typeof_unqual__(", name, ")");
+    if (raw has_room_for(s, name)) { drop put_new(s, name); } else { drop put_around(s, "__typeof_unqual__(", name, ")"); }
     pass raw put_around(s, "", name, ` = __omp_old_&{n};`);
 };
 

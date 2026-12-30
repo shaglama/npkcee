@@ -426,6 +426,11 @@ func:asm_operand_list = int64(Session->:s, bool:outputs, List<AsmOperand>->:to) 
             if (s.exprs[e.i].op == EOp.StmtExpr) { drop warn(s, s.exprs[e.i].loc, SYN + 51i64, "an asm wants this in memory, and it's a value that isn't there, so it gets a copy"); }
             else { drop err(s, s.exprs[e.i].loc, SYN + 51i64, "an asm wants this in memory, and it's a value that isn't there"); }
         }
+        // `"=a"((USItype)(x))`: GCC looks through a cast that changes nothing of its size, and old headers count on that.
+        while (outputs && !s.exprs[e.i].lval && s.exprs[e.i].op == EOp.Cast && raw is_scalar(s, s.exprs[s.exprs[e.i].a.i].ty) && raw size_of(s, s.exprs[s.exprs[e.i].a.i].ty) == raw size_of(s, s.exprs[e.i].ty)) decreases s.exprs[e.i].height {
+            e = s.exprs[e.i].a;
+            if (s.exprs[e.i].op == EOp.Load) { e = s.exprs[e.i].a; break; }
+        }
         o.e = is (outputs || in_memory && s.exprs[e.i].lval) : e : raw value_of(s, e);
         if (outputs && !s.exprs[e.i].lval && !(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, SYN + 51i64, "what an asm writes to has to be a thing, not a value"); }
         else if (outputs && raw has_q(raw type_of(s, e), Q_CONST)) { drop err(s, s.exprs[e.i].loc, SYN + 51i64, "an asm can't write to what's const"); }
@@ -445,7 +450,7 @@ func:asm_colon = bool(Session->:s, bool->:half) never fails {
 
 pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
     AsmStmt:x = AsmStmt{
-        at: 0i64, len: 0i64, first: 0i64, outs: 0i64, ins: 0i64, clobbers: 0i64, clobber_count: 0i64, labels: 0i64, label_count: 0i64, is_volatile: false, basic: true, loc: loc };
+        at: 0i64, len: 0i64, first: 0i64, outs: 0i64, ins: 0i64, clobbers: 0i64, clobber_count: 0i64, labels: 0i64, label_count: 0i64, is_volatile: false, basic: true, intel: s.opt.intel, loc: loc };
     bool:inlined = false;
     bool:jumps = false;
     while (raw at(s, Tok.KwVolatile) || raw at(s, Tok.KwInline) || raw at(s, Tok.KwGoto)) unbounded {
@@ -457,6 +462,8 @@ pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
         drop advance(s);
     }
     relay expect(s, Tok.LParen, `"("`);
+    // npkcee's own headers are written in AT&T's way, and what their macros leave in the program is theirs too.
+    for (int64:i in 0i64...(is (x.intel) : s.files.count : 0i64)) { if (s.files[i].later && s.tok.at >= s.files[i].at && s.tok.at < s.files[i].at + s.files[i].len) { x.intel = false; } }
     SymId:t = relay string_name(s);
     x.at = s.syms[t.i].at;
     x.len = s.syms[t.i].len;

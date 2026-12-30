@@ -43,6 +43,7 @@ pub struct:SourceFile = {
     int64:times;        // how often an #include has gone into it
     bool:system;        // it's from one of the system's folders, or one of the system's files asked for it
     bool:later;         // its functions are only read when they're used: see src/pp/later.npk
+    bool:unseen;        // the program didn't ask for it, and its names are none that the program can see: see src/pp/unseen.npk
     List<LineNote>:notes;       // in the order of their places
     Loc:included_at;
 };

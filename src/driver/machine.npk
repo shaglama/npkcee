@@ -11,6 +11,7 @@ pub struct:Machine = {
     string:features;            // what LLVM calls the rest, with commas after each
     string:words;               // more for each function
     List<string>:flags;         // and for the whole file: a number for how two files go together, a space, the name, another space and the value
+    bool:thunk;                 // -mfunction-return=thunk: every function goes back by way of one that's in each file
     int64:padded;               // -fpatchable-function-entry=N,M: how many bytes of nothing each function begins with
     int64:padded_before;        // and how many of those come before its address
     string:precision;           // -mpc32, -mpc64 or -mpc80, for a file that programs are linked with
@@ -21,7 +22,7 @@ pub struct:Machine = {
 };
 
 pub func:any_machine = Machine() never fails {
-    pass Machine{ no_mmx: false, no_sse2: false, no_sse: false, no_x87: false, features: "", words: "", flags: raw list_init::<string>(2i64), padded: 0i64, padded_before: 0i64, precision: "", flushes: false, keeps_small: false, traps: false, wrong: "" };
+    pass Machine{ no_mmx: false, no_sse2: false, no_sse: false, no_x87: false, features: "", words: "", flags: raw list_init::<string>(2i64), thunk: false, padded: 0i64, padded_before: 0i64, precision: "", flushes: false, keeps_small: false, traps: false, wrong: "" };
 };
 
 func:starts = bool(string:t, string:with_what) never fails { pass t.len >= with_what.len && raw with_what.eq(string_slice(t, 0i64, with_what.len) ?| ""); };
@@ -55,6 +56,7 @@ pub func:read_machine = bool(Machine->:m, string:a) never fails {
     string:name = raw part(a, 0i64, cut);
     string:value = is (cut < a.len) : raw part(a, cut + 1i64, a.len) : "";
     if (raw a.eq("-mno-mmx") || raw a.eq("-mmmx")) { m.no_mmx = raw a.eq("-mno-mmx"); }
+    else if (raw a.eq("-mno-vzeroupper") || raw a.eq("-mvzeroupper")) { m.features = m.features + (is (raw a.eq("-mvzeroupper")) : "+" : "-") + "vzeroupper,"; }
     else if (raw a.eq("-mno-sse2")) { m.no_sse2 = true; }
     else if (raw a.eq("-mno-sse")) { m.no_sse = true; m.no_sse2 = true; }
     else if (raw a.eq("-msse")) { m.no_sse = false; }
@@ -72,7 +74,8 @@ pub func:read_machine = bool(Machine->:m, string:a) never fails {
     }
     else if (raw name.eq("-mfunction-return")) {
         if (raw value.eq("keep")) { pass true; }
-        if (!(raw value.eq("thunk-extern"))) { m.wrong = `after -mfunction-return= npkcee only has keep and thunk-extern, and not "&{value}"`; pass true; }
+        if (!(raw one_of(value, " thunk thunk-inline thunk-extern "))) { m.wrong = `after -mfunction-return= there can be keep, thunk, thunk-inline or thunk-extern, and not "&{value}"`; pass true; }
+        m.thunk = !(raw value.eq("thunk-extern"));
         m.words = m.words + " fn_ret_thunk_extern";
         drop set_flag(m, "4", "function_return_thunk_extern", "i32 1");
     }

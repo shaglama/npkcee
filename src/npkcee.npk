@@ -188,6 +188,20 @@ func:put_in = NIL(string:path, string:text) {
     pass NIL;
 };
 
+// `t` with `new` for each `was`.
+func:replaced = string(string:t, string:was, string:new) never fails {
+    string:r = "";
+    int64:from = 0i64;
+    int64:i = 0i64;
+    while (i <= t.len - was.len) decreases t.len - i {
+        if (t.ptr[i] != was.ptr[0i64] || !(raw was.eq(string_slice(t, i, i + was.len) ?| ""))) { i += 1i64; continue; }
+        r = r + (string_slice(t, from, i) ?| "") + new;
+        i += was.len;
+        from = i;
+    }
+    pass r + (string_slice(t, from, t.len) ?| "");
+};
+
 func:whole_file = string(string:path) never fails {
     Result<cstring>:c = to_cstring(path);
     if (c.is_error) { pass ""; }
@@ -1059,7 +1073,8 @@ func:translate = NIL(Work->:w, string:from, bool:careful, bool:text, bool:apart,
     // GNU's assembler only reads the folder apart from the name from version 5 on.
     if (text && w.debug.version < 5i64) { drop list_push(@words, "--dwarf-directory=false"); }
     if (w.debug.strict) { drop list_push(@words, "--strict-dwarf"); }
-    if (text && w.intel) { drop list_push(@words, "--x86-asm-syntax=intel"); }
+    // For an assembler LLVM puts `.att_syntax` after each `asm` in Intel's way, so all the rest has to be in AT&T's.
+    if (text && w.intel && !apart) { drop list_push(@words, "--x86-asm-syntax=intel"); }
     if (w.code_model.len > 0i64) { drop list_push(@words, "-code-model=" + w.code_model); drop list_push(@words, "--large-data-threshold=" + w.large); }
     if (w.dwo.len > 0i64) {
         drop list_push(@words, "--split-dwarf-file=" + w.dwo);
@@ -1175,14 +1190,16 @@ func:back = NIL(Work->:w, string:from, string:to, bool:assembly, string:saved) {
     // C goes by way of the assembler when it's asked for something that llc can't do itself.
     bool:apart = w.as_apart || asked.apart.count > 0i64 || asked.wrong.len > 0i64;
     bool:careful = raw exists(from + ".careful");
-    if (assembly) { pass relay translate(w, better, careful, true, apart, @asked.both, to, to); }
+    if (assembly) { pass relay translate(w, better, careful, true, apart && !w.intel, @asked.both, to, to); }
     if (apart || saved.len > 0i64) {
         string:text = is (saved.len > 0i64) : saved + "" : raw between(w, from, ".s");
         // -save-temps changes nothing about the object file: it's made as ever. What llc has to say, it says there.
         w.unheard = is (apart) : -1i64 : 0i64;
-        Result<NIL>:r = translate(w, better, careful, true, true, @asked.both, text, saved);
+        Result<NIL>:r = translate(w, better, careful, true, apart || !w.intel, @asked.both, text, saved);
         w.unheard = -1i64;
         if (r.is_error) { fail Failed; }
+        // GNU's assembler wants a % before a register in Intel's way too, if nobody says otherwise.
+        if (apart && w.intel) { relay put_in(text, raw replaced(raw whole_file(text), ".intel_syntax\n", ".intel_syntax noprefix\n")); }
         if (apart) { pass relay assemble(w, text, to, false); }
     }
     pass relay translate(w, better, careful, false, false, @asked.both, to, to);

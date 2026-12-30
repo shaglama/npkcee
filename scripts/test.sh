@@ -79,6 +79,7 @@ step "MMX, SSE and AES, against Clang" tests/sse.py $(pick 4 30)
 step "AVX, AVX2, FMA and F16C, against Clang" tests/avx.py $(pick 4 30)
 step "AVX-512 and later, against Clang" tests/avx512.py $(pick 3 30)
 step "all elements of a vector as one, against GCC" tests/avx512.py $(pick 6 40) 1 --other gcc --only reduce_
+step "GCC's own names for instructions, and rare ones" tests/gnu_names.py $(pick 1 20)
 step "the headers for AVX-512, as the script writes them" scripts/avx512.py --check
 step "every way out of a block, against Clang and GCC" tests/leaving.py $(pick 150 1500)
 step "work with vectors, against Clang" tests/vectors.py $(pick 2000 40000)
@@ -103,6 +104,7 @@ if [ $long = yes ]; then
     step "DOOM's pictures, against Clang" tests/doom.py
     step "programs by Csmith" tests/csmith.py 200
     step "GCC's torture tests" tests/torture.py
+    [ -d build/suites/gcc-tests/gcc/testsuite/gcc.target/i386 ] && step "GCC's tests for x86" tests/gcc_x86.py
 fi
 wait
 [ -e "$out/bad" ] && bad=1

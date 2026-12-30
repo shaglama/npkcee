@@ -1,0 +1,61 @@
+// GCC has the processor's instructions in the compiler, under names such as __builtin_ia32_paddb128. Its <immintrin.h> is made of those, and some programs
+// use them without it. npkcee has them the other way round: as functions in a header, include/npkcee/builtinintrin.h, that are made of <immintrin.h>'s.
+//
+// Nobody asked for that header, so nobody may notice it. A program that has such names often has an `_mm_add_epi8` or a `__v16qi` of its own, too. So
+// each name in a file that nobody sees, and in what that includes, is another one for the program: all but the language's, GCC's and npkcee's own.
+
+mod:unseen;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../contracts/words.npk".*;
+use "../source/intern.npk".*;
+
+fixed string:FOR_GCC = "__builtin_ia32_";
+
+// How much further the end of that word is at least, if this letter isn't the last one of it.
+func:to_the_end = int64(uint8:c) pure never fails {
+    pick (c) {
+        (95u8) { pass 0i64; }, (50u8) { pass 1i64; }, (51u8) { pass 2i64; }, (97u8) { pass 3i64; }, (105u8) { pass 4i64; }, (110u8) { pass 6i64; },
+        (116u8) { pass 8i64; }, (108u8) { pass 9i64; }, (117u8) { pass 11i64; }, (98u8) { pass 12i64; }, (*) { pass 15i64; }
+    }
+};
+
+// Does the file `f` have it? Most letters aren't in the word at all, and then neither are the 14 before them a part of it.
+pub func:has_names = bool(Session->:s, FileId:f) never fails {
+    int64:n = FOR_GCC.len;
+    int64:at = s.files[f.i].at + n - 1i64;
+    int64:stop = s.files[f.i].at + s.files[f.i].len;
+    while (at < stop) unbounded {                               // each turn goes on by one at least
+        int64:step = raw to_the_end(s.text[at]);
+        if (step > 0i64) { at += step; continue; }
+        int64:i = 0i64;
+        while (i < n && s.text[at - n + 1i64 + i] == FOR_GCC.ptr[i]) decreases n - i { i += 1i64; }
+        if (i == n) { pass true; }
+        at += 1i64;
+    }
+    pass false;
+};
+
+func:begins = bool(Session->:s, Symbol:y, string:how) never fails {
+    if (y.len < how.len) { pass false; }
+    for (int64:i in 0i64...how.len) { if (s.text[y.at + i] != how.ptr[i]) { pass false; } }
+    pass true;
+};
+
+// What `name` is called in a file that nobody sees.
+pub func:unseen_name = SymId(Session->:s, SymId:name) never fails {
+    while (s.own_names.count <= name.i) unbounded { drop list_push(@s.own_names, 0i64); }
+    if (s.own_names[name.i] != 0i64) { pass SymId{ i: s.own_names[name.i] }; }
+    Symbol:y = s.syms[name.i];
+    // The macros that are built in have no folder that they were found in.
+    bool:built_in = y.macro_id.i != 0i64 && s.files[(raw loc_file(s.macros[y.macro_id.i].loc)).i].root < 0i64 && s.files[(raw loc_file(s.macros[y.macro_id.i].loc)).i].system;
+    bool:type = y.decl.i != 0i64 && s.decls[y.decl.i].loc.v == NO_LOC.v;                         // __bf16, and _Float16
+    bool:stays = type || y.tok != Tok.Ident || y.word != Word.Plain || y.builtin != Builtin.None || y.attribute != 0i64 || built_in || s.text[y.at] != 95u8 || raw begins(s, y, "__builtin_");
+    SymId:own = is (stays) : name : raw intern(s, "__npkcee_" + raw name_of(s, name));
+    s.own_names[name.i] = own.i;
+    pass own;
+};

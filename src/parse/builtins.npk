@@ -10,6 +10,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/complex_ops.npk".*;
+use "../pp/pp_lexer.npk".is_digit;
 use "../sema/convert.npk".*;
 use "../sema/decimal.npk".*;
 use "../sema/counted.npk".*;
@@ -44,7 +45,7 @@ func:name_full = NIL(Session->:s, string:name, Builtin:b) never fails {
 };
 
 // H _Float16, Q __float128, h _Float16 *, q __float128 *, W long long, v nothing, i int, l long, z size_t, u unsigned, U unsigned long, p void *, P const void *,
-// V va_list, s char *, S const char *, d double, f float, L long double, I int *, D double *, F float *, M long double *, C G X _Complex double, float and long double, `.` the rest
+// V va_list, s char *, S const char *, d double, f float, L long double, I int *, D double *, F float *, M long double *, C G X k K _Complex double, float, long double, _Float16 and __float128, `.` the rest
 func:library = NIL(Session->:s, string:name, string:kinds) never fails { pass raw library_as(s, name, name, kinds); };
 
 // The builtin `name`, which the library calls something else.
@@ -105,6 +106,86 @@ func:more_library = NIL(Session->:s) never fails {
     pass NIL;
 };
 
+// The atomic work that says in its name how many bytes it's on, as libatomic's functions do: __sync_fetch_and_add_4, and __atomic_load_8.
+func:sized_atomics = NIL(Session->:s) never fails {
+    string[16]:older = [ "fetch_and_add", "fetch_and_sub", "fetch_and_or", "fetch_and_and", "fetch_and_xor", "fetch_and_nand", "add_and_fetch", "sub_and_fetch", "or_and_fetch", "and_and_fetch",
+        "xor_and_fetch", "nand_and_fetch", "bool_compare_and_swap", "val_compare_and_swap", "lock_test_and_set", "lock_release" ];
+    Builtin[16]:older_does = [ Builtin.SyncFetchAdd, Builtin.SyncFetchSub, Builtin.SyncFetchOr, Builtin.SyncFetchAnd, Builtin.SyncFetchXor, Builtin.SyncFetchNand, Builtin.SyncAddFetch,
+        Builtin.SyncSubFetch, Builtin.SyncOrFetch, Builtin.SyncAndFetch, Builtin.SyncXorFetch, Builtin.SyncNandFetch, Builtin.SyncBoolCas, Builtin.SyncValCas, Builtin.SyncLockTest,
+        Builtin.SyncLockRelease ];
+    string[16]:newer = [ "load", "store", "exchange", "compare_exchange", "fetch_add", "fetch_sub", "fetch_and", "fetch_or", "fetch_xor", "fetch_nand", "add_fetch", "sub_fetch", "and_fetch",
+        "or_fetch", "xor_fetch", "nand_fetch" ];
+    Builtin[16]:newer_does = [ Builtin.AtomicLoadN, Builtin.AtomicStoreN, Builtin.AtomicExchangeN, Builtin.AtomicCasN, Builtin.AtomicFetchAdd, Builtin.AtomicFetchSub, Builtin.AtomicFetchAnd,
+        Builtin.AtomicFetchOr, Builtin.AtomicFetchXor, Builtin.AtomicFetchNand, Builtin.AtomicAddFetch, Builtin.AtomicSubFetch, Builtin.AtomicAndFetch, Builtin.AtomicOrFetch,
+        Builtin.AtomicXorFetch, Builtin.AtomicNandFetch ];
+    string[5]:sizes = [ "_1", "_2", "_4", "_8", "_16" ];
+    for (int64:k in 0i64...5i64) {
+        for (int64:i in 0i64...16i64) {
+            drop name_full(s, "__sync_" + older[i] + sizes[k], older_does[i]);
+            drop name_full(s, "__atomic_" + newer[i] + sizes[k], newer_does[i]);
+        }
+        drop name_it(s, "speculation_safe_value" + sizes[k], Builtin.SafeValue);
+    }
+    pass NIL;
+};
+
+// How many bytes that is, or 0 for a name that doesn't say it.
+func:size_at_end = TypeId(Session->:s, SymId:name) never fails {
+    int64:stop = s.syms[name.i].at + s.syms[name.i].len;
+    if (s.syms[name.i].len < 15i64 || !(raw is_digit(s.text[stop - 1i64]))) { pass T_BAD; }
+    bool:two = s.text[stop - 2i64] == 49u8 && s.text[stop - 1i64] == 54u8 && s.text[stop - 3i64] == 95u8;
+    if (!two && s.text[stop - 2i64] != 95u8) { pass T_BAD; }
+    pick (s.text[stop - 1i64]) {
+        (49u8) { pass T_UCHAR; }, (50u8) { pass T_USHORT; }, (52u8) { pass T_UINT; }, (56u8) { pass T_ULONG; }, (54u8) { pass is (two) : T_UINT128 : T_BAD; }, (*) { pass T_BAD; }
+    }
+};
+
+// What such a one is given: a pointer to anything, and what's compared and written has as many bytes.
+func:as_sized = NIL(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args) never fails {
+    TypeId:t = raw size_at_end(s, name);
+    if (t.i == T_BAD.i || args.count == 0i64) { pass NIL; }
+    if (b == Builtin.SafeValue) { for (int64:i in 0i64...args.count) { if (raw is_scalar(s, raw type_of(s, (<-args)[i]))) { drop converted(s, args, i, raw plain(t)); } } pass NIL; }
+    bool:shared = false;
+    pick (b) {
+        (Builtin.SyncFetchAdd, Builtin.SyncFetchSub, Builtin.SyncFetchOr, Builtin.SyncFetchAnd, Builtin.SyncFetchXor, Builtin.SyncFetchNand, Builtin.SyncAddFetch, Builtin.SyncSubFetch,
+         Builtin.SyncOrFetch, Builtin.SyncAndFetch, Builtin.SyncXorFetch, Builtin.SyncNandFetch, Builtin.SyncBoolCas, Builtin.SyncValCas, Builtin.SyncLockTest, Builtin.SyncLockRelease,
+         Builtin.AtomicLoadN, Builtin.AtomicStoreN, Builtin.AtomicExchangeN, Builtin.AtomicCasN, Builtin.AtomicFetchAdd, Builtin.AtomicFetchSub, Builtin.AtomicFetchAnd, Builtin.AtomicFetchOr,
+         Builtin.AtomicFetchXor, Builtin.AtomicFetchNand, Builtin.AtomicAddFetch, Builtin.AtomicSubFetch, Builtin.AtomicAndFetch, Builtin.AtomicOrFetch, Builtin.AtomicXorFetch,
+         Builtin.AtomicNandFetch) { shared = true; },
+        (*) { }
+    }
+    for (int64:i in 0i64...(is (!shared) : 0i64 : (is (b == Builtin.AtomicCasN && args.count > 1i64) : 2i64 : 1i64))) {
+        QT:to = raw type_of(s, (<-args)[i]);
+        if (raw is_pointer(s, to)) { (<-args)[i] = raw cast_to(s, (<-args)[i], raw pointer_to(s, QT{ t: t, q: is (i == 0i64) : Q_VOLATILE : 0i64 })); }
+    }
+    pass NIL;
+};
+
+// The rest of the library's that GCC has too, and what an unwinder is written with.
+func:rest_of_them = NIL(Session->:s) never fails {
+    drop library(s, "fork", "i"); drop library(s, "execl", "iSS."); drop library(s, "execlp", "iSS."); drop library(s, "execle", "iSS."); drop library(s, "execv", "iSP"); drop library(s, "execvp", "iSP");
+    drop library(s, "execve", "iSPP"); drop library(s, "gettext", "sS"); drop library(s, "dgettext", "sSS"); drop library(s, "dcgettext", "sSSi"); drop library(s, "strfmon", "lszS.");
+    drop library(s, "putc", "iip"); drop library(s, "putc_unlocked", "iip"); drop library(s, "posix_memalign", "ipzz");
+    drop library(s, "fegetround", "i"); drop library(s, "fegetenv", "ip"); drop library(s, "feholdexcept", "ip"); drop library(s, "fesetenv", "iP"); drop library(s, "feupdateenv", "iP");
+    string[4]:one = [ "fesetround", "feclearexcept", "feraiseexcept", "fetestexcept" ];
+    for (int64:i in 0i64...4i64) { drop library(s, one[i] + "", "ii"); }
+    drop library(s, "fegetexceptflag", "ipi"); drop library(s, "fesetexceptflag", "iPi");
+    string[6]:ends = [ "f16", "f32", "f64", "f128", "f32x", "f64x" ];
+    string[6]:letters = [ "k", "G", "C", "K", "C", "X" ];
+    string[6]:parts = [ "H", "f", "d", "Q", "d", "L" ];
+    string[16]:lone = [ "csqrt", "cexp", "clog", "csin", "ccos", "ctan", "cproj", "casin", "cacos", "catan", "csinh", "ccosh", "ctanh", "casinh", "cacosh", "catanh" ];
+    for (int64:k in 0i64...6i64) {
+        for (int64:i in 0i64...16i64) { drop library(s, lone[i] + ends[k], letters[k] + letters[k]); }
+        drop library(s, "cabs" + ends[k], parts[k] + letters[k]); drop library(s, "carg" + ends[k], parts[k] + letters[k]); drop library(s, "cpow" + ends[k], letters[k] + letters[k] + letters[k]);
+    }
+    drop name_it(s, "clzimax", Builtin.Clzl); drop name_it(s, "ctzimax", Builtin.Ctzl); drop name_it(s, "popcountimax", Builtin.Popcountl); drop name_it(s, "parityimax", Builtin.Parityl);
+    drop name_it(s, "ffsimax", Builtin.Ffsl); drop name_it(s, "clrsbimax", Builtin.Clrsbl);
+    drop name_it(s, "thread_pointer", Builtin.ThreadPointer); drop name_it(s, "dwarf_cfa", Builtin.FrameEnd); drop name_it(s, "unwind_init", Builtin.UnwindInit); drop name_it(s, "eh_return", Builtin.EhReturn);
+    drop name_it(s, "eh_return_data_regno", Builtin.EhRegister); drop name_it(s, "dwarf_sp_column", Builtin.StackColumn); drop name_it(s, "init_dwarf_reg_size_table", Builtin.RegisterSizes);
+    drop name_it(s, "extend_pointer", Builtin.ExtendPointer);
+    pass NIL;
+};
+
 // The names for _Float16 and its like, and what GCC has for __float128 under an older name.
 func:sized_library = NIL(Session->:s) never fails {
     string[7]:ends = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q" ];
@@ -153,7 +234,7 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop name_it(s, "sysv_va_start", Builtin.UnixVaStart); drop name_it(s, "sysv_va_end", Builtin.UnixVaEnd); drop name_it(s, "sysv_va_copy", Builtin.UnixVaCopy);
     drop name_it(s, "va_arg_pack", Builtin.VaArgPack); drop name_it(s, "va_arg_pack_len", Builtin.VaArgPackLen);
     drop name_it(s, "expect", Builtin.Expect); drop name_it(s, "expect_with_probability", Builtin.ExpectWithProbability);
-    drop name_it(s, "constant_p", Builtin.ConstantP); drop name_it(s, "FILE", Builtin.InFile); drop name_it(s, "cpu_init", Builtin.CpuInit); drop name_it(s, "cpu_supports", Builtin.CpuSupports); drop name_it(s, "FUNCTION", Builtin.InFunction); drop name_it(s, "LINE", Builtin.OnLine); drop name_it(s, "unreachable", Builtin.Unreachable); drop name_it(s, "trap", Builtin.Trap); drop name_it(s, "debugtrap", Builtin.DebugTrap);
+    drop name_it(s, "constant_p", Builtin.ConstantP); drop name_it(s, "FILE", Builtin.InFile); drop name_it(s, "cpu_init", Builtin.CpuInit); drop name_it(s, "cpu_supports", Builtin.CpuSupports); drop name_it(s, "cpu_is", Builtin.CpuIs); drop name_it(s, "FUNCTION", Builtin.InFunction); drop name_it(s, "LINE", Builtin.OnLine); drop name_it(s, "unreachable", Builtin.Unreachable); drop name_it(s, "trap", Builtin.Trap); drop name_it(s, "debugtrap", Builtin.DebugTrap);
     drop name_it(s, "ia32_pause", Builtin.Pause); drop name_it(s, "ia32_lfence", Builtin.LoadFence); drop name_it(s, "ia32_sfence", Builtin.StoreFence);
     drop name_it(s, "ia32_mfence", Builtin.FullFence); drop name_it(s, "ia32_rdtsc", Builtin.TimeStamp);
     drop name_it(s, "bswap16", Builtin.Bswap16); drop name_it(s, "bswap32", Builtin.Bswap32); drop name_it(s, "bswap64", Builtin.Bswap64);
@@ -281,6 +362,8 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop library(s, "lrint", "ld"); drop library(s, "lround", "ld"); drop library(s, "llrint", "Wd"); drop library(s, "llround", "Wd");
     drop sized_library(s);
     drop more_library(s);
+    drop sized_atomics(s);
+    drop rest_of_them(s);
     drop library(s, "remquo", "dddI"); drop library(s, "remquof", "fffI"); drop library(s, "remquol", "LLLI"); drop library(s, "imaxabs", "ll"); drop library(s, "_Exit", "vi");
     drop library_as(s, "iseqsig", "__iseqsig", "idd");
     string[2]:bessel = [ "jn", "yn" ];
@@ -338,6 +421,7 @@ func:type_for = QT(Session->:s, uint8:c) never fails {
         (112u8) { pass raw pointer_to(s, raw plain(T_VOID)); }, (80u8) { pass raw pointer_to(s, QT{ t: T_VOID, q: Q_CONST }); },
         (86u8) { pass raw pointer_to(s, raw plain(s.va_tag)); },
         (67u8) { pass raw complex_of(s, raw plain(T_DOUBLE)); }, (71u8) { pass raw complex_of(s, raw plain(T_FLOAT)); }, (88u8) { pass raw complex_of(s, raw plain(T_LDOUBLE)); },
+        (107u8) { pass raw complex_of(s, raw plain(T_HALF)); }, (75u8) { pass raw complex_of(s, raw plain(T_QUAD)); },
         (115u8) { pass raw pointer_to(s, raw plain(T_CHAR)); }, (83u8) { pass raw pointer_to(s, QT{ t: T_CHAR, q: Q_CONST }); },
         (104u8) { pass raw pointer_to(s, raw plain(T_HALF)); }, (113u8) { pass raw pointer_to(s, raw plain(T_QUAD)); },
         (73u8) { pass raw pointer_to(s, raw plain(T_INT)); }, (68u8) { pass raw pointer_to(s, raw plain(T_DOUBLE)); }, (77u8) { pass raw pointer_to(s, raw plain(T_LDOUBLE)); },
@@ -944,7 +1028,45 @@ func:infinite = ExprId(Session->:s, TypeId:ty, Loc:loc) never fails { pass raw f
 
 // What libgcc has found out of the processor: `extern unsigned __cpu_model[4]`, whose last is a bit for each of the first 32, and
 // `extern unsigned __cpu_features2[4]`, which has the others.
-fixed string:CPU_CAN = " cmov mmx popcnt sse sse2 sse3 ssse3 sse4.1 sse4.2 avx avx2 sse4a fma4 xop fma avx512f bmi bmi2 aes pclmul avx512vl avx512bw avx512dq avx512cd avx512er avx512pf avx512vbmi avx512ifma avx5124vnniw avx5124fmaps avx512vpopcntdq avx512vbmi2 gfni vpclmulqdq avx512vnni avx512bitalg avx512bf16 avx512vp2intersect 3dnow 3dnowp adx abm cldemote clflushopt clwb clzero cmpxchg16b cmpxchg8b enqcmd f16c fsgsbase fxsave hle ibt lahf_lm lm lwp lzcnt movbe movdir64b movdiri mwaitx osxsave pconfig pku - prfchw ptwrite rdpid rdrnd rdseed rtm serialize sgx sha shstk tbm tsxldtrk vaes waitpkg wbnoinvd xsave xsavec xsaveopt xsaves amx-tile amx-int8 amx-bf16 uintr hreset kl - widekl avxvnni avx512fp16 x86-64 x86-64-v2 x86-64-v3 x86-64-v4 avxifma ";
+fixed string:CPU_CAN = " cmov mmx popcnt sse sse2 sse3 ssse3 sse4.1 sse4.2 avx avx2 sse4a fma4 xop fma avx512f bmi bmi2 aes pclmul avx512vl avx512bw avx512dq avx512cd avx512er avx512pf avx512vbmi avx512ifma avx5124vnniw avx5124fmaps avx512vpopcntdq avx512vbmi2 gfni vpclmulqdq avx512vnni avx512bitalg avx512bf16 avx512vp2intersect 3dnow 3dnowp adx abm cldemote clflushopt clwb clzero cmpxchg16b cmpxchg8b enqcmd f16c fsgsbase fxsave hle ibt lahf_lm lm lwp lzcnt movbe movdir64b movdiri mwaitx osxsave pconfig pku - prfchw ptwrite rdpid rdrnd rdseed rtm serialize sgx sha shstk tbm tsxldtrk vaes waitpkg wbnoinvd xsave xsavec xsaveopt xsaves amx-tile amx-int8 amx-bf16 uintr hreset kl - widekl avxvnni avx512fp16 x86-64 x86-64-v2 x86-64-v3 x86-64-v4 avxifma avxvnniint8 avxneconvert cmpccxadd amx-fp16 prefetchi raoint amx-complex avxvnniint16 sm3 sha512 sm4 apxf usermsr avx10.1-256 avx10.1 - avx10.2 amx-avx512 amx-tf32 amx-transpose amx-fp8 movrs amx-movrs ";
+
+// One of the four words of the first, or of the second.
+func:word_of_cpu = ExprId(Session->:s, string:which, int64:i, Loc:loc) never fails {
+    Decl:d = BLANK_DECL;
+    d.kind = DKind.Var;
+    d.name = raw intern(s, which);
+    d.ty = raw array_of(s, raw plain(T_UINT), 4i64);
+    d.is_extern = true;
+    d.lasting = true;
+    d.loc = loc;
+    // Its name isn't known to the program.
+    DeclId:known = s.syms[d.name.i].shared;
+    if (known.i == 0i64) { known = raw declare_unseen(s, d); }
+    if (!(raw is_array(s, s.decls[known.i].ty))) { pass raw bad_expr(s, loc); }
+    pass raw target(s, raw binary(s, EOp.Add, raw variable(s, known, loc), raw int_of(s, i, T_INT, loc), loc), loc);
+};
+
+// What libgcc calls the maker of a processor, its family and the processor itself: the first three words of __cpu_model.
+fixed string[3]:CPU_IS = [ " intel=1 amd=2 ",
+    " atom=1 bonnell=1 core2=2 corei7=3 amdfam10h=4 amdfam15h=5 slm=6 silvermont=6 btver1=8 btver2=9 amdfam17h=10 goldmont=12 goldmont-plus=13 tremont=14 amdfam19h=15 sierraforest=17 grandridge=18 clearwaterforest=19 ",
+    " nehalem=1 westmere=2 sandybridge=3 barcelona=4 shanghai=5 istanbul=6 bdver1=7 bdver2=8 bdver3=9 bdver4=10 znver1=11 ivybridge=12 haswell=13 broadwell=14 skylake=15 skylake-avx512=16 cannonlake=17 icelake-client=18 icelake-server=19 znver2=20 cascadelake=21 tigerlake=22 cooperlake=23 sapphirerapids=24 emeraldrapids=24 alderlake=25 raptorlake=25 meteorlake=25 gracemont=25 znver3=26 rocketlake=27 lujiazui=28 znver4=29 graniterapids=30 graniterapids-d=31 arrowlake=32 arrowlake-s=33 lunarlake=33 pantherlake=34 yongfeng=35 znver5=36 shijidadao=37 diamondrapids=38 " ];
+
+func:cpu_is = ExprId(Session->:s, SymId:what, Loc:loc) never fails {
+    string:word = " " + raw name_of(s, what) + "=";
+    for (int64:k in 0i64...3i64) {
+        string:all = CPU_IS[k] + "";
+        for (int64:i in 0i64...all.len - word.len) {
+            if (!(raw word.eq(string_slice(all, i, i + word.len) ?| ""))) { continue; }
+            int64:n = 0i64;
+            int64:p = i + word.len;
+            while (raw is_digit(all.ptr[p])) decreases all.len - p { n = n * 10i64 + ((all.ptr[p] - 48u8) => int64); p += 1i64; }
+            ExprId:one = raw word_of_cpu(s, "__cpu_model", k, loc);
+            pass is (raw is_bad_expr(s, one)) : one : raw binary(s, EOp.Eq, one, raw int_of(s, n, T_INT, loc), loc);
+        }
+    }
+    drop err(s, loc, TYP + 175i64, `npkcee can't ask the processor whether it's a "&{raw name_of(s, what)}"`);
+    pass raw bad_expr(s, loc);
+};
 
 func:cpu_supports = ExprId(Session->:s, SymId:what, Loc:loc) never fails {
     string:wanted = raw name_of(s, what) + "";
@@ -961,18 +1083,8 @@ func:cpu_supports = ExprId(Session->:s, SymId:what, Loc:loc) never fails {
         drop err(s, loc, TYP + 175i64, `npkcee can't ask the processor whether it has "&{wanted}"`);
         pass raw bad_expr(s, loc);
     }
-    Decl:d = BLANK_DECL;
-    d.kind = DKind.Var;
-    d.name = raw intern(s, is (found < 32i64) : "__cpu_model" : "__cpu_features2");
-    d.ty = raw array_of(s, raw plain(T_UINT), 4i64);
-    d.is_extern = true;
-    d.lasting = true;
-    d.loc = loc;
-    // Its name isn't known to the program.
-    DeclId:known = s.syms[d.name.i].shared;
-    if (known.i == 0i64) { known = raw declare_unseen(s, d); }
-    if (!(raw is_array(s, s.decls[known.i].ty))) { pass raw bad_expr(s, loc); }
-    ExprId:all = raw target(s, raw binary(s, EOp.Add, raw variable(s, known, loc), raw int_of(s, is (found < 32i64) : 3i64 : found / 32i64 - 1i64, T_INT, loc), loc), loc);
+    ExprId:all = raw word_of_cpu(s, is (found < 32i64) : "__cpu_model" : "__cpu_features2", is (found < 32i64) : 3i64 : found / 32i64 - 1i64, loc);
+    if (raw is_bad_expr(s, all)) { pass all; }
     ExprId:one = raw binary(s, EOp.BitAnd, all, raw int_expr(s, 1u128 << ((found % 32i64) =>! uint128), raw plain(T_UINT), loc), loc);
     // The highest bit would be a number below 0.
     pass is (found % 32i64 == 31i64) : raw binary(s, EOp.Ne, one, raw int_of(s, 0i64, T_INT, loc), loc) : one;
@@ -1159,7 +1271,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             if (f.i == 0i64) { f = raw declare_unseen(s, d); }
             pass raw written_cast(s, none, raw call_with(s, raw function_node(s, f, loc), args, loc), loc);
         },
-        (Builtin.CpuSupports) {
+        (Builtin.CpuSupports, Builtin.CpuIs) {
             relay count_args(s, args, 1i64, 1i64, loc);
             Expr:e = s.exprs[(<-args)[0i64].i];
             while (e.op != EOp.Str && e.a.i != 0i64) unbounded { e = s.exprs[e.a.i]; }          // the array that it's the start of
@@ -1168,7 +1280,43 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             StrLit:lit = s.strs[e.n];
             int64:at = s.text.count;
             for (int64:i in 0i64...lit.len - 1i64) { drop list_push(@s.text, s.bytes[lit.at + i]); }
-            pass raw cpu_supports(s, raw intern_at(s, at, lit.len - 1i64), loc);
+            SymId:what = raw intern_at(s, at, lit.len - 1i64);
+            pass is (b == Builtin.CpuIs) : raw cpu_is(s, what, loc) : raw cpu_supports(s, what, loc);
+        },
+        (Builtin.ThreadPointer) {
+            relay count_args(s, args, 0i64, 0i64, loc);
+            // The first word of what %fs points to is its own address.
+            QT:there = raw pointer_to(s, QT{ t: p.t, q: Q_FS });
+            pass raw value_of(s, raw target(s, raw cast_to(s, raw int_of(s, 0i64, T_LONG, loc), there), loc));
+        },
+        (Builtin.FrameEnd, Builtin.UnwindInit) {
+            relay count_args(s, args, 0i64, 0i64, loc);
+            pass raw call_builtin(s, b, args, is (b == Builtin.FrameEnd) : p : none, T_VOID, loc);
+        },
+        (Builtin.EhReturn) {
+            relay count_args(s, args, 2i64, 2i64, loc);
+            drop converted(s, args, 0i64, raw plain(T_LONG));
+            drop converted(s, args, 1i64, p);
+            pass raw call_builtin(s, b, args, none, T_VOID, loc);
+        },
+        (Builtin.EhRegister) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            ExprId:n = raw settled(s, (<-args)[0i64], false);
+            if (!(raw is_int(s, n))) { drop err(s, loc, TYP + 175i64, "this has to be a number that's known now"); fail BadArguments; }
+            pass raw int_of(s, is (s.exprs[n.i].v < 2u128) : s.exprs[n.i].v =>! int64 : -1i64, T_INT, loc);              // rax and rdx
+        },
+        (Builtin.StackColumn) { relay count_args(s, args, 0i64, 0i64, loc); pass raw int_of(s, 7i64, T_INT, loc); },            // rsp, as DWARF counts
+        (Builtin.RegisterSizes) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            // 16 registers and the address to go back to, of 8 bytes each
+            drop converted(s, args, 0i64, p);
+            drop list_push(args, raw int_of(s, 8i64, T_INT, loc)); drop list_push(args, raw int_of(s, 17i64, T_ULONG, loc));
+            pass raw cast_to(s, raw call_with(s, raw library_node(s, raw intern(s, "__builtin_memset"), loc), args, loc), none);
+        },
+        (Builtin.ExtendPointer) {
+            relay count_args(s, args, 1i64, 1i64, loc);
+            drop converted(s, args, 0i64, p);
+            pass raw cast_to(s, (<-args)[0i64], raw plain(T_ULONG));
         },
         (Builtin.TimeStamp) {
             relay count_args(s, args, 0i64, 0i64, loc);
@@ -1496,7 +1644,11 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             pass raw int_of(s, is (n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64) : 1i64 : 0i64, T_BOOL, loc);
         },
         // __builtin_strlen("abc") is 3 before the program starts, and an array can have as many elements.
-        (Builtin.Library) { pass raw library_value(s, raw call_with(s, raw library_node(s, name, loc), args, loc)); },
+        (Builtin.Library) {
+            ExprId:e = raw by_float(s, name, args, loc);
+            if (e.i != 0i64) { pass e; }
+            pass raw library_value(s, raw call_with(s, raw library_node(s, name, loc), args, loc));
+        },
         (Builtin.None, Builtin.ConvertVector) { fail Syntax; }
     }
     fail Syntax;
@@ -1550,6 +1702,19 @@ func:holds = bool(string:text, string:word) never fails {
 };
 
 // A built-in function's name, which the parser has just gone past.
+// No library has functions for _Float16. A float's do as well: `__builtin_sqrtf16(x)` is `(_Float16)__builtin_sqrtf(x)`, as with GCC. None if it isn't one of those.
+func:by_float = ExprId(Session->:s, SymId:name, List<ExprId>->:args, Loc:loc) never fails {
+    string:t = raw name_of(s, name) + "";
+    if (t.len < 13i64 || !(raw (string_slice(t, t.len - 3i64, t.len) ?| "").eq("f16"))) { pass NO_EXPR; }
+    string[3]:by_pointer = [ "__builtin_frexpf16", "__builtin_modff16", "__builtin_remquof16" ];
+    for (int64:i in 0i64...3i64) { if (raw t.eq(by_pointer[i])) { pass NO_EXPR; } }
+    SymId:other = raw intern(s, string_slice(t, 0i64, t.len - 2i64) ?| "");
+    if (s.syms[other.i].builtin != Builtin.Library) { pass NO_EXPR; }
+    ExprId:e = raw library_value(s, raw call_with(s, raw library_node(s, other, loc), args, loc));
+    if (!(raw is_bad_expr(s, e)) && raw is_complex(s, raw type_of(s, e))) { pass raw cast_to(s, e, raw complex_of(s, raw plain(T_HALF))); }
+    pass is (raw is_bad_expr(s, e) || !(raw is_float(s, raw type_of(s, e)))) : e : raw cast_to(s, e, raw plain(T_HALF));
+};
+
 pub func:builtin_name = ExprId(Session->:s, Token:t) {
     Builtin:b = s.syms[t.sym.i].builtin;
     if (b == Builtin.None) { b = Builtin.Alloca; }              // by its own name
@@ -1568,6 +1733,7 @@ pub func:builtin_name = ExprId(Session->:s, Token:t) {
     }
     List<ExprId>:args = raw list_init::<ExprId>(4i64);
     relay arguments(s, @args);
+    drop as_sized(s, b, t.sym, @args);
     Result<ExprId>:r = built(s, b, t.sym, @args, t.loc);
     if (r.is_error) { pass raw bad_expr(s, t.loc); }
     pass r ?! Syntax;

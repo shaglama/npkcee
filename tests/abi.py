@@ -155,6 +155,8 @@ class Maker:
         for i in range(count):
             name = "m%d" % i
             t = same or self.type(0.25)
+            # Clang loses the first half of a union with a __float128 and a struct that ends in a whole number. GCC doesn't, and neither does npkcee.
+            if kind == "union" and t == "quad" and not self.gcc: t = "double"
             if isinstance(t, str) and t in WHOLE and r.random() < 0.3:
                 bits = WHOLE[t]
                 if r.random() < 0.12:

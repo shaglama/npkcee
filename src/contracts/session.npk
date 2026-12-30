@@ -175,9 +175,13 @@ pub struct:Options = {
     bool:no_sse;                // -mno-sse: no register for floating point is touched
     bool:no_sse2;
     bool:no_x87;                // -mno-80387 and -msoft-float: nor the older ones
+    string:model;               // what macros call the processor, from src/driver/processor.npk, and the one that -mtune= names
+    string:tuned;
+    int64:rarer;                // and what else it has that only macros tell of
     string:features;            // what else a processor is to have or not, in LLVM's words, with a comma after each
     string:more_words;          // more attributes of LLVM's for each function,
     List<string>:more_flags;    // and flags for the module, as src/driver/machine.npk has them
+    bool:thunk;                 // -mfunction-return=thunk: the file has the function that all of them go back by
     int64:padded;               // -fpatchable-function-entry=: how many bytes of nothing each function begins with
     int64:padded_before;        // and how many of them come before its address
     bool:no_dollars;            // -fno-dollars-in-identifiers
@@ -251,6 +255,9 @@ pub struct:Session = {
     bool:said;                  // the last warning was shown
     bool:stopped;               // there were too many errors, or one that nothing can follow
     bool:cut_short;             // and the files can't be read to their end
+    bool:has_names;             // a file with one of GCC's __builtin_ia32_ names has been read
+    List<int64>:own_names;      // what each name is called where it's in a file that nobody sees: see src/pp/unseen.npk
+    int64:alone;                // so many files are open when what's read by itself has come to its end, or -1
     bool:endless;               // files include each other without end, so none is gone into again
     bool:broken_output;         // a message couldn't be written
     DebugState:dbg;
@@ -346,6 +353,10 @@ pub struct:Session = {
     List<Token>:omp_rest;       // what's left of that after the program's own statement
     List<OmpBody>:omp_bodies;
     List<OmpOpen>:omp_open;     // those that this is in, the innermost one last
+    List<OmpRoom>:omp_rooms;    // the variables that the directive which is being made gives memory of another kind
+    List<OmpMark>:omp_marks;    // variables for which it counts who gave them something last
+    List<Variant>:omp_variants; // functions that calls of others are calls of in some places
+    int64:omp_waiting;          // so many of those are for the function that's declared next
     List<OmpHead>:omp_heads;
     List<Region>:regions;       // the first is none
     List<Named>:region_names;
@@ -433,6 +444,7 @@ pub struct:Session = {
     List<uint64>:limbs;         // the values of constants with more than 128 bits: see src/sema/wide.npk
     int64:base_cpu;             // what the command says of the processor. In `opt` it's what a #pragma has made of that,
     int64:cpu_here;             // and here what's there for the function that's being read or made
+    bool:lent;                  // the function being made is only a copy, for whoever calls it: the real one is somewhere else
     List<int64>:cpu_before;     // what #pragma GCC push_options has put away
     List<int64>:cpu_ids;        // the macros that tell a program of it
     List<int64>:cpu_groups;     // functions with other processors than the command's, each kind once
@@ -469,7 +481,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, no_headers: false, nameless: false, cpu: 0i64, no_tables: false, exceptions: false, no_cfi: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), comment_level: 3i64, most_room: -1i64, bidi_off: false, bidi_any: false, bidi_numbers: false, const_strings: false, of_system: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, small_pic: false, optimize: false,
-        wrapv: false, trapv: false, openmp: false, openmp_simd: false, heap_ways: false, ms_calls: false, intel: false, gnuc: "4.2.1", ms_layout: false, long_double: 80i64, c94: false, c89: false, gnu_inline: false, hides: false, protects_names: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, files_in: Charset.Utf8, strings_in: Charset.Utf8, strings_named: "UTF-8", bits_unsigned: false, comments: false, no_sse: false, no_sse2: false, no_x87: false, features: "", more_words: "", more_flags: raw list_init::<string>(2i64), padded: 0i64, padded_before: 0i64, no_dollars: false, all_in_memory: false, null_is_place: false, pedantic_errors: false, no_plt: false, tls_model: 0i64, fast: 0i64, fused: 0i64, no_errno: false, no_trap: false, unsafe: false, limited: false, never_inline: false, align_functions: 0i64, interposed: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, gcov: "", notes_to: "", counts_to: "", gcov_atomic: false, watched: "", unwatched: "", unwatched_files: "", sanitize: 0i64, goes_on: 0i64, traps: 0i64, minimal: false, scopes: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
+        wrapv: false, trapv: false, openmp: false, openmp_simd: false, heap_ways: false, ms_calls: false, intel: false, gnuc: "4.2.1", ms_layout: false, long_double: 80i64, c94: false, c89: false, gnu_inline: false, hides: false, protects_names: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, files_in: Charset.Utf8, strings_in: Charset.Utf8, strings_named: "UTF-8", bits_unsigned: false, comments: false, no_sse: false, no_sse2: false, no_x87: false, model: "", tuned: "", rarer: 3i64, features: "", more_words: "", more_flags: raw list_init::<string>(2i64), thunk: false, padded: 0i64, padded_before: 0i64, no_dollars: false, all_in_memory: false, null_is_place: false, pedantic_errors: false, no_plt: false, tls_model: 0i64, fast: 0i64, fused: 0i64, no_errno: false, no_trap: false, unsafe: false, limited: false, never_inline: false, align_functions: 0i64, interposed: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, gcov: "", notes_to: "", counts_to: "", gcov_atomic: false, watched: "", unwatched: "", unwatched_files: "", sanitize: 0i64, goes_on: 0i64, traps: 0i64, minimal: false, scopes: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
     };
 };
 
@@ -501,7 +513,7 @@ pub func:blank_tree = Tree(int64:of, StmtId:body) never fails {
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
-        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, endless: false, broken_output: false, defect: false, careful_registers: false, big_atomics: false, unwinds: false, runs_stack: false, uses_heap: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, has_names: false, own_names: raw list_init::<int64>(1i64), alone: -1i64, endless: false, broken_output: false, defect: false, careful_registers: false, big_atomics: false, unwinds: false, runs_stack: false, uses_heap: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64), embedded: raw list_init::<Embedded>(4i64),
         lines: raw list_init::<int64>(16384i64), trigraphs: raw list_init::<Trigraph>(4i64), roots: raw list_init::<Root>(8i64),
@@ -516,7 +528,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64), blob_at: 0i64, blob_stop: 0i64, blob_comma: false, blob_loc: NO_LOC, digits: 0i64,
         pack: 0i64, pack_stack: raw list_init::<PushedPack>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64), rounds: false, rounds_somewhere: false, named: raw list_init::<SymId>(4i64), tags_here: 0i64, rounds_open: raw list_init::<Round>(4i64), rounds_from: 0i64, head_value: NO_EXPR, one_type: false, exact: false, beside: raw list_init::<int64>(4i64), fast_words: "", unfused_words: "", no_fusing: false, tens: false, no_fusing_here: false,
         changes: raw list_init::<Change>(4i64), change_stack: raw list_init::<int64>(4i64), unheard: raw list_init::<SymId>(4i64),
-        tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), omp_tokens: raw list_init::<Token>(4i64), omp_out: raw list_init::<Token>(4i64), omp_rest: raw list_init::<Token>(4i64), omp_bodies: raw list_init::<OmpBody>(4i64), omp_open: raw list_init::<OmpOpen>(4i64), omp_heads: raw list_init::<OmpHead>(4i64), regions: raw list_init::<Region>(4i64), region_names: raw list_init::<Named>(4i64), caught: raw list_init::<Caught>(4i64), reducers: raw list_init::<Reducer>(4i64), omp_count: 0i64, omp_loops: -1i64, omp_loc: NO_LOC, omp_locs: raw list_init::<Loc>(4i64), parsing: false, had: raw list_init::<Loc>(4i64), nest: 0i64, no_string: false, has_else: false, spares: false, literal: NO_EXPR, literal_before: NO_EXPR, letter: NO_EXPR, null_asked: raw list_init::<NullAsked>(1i64), has_pragma: false, falling: NO_LOC, stars: 0i64, slashed: NO_FILE, turned: false, lenient: 0i64, aside: 0i64,
+        tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), omp_tokens: raw list_init::<Token>(4i64), omp_out: raw list_init::<Token>(4i64), omp_rest: raw list_init::<Token>(4i64), omp_bodies: raw list_init::<OmpBody>(4i64), omp_open: raw list_init::<OmpOpen>(4i64), omp_rooms: raw list_init::<OmpRoom>(1i64), omp_marks: raw list_init::<OmpMark>(1i64), omp_variants: raw list_init::<Variant>(1i64), omp_waiting: 0i64, omp_heads: raw list_init::<OmpHead>(4i64), regions: raw list_init::<Region>(4i64), region_names: raw list_init::<Named>(4i64), caught: raw list_init::<Caught>(4i64), reducers: raw list_init::<Reducer>(4i64), omp_count: 0i64, omp_loops: -1i64, omp_loc: NO_LOC, omp_locs: raw list_init::<Loc>(4i64), parsing: false, had: raw list_init::<Loc>(4i64), nest: 0i64, no_string: false, has_else: false, spares: false, literal: NO_EXPR, literal_before: NO_EXPR, letter: NO_EXPR, null_asked: raw list_init::<NullAsked>(1i64), has_pragma: false, falling: NO_LOC, stars: 0i64, slashed: NO_FILE, turned: false, lenient: 0i64, aside: 0i64,
         types: raw list_init::<TypeDesc>(512i64), type_slots: raw list_init::<int64>(1024i64), params: raw list_init::<QT>(512i64),
         records: raw list_init::<Record>(64i64), members: raw list_init::<Member>(256i64), decls: raw list_init::<Decl>(1024i64),
         bindings: raw list_init::<Binding>(64i64), kept: raw list_init::<Binding>(4i64), foretold: raw list_init::<Foretold>(4i64), laters: raw list_init::<Later>(4i64), in_force: 0i64, only_ours: false, renamed: raw list_init::<Renamed>(4i64), scope: 0i64,
@@ -525,7 +537,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         asms: raw list_init::<AsmStmt>(4i64), asm_operands: raw list_init::<AsmOperand>(4i64), asm_clobbers: raw list_init::<SymId>(4i64),
         asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, tail_wanted: false, in_list: false, switches: 0i64, loops: 0i64, breaks: 0i64,
         dops: raw list_init::<DOp>(32i64), pdecls: raw list_init::<DeclId>(64i64), sizes: raw list_init::<StmtId>(4i64), param_sizes: raw list_init::<StmtId>(4i64),
-        passes_on: false, promises: raw list_init::<Promised>(4i64), packs: 0i64, pack_loc: NO_LOC, trees: raw list_init::<Tree>(16i64), copies: raw list_init::<TreeCopy>(16i64), known_args: raw list_init::<KnownArg>(16i64), copy_calls: raw list_init::<CopyCall>(8i64), copying: -1i64, asked_at: NO_LOC, limbs: raw list_init::<uint64>(8i64), base_cpu: 0i64, cpu_here: 0i64, cpu_before: raw list_init::<int64>(2i64), cpu_ids: raw list_init::<int64>(24i64), cpu_groups: raw list_init::<int64>(2i64), covered: raw list_init::<Covered>(4i64), notes: raw list_init::<uint8>(64i64), notes_file: raw list_init::<uint8>(64i64), tells: raw list_init::<Tell>(4i64), markers: 0i64,
+        passes_on: false, promises: raw list_init::<Promised>(4i64), packs: 0i64, pack_loc: NO_LOC, trees: raw list_init::<Tree>(16i64), copies: raw list_init::<TreeCopy>(16i64), known_args: raw list_init::<KnownArg>(16i64), copy_calls: raw list_init::<CopyCall>(8i64), copying: -1i64, asked_at: NO_LOC, limbs: raw list_init::<uint64>(8i64), base_cpu: 0i64, cpu_here: 0i64, lent: false, cpu_before: raw list_init::<int64>(2i64), cpu_ids: raw list_init::<int64>(24i64), cpu_groups: raw list_init::<int64>(2i64), covered: raw list_init::<Covered>(4i64), notes: raw list_init::<uint8>(64i64), notes_file: raw list_init::<uint8>(64i64), tells: raw list_init::<Tell>(4i64), markers: 0i64,
         fillers: raw list_init::<Filler>(64i64), fillings: raw list_init::<Filling>(8i64), told_order: raw list_init::<Loc>(4i64), told_there: raw list_init::<Loc>(4i64), told: raw list_init::<Loc>(4i64),
         bytes: raw list_init::<uint8>(4096i64), strs: raw list_init::<StrLit>(64i64), inits: raw list_init::<Init>(64i64),
         relocs: raw list_init::<Reloc>(64i64), globals: raw list_init::<DeclId>(256i64), unnamed: 0i64,
@@ -539,7 +551,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         at: 0i64, len: 0i64, hash: 0u64, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL, bound: 0i64, poisoned: NO_LOC, math: 0i64, attribute: 0i64, foretold: 0i64, later: 0i64 });
     drop list_push(@s.files, SourceFile{
         name: NO_SYM, path: NO_SYM, folder: NO_SYM, root: -1i64, at: 0i64, len: 0i64, first_line: 0i64, line_count: 0i64,
-        guard: NO_SYM, once: false, times: 0i64, system: false, later: false, notes: raw list_init::<LineNote>(1i64), included_at: NO_LOC });
+        guard: NO_SYM, once: false, times: 0i64, system: false, later: false, unseen: false, notes: raw list_init::<LineNote>(1i64), included_at: NO_LOC });
     drop list_push(@s.macros, Macro{
         name: NO_SYM, is_function: false, variadic: false, gnu_rest: false, params: 0i64, first_param: 0i64, first: 0i64, count: 0i64,
         plain: true, active: false, used: false, special: Special.Ordinary, loc: NO_LOC });

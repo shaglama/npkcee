@@ -152,4 +152,8 @@ static __inline__ __attribute__((__unused__)) int __get_cpuid(unsigned int __lea
     return __get_cpuid_count(__leaf, 0, __a, __b, __c, __d);
 }
 
+static __inline__ __attribute__((__unused__)) void __cpuidex(int __info[4], int __leaf, int __subleaf) {
+    __asm__ __volatile__("cpuid" : "=a"(__info[0]), "=b"(__info[1]), "=c"(__info[2]), "=d"(__info[3]) : "0"(__leaf), "2"(__subleaf));
+}
+
 #endif

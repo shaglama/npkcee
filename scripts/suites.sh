@@ -3,7 +3,7 @@
 # other people's, under their own licences, and none of them is part of npkcee.
 #
 #     scripts/suites.sh           what scripts/test.sh needs
-#     scripts/suites.sh --more    and the 18 other programs of `tests/projects.sh more` and `large`: 900 MB
+#     scripts/suites.sh --more    and the 18 other programs of `tests/projects.sh more` and `large`, and GCC's tests for x86: 900 MB
 set -eu
 . "$(dirname "$0")/common.sh"
 S=build/suites
@@ -30,6 +30,7 @@ fi
 git -C $S/gcc-tests sparse-checkout set gcc/testsuite/gcc.c-torture gcc/testsuite/gcc.dg/torture gcc/testsuite/gcc.dg/dfp libgomp/testsuite/libgomp.c libgomp/testsuite/libgomp.c-c++-common         # which has what is in gcc.dg itself too
 [ "$(git -C $S/gcc-tests rev-parse HEAD)" = b71f1de6e9cf7181a288c0f39f9b1ef6580cf5c8 ] || die "gcc-tests isn't at GCC 13.3"
 if [ "${1:-}" = --more ]; then
+    git -C $S/gcc-tests sparse-checkout add gcc/testsuite/gcc.target/i386          # for tests/gcc_x86.py
     one madler/zlib 3a4e51569cbdf19726935cd308e69d395d051935 zlib
     one facebook/zstd 9943ea1f2693dc150750b9b90ab728544431091d zstd
     one google/brotli eb91887887564007363be8e098a1809bae3967b0 brotli
