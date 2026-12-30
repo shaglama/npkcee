@@ -50,7 +50,7 @@ def split(text):
 
 def types(names):
     text = "struct Z;\n" + "".join(f"enum {{ e{i} = _Generic((typeof({n}) *)0, struct Z *: 1) }};\n" for i, n in enumerate(names))
-    said = run(["gcc", "-w", "-fmax-errors=0", "-fno-diagnostics-color", *("-m" + o for o in ALL), "-x", "c", "-", "-fsyntax-only"], input=text, env={**os.environ, "LC_ALL": "C"}).stderr
+    said = run(["gcc", "-w", "-march=x86-64", "-fmax-errors=0", "-fno-diagnostics-color", *("-m" + o for o in ALL), "-x", "c", "-", "-fsyntax-only"], input=text, env={**os.environ, "LC_ALL": "C"}).stderr
     found = {}
     for m in re.finditer(r"<stdin>:(\d+):\d+: error: '_Generic' selector of type '(.*?)' is not", said):
         whole = re.fullmatch(r"(.*?) ?\(\*\)\((.*)\)", m[2])
@@ -94,7 +94,7 @@ def by_results(folder, rounds, seed):
     open(folder + "/names.c", "w").write(text)
     said = {}
     for who, words in (("GCC", ["gcc", "-O1"]), ("npkcee -O0", [NPKCEE, "-O0"]), ("npkcee -O2", [NPKCEE, "-O2"])):
-        p = run([*words, "-w", *("-m" + o for o in HERE), "names.c", "-o", "names"], cwd=folder)
+        p = run([*words, "-w", "-march=x86-64", *("-m" + o for o in HERE), "names.c", "-o", "names"], cwd=folder)
         if p.returncode: wrong.append(f"{who} can't compile {folder}/names.c: {p.stderr[:600]}"); continue
         said[who] = run([folder + "/names"]).stdout.split("\n")
     for who in said:
@@ -140,7 +140,7 @@ def by_code(folder):
     open(folder + "/rare.c", "w").write("".join(text))
     code = {}
     for who in ("gcc", NPKCEE):
-        p = run([who, "-w", "-O2", "-fcf-protection=none", "-fomit-frame-pointer", *("-m" + o for o in dict.fromkeys((*RARE.values(), *BESIDE))), "-c", "rare.c", "-o", "rare.o"], cwd=folder)
+        p = run([who, "-w", "-O2", "-march=x86-64", "-fcf-protection=none", "-fomit-frame-pointer", *("-m" + o for o in dict.fromkeys((*RARE.values(), *BESIDE))), "-c", "rare.c", "-o", "rare.o"], cwd=folder)
         if p.returncode: return 0, [f"{who} can't compile {folder}/rare.c: {p.stderr[:600]}"]
         listed = run(["objdump", "-d", "--no-show-raw-insn", "rare.o"], cwd=folder).stdout
         code[who] = {m[1]: [as_one(" ".join(line.split("\t", 1)[1].split("#")[0].split())) for line in m[2].split("\n") if "\t" in line and not re.search(r"\t(ret|nop|vzeroupper|xchg +%ax|cs nop|data16)", line)]

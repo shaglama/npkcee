@@ -62,9 +62,13 @@ def macros(cc, options, folder):
     return dict((line.split(" ", 2) + [""])[1:3] for line in p.stdout.splitlines())
 
 
+# GCC asks the processor itself what it has. Linux doesn't say so of this one where it makes no use of it, and that's all that npkcee knows.
+UNTOLD = {"__SHSTK__"} if "shstk" not in open("/proc/cpuinfo").read() else set()
+
+
 def instructions(cc, options, folder):
     m = macros(cc, options, folder)
-    return m if m == "refused" else " ".join(sorted(INSTRUCTIONS & m.keys()))
+    return m if m == "refused" else " ".join(sorted((INSTRUCTIONS & m.keys()) - (UNTOLD if "-march=native" in options else set())))
 
 
 PLAIN = {}
