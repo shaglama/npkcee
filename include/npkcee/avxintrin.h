@@ -2,6 +2,7 @@
 // the program around it is for, so one that calls them has to be made for those: with an option such as -mavx2 or the attribute `target`.
 #ifndef __NPKCEE_AVXINTRIN_H
 #define __NPKCEE_AVXINTRIN_H
+#pragma npkcee later
 
 #include <smmintrin.h>
 

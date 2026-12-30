@@ -1,6 +1,7 @@
 // MMX: eight bytes at a time. All of it is done in SSE's registers, so there's nothing to clear after it.
 #ifndef __NPKCEE_MMINTRIN_H
 #define __NPKCEE_MMINTRIN_H
+#pragma npkcee later
 
 #include <emmintrin.h>
 
@@ -161,5 +162,46 @@ __NPKCEE_SSE __m64 _mm_cvttpd_pi32(__m128d __a) { return __npkcee_out(_mm_cvttpd
 #define _m_pmovmskb _mm_movemask_pi8
 #define _m_pavgb _mm_avg_pu8
 #define _m_psadbw _mm_sad_pu8
+
+// What Intel called them at first, after the instructions.
+#define _m_paddsb _mm_adds_pi8
+#define _m_paddsw _mm_adds_pi16
+#define _m_paddusb _mm_adds_pu8
+#define _m_paddusw _mm_adds_pu16
+#define _m_psubsb _mm_subs_pi8
+#define _m_psubsw _mm_subs_pi16
+#define _m_psubusb _mm_subs_pu8
+#define _m_psubusw _mm_subs_pu16
+#define _m_psllw _mm_sll_pi16
+#define _m_psllwi _mm_slli_pi16
+#define _m_pslld _mm_sll_pi32
+#define _m_pslldi _mm_slli_pi32
+#define _m_psllq _mm_sll_si64
+#define _m_psllqi _mm_slli_si64
+#define _m_psraw _mm_sra_pi16
+#define _m_psrawi _mm_srai_pi16
+#define _m_psrad _mm_sra_pi32
+#define _m_psradi _mm_srai_pi32
+#define _m_psrlw _mm_srl_pi16
+#define _m_psrlwi _mm_srli_pi16
+#define _m_psrld _mm_srl_pi32
+#define _m_psrldi _mm_srli_pi32
+#define _m_psrlq _mm_srl_si64
+#define _m_psrlqi _mm_srli_si64
+#define _m_pcmpeqb _mm_cmpeq_pi8
+#define _m_pcmpgtb _mm_cmpgt_pi8
+#define _m_pcmpeqw _mm_cmpeq_pi16
+#define _m_pcmpgtw _mm_cmpgt_pi16
+#define _m_pcmpeqd _mm_cmpeq_pi32
+#define _m_pcmpgtd _mm_cmpgt_pi32
+#define _m_pmaxsw _mm_max_pi16
+#define _m_pmaxub _mm_max_pu8
+#define _m_pminsw _mm_min_pi16
+#define _m_pminub _mm_min_pu8
+#define _m_pmulhuw _mm_mulhi_pu16
+#define _m_pavgw _mm_avg_pu16
+#define _mm_cvtsi64x_si64 _mm_cvtsi64_m64
+#define _mm_set_pi64x _mm_cvtsi64_m64
+#define _mm_cvtsi64_si64x _mm_cvtm64_si64
 
 #endif

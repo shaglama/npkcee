@@ -39,7 +39,7 @@ pub func:vector_over = QT(Session->:s, QT:ty, int64:bytes, Loc:loc) never fails 
     }
     QT:elem = raw unqual(is (d.kind == TKind.Enum) : d.elem : ty);
     TKind:k = raw kind_of(s, elem);
-    if (raw has_q(ty, Q_ATOMIC) || !(raw is_integer(s, elem)) && k != TKind.Float && k != TKind.Double || k == TKind.Bool || k == TKind.BitInt) {
+    if (raw has_q(ty, Q_ATOMIC) || !(raw is_integer(s, elem)) && k != TKind.Float && k != TKind.Double && k != TKind.Half && k != TKind.Brain || k == TKind.Bool || k == TKind.BitInt) {
         drop err(s, loc, TYP + 168i64, `npkcee has no vector of "&{raw type_text(s, ty)}"`);
         pass raw plain(T_BAD);
     }
@@ -86,7 +86,7 @@ func:fits_element = bool(Session->:s, ExprId:e, QT:to) never fails {
     }
     if (raw is_float(s, to)) {
         if (raw is_float(s, from)) { pass raw size_of(s, from) <= raw size_of(s, to); }
-        int64:digits = is (to.t.i == T_FLOAT.i) : 24i64 : 53i64;
+        int64:digits = is (to.t.i == T_FLOAT.i) : 24i64 : (is (to.t.i == T_HALF.i) : 11i64 : (is (to.t.i == T_BRAIN.i) : 8i64 : 53i64));
         pass raw bits_of(s, from) - (is (raw is_unsigned(s, from)) : 0i64 : 1i64) <= digits;
     }
     pass raw is_integer(s, from) && raw bits_of(s, from) <= raw bits_of(s, to);

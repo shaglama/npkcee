@@ -29,7 +29,7 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | A struct of variable size among the arguments after `...` | not there: LLVM can't pass one as GCC does. As a parameter it's fine |
 | What else C2y may get | `if` with a declaration, named loops, `0o17`, `_Countof`, escapes with braces and `_Defer` are there |
 | Variables of the whole program that are a register: `register long sp asm("rsp");` | there for `rsp`. LLVM can't keep any other register of x86-64 out of use |
-| AVX-512 and later | not begun. MMX, SSE to SSE4.2, AES, BMI, AVX, AVX2, FMA and F16C are there. As with Clang, a vector of 32 bytes that's a named parameter of a function with `...` isn't passed as GCC does it |
+| AVX-512 and later | there, with all sets up to AMX, but for AVX10.2, Key Locker, XOP, FMA4, TBM and LWP. As with Clang, a vector of 32 or 64 bytes that's a named parameter of a function with `...` isn't passed as GCC does it |
 | `-Wpedantic` and `-pedantic-errors` | there. A few rare extensions are still taken without a word (*quiet*): among 1,217 lines of GCC's tests there are 171 |
 | Warnings | those of `-Wall`, `-Wextra` and many more are there. Pointers are followed from one statement to the next, and numbers aren't, so GCC finds some that depend on those. Not yet: `-Wstrict-aliasing`, `-Wtrigraphs`, `-Wc++-compat`, `-Wtraditional`. A name that npkcee doesn't know adds none (*quiet*) |
 | OpenMP | there, up to 4.5 and most of 5.0. Not yet: `declare variant`, `lastprivate(conditional: ...)`, `allocate` with a place to allocate |

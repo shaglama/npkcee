@@ -10,9 +10,9 @@ A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp
 
 - **C89 to C23**, and what's known of C2y: `_Defer`, `if` with a declaration, `_Countof`, loops with names. `-pedantic` says what isn't in the one that's followed.
 - **GNU C** as real programs use it: statement expressions, inline assembly, vectors, functions inside others, labels as values, over a hundred attributes, and the builtins.
-- **MMX, SSE, AVX, AVX2, FMA, F16C and AES**, `target(...)` and `ifunc`.
+- **MMX, SSE, AVX, AVX2 and AVX-512**, AES, SHA, FMA and the other sets of instructions with their functions in `<immintrin.h>`, `target(...)` and `ifunc`.
 - **OpenMP 4.5** and most of 5.0, with GCC's `libgomp`.
-- **Numbers**: `__int128`, `_BitInt` up to 65,535 bits, `_Float16`, `__float128`, complex numbers, and decimal floating point.
+- **Numbers**: `__int128`, `_BitInt` up to 65,535 bits, `_Float16`, `__bf16`, `__float128`, complex numbers, and decimal floating point.
 - **Checks** that go into a program: `-fsanitize=` for addresses, threads, leaks, memory without a value and C's own rules, `_FORTIFY_SOURCE`, stack protectors, and `--coverage`.
 - **Warnings** with GCC's names, over 150 of them, and messages in plain words.
 - **The options of `gcc` and `clang`**, so that `make CC=npkcee` works. One that would change what a program does and isn't there is refused.
@@ -89,12 +89,13 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | OpenMP | 508 of [GCC's own tests](tests/openmp.py) for it are right, 22 need something that npkcee says it doesn't have, and none is wrong. In 8,400 random loops with every kind of schedule each turn is done once, with the right values |
 | Decimal floating point | 4,800 [random sums](tests/decimals.py) and conversions give GCC's bytes, as constants and when the program runs, and so do GCC's own tests that are programs |
 | MMX, SSE to SSE4.2, AES, AVX, AVX2, FMA, F16C | [each of the 555 functions](tests/sse.py) up to AES and of the [410 others](tests/avx.py) gives what Clang's gives |
+| AVX-512 and what came after it | So does [each of 3,900 functions](tests/avx512.py) of its first five sets. The other 1,300 are for processors that the machine used doesn't have: they come to the same instructions as with Clang |
 | Functions inside others | 1,500 random programs with GNU's functions inside functions, up to four deep, that use each other's variables, call each other, are passed on as pointers and jump out to labels, give the same as with GCC |
 | Vectors | 40,000 random statements give what Clang's do, and vectors go in and out of 8,000 random functions as Clang's and GCC's do |
 | `-fsanitize=` | In [139 cases](tests/checks.py), each compiled in two to four ways, the checks for addresses, threads, leaks, memory without a value and C's own rules say what Clang's or GCC's say, in the same words and on the same line. In 1,627 of GCC's torture tests they complain where GCC's and Clang's do, but for 2 |
 | `--coverage` | gcov gives [the same numbers](tests/coverage.py) as for GCC's programs, line for line, and lcov and gcovr read it as well |
 | Options that make a program safer | [80,000 random sums](tests/safer.py) with `-ftrapv` end the program when the result doesn't fit, and only then. In 344,000 looks at variables in random functions, with jumps past their declarations, `-ftrivial-auto-var-init` had given them the right bytes. After a call, the registers that `-fzero-call-used-regs` is asked to clear hold nothing but the result, with each of its 13 kinds |
-| Processors, macros, sizes and profiles | In [6,000 random mixes](tests/options.py) of `-march=`, `-msse4.2` and their like, npkcee refuses the same names as GCC and tells a program of the same instructions, up to AVX2. Other options change the same macros, sizes, stack frames and tables, programs with 6 GB of arrays run, and gprof counts the same calls |
+| Processors, macros, sizes and profiles | In [6,000 random mixes](tests/options.py) of `-march=`, `-msse4.2` and their like, npkcee refuses the same names as GCC and tells a program of the same instructions, 60 sets of them. Other options change the same macros, sizes, stack frames and tables, programs with 6 GB of arrays run, and gprof counts the same calls |
 | Checks of lengths | [1,000 random programs](tests/fortified.py) with `_FORTIFY_SOURCE` at levels 1 to 3 write up to the end of 30 places each and past it. npkcee's never stop where neither GCC's nor Clang's do, and they stop where both do, but for one rare kind of pointer |
 | Atomic work, and what LLVM is told about memory | [765 kinds of atomic work](tests/atomics.py) keep the order that Clang's code keeps, and [86,000 random accesses](tests/accesses.py) are as wide as Clang's and promise no more about their address. Mistakes in these are seldom seen when a program runs: one was found in each, and both are corrected |
 | Assembly in C | [4,000 random `asm` statements](tests/asm_words.py) ask LLVM for the same registers, memory and constants as Clang's |
@@ -122,9 +123,9 @@ Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed
 
 ## What it doesn't do
 
-- AVX-512.
 - What `-m32` and `-fopenacc` ask for. An option that would change what a program does is refused, and not left out without a word.
 - Anything but x86-64 Linux.
+- The functions for a few sets of instructions: AVX10.2 and Key Locker, and XOP, FMA4 and TBM, which only some of AMD's older processors have.
 
 It says so when a program needs one of these: it doesn't guess.
 

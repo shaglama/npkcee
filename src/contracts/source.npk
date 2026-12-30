@@ -26,6 +26,7 @@ pub struct:Symbol = {
     int64:math;         // 1 for a function of the library that's about floating-point numbers alone, but for `errno`, and 2 where it never sets that
     int64:attribute;    // its place in the table of attributes, from 1 on, or 0
     int64:foretold;     // what a #pragma says of it before it's declared: a place in the session's list, or 0
+    int64:later;        // where a function of npkcee's own headers is that nobody has used yet: a place in the session's list, or 0
 };
 
 pub struct:SourceFile = {
@@ -41,9 +42,14 @@ pub struct:SourceFile = {
     bool:once;
     int64:times;        // how often an #include has gone into it
     bool:system;        // it's from one of the system's folders, or one of the system's files asked for it
+    bool:later;         // its functions are only read when they're used: see src/pp/later.npk
     List<LineNote>:notes;       // in the order of their places
     Loc:included_at;
 };
+
+// A function that's only read when it's used: where it is, and what #pragma GCC target had made of the processor there.
+#[derive(Copy)]
+pub struct:Later = { FileId:file; int64:at; int64:stop; int64:cpu; };
 
 // A file that was gone into, or come back to: -E says so, even if nothing in it is written.
 #[derive(Copy)]

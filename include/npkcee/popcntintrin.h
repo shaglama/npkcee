@@ -1,6 +1,7 @@
 // POPCNT, which SSE4.2 brought with it.
 #ifndef __NPKCEE_POPCNTINTRIN_H
 #define __NPKCEE_POPCNTINTRIN_H
+#pragma npkcee later
 
 #include <emmintrin.h>
 

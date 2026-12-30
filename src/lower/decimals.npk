@@ -20,7 +20,7 @@ use "./values.npk".*;
 func:letters = string(TKind:k) pure never fails {
     pick (k) {
         (TKind.Dec32) { pass "sd"; }, (TKind.Dec64) { pass "dd"; }, (TKind.Dec128) { pass "td"; },
-        (TKind.Half) { pass "hf"; }, (TKind.Float) { pass "sf"; }, (TKind.Double) { pass "df"; }, (TKind.LDouble) { pass "xf"; }, (*) { pass "tf"; }
+        (TKind.Half) { pass "hf"; }, (TKind.Brain) { pass "bf"; }, (TKind.Float) { pass "sf"; }, (TKind.Double) { pass "df"; }, (TKind.LDouble) { pass "xf"; }, (*) { pass "tf"; }
     }
 };
 

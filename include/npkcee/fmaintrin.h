@@ -1,6 +1,7 @@
 // FMA: a product and a sum with one rounding at the end. See avxintrin.h.
 #ifndef __NPKCEE_FMAINTRIN_H
 #define __NPKCEE_FMAINTRIN_H
+#pragma npkcee later
 
 #include <avxintrin.h>
 

@@ -1,6 +1,7 @@
 // AVX2: whole numbers in 32 bytes. See avxintrin.h.
 #ifndef __NPKCEE_AVX2INTRIN_H
 #define __NPKCEE_AVX2INTRIN_H
+#pragma npkcee later
 
 #include <avxintrin.h>
 
@@ -87,21 +88,21 @@ __NPKCEE_AVX2 __m256i _mm256_abs_epi8(__m256i __a) { __m256i __r; __asm__("vpabs
 __NPKCEE_AVX2 __m256i _mm256_abs_epi16(__m256i __a) { __m256i __r; __asm__("vpabsw %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
 __NPKCEE_AVX2 __m256i _mm256_abs_epi32(__m256i __a) { __m256i __r; __asm__("vpabsd %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
 __NPKCEE_AVX2 __m256i _mm256_sll_epi16(__m256i __a, __m128i __n) { __m256i __r; __asm__("vpsllw %2, %1, %0" : "=x"(__r) : "x"(__a), "x"(__n)); return __r; }
-__NPKCEE_AVX2 __m256i _mm256_slli_epi16(__m256i __a, int __n) { return _mm256_sll_epi16(__a, _mm_cvtsi32_si128(__n)); }
+__NPKCEE_AVX2 __m256i _mm256_slli_epi16(__m256i __a, int __n) { return (unsigned)__n > 15 ? (__m256i){ 0 } : (__m256i)((__v16hu)__a << __n); }
 __NPKCEE_AVX2 __m256i _mm256_sll_epi32(__m256i __a, __m128i __n) { __m256i __r; __asm__("vpslld %2, %1, %0" : "=x"(__r) : "x"(__a), "x"(__n)); return __r; }
-__NPKCEE_AVX2 __m256i _mm256_slli_epi32(__m256i __a, int __n) { return _mm256_sll_epi32(__a, _mm_cvtsi32_si128(__n)); }
+__NPKCEE_AVX2 __m256i _mm256_slli_epi32(__m256i __a, int __n) { return (unsigned)__n > 31 ? (__m256i){ 0 } : (__m256i)((__v8su)__a << __n); }
 __NPKCEE_AVX2 __m256i _mm256_sll_epi64(__m256i __a, __m128i __n) { __m256i __r; __asm__("vpsllq %2, %1, %0" : "=x"(__r) : "x"(__a), "x"(__n)); return __r; }
-__NPKCEE_AVX2 __m256i _mm256_slli_epi64(__m256i __a, int __n) { return _mm256_sll_epi64(__a, _mm_cvtsi32_si128(__n)); }
+__NPKCEE_AVX2 __m256i _mm256_slli_epi64(__m256i __a, int __n) { return (unsigned)__n > 63 ? (__m256i){ 0 } : (__m256i)((__v4du)__a << __n); }
 __NPKCEE_AVX2 __m256i _mm256_srl_epi16(__m256i __a, __m128i __n) { __m256i __r; __asm__("vpsrlw %2, %1, %0" : "=x"(__r) : "x"(__a), "x"(__n)); return __r; }
-__NPKCEE_AVX2 __m256i _mm256_srli_epi16(__m256i __a, int __n) { return _mm256_srl_epi16(__a, _mm_cvtsi32_si128(__n)); }
+__NPKCEE_AVX2 __m256i _mm256_srli_epi16(__m256i __a, int __n) { return (unsigned)__n > 15 ? (__m256i){ 0 } : (__m256i)((__v16hu)__a >> __n); }
 __NPKCEE_AVX2 __m256i _mm256_srl_epi32(__m256i __a, __m128i __n) { __m256i __r; __asm__("vpsrld %2, %1, %0" : "=x"(__r) : "x"(__a), "x"(__n)); return __r; }
-__NPKCEE_AVX2 __m256i _mm256_srli_epi32(__m256i __a, int __n) { return _mm256_srl_epi32(__a, _mm_cvtsi32_si128(__n)); }
+__NPKCEE_AVX2 __m256i _mm256_srli_epi32(__m256i __a, int __n) { return (unsigned)__n > 31 ? (__m256i){ 0 } : (__m256i)((__v8su)__a >> __n); }
 __NPKCEE_AVX2 __m256i _mm256_srl_epi64(__m256i __a, __m128i __n) { __m256i __r; __asm__("vpsrlq %2, %1, %0" : "=x"(__r) : "x"(__a), "x"(__n)); return __r; }
-__NPKCEE_AVX2 __m256i _mm256_srli_epi64(__m256i __a, int __n) { return _mm256_srl_epi64(__a, _mm_cvtsi32_si128(__n)); }
+__NPKCEE_AVX2 __m256i _mm256_srli_epi64(__m256i __a, int __n) { return (unsigned)__n > 63 ? (__m256i){ 0 } : (__m256i)((__v4du)__a >> __n); }
 __NPKCEE_AVX2 __m256i _mm256_sra_epi16(__m256i __a, __m128i __n) { __m256i __r; __asm__("vpsraw %2, %1, %0" : "=x"(__r) : "x"(__a), "x"(__n)); return __r; }
-__NPKCEE_AVX2 __m256i _mm256_srai_epi16(__m256i __a, int __n) { return _mm256_sra_epi16(__a, _mm_cvtsi32_si128(__n)); }
+__NPKCEE_AVX2 __m256i _mm256_srai_epi16(__m256i __a, int __n) { return (__m256i)((__v16hi)__a >> ((unsigned)__n > 15 ? 15 : __n)); }
 __NPKCEE_AVX2 __m256i _mm256_sra_epi32(__m256i __a, __m128i __n) { __m256i __r; __asm__("vpsrad %2, %1, %0" : "=x"(__r) : "x"(__a), "x"(__n)); return __r; }
-__NPKCEE_AVX2 __m256i _mm256_srai_epi32(__m256i __a, int __n) { return _mm256_sra_epi32(__a, _mm_cvtsi32_si128(__n)); }
+__NPKCEE_AVX2 __m256i _mm256_srai_epi32(__m256i __a, int __n) { return (__m256i)((__v8si)__a >> ((unsigned)__n > 31 ? 31 : __n)); }
 
 // --- choosing, moving and joining -----------------------------------------------------------------------------
 __NPKCEE_AVX2 __m256i _mm256_blendv_epi8(__m256i __a, __m256i __b, __m256i __m) { __m = (__m256i)((__v32qs)__m < 0); return __a & ~__m | __b & __m; }

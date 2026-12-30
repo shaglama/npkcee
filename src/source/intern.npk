@@ -47,7 +47,7 @@ pub func:intern_hashed = SymId(Session->:s, int64:at, int64:len, uint64:hash) ne
     int64:n = s.syms.count;
     s.sym_slots[slot =>! int64] = n =>! int32;
     drop list_push(@s.syms, Symbol{
-        at: at, len: len, hash: hash, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL, bound: 0i64, poisoned: NO_LOC, math: 0i64, attribute: 0i64, foretold: 0i64 });
+        at: at, len: len, hash: hash, tok: Tok.Ident, word: Word.Plain, builtin: Builtin.None, macro_id: NO_MACRO, decl: NO_DECL, tag: NO_RECORD, shared: NO_DECL, bound: 0i64, poisoned: NO_LOC, math: 0i64, attribute: 0i64, foretold: 0i64, later: 0i64 });
     if (n * 4i64 > s.sym_slots.count * 3i64) { drop grow(s); }
     pass SymId{ i: n };
 };
@@ -151,7 +151,7 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop word(s, "__pragma", Word.Plain); drop word(s, "true", Word.True); drop word(s, "false", Word.False);
     drop word(s, "once", Word.Once); drop word(s, "pack", Word.Pack); drop word(s, "push", Word.Push); drop word(s, "pop", Word.Pop);
     drop word(s, "show", Word.Show); drop word(s, "push_macro", Word.PushMacro); drop word(s, "pop_macro", Word.PopMacro);
-    drop word(s, "GCC", Word.Gcc); drop word(s, "system_header", Word.SystemHeader); drop word(s, "poison", Word.Poison);
+    drop word(s, "GCC", Word.Gcc); drop word(s, "npkcee", Word.Npkcee); drop word(s, "system_header", Word.SystemHeader); drop word(s, "poison", Word.Poison);
     drop word(s, "message", Word.Message); drop word(s, "redefine_extname", Word.RedefineExtname);
     drop word(s, "diagnostic", Word.Diagnostic); drop word(s, "dependency", Word.Dependency);
     drop word_both(s, "weak", Word.Weak); drop word(s, "weak_import", Word.WeakImport);

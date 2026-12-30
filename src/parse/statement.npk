@@ -398,7 +398,8 @@ func:return_statement = StmtId(Session->:s, Loc:loc) {
 
 // --- asm ----------------------------------------------------------------------------------------------------------------
 
-func:asm_operand_list = int64(Session->:s, bool:outputs) {
+// They go in `to`: another asm can be inside one, and those of each have to be side by side in the end.
+func:asm_operand_list = int64(Session->:s, bool:outputs, List<AsmOperand>->:to) {
     int64:n = 0i64;
     while (!(raw at(s, Tok.Colon)) && !(raw at(s, Tok.ColonColon)) && !(raw at(s, Tok.RParen))) unbounded {       // each turn reads one
         AsmOperand:o = AsmOperand{ name: NO_SYM, at: 0i64, len: 0i64, e: NO_EXPR };
@@ -428,7 +429,7 @@ func:asm_operand_list = int64(Session->:s, bool:outputs) {
         o.e = is (outputs || in_memory && s.exprs[e.i].lval) : e : raw value_of(s, e);
         if (outputs && !s.exprs[e.i].lval && !(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, SYN + 51i64, "what an asm writes to has to be a thing, not a value"); }
         else if (outputs && raw has_q(raw type_of(s, e), Q_CONST)) { drop err(s, s.exprs[e.i].loc, SYN + 51i64, "an asm can't write to what's const"); }
-        drop list_push(@s.asm_operands, o);
+        drop list_push(to, o);
         n += 1i64;
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
@@ -444,8 +445,7 @@ func:asm_colon = bool(Session->:s, bool->:half) never fails {
 
 pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
     AsmStmt:x = AsmStmt{
-        at: 0i64, len: 0i64, first: s.asm_operands.count, outs: 0i64, ins: 0i64, clobbers: s.asm_clobbers.count, clobber_count: 0i64,
-        labels: s.asm_labels.count, label_count: 0i64, is_volatile: false, basic: true, loc: loc };
+        at: 0i64, len: 0i64, first: 0i64, outs: 0i64, ins: 0i64, clobbers: 0i64, clobber_count: 0i64, labels: 0i64, label_count: 0i64, is_volatile: false, basic: true, loc: loc };
     bool:inlined = false;
     bool:jumps = false;
     while (raw at(s, Tok.KwVolatile) || raw at(s, Tok.KwInline) || raw at(s, Tok.KwGoto)) unbounded {
@@ -461,11 +461,14 @@ pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
     x.at = s.syms[t.i].at;
     x.len = s.syms[t.i].len;
     bool:half = false;
+    List<AsmOperand>:operands = raw list_init::<AsmOperand>(4i64);
     if (raw asm_colon(s, @half)) {
         x.basic = false;
-        if (!half) { x.outs = relay asm_operand_list(s, true); }
+        if (!half) { x.outs = relay asm_operand_list(s, true, @operands); }
         if (raw asm_colon(s, @half)) {
-            if (!half) { x.ins = relay asm_operand_list(s, false); }
+            if (!half) { x.ins = relay asm_operand_list(s, false, @operands); }
+            x.clobbers = s.asm_clobbers.count;
+            x.labels = s.asm_labels.count;
             if (raw asm_colon(s, @half)) {
                 while (!half && raw at(s, Tok.Str)) unbounded {         // each turn reads one
                     drop list_push(@s.asm_clobbers, relay string_name(s));
@@ -486,6 +489,8 @@ pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
             }
         }
     }
+    x.first = s.asm_operands.count;
+    for (int64:i in 0i64...operands.count) { drop list_push(@s.asm_operands, operands[i]); }
     if (jumps && x.label_count == 0i64) { drop err(s, x.loc, SYN + 54i64, "an asm goto has labels after its fourth colon"); }
     relay expect(s, Tok.RParen, `")"`);
     relay expect(s, Tok.Semi, `";"`);

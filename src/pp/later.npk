@@ -1,0 +1,100 @@
+// The functions of npkcee's own headers, which are only read when a program uses them.
+//
+// <immintrin.h> has thousands of them, and nobody uses more than a few. A header that says `#pragma npkcee later` writes each of them
+// on a line of its own, or up to a line that is `}`, with the macro in front that begins with __NPKCEE_ and stands for `static inline` and so on.
+// Such lines are passed over, and all that's kept is which function is where. The parser asks for it at the first use of its name.
+
+mod:later;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../source/intern.npk".*;
+use "./macro_expand.npk".*;
+use "./pp_lexer.npk".*;
+
+fixed string:OURS = "__NPKCEE_";
+
+func:has_ours = bool(Session->:s, int64:at) never fails {
+    for (int64:i in 0i64...9i64) { if (s.text[at + i] != OURS.ptr[i]) { pass false; } }         // the text ends with a 0
+    pass true;
+};
+
+// `t` is the first token of a line. True when a function starts here that can wait: then the text goes on after it.
+pub func:put_off = bool(Session->:s, Token:t) never fails {
+    if (t.kind != Tok.Ident || !s.files[s.now.file.i].later || s.opt.keep_pragmas || !(raw has_ours(s, t.at))) { pass false; }
+    int64:p = t.at;
+    while (s.text[p] != 40u8 && s.text[p] != 10u8) unbounded { p += 1i64; }             // the line has an end
+    int64:from = p;
+    while (raw in_name(s.text[from - 1i64])) unbounded { from -= 1i64; }                // a space comes before the name
+    if (s.text[p] != 40u8 || from == p || from == t.at) { pass false; }                 // a macro that makes functions
+    SymId:name = raw intern_at(s, from, p - from);
+    if (s.syms[name.i].shared.i != 0i64) { pass false; }
+    while (s.text[p] != 10u8) unbounded { p += 1i64; }
+    if (s.text[p - 1i64] == 123u8) {
+        while (s.text[p] != 10u8 || s.text[p + 1i64] != 125u8) unbounded { p += 1i64; }      // it's npkcee's own, and has a `}` there
+        p += 2i64;
+    }
+    s.syms[name.i].later = s.laters.count;
+    drop list_push(@s.laters, Later{ file: s.now.file, at: t.at, stop: p, cpu: s.opt.cpu });
+    s.now.pos = p;
+    s.now.bol = true;
+    pass true;
+};
+
+// Is `m` one of the headers' own macros? The program can have made one of any other word in between, such as `static`.
+pub func:is_ours = bool(Session->:s, MacroId:m) never fails { pass s.files[(raw loc_file(s.macros[m.i].loc)).i].later; };
+
+func:set_active = NIL(Session->:s, bool:on_again) never fails {
+    for (int64:i in 0i64...s.contexts.count) { if (s.contexts[i].which.i != 0i64) { s.macros[s.contexts[i].which.i].active = on_again; } }
+    pass NIL;
+};
+
+// The tokens of what was put off, in front of all that the parser is still to read, with a `;` after them.
+pub func:put_ahead = NIL(Session->:s, Later:l) never fails {
+    Input:was = s.now;
+    bool:has_unread = s.has_unread; Token:unread = s.unread;
+    int64:carry = s.carry;
+    Loc:end_was = s.outer_end;
+    int64:first = s.pool.count;
+    int64:out = s.out.count;
+    s.parsing = false;
+    s.has_unread = false;
+    s.carry = 0i64;
+    s.hold += 1i64;
+    s.now = Input{ file: l.file, pos: l.at, stop: l.stop, start: l.at, bol: false, conds: 0i64, guard: Fence.No, guard_name: NO_SYM, guard_cond: 0i64 };
+    s.text[l.stop] = 0u8;                       // the line's end: every text has this after it
+    while (true) unbounded {                    // each turn reads a token
+        Token:t = raw lex(s);
+        if (t.kind == Tok.Eof) { break; }
+        drop list_push(@s.pool, t);
+    }
+    s.text[l.stop] = 10u8;
+    s.now = was;
+    drop set_active(s, false);                  // what's being expanded in the program has nothing to do with this
+    drop list_push(@s.contexts, Context{
+        which: NO_MACRO, from_body: false, wall: true, first: first, pos: first, stop: s.pool.count, spacing: 0i64, tail: 0i64, exp: 0i64 });
+    s.only_ours = true;
+    while (true) unbounded {
+        Token:t = raw pp_next(s);
+        if (t.kind == Tok.Eof) { break; }
+        if (t.kind == Tok.Ident) { t.kind = s.syms[t.sym.i].tok; }
+        drop list_push(@s.out, t);
+    }
+    s.only_ours = false;
+    drop list_truncate(@s.contexts, s.contexts.count - 1i64);
+    drop set_active(s, true);
+    Token:last = NO_TOKEN;
+    last.kind = Tok.Semi;
+    drop list_push(@s.ahead, last);
+    int64:i = s.out.count;
+    while (i > out) decreases i { i -= 1i64; drop list_push(@s.ahead, s.out[i]); }
+    drop list_truncate(@s.out, out);
+    s.hold -= 1i64;
+    s.outer_end = end_was;
+    s.carry = carry;
+    s.has_unread = has_unread; s.unread = unread;
+    s.parsing = true;
+    pass NIL;
+};

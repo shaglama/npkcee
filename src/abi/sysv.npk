@@ -24,7 +24,7 @@ pub func:machine = int64(Session->:s, QT:ty) never fails {
         (TKind.Float, TKind.Dec32) { pass M_F32; },
         (TKind.Double, TKind.Dec64) { pass M_F64; },
         (TKind.LDouble) { pass M_F80; },
-        (TKind.Half) { pass M_F16; },
+        (TKind.Half, TKind.Brain) { pass M_F16; },
         (TKind.Quad, TKind.Dec128) { pass M_F128; },
         (TKind.Pointer, TKind.Nullptr) { pass M_PTR; },
         (*) { pass is (d.kind == TKind.BitInt && d.size > 16i64) : 0i64 - d.size * 8i64 : d.size * 8i64; }
@@ -95,11 +95,11 @@ func:classify_into = NIL(Session->:s, QT:ty, int64:offset, Halves->:h) never fai
             drop classify_into(s, d.elem, offset + raw size_of(s, d.elem), h);
         },
         (TKind.Vector) {
-            // Those of 4 bytes or fewer go where whole numbers do. A lone float or double goes in memory, as GCC has it.
+            // Those of 4 bytes or fewer go where whole numbers do, but for two _Float16. A lone float or double goes in memory, as GCC has it.
             if (d.size == 16i64) { drop add_class(h, offset, Class8.Sse); drop add_class(h, offset + 8i64, Class8.SseUp); }
-            else { drop add_class(h, offset, is (raw lone_float(s, ty)) : Class8.Memory : (is (d.size == 8i64) : Class8.Sse : Class8.Whole)); }
+            else { drop add_class(h, offset, is (raw lone_float(s, ty)) : Class8.Memory : (is (d.size == 8i64 || raw is_float(s, d.elem)) : Class8.Sse : Class8.Whole)); }
         },
-        (TKind.Float, TKind.Double, TKind.Half, TKind.Dec32, TKind.Dec64) { drop add_class(h, offset, Class8.Sse); },
+        (TKind.Float, TKind.Double, TKind.Half, TKind.Brain, TKind.Dec32, TKind.Dec64) { drop add_class(h, offset, Class8.Sse); },
         (TKind.Quad, TKind.Dec128) { drop add_class(h, offset, Class8.Sse); drop add_class(h, offset + 8i64, Class8.SseUp); },
         (TKind.LDouble) { drop add_class(h, offset, Class8.X87); drop add_class(h, offset + 8i64, Class8.X87Up); },
         (TKind.Int128, TKind.UInt128) { drop add_class(h, offset, Class8.Whole); drop add_class(h, offset + 8i64, Class8.Whole); },
@@ -142,8 +142,8 @@ func:piece = int64(Class8:c, int64:bytes) pure never fails {
     pass M_I64;
 };
 
-// The classes of up to 32 bytes, eight at a time: 0 for nothing, 1 for Sse, 2 for SseUp, and 3 for what can't be in one of the wide registers.
-func:classify_wide = NIL(Session->:s, QT:ty, int64:offset, int64[4]->:all) never fails {
+// The classes of up to 64 bytes, eight at a time: 0 for nothing, 1 for Sse, 2 for SseUp, and 3 for what can't be in one of the wide registers.
+func:classify_wide = NIL(Session->:s, QT:ty, int64:offset, int64[8]->:all) never fails {
     int64:size = is (raw is_complete(s, ty)) : raw size_of(s, ty) : 0i64;
     if (size == 0i64) { pass NIL; }
     int64:n = offset / 8i64;
@@ -155,14 +155,14 @@ func:classify_wide = NIL(Session->:s, QT:ty, int64:offset, int64[4]->:all) never
         }
         pass NIL;
     }
-    if (raw is_array(s, ty) && n < 4i64) {
+    if (raw is_array(s, ty) && n < 8i64) {
         QT:elem = raw elem_of(s, ty);
         int64:one = raw size_of(s, elem);
-        for (int64:i in 0i64...(is (one > 0i64 && size <= 32i64) : size / one : 0i64)) { drop classify_wide(s, elem, offset + i * one, all); }
+        for (int64:i in 0i64...(is (one > 0i64 && size <= 64i64) : size / one : 0i64)) { drop classify_wide(s, elem, offset + i * one, all); }
         pass NIL;
     }
-    bool:fits = n < 4i64 && offset % 8i64 == 0i64;
-    if (raw is_vector(s, ty) && !(raw lone_float(s, ty)) && (raw kind_of(s, raw elem_of(s, ty))) != TKind.Int128 && (raw kind_of(s, raw elem_of(s, ty))) != TKind.UInt128 && size >= 8i64 && size <= 32i64 && fits) {
+    bool:fits = n < 8i64 && offset % 8i64 == 0i64;
+    if (raw is_vector(s, ty) && !(raw lone_float(s, ty)) && (raw kind_of(s, raw elem_of(s, ty))) != TKind.Int128 && (raw kind_of(s, raw elem_of(s, ty))) != TKind.UInt128 && size >= 8i64 && size <= 64i64 && fits) {
         for (int64:i in 0i64...size / 8i64) {
             int64:c = is (i == 0i64) : 1i64 : 2i64;
             int64:was = (<-all)[n + i];
@@ -170,17 +170,24 @@ func:classify_wide = NIL(Session->:s, QT:ty, int64:offset, int64[4]->:all) never
         }
         pass NIL;
     }
-    int64:c = is (n < 4i64 && raw is_float(s, ty) && size <= 8i64) : 1i64 : 3i64;
-    int64:at = is (n < 4i64) : n : 0i64;
+    int64:c = is (n < 8i64 && raw is_float(s, ty) && size <= 8i64) : 1i64 : 3i64;
+    int64:at = is (n < 8i64) : n : 0i64;
     if ((<-all)[at] != 3i64) { (<-all)[at] = c; }
     pass NIL;
 };
 
-// Does this struct or union of 32 bytes go in one register, as a vector of that size does?
+// Is this as many bytes as one of the wide registers that the function's processor has?
+pub func:in_wide = bool(Session->:s, int64:size) never fails {
+    pass size == 32i64 && (s.cpu_here & CPU_AVX) != 0i64 || size == 64i64 && (s.cpu_here & CPU_AVX512) != 0i64;
+};
+
+// Does this struct or union of 32 or 64 bytes go in one register, as a vector of that size does?
 func:is_wide = bool(Session->:s, QT:ty) never fails {
-    int64[4]:c = [ 0i64, 0i64, 0i64, 0i64 ];
+    int64[8]:c = [ 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64 ];
     drop classify_wide(s, ty, 0i64, @c);
-    pass c[0i64] == 1i64 && c[1i64] == 2i64 && c[2i64] == 2i64 && c[3i64] == 2i64;
+    if (c[0i64] != 1i64) { pass false; }
+    for (int64:i in 1i64...raw size_of(s, ty) / 8i64) { if (c[i] != 2i64) { pass false; } }
+    pass true;
 };
 
 pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
@@ -188,8 +195,9 @@ pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
     How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 8i64, at1: 0i64, whole: 0i64, sse: 0i64, size: raw size_of(s, ty), align: raw align_of(s, ty), ext: 0i64 };
     if (raw is_vector(s, ty)) {
         // As one register, if it's one's. With no AVX, those with more than 16 bytes go in memory, as GCC has it.
-        if (h.size == 32i64 && (s.cpu_here & CPU_AVX) != 0i64 && raw elem_m(m) != M_I128) { h.sse = 1i64; pass h; }
+        if (raw in_wide(s, h.size) && raw elem_m(m) != M_I128) { h.sse = 1i64; pass h; }
         if (h.size > 16i64 || raw lone_float(s, ty)) { h.way = Way.Memory; }
+        else if (h.size < 8i64 && raw is_float(s, raw elem_of(s, ty))) { h.t1 = M_F32; h.sse = 1i64; }
         else if (h.size < 8i64) { h.t1 = h.size * 8i64; h.whole = 1i64; }
         else {
             h.sse = 1i64;
@@ -235,7 +243,7 @@ pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
     h.t1 = M_NONE;
     if (h.size == 0i64) { h.way = Way.Nothing; pass h; }
     h.way = Way.Memory;
-    if (h.size == 32i64 && !cplx && (s.cpu_here & CPU_AVX) != 0i64 && raw is_wide(s, ty)) { h.way = Way.Pieces; h.t1 = raw vector_m(4i64, M_F64); h.sse = 1i64; pass h; }
+    if (raw in_wide(s, h.size) && !cplx && raw is_wide(s, ty)) { h.way = Way.Pieces; h.t1 = raw vector_m(h.size / 8i64, M_F64); h.sse = 1i64; pass h; }
     if (h.size > 16i64) { pass h; }
     Halves:c = Halves{ low: Class8.Nothing, high: Class8.Nothing };
     drop classify_into(s, ty, 0i64, @c);

@@ -117,7 +117,7 @@ def main():
     r = random.Random(int(sys.argv[2]) if len(sys.argv) > 2 else 1)
     with tempfile.TemporaryDirectory() as tmp:
         open(tmp + "/a.c", "w").write(program(r, rounds))
-        ways = ((ROOT + "/build/npkcee", "-O0"), (ROOT + "/build/npkcee", "-O2"), ("clang-20", "-O0"))
+        ways = ((ROOT + "/build/npkcee", "-O0"), (ROOT + "/build/npkcee", "-O2"), (ROOT + "/build/npkcee", "-O1", "-mavx2"), ("clang-20", "-O0"))
         started = [subprocess.Popen([*cc, *(["-msse4.2", "-maes", "-mpclmul"] if cc[0] == "clang-20" else []), "-w", "-ffp-contract=off", "a.c", "-o", f"a{i}"], cwd=tmp, stderr=subprocess.PIPE, text=True) for i, cc in enumerate(ways)]
         said = []
         for i, p in enumerate(started):
@@ -131,16 +131,16 @@ def main():
                 print(f"{ways[i]}: its program ends with {p.returncode}, after {said[-1][-3:]}")
                 return 1
     bad = {}
-    for mine in said[:2]:
-        if len(mine) != len(said[2]):
-            print(f"{len(mine)} answers, and Clang's program gives {len(said[2])}")
+    for mine in said[:-1]:
+        if len(mine) != len(said[-1]):
+            print(f"{len(mine)} answers, and Clang's program gives {len(said[-1])}")
             return 1
-        for a, b in zip(mine, said[2]):
+        for a, b in zip(mine, said[-1]):
             if a != b:
                 bad.setdefault(b.split(" ")[0], (a, b))
     for name, (a, b) in list(bad.items())[:12]:
         print(f"{name}: {a.split(' ')[-1]}, and Clang's {b.split(' ')[-1]}")
-    print(f"{len(list(found())) + len(MACROS)} of SSE's functions, {len(said[2])} answers, {len(bad)} functions wrong")
+    print(f"{len(list(found())) + len(MACROS)} of SSE's functions, {len(said[-1])} answers, {len(bad)} functions wrong")
     return bool(bad)
 
 

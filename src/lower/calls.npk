@@ -12,6 +12,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../driver/sanitizers.npk".*;
+use "../driver/processor.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/counted.npk".*;
 use "../sema/room.npk".*;
@@ -156,9 +157,10 @@ pub func:check_registers = NIL(Session->:s, How:h, Loc:loc) never fails {
     pass raw err(s, loc, TYP + 331i64, "a floating-point number is passed or returned here, and that needs a register which the options say isn't there");
 };
 
-// The function that's being made is for processors without what `what` needs.
-pub func:not_here = NIL(Session->:s, Loc:loc, string:what) never fails {
-    pass raw err(s, loc, TYP + 333i64, `&{what} needs instructions that this function isn't made for: an option such as -mavx2 allows them, and so does the attribute target("avx2")`);
+// The function that's being made is for processors without the instructions that `what` needs: the sets in `missing`.
+pub func:not_here = NIL(Session->:s, Loc:loc, string:what, int64:missing) never fails {
+    string:options = raw set_names(missing, " ", "-m") + "";
+    pass raw err(s, loc, TYP + 333i64, `&{what} needs instructions that this function isn't made for: &{options} would allow them, and so would the attribute target("&{raw set_names(missing, ",", "")}")`);
 };
 
 pub func:call = int64(Session->:s, Expr:x) never fails {
@@ -172,7 +174,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     QT:ret = raw unqual(d.elem);
     How:back = raw how_for(s, fty, ret, true);
     drop check_registers(s, back, x.loc);
-    if (n != 0i64 && s.decls[n].inline_always && s.decls[n].cpu != 0i64 && ((s.decls[n].cpu - 1i64) & ~s.cpu_here) != 0i64) { drop not_here(s, x.loc, `"&{raw name_of(s, s.decls[n].name)}"`); }
+    if (n != 0i64 && s.decls[n].inline_always && s.decls[n].cpu != 0i64 && ((s.decls[n].cpu - 1i64) & ~s.cpu_here) != 0i64) { drop not_here(s, x.loc, `"&{raw name_of(s, s.decls[n].name)}"`, (s.decls[n].cpu - 1i64) & ~s.cpu_here); }
     int64:f = is (to != n || s.decls[n].home != 0i64) : raw global_address(s, to) : raw value(s, x.a);
     if (n == 0i64 && raw wants(s, SAN_FUNCTION)) { drop check_called(s, f, fty, x.loc); }
     List<Pass>:args = raw list_init::<Pass>(x.count + 2i64);
@@ -396,7 +398,7 @@ pub func:next_argument = int64(Session->:s, Expr:x) never fails {
     int64:m = raw machine(s, x.ty);
     int64:at = 0i64;
     if (h.way == Way.Nothing) { pass raw slot_address(s, raw new_slot(s, h.size, h.align, 0i64, 0i64)); }
-    if (h.way == Way.Memory || h.whole + h.sse == 0i64 || h.size == 32i64 && h.sse == 1i64) { at = raw from_stack(s, list, h); }
+    if (h.way == Way.Memory || h.whole + h.sse == 0i64 || h.size >= 32i64 && h.sse == 1i64) { at = raw from_stack(s, list, h); }
     else {
         int64:found_at = raw scratch(s, M_PTR);
         int64:saved = raw new_block(s);

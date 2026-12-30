@@ -1,13 +1,22 @@
-// The processor's own instructions, as far as npkcee has them: MMX, SSE to SSE4.2, AES, AVX, AVX2, FMA, F16C, and those for one
-// number at a time. AVX-512 and what came after it aren't here.
+// The processor's own instructions, as far as npkcee has them: MMX, SSE to SSE4.2, AES, AVX, AVX2, FMA, F16C, AVX-512, what came after
+// that, and those for one number at a time.
 #ifndef __NPKCEE_IMMINTRIN_H
 #define __NPKCEE_IMMINTRIN_H
+#pragma npkcee later
 
 #include <smmintrin.h>
 #include <wmmintrin.h>
 #include <avx2intrin.h>
 #include <fmaintrin.h>
 #include <f16cintrin.h>
+#include <avx512fintrin.h>
+#include <avx512bwintrin.h>
+#include <avx512dqintrin.h>
+#include <avx512cdintrin.h>
+#include <avx512moreintrin.h>
+#include <avx512fp16intrin.h>
+#include <laterintrin.h>
+#include <systemintrin.h>
 
 __NPKCEE_SSE unsigned long long __rdtsc(void) { unsigned __a, __d; __asm__ __volatile__("rdtsc" : "=a"(__a), "=d"(__d)); return (unsigned long long)__d << 32 | __a; }
 __NPKCEE_SSE unsigned long long _rdtsc(void) { return __rdtsc(); }
@@ -96,5 +105,34 @@ __NPKCEE_SSE unsigned long long _bextr_u64(unsigned long long __a, unsigned __fr
 #define _tzcnt_u64 __tzcnt_u64
 #define _lzcnt_u32 __lzcnt32
 #define _lzcnt_u64 __lzcnt64
+__NPKCEE_SSE unsigned short __tzcnt_u16(unsigned short __a) { return __a ? (unsigned short)__builtin_ctz(__a) : 16; }
+__NPKCEE_SSE unsigned short __lzcnt16(unsigned short __a) { return __a ? (unsigned short)(__builtin_clz(__a) - 16) : 16; }
+#define _tzcnt_u16 __tzcnt_u16
+#define _mm_tzcnt_32(__a) ((int)__tzcnt_u32(__a))
+#define _mm_tzcnt_64(__a) ((long long)__tzcnt_u64(__a))
+#define _bextr2_u32 __bextr_u32
+#define _bextr2_u64 __bextr_u64
+#define __crc32b _mm_crc32_u8
+#define __crc32w _mm_crc32_u16
+#define __crc32d _mm_crc32_u32
+#define __crc32q _mm_crc32_u64
+
+// Turned round, as other numbers, and with their bytes the other way round.
+__NPKCEE_SSE unsigned char __rolb(unsigned char __a, int __n) { return (unsigned char)(__a << (__n & 7) | __a >> (-__n & 7)); }
+__NPKCEE_SSE unsigned char __rorb(unsigned char __a, int __n) { return (unsigned char)(__a >> (__n & 7) | __a << (-__n & 7)); }
+__NPKCEE_SSE unsigned short __rolw(unsigned short __a, int __n) { return (unsigned short)(__a << (__n & 15) | __a >> (-__n & 15)); }
+__NPKCEE_SSE unsigned short __rorw(unsigned short __a, int __n) { return (unsigned short)(__a >> (__n & 15) | __a << (-__n & 15)); }
+#define _rotwl(__a, __n) __rolw((__a), (__n))
+#define _rotwr(__a, __n) __rorw((__a), (__n))
+__NPKCEE_SSE unsigned _castf32_u32(float __a) { unsigned __r; __builtin_memcpy(&__r, &__a, 4); return __r; }
+__NPKCEE_SSE unsigned long long _castf64_u64(double __a) { unsigned long long __r; __builtin_memcpy(&__r, &__a, 8); return __r; }
+__NPKCEE_SSE float _castu32_f32(unsigned __a) { float __r; __builtin_memcpy(&__r, &__a, 4); return __r; }
+__NPKCEE_SSE double _castu64_f64(unsigned long long __a) { double __r; __builtin_memcpy(&__r, &__a, 8); return __r; }
+__NPKCEE_SSE short _loadbe_i16(const void *__p) { short __r; __builtin_memcpy(&__r, __p, 2); return (short)__builtin_bswap16((unsigned short)__r); }
+__NPKCEE_SSE int _loadbe_i32(const void *__p) { int __r; __builtin_memcpy(&__r, __p, 4); return (int)__builtin_bswap32((unsigned)__r); }
+__NPKCEE_SSE long long _loadbe_i64(const void *__p) { long long __r; __builtin_memcpy(&__r, __p, 8); return (long long)__builtin_bswap64((unsigned long long)__r); }
+__NPKCEE_SSE void _storebe_i16(void *__p, short __a) { __a = (short)__builtin_bswap16((unsigned short)__a); __builtin_memcpy(__p, &__a, 2); }
+__NPKCEE_SSE void _storebe_i32(void *__p, int __a) { __a = (int)__builtin_bswap32((unsigned)__a); __builtin_memcpy(__p, &__a, 4); }
+__NPKCEE_SSE void _storebe_i64(void *__p, long long __a) { __a = (long long)__builtin_bswap64((unsigned long long)__a); __builtin_memcpy(__p, &__a, 8); }
 
 #endif

@@ -1,0 +1,63 @@
+// __bf16, which has a float's exponent and the upper 8 of its 24 bits. LLVM 20 has the type, but without a processor that knows it, it can lose one that goes
+// from one call into another at -O0. So one goes about as a `half` with the same bits, in the same registers. Work with them is done with floats, as with GCC.
+
+mod:brain;
+
+use "../abi/sysv.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/types.npk".*;
+use "./build.npk".*;
+use "./libgcc.npk".*;
+use "./values.npk".*;
+use "./vectors.npk".*;
+
+// Is it one, or a vector of them?
+pub func:is_brain = bool(Session->:s, QT:ty) never fails { pass raw kind_of(s, ty) == TKind.Brain || raw is_vector(s, ty) && raw kind_of(s, raw elem_of(s, ty)) == TKind.Brain; };
+
+// The machine type `e`, or a vector with as many as `like` has.
+func:as_many = int64(int64:like, int64:e) pure never fails { pass is (raw lanes_m(like) > 0i64) : raw vector_m(raw lanes_m(like), e) : e; };
+
+pub func:as_floats = QT(Session->:s, QT:ty) never fails { pass is (raw is_vector(s, ty)) : raw vector_of(s, raw plain(T_FLOAT), (raw desc(s, ty)).len) : raw plain(T_FLOAT); };
+
+// Its bits are the upper half of the float's.
+pub func:up_to_float = int64(Session->:s, int64:v) never fails {
+    int64:m = raw type_m(s, v);
+    int64:whole = raw as_many(m, M_I32);
+    int64:bits = raw resized(s, raw same_bits(s, v, raw as_many(m, M_I16)), whole, true);
+    pass raw same_bits(s, raw op2(s, IOp.Shl, whole, bits, raw const_m(s, whole, 16u128)), raw as_many(m, M_F32));
+};
+
+// The nearest there is to `v`, from any other floating type. _Float16 goes by way of a float, which has all that it has.
+pub func:down_to_brain = int64(Session->:s, int64:v) never fails {
+    int64:m = raw type_m(s, v);
+    int64:from = is (raw elem_m(m) == M_F16) : raw op2(s, IOp.FExt, raw as_many(m, M_F32), v, 0i64) : v;
+    pass raw same_bits(s, raw op2(s, IOp.FTrunc, raw as_many(m, M_BF16), from, 0i64), raw as_many(m, M_F16));
+};
+
+// To or from one of them, but for _Bool.
+pub func:brain_converted = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
+    if (raw is_brain(s, from) && raw is_brain(s, to)) { pass v; }
+    if (raw is_brain(s, from)) { pass raw converted_m(s, raw up_to_float(s, v), raw as_floats(s, from), to); }
+    int64:m = raw type_m(s, v);
+    if (raw is_float_m(raw elem_m(m))) { pass raw down_to_brain(s, v); }
+    bool:uns = raw is_unsigned(s, from);
+    if (raw bits_m(m) > 128i64) { pass raw long_to_float(s, v, from, to); }
+    if (raw bits_m(m) == 128i64) {
+        List<Given>:args = raw list_init::<Given>(1i64);
+        drop list_push(@args, Given{ v: v, ty: raw plain(is (uns) : T_UINT128 : T_INT128) });
+        pass raw libgcc_call(s, is (uns) : "__floatuntibf" : "__floattibf", raw plain(T_BRAIN), @args);
+    }
+    pass raw down_to_brain(s, raw op2(s, is (uns) : IOp.UToF : IOp.SToF, M_F80, v, 0i64));              // which has all that 64 bits can say
+};
+
+// Its sign the other way round.
+pub func:brain_negated = int64(Session->:s, int64:v) never fails {
+    int64:m = raw type_m(s, v);
+    int64:whole = raw as_many(m, M_I16);
+    pass raw same_bits(s, raw op2(s, IOp.Xor, whole, raw same_bits(s, v, whole), raw const_m(s, whole, 32768u128)), m);
+};

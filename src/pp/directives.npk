@@ -18,6 +18,7 @@ use "../source/warnings.npk".*;
 use "./embed.npk".*;
 use "./if_eval.npk".*;
 use "./macro_expand.npk".*;
+use "./later.npk".*;
 use "./pp_lexer.npk".*;
 use "./pragmas.npk".*;
 
@@ -802,6 +803,7 @@ pub func:next_from_file = Token(Session->:s) never fails {
             continue;
         }
         if (s.now.guard == Fence.Start || s.now.guard == Fence.Closed) { s.now.guard = Fence.No; }
+        if ((t.flags & AT_BOL) != 0i64 && raw put_off(s, t)) { continue; }
         pass t;
     }
     pass NO_TOKEN;

@@ -186,14 +186,14 @@ pub func:doubt_never_null = NIL(Session->:s, ExprId:a, Loc:loc) never fails {
 
 fixed string:NEVER_NULL = " nonnull-compare all ";
 
-// The function ends: these parameters had nothing else put in them.
-pub func:tell_never_null = NIL(Session->:s) never fails {
-    for (int64:i in 0i64...s.null_asked.count) {
+// The function ends: these parameters had nothing else put in them. `from` is how many of them there were as it began: those are the outer one's.
+pub func:tell_never_null = NIL(Session->:s, int64:from) never fails {
+    for (int64:i in from...s.null_asked.count) {
         NullAsked:q = s.null_asked[i];
         if (s.decls[q.decl].changed) { continue; }
         drop warn_as(s, q.loc, NEVER_NULL, TYP + 376i64, `"&{raw name_of(s, s.decls[q.decl].name)}" is never null here: the function has the attribute "nonnull"`);
     }
-    pass raw list_clear(@s.null_asked);
+    pass raw list_truncate(@s.null_asked, from);
 };
 
 // strcmp(a, "hello") == 0, where `a` has no room for that.
