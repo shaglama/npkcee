@@ -3,6 +3,7 @@
 
 mod:attributes;
 
+use "../contracts/attribute_table.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
@@ -22,6 +23,7 @@ use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "./expression.npk".*;
 use "./hints.npk".*;
+use "./numbered.npk".*;
 use "./scope.npk".*;
 use "./strings.npk".*;
 use "./tokens.npk".*;
@@ -34,6 +36,7 @@ pub struct:Attrs = {
     bool:weakref;
     int64:mode;         // the bytes that mode(QI) and its like ask for, or 0
     bool:pointer_mode;
+    bool:mode_floats;   // it's one of the floating-point ones
     int64:vector;       // the bytes of a vector_size, or 0
     SymId:cleanup;
     bool:falls;         // `fallthrough`, which is a statement's
@@ -47,7 +50,94 @@ pub struct:Attrs = {
 };
 
 pub func:no_attrs = Attrs() never fails {
-    pass Attrs{ d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
+    pass Attrs{ mode_floats: false, d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
+};
+
+// The sorts of things that attributes are given to, in the order of the bits in the table.
+pub enum:Sort = {
+    Func; Body; Global; Local; LocalStatic; Param; Member; Typedef; FuncType; Struct; Union; Enum; EnumConst;
+    FuncPointer; MemberFuncPointer; FuncPointerType; ParamFuncPointer; LocalFuncPointer; Label;
+};
+
+func:called_so = string(Sort:sort) never fails {
+    pick (sort) {
+        (Sort.Func, Sort.Body) { pass "a function"; },
+        (Sort.Global, Sort.FuncPointer) { pass "a variable"; },
+        (Sort.Local, Sort.LocalStatic, Sort.LocalFuncPointer) { pass "a variable in a function"; },
+        (Sort.Param, Sort.ParamFuncPointer) { pass "a parameter"; },
+        (Sort.Member, Sort.MemberFuncPointer) { pass "a member"; },
+        (Sort.Typedef, Sort.FuncType, Sort.FuncPointerType) { pass "a typedef like this one"; },
+        (Sort.Struct) { pass "a struct"; },
+        (Sort.Union) { pass "a union"; },
+        (Sort.Enum) { pass "an enum"; },
+        (Sort.EnumConst) { pass "an enum's constant"; },
+        (Sort.Label) { pass "a label"; }
+    }
+};
+
+func:order_of = int64(Sort:sort) never fails {
+    Sort[19]:all = [ Sort.Func, Sort.Body, Sort.Global, Sort.Local, Sort.LocalStatic, Sort.Param, Sort.Member, Sort.Typedef, Sort.FuncType, Sort.Struct, Sort.Union, Sort.Enum,
+        Sort.EnumConst, Sort.FuncPointer, Sort.MemberFuncPointer, Sort.FuncPointerType, Sort.ParamFuncPointer, Sort.LocalFuncPointer, Sort.Label ];
+    for (int64:i in 0i64...19i64) { if (all[i] == sort) { pass i; } }
+    pass 0i64;
+};
+
+// Tells of the attributes that have nothing to say of a thing of this sort, and of those that it can't have.
+pub func:check_places = NIL(Session->:s, Attrs->:a, Sort:sort, Loc:loc) never fails {
+    if (a.d.attrs == 0i64 && a.d.attrs_too == 0i64) { pass NIL; }
+    int64:here = 1i64 << raw order_of(sort);
+    for (int64:i in 0i64...ATTRIBUTES) {
+        if (((is (i < 63i64) : a.d.attrs >> i : a.d.attrs_too >> (i - 63i64)) & 1i64) == 0i64) { continue; }
+        if ((WRONG[i] & here) != 0i64) { drop err(s, loc, TYP + 52i64, `&{raw called_so(sort)} can't have the attribute "&{CALLED[i]}"`); }
+        else if ((USELESS[i] & here) != 0i64) { drop warn(s, loc, TYP + 52i64, `the attribute "&{CALLED[i]}" says nothing of &{raw called_so(sort)}, and does nothing here`); }
+    }
+    pass NIL;
+};
+
+// Two that say the opposite of each other: the first one counts, as with GCC. And some are only for variables of a certain sort.
+pub func:check_conflicts = NIL(Session->:s, Attrs->:a, Decl->:v) never fails {
+    if (a.d.attrs == 0i64 && a.d.attrs_too == 0i64) { pass NIL; }
+    string:both = "";
+    if (v.inline_always && v.inline_never) { both = `"always_inline" and "noinline"`; }
+    if ((v.hints & HINT_HOT) != 0i64 && (v.hints & HINT_COLD) != 0i64) { both = `"hot" and "cold"`; }
+    if (v.common && v.nocommon) { both = `"common" and "nocommon"`; }
+    if (both.len > 0i64) { drop warn(s, v.loc, TYP + 52i64, `&{both} can't both be so, and here they are for "&{raw name_of(s, v.name)}"`); }
+    if (v.kind == DKind.Func) {
+        QT:out = (raw desc(s, v.ty)).elem;
+        bool:nothing = raw is_void(s, out);
+        bool:pointer = raw is_pointer(s, out);
+        string:why = `"&{raw name_of(s, v.name)}" returns a "&{raw type_text(s, out)}"`;
+        if (nothing && (v.must_use || (v.hints & (HINT_PURE | HINT_CONST)) != 0i64)) {
+            drop warn(s, v.loc, TYP + 52i64, `&{why}, so "&{is (v.must_use) : "warn_unused_result" : (is ((v.hints & HINT_PURE) != 0i64) : "pure" : "const")}" says nothing of it`);
+        }
+        if (!pointer && ((v.hints & HINT_NEW) != 0i64 || v.gives_aligned != 0i64)) {
+            drop warn(s, v.loc, TYP + 52i64, `&{why}, so "&{is (v.gives_aligned != 0i64) : "assume_aligned" : "malloc"}" says nothing of it`);
+        }
+        if (!pointer && v.gives_place) { drop err(s, v.loc, TYP + 52i64, `&{why}, so "returns_nonnull" says nothing of it`); }
+        if (v.gnu_inline && !v.is_inline) { drop warn(s, v.loc, TYP + 52i64, `"gnu_inline" is about functions that are inline, and "&{raw name_of(s, v.name)}" isn't`); }
+    }
+    if (v.kind == DKind.Var && v.tls_model != 0i64 && !v.tls) { drop warn(s, v.loc, TYP + 52i64, `"tls_model" is for a variable that each thread has of its own, and "&{raw name_of(s, v.name)}" isn't one`); }
+    if (v.kind == DKind.Var && v.no_string) {
+        QT:t = raw innermost(s, v.ty);
+        while (raw is_pointer(s, t)) unbounded { t = raw innermost(s, raw elem_of(s, t)); }         // a type has only so many levels
+        TKind:k = raw kind_of(s, t);
+        bool:letters = k == TKind.Char || k == TKind.SChar || k == TKind.UChar;
+        if (!letters && !(raw is_bad(t))) { drop warn(s, v.loc, TYP + 52i64, `"nonstring" is for characters, and "&{raw name_of(s, v.name)}" is a "&{raw type_text(s, v.ty)}"`); }
+    }
+    pass NIL;
+};
+
+// `mode(SF)` is a way to say how large a floating-point number is, and `mode(SI)` how large an integer.
+pub func:check_mode = NIL(Session->:s, Attrs->:a, QT:ty, Loc:loc) never fails {
+    QT:one = is (raw is_complex(s, ty)) : raw elem_of(s, ty) : ty;
+    if (raw is_bad(one) || raw is_pointer(s, one) && !a.mode_floats && a.mode == 8i64) { pass NIL; }
+    if (raw is_float(s, one) != a.mode_floats || !(raw is_number(s, one))) { drop err(s, loc, TYP + 51i64, `this mode isn't one for a "&{raw type_text(s, ty)}"`); }
+    pass NIL;
+};
+
+// The sort that a pointer to a function is, where `sort` is what else could be there.
+pub func:sort_for = Sort(Session->:s, QT:ty, Sort:sort, Sort:for_functions) never fails {
+    pass is (raw is_pointer(s, ty) && raw is_function(s, raw elem_of(s, ty))) : for_functions : sort;
 };
 
 // What -fzero-call-used-regs= and the attribute zero_call_used_regs take: the registers that a function clears before it goes back.
@@ -95,6 +185,9 @@ func:mode_size = NIL(Session->:s, Attrs->:a, SymId:name) never fails {
     if (raw sym_reads(s, name, "HF") || raw sym_reads(s, name, "__HF__") || raw sym_reads(s, name, "HC") || raw sym_reads(s, name, "__HC__")) { a.mode = 2i64; }
     // Of the two with 16 bytes this is the one that has more digits.
     if (raw sym_reads(s, name, "TF") || raw sym_reads(s, name, "__TF__") || raw sym_reads(s, name, "TC") || raw sym_reads(s, name, "__TC__")) { a.mode = 17i64; }
+    // SF, __DC__
+    int64:last = is (t.len > 4i64) : t.len - 3i64 : t.len - 1i64;
+    a.mode_floats = last > 0i64 && (t.ptr[last] == 70u8 || t.ptr[last] == 67u8);
     if (a.mode == 0i64) { drop err(s, s.tok.loc, TYP + 51i64, `npkcee doesn't know the mode "&{t}"`); }
     pass NIL;
 };
@@ -150,7 +243,7 @@ func:without_checks = NIL(Session->:s, Attrs->:a, Token:name) {
 };
 
 // One attribute. The parser is after its name.
-func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymId:vendor) {
+pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymId:vendor) {
     Word:w = s.syms[name.sym.i].word;
     if (standard && w != Word.Deprecated && w != Word.Fallthrough && w != Word.Nodiscard && w != Word.MaybeUnused && w != Word.Noreturn && w != Word.KnownAttribute && w != Word.Plain) {
         // GNU's need gnu:: in front of them here.
@@ -158,6 +251,8 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
         if (raw at(s, Tok.LParen)) { drop advance(s); drop skip_brackets(s); }
         pass NIL;
     }
+    int64:which = s.syms[name.sym.i].attribute;
+    if (which > 63i64) { a.d.attrs_too = a.d.attrs_too | (1i64 << (which - 64i64)); } else if (which > 0i64) { a.d.attrs = a.d.attrs | (1i64 << (which - 1i64)); }
     pick (w) {
         (Word.Packed) { a.packed = true; },
         (Word.Aligned) {
@@ -228,7 +323,8 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
         },
         (Word.Err, Word.Warn) {
             if (!(raw at(s, Tok.LParen)) || (raw peek(s)).kind != Tok.Str) {
-                drop warn(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" needs a string, and does nothing without one`);
+                if (raw at(s, Tok.LParen)) { drop warn(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" needs a string, and does nothing without one`); }
+                else { drop err(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" needs a string`); }
                 if (raw at(s, Tok.LParen)) { drop advance(s); drop skip_brackets(s); }
                 pass NIL;
             }
@@ -261,15 +357,27 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
             if (raw sym_reads(s, v, "hidden")) { a.d.visibility = Visibility.Hidden; }
             if (raw sym_reads(s, v, "internal")) { a.d.visibility = Visibility.Internal; }
             if (raw sym_reads(s, v, "protected")) { a.d.visibility = Visibility.Protected; }
+            if (a.d.visibility == Visibility.Unsaid) { drop err(s, name.loc, TYP + 52i64, `what others see of it is "default", "hidden", "protected" or "internal", and not "&{raw name_of(s, v)}"`); }
             pass NIL;
         },
-        (Word.Constructor) { a.d.ctor = relay number_argument(s, 65535i64); pass NIL; },
-        (Word.Destructor) { a.d.dtor = relay number_argument(s, 65535i64); pass NIL; },
+        (Word.Constructor, Word.Destructor) {
+            bool:numbered = raw at(s, Tok.LParen);
+            int64:n = relay number_argument(s, 65535i64);
+            if (n < 0i64 || n > 65535i64) { drop err(s, name.loc, TYP + 52i64, `the order in which "&{raw name_of(s, name.sym)}" functions run is a number from 0 to 65535`); n = 65535i64; }
+            else if (numbered && n <= 100i64) {
+                drop warn_as(s, name.loc, " prio-ctor-dtor ", TYP + 364i64, `up to 100 these numbers are for the compiler and the C library, and this is &{n}`);
+            }
+            if (w == Word.Constructor) { a.d.ctor = n; } else { a.d.dtor = n; }
+            pass NIL;
+        },
         (Word.ReturnsTwice) { a.d.returns_twice = true; },
         (Word.AlwaysInline) { a.d.inline_always = true; },
         (Word.NoInline) { a.d.inline_never = true; },
         (Word.GnuInline) { a.d.gnu_inline = true; },
-        (Word.Unavailable) { a.d.unavailable = true; },
+        (Word.Unavailable) {
+            a.d.unavailable = true;
+            if (raw at(s, Tok.LParen)) { a.d.advice = relay string_argument(s); }
+        },
         (Word.NoCommon) { a.d.nocommon = true; },
         (Word.Common) { a.d.common = true; },
         (Word.TransparentUnion) { a.transparent = true; },
@@ -305,7 +413,10 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
             if (unknown.len > 0i64) { drop warn_as(s, name.loc, " attributes ", TYP + 52i64, `npkcee doesn't know the "&{unknown}" in this "target"`); }
             pass NIL;
         },
-        (Word.Nodiscard, Word.MustUse) { a.d.must_use = true; },
+        (Word.Nodiscard, Word.MustUse) {
+            a.d.must_use = true;
+            if (w == Word.Nodiscard && raw at(s, Tok.LParen)) { discard(relay string_argument(s)); }
+        },
         (Word.NonString) { a.d.no_string = true; },
         (Word.CountedBy) {
             relay expect(s, Tok.LParen, `"("`);
@@ -315,7 +426,7 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
         },
         (Word.Deprecated) {
             a.d.deprecated = true;
-            if (raw at(s, Tok.LParen) && (raw peek(s)).kind == Tok.Str) { a.d.advice = relay string_argument(s); }
+            if (raw at(s, Tok.LParen)) { a.d.advice = relay string_argument(s); }
         },
         (Word.Format) {
             relay expect(s, Tok.LParen, `"("`);
@@ -328,24 +439,43 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
             int64:kind = raw sort_of_format(sort);
             if (kind == 0i64) { drop warn_as(s, name.loc, " format all ", TYP + 52i64, `npkcee knows no format "&{sort}", so this does nothing`); }
             else if (which < 1i64 || which > 1000i64 || from < 0i64 || from > 1000i64 || from != 0i64 && from <= which) { drop err(s, name.loc, TYP + 52i64, "these aren't the numbers of a format's parameter and of the first that it's about"); }
-            else { a.d.format = raw format_of(kind, which, is (kind == TIMES) : 0i64 : from); }
+            else {
+                a.d.format = raw format_of(kind, which, is (kind == TIMES) : 0i64 : from);
+                drop remember(s, a, Promise.Prints, which, from, name.loc);
+            }
             pass relay expect(s, Tok.RParen, `")"`);
         },
-        (Word.FormatArg) { a.d.format_arg = relay number_argument(s, 0i64); pass NIL; },
+        (Word.FormatArg) {
+            a.d.format_arg = relay number_argument(s, 0i64);
+            drop remember(s, a, Promise.Passes, a.d.format_arg, 0i64, name.loc);
+            pass NIL;
+        },
+        (Word.Access) { pass relay access_attribute(s, a, name.loc); },
+        (Word.AllocAlign) { pass relay numbers_attribute(s, a, Promise.Aligns, name.loc); },
+        (Word.EndsInZero) { pass relay numbers_attribute(s, a, Promise.Ends, name.loc); },
+        (Word.Descriptor) { pass relay numbers_attribute(s, a, Promise.Descriptor, name.loc); },
         (Word.Sentinel) {
-            if (raw at(s, Tok.LParen) && (raw peek(s)).kind != Tok.RParen) { a.d.sentinel = 1i64 + relay number_argument(s, 0i64); pass NIL; }
-            a.d.sentinel = 1i64;
+            if (raw at(s, Tok.LParen) && (raw peek(s)).kind != Tok.RParen) { a.d.sentinel = 1i64 + relay number_argument(s, 0i64); } else { a.d.sentinel = 1i64; }
+            drop remember(s, a, Promise.Stops, a.d.sentinel - 1i64, 0i64, name.loc);
+            if (a.d.sentinel < 1i64) { a.d.sentinel = 0i64; }
+            if (raw at(s, Tok.LParen)) { drop advance(s); drop skip_brackets(s); }
+            pass NIL;
         },
         (Word.NonNull) {
             if (!(raw accept(s, Tok.LParen)) || raw accept(s, Tok.RParen)) { a.d.nonnull = -1i64; pass NIL; }
             while (true) unbounded {                // each turn reads a number
                 int64:which = relay constant_value(s, "an attribute's argument");
+                drop remember(s, a, Promise.NotNull, which, 0i64, name.loc);
                 if (which > 0i64 && which < 63i64) { a.d.nonnull = a.d.nonnull | (1i64 << (which - 1i64)); }
                 if (!(raw accept(s, Tok.Comma))) { break; }
             }
             pass relay expect(s, Tok.RParen, `")"`);
         },
-        (Word.Hint) { a.d.hints = a.d.hints | raw hint_of(raw name_of(s, name.sym)); },
+        (Word.Hint) {
+            int64:hint = raw hint_of(raw name_of(s, name.sym));
+            a.d.hints = a.d.hints | hint;
+            if (hint == HINT_NEW && raw at(s, Tok.LParen)) { pass relay freeing_attribute(s, a, name.loc); }
+        },
         (Word.Optimize) { pass relay optimize_attribute(s, a); },
         (Word.AlignedPlace) { pass relay aligned_attribute(s, a, name.loc); },
         (Word.TlsModel) { pass relay tls_attribute(s, a, name.loc); },
@@ -368,7 +498,11 @@ func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, SymI
         }
     }
     // Whatever it was given that isn't wanted here.
-    if (raw at(s, Tok.LParen)) { drop advance(s); drop skip_brackets(s); }
+    if (raw at(s, Tok.LParen)) {
+        if (which > 0i64 && BARE[which - 1i64] && (raw peek(s)).kind != Tok.RParen) { drop err(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" takes nothing in brackets`); }
+        drop advance(s);
+        drop skip_brackets(s);
+    }
     pass NIL;
 };
 
@@ -392,8 +526,10 @@ pub func:attributes = NIL(Session->:s, Attrs->:a) {
             continue;
         }
         if (raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) {
+            Loc:loc = s.tok.loc;
             drop advance(s);
             drop advance(s);
+            if (!(raw accept(s, Tok.KwExtension))) { drop tell_newer(s, 23i64, loc, SYN + 102i64, "`[[ ]]` around attributes"); }
             while (!(raw at(s, Tok.RBracket))) unbounded {
                 if (raw accept(s, Tok.Comma)) { continue; }
                 Token:name = s.tok;
@@ -427,6 +563,14 @@ pub func:asm_name = NIL(Session->:s, Attrs->:a) {
 
 // `loc` is where the declaration is that both are about.
 pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never fails {
+    if (to.d.promises < 0i64) { to.d.promises = from.d.promises; }
+    else if (from.d.promises >= 0i64) {
+        int64:last = to.d.promises;
+        while (s.promises[last].next >= 0i64) unbounded { last = s.promises[last].next; }          // the chain ends
+        s.promises[last].next = from.d.promises;
+    }
+    to.d.attrs = to.d.attrs | from.d.attrs;
+    to.d.attrs_too = to.d.attrs_too | from.d.attrs_too;
     if (from.d.align > to.d.align) { to.d.align = from.d.align; }
     if (from.calls != 0i64 && to.calls != 0i64 && from.calls != to.calls) { drop err(s, loc, TYP + 352i64, "a function can't be called in both ways, that of Windows and that of the others"); }
     if (to.calls == 0i64) { to.calls = from.calls; }
@@ -474,11 +618,7 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
 };
 
 // The type of what's declared, called as the attributes say.
-pub func:with_calls = QT(Session->:s, QT:ty, int64:calls, Loc:loc) never fails {
+pub func:with_calls = QT(Session->:s, QT:ty, int64:calls) never fails {
     if (calls == 0i64 || raw is_bad(ty)) { pass ty; }
-    QT:t = raw called_as(s, ty, is (calls == 2i64) : MS_CALLS : 0i64);
-    QT:to = ty;
-    while (raw is_pointer(s, to) || raw is_array(s, to)) unbounded { to = raw elem_of(s, to); }             // a type has only so many levels
-    if (!(raw is_function(s, to))) { drop warn_as(s, loc, " attributes ", TYP + 52i64, `the attribute "&{is (calls == 2i64) : "ms_abi" : "sysv_abi"}" is for functions, and does nothing here`); }
-    pass t;
+    pass raw called_as(s, ty, is (calls == 2i64) : MS_CALLS : 0i64);
 };

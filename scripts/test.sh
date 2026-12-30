@@ -54,6 +54,7 @@ step "what the -W options and #pragma say of warnings, against GCC and Clang" te
 step "warnings, against GCC and Clang" tests/doubts.py $(pick 1000 20000)
 step "types in messages, against Clang" tests/type_texts.py $(pick 1000 10000)
 step "what GCC only compiles" tests/compiles.py $(pick 1/12 1/1)
+step "what came with which C, against GCC" tests/pedantic.py
 step "what GCC takes and refuses" tests/diagnoses.py $(pick 1/25 1/1)
 step "long programs that programs write" tests/long.py $(pick 3000 20000)
 step "what atomic work promises, against Clang" tests/atomics.py

@@ -15,12 +15,14 @@ use "../sema/called.npk".*;
 use "../sema/doubts.npk".*;
 use "../sema/sequence.npk".*;
 use "../sema/operators.npk".*;
+use "../sema/slips.npk".*;
 use "../sema/types.npk".*;
 use "../sema/wide.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
 use "../source/warnings.npk".*;
+use "./asm_checks.npk".*;
 use "./attributes.npk".*;
 use "./declaration.npk".*;
 use "./builtins.npk".*;
@@ -98,26 +100,42 @@ func:labeled = StmtId(Session->:s, LabelId:l, bool:in_list, Loc:loc) {
     s.labels[l.i].reach = s.reach;
     Attrs:a = raw no_attrs();
     if (raw at(s, Tok.KwAttribute)) { relay attributes(s, @a); }            // GNU's are the label's. `[[ ]]` belongs to what follows
+    bool:goes = a.falls && raw at(s, Tok.Semi);         // but for `case 1: __attribute__((fallthrough));`
+    if (goes) { drop goes_on(s, loc); a.d.attrs = 0i64; a.d.attrs_too = 0i64; }
+    drop check_places(s, @a, Sort.Label, loc);
     s.labels[l.i].spared = a.d.unused || s.spares;
     s.spares = false;
     // Between braces, what comes after a hundred cases needn't be a hundred levels deep.
+    if (raw at(s, Tok.RBrace)) { drop tell_newer(s, 23i64, s.tok.loc, SYN + 102i64, "a label with nothing after it"); }
+    else if (raw starts_declaration(s, s.tok) && !(raw at(s, Tok.KwStaticAssert)) && !(raw at(s, Tok.KwAttribute))) { drop tell_newer(s, 23i64, s.tok.loc, SYN + 102i64, "a label before a declaration"); }
     if (in_list && (raw at(s, Tok.KwCase) || raw at(s, Tok.KwDefault) || raw at(s, Tok.LBracket))) { pass raw add_stmt(s, st); }
     // C23 lets a label stand before a declaration, or at the end of a block.
-    if (!(raw at(s, Tok.RBrace)) && !(raw starts_declaration(s, s.tok))) { st.s1 = relay statement(s); }
+    // A `defer` there is one of the block's, and not of the label.
+    if (!(raw at(s, Tok.RBrace)) && !(raw starts_declaration(s, s.tok)) && !(in_list && raw at(s, Tok.KwDefer))) { st.s1 = relay statement(s); }
+    if (goes) { s.stmts[st.s1.i].n = 1i64; }
     pass raw add_stmt(s, st);
 };
 
 // --- switch --------------------------------------------------------------------------------------------------
 
+// `[[fallthrough]];` at `loc`
+func:goes_on = NIL(Session->:s, Loc:loc) never fails {
+    if (s.switches == 0i64) { pass raw err(s, loc, SYN + 50i64, "\"fallthrough\" belongs in a switch"); }
+    s.falling = loc;
+    pass NIL;
+};
+
 func:case_label = StmtId(Session->:s, bool:in_list) {
     Loc:loc = s.tok.loc;
     drop advance(s);
     if (s.switches == 0i64) { relay wrong(s, 50i64, `"case" belongs in a switch`); }
+    s.falling = NO_LOC;
     drop check_jump(s, s.switch_reach, s.reach, loc);
     int64:of = s.switches;
     QT:ty = raw type_of(s, s.stmts[of].a);
     int64:errors = s.errors;
     ExprId:e = relay case_constant(s, ty);
+    drop doubt_case(s, s.stmts[of], e);
     bool:wide = raw is_integer(s, ty) && raw bits_of(s, ty) > 128i64;
     bool:counts = s.errors == errors;           // not when it's wrong, or a range with nothing in it
     Case:c = Case{ low: 0u128, high: 0u128, first: is (wide) : e : NO_EXPR, last: is (wide) : e : NO_EXPR, label: raw new_label(s, NO_SYM, loc), next: s.stmts[of].n, loc: loc };
@@ -128,8 +146,10 @@ func:case_label = StmtId(Session->:s, bool:in_list) {
         if (c.low != s.exprs[e.i].v && raw small_value(s, e) >= 0i64) { drop warn(s, loc, TYP + 130i64, `this doesn't fit in "&{raw type_text(s, ty)}", which the switch is about`); }
     }
     c.high = c.low;
+    if (raw at(s, Tok.Ellipsis)) { drop tell_newer(s, 26i64, s.tok.loc, SYN + 102i64, "a `case` for a range"); }
     if (raw accept(s, Tok.Ellipsis)) {
         ExprId:h = relay case_constant(s, ty);
+        drop doubt_case(s, s.stmts[of], h);
         if (raw is_integer(s, ty) && !wide) { c.high = raw fitted(s, s.exprs[h.i].v, ty); }
         if (wide) { c.last = h; }
         bool:upside_down = is (wide) : raw wide_order(raw wide_value(s, h), raw wide_value(s, e), raw is_unsigned(s, ty)) < 0i64 : is (raw is_unsigned(s, ty)) : c.high < c.low : (c.high =>! int128) < (c.low =>! int128);
@@ -215,6 +235,7 @@ func:switch_statement = StmtId(Session->:s, Loc:loc) {
     s.switch_reach = outer_reach;
     s.breaks -= 1i64;
     if (body.is_error) { fail Syntax; }
+    if (s.falling.v != 0i64) { drop warn(s, s.falling, TYP + 52i64, "\"fallthrough\" goes on into the next case, and here is none"); s.falling = NO_LOC; }
     s.stmts[id.i].s1 = body ?! Syntax;
     drop check_cases(s, s.stmts[id.i].n, raw is_unsigned(s, raw type_of(s, st.a)));
     if (raw is_sound(s)) { drop doubt_switch(s, id); }
@@ -237,7 +258,7 @@ func:head = ExprId(Session->:s, Chain->:c, bool:truth) {
     Spec:before = raw no_spec(s.tok.loc);
     if (raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) { relay attributes(s, @before.at); }
     if (raw starts_declaration(s, s.tok)) {
-        if (s.opt.std < 26i64 && raw is_asked(s, s.tok.loc, " pedantic c2y-extensions ")) { drop warn_as(s, s.tok.loc, " pedantic c2y-extensions ", SYN + 97i64, "a declaration in the head of an \"if\" or a switch is C2y's"); }
+        drop tell_newer(s, 26i64, s.tok.loc, SYN + 97i64, "a declaration in the head of an \"if\" or a switch");
         s.head_value = NO_EXPR;
         relay local_declaration(s, c, 2i64, before);
         e = s.head_value;
@@ -308,10 +329,14 @@ func:rest_of_for = StmtId(Session->:s, Loc:loc) {
     Spec:before = raw no_spec(s.tok.loc);
     if (raw at(s, Tok.LBracket)) { relay attributes(s, @before.at); }
     if (raw starts_declaration(s, s.tok)) {
-        if (raw at(s, Tok.KwStatic) || raw at(s, Tok.KwExtern) || raw at(s, Tok.KwTypedef)) { drop err(s, s.tok.loc, SYN + 56i64, "a loop's own variables are only there while it runs"); }
+        if (s.opt.c89) { drop err(s, s.tok.loc, SYN + 102i64, "a declaration in the head of a loop came with C99"); } else { drop tell_newer(s, 9i64, s.tok.loc, SYN + 102i64, "a declaration in the head of a loop"); }
+        if (raw at(s, Tok.KwStatic) || raw at(s, Tok.KwExtern) || raw at(s, Tok.KwTypedef)) { drop tell_newer(s, 23i64, s.tok.loc, SYN + 56i64, "anything but a variable of its own in the head of a loop"); }
         Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
+        int64:records = s.records.count;
+        Loc:its = s.tok.loc;
         relay local_declaration(s, @c, 1i64, before);
         st.s1 = c.first;
+        if (s.records.count > records) { drop tell_newer(s, 23i64, its, SYN + 56i64, "a type of its own in the head of a loop"); }
     }
     else if (!(raw accept(s, Tok.Semi))) {
         Stmt:first = raw new_stmt(SOp.Expr, s.tok.loc);
@@ -345,6 +370,7 @@ func:check_tail = bool(Session->:s, ExprId:e, ExprId:returned, Loc:loc) never fa
 };
 
 func:return_statement = StmtId(Session->:s, Loc:loc) {
+    if (s.decls[s.fun.i].deferred) { drop err(s, loc, SYN + 109i64, "what's deferred can't return: the function is on its way out already"); }
     Stmt:st = raw new_stmt(SOp.Return, loc);
     QT:ret = raw elem_of(s, s.decls[s.fun.i].ty);
     bool:tail = s.tail_wanted;
@@ -354,7 +380,8 @@ func:return_statement = StmtId(Session->:s, Loc:loc) {
         drop doubt_order(s, e);
         drop doubt_returned(s, e, loc, false);
         if (raw is_void(s, ret)) {
-            if (!(raw is_void(s, raw type_of(s, e))) && !(raw is_bad_expr(s, e))) { drop old_mistake(s, loc, OLD_RETURN, TYP + 134i64, "this function returns nothing, and this has a value"); }
+            if (raw is_void(s, raw type_of(s, e))) { drop tell_extension(s, loc, SYN + 103i64, "C wants no value after a `return` in a function that returns nothing, not even one that is nothing"); }
+            if (!(raw is_void(s, raw type_of(s, e))) && !(raw is_bad_expr(s, e)) && !s.decls[s.fun.i].deferred) { drop old_mistake(s, loc, OLD_RETURN, TYP + 134i64, "this function returns nothing, and this has a value"); }
             st.a = raw cast_to(s, e, raw plain(T_VOID));
         }
         else { st.a = raw assign_to(s, e, ret, "what's returned"); }
@@ -441,7 +468,7 @@ pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
                     x.clobber_count += 1i64;
                     if (!(raw accept(s, Tok.Comma))) { break; }
                 }
-                if (raw asm_colon(s, @half)) {
+                if (jumps && raw asm_colon(s, @half)) {
                     while (raw at(s, Tok.Ident)) unbounded {
                         Loc:at_label = s.tok.loc;
                         SymId:name = relay expect_name(s, "a label");
@@ -455,8 +482,10 @@ pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
             }
         }
     }
+    if (jumps && x.label_count == 0i64) { drop err(s, x.loc, SYN + 54i64, "an asm goto has labels after its fourth colon"); }
     relay expect(s, Tok.RParen, `")"`);
     relay expect(s, Tok.Semi, `";"`);
+    drop check_asm(s, x);
     drop list_push(@s.asms, x);
     Stmt:st = raw new_stmt(SOp.Asm, loc);
     st.n = s.asms.count - 1i64;
@@ -492,13 +521,15 @@ func:block_item = NIL(Session->:s, Chain->:c) {
     if (raw at(s, Tok.KwLabel)) { pass relay local_labels(s); }
     Spec:before = raw no_spec(s.tok.loc);       // what comes first can belong to a declaration, and to a statement too
     while (true) unbounded {
-        if (raw accept(s, Tok.KwExtension)) { continue; }
+        if (raw accept(s, Tok.KwExtension)) { s.lenient += 1i64; continue; }
         if (!(raw at(s, Tok.KwAttribute)) && (!(raw at(s, Tok.LBracket)) || (raw peek(s)).kind != Tok.LBracket)) { break; }
         relay attributes(s, @before.at);
     }
     // `T: x;` is a label even when T is a type.
     bool:is_label = raw at(s, Tok.Ident) && (raw peek(s)).kind == Tok.Colon;
-    if (!is_label && c.last.i != 0i64 && raw starts_declaration(s, s.tok) && !(raw at(s, Tok.KwStaticAssert)) && !(raw at(s, Tok.KwAttribute)) && raw after_code(s, c) && raw is_asked(s, s.tok.loc, LATE)) {
+    bool:late = !is_label && c.last.i != 0i64 && raw starts_declaration(s, s.tok) && !(raw at(s, Tok.KwStaticAssert)) && !(raw at(s, Tok.KwAttribute)) && raw after_code(s, c);
+    if (late && !(raw is_asked(s, s.tok.loc, LATE))) { drop tell_newer_as(s, 9i64, s.tok.loc, TYP + 281i64, "a declaration after a statement", "declaration-after-statement"); }
+    else if (late) {
         drop warn_as(s, s.tok.loc, LATE, TYP + 281i64, "this is declared after a statement, where C89 has no room for it");
     }
     if (!is_label && raw starts_declaration(s, s.tok)) { s.tags_here = 0i64; pass relay local_declaration(s, c, 0i64, before); }
@@ -506,6 +537,7 @@ func:block_item = NIL(Session->:s, Chain->:c) {
     if ((before.at.falls || before.at.assumed.i != 0i64) && raw at(s, Tok.Semi)) {
         Stmt:goes = raw new_stmt(is (before.at.assumed.i != 0i64) : SOp.Expr : SOp.Empty, s.tok.loc);
         goes.n = 1i64;
+        if (before.at.assumed.i == 0i64) { drop goes_on(s, s.tok.loc); }
         if (before.at.assumed.i != 0i64) { goes.a = raw taken_for_granted(s, before.at.assumed, s.tok.loc); }
         drop advance(s);
         pass raw link(s, c, raw add_stmt(s, goes));
@@ -529,7 +561,9 @@ pub func:block_items = StmtId(Session->:s) {
         int64:mark = s.bindings.count;
         int64:depth = s.scope;
         int64:rounds = s.rounds_open.count;
+        int64:lenient = s.lenient;
         Result<NIL>:r = block_item(s, @c);
+        s.lenient = lenient;
         if (r.is_error) {
             drop list_truncate(@s.rounds_open, rounds);
             s.nest = nest;
@@ -633,6 +667,7 @@ func:if_statement = StmtId(Session->:s) {
             drop doubt_indent(s, "else", word, body);
             if (body.kind == Tok.Semi) { drop doubt_empty(s, "else", body.loc); }
             s.stmts[id.i].s2 = other;
+            drop doubt_branches(s, s.stmts[id.i]);
             break;
         }
         // An `else` and an `if` on the next line are two.
@@ -683,9 +718,11 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
             pass raw add_stmt(s, st);
         },
         (Tok.KwFor) { drop advance(s); pass relay for_statement(s, loc); },
+        (Tok.KwDefer) { pass relay defer_statement(s, in_list); },
         (Tok.KwSwitch) { drop advance(s); pass relay switch_statement(s, loc); },
         (Tok.KwCase) { pass relay case_label(s, in_list); },
         (Tok.KwDefault) {
+            s.falling = NO_LOC;
             drop advance(s);
             if (s.switches == 0i64) { relay wrong(s, 50i64, `"default" belongs in a switch`); }
             drop check_jump(s, s.switch_reach, s.reach, loc);
@@ -701,6 +738,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
             drop advance(s);
             Stmt:st = raw new_stmt(SOp.Goto, loc);
             if (raw accept(s, Tok.Star)) {
+                drop tell_extension(s, loc, SYN + 103i64, "only GNU C can go to where a pointer says");
                 st.op = SOp.GotoValue;
                 ExprId:e = raw value_of(s, relay expression(s));
                 if (raw is_null(s, e)) { e = raw written_cast(s, raw pointer_to(s, raw plain(T_VOID)), e, loc); }
@@ -714,6 +752,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
                 Loc:at_name = s.tok.loc;
                 SymId:name = relay expect_name(s, "a label");
                 LabelId:to = raw label_ahead(s, name, at_name);
+                if (s.labels[to.i].fun != s.fun.i && s.decls[s.fun.i].deferred) { drop err(s, at_name, SYN + 109i64, "what's deferred can't jump out of it"); }
                 if (s.labels[to.i].fun != s.fun.i) { s.labels[to.i].far = true; s.decls[s.fun.i].inline_never = !s.decls[s.fun.i].inline_always; }
                 st.label = to;
                 drop list_push(@s.jumps, Jump{ label: st.label, reach: s.reach, loc: loc, fun: s.fun.i });
@@ -730,7 +769,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
             Stmt:st = raw new_stmt(is (leaves) : SOp.Break : SOp.Continue, loc);
             if (raw at(s, Tok.Ident)) {
                 Loc:at_name = s.tok.loc;
-                if (s.opt.std < 26i64 && raw is_asked(s, loc, " pedantic c2y-extensions ")) { drop warn_as(s, loc, " pedantic c2y-extensions ", SYN + 98i64, `"&{is (leaves) : "break" : "continue"}" with the name of a loop is C2y's`); }
+                drop tell_newer(s, 26i64, loc, SYN + 98i64, `"&{is (leaves) : "break" : "continue"}" with the name of a loop`);
                 SymId:name = relay expect_name(s, "a label");
                 int64:up = raw round_called(s, name, leaves);
                 if (up < 0i64) { drop err(s, at_name, SYN + 52i64, is (up == -2i64) : `"&{raw name_of(s, name)}" is a switch, and has nothing to go on with` : `this is in no loop&{is (leaves) : " or switch" : ""} called "&{raw name_of(s, name)}"`); up = 0i64; }
@@ -757,7 +796,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
                 Attrs:a = raw no_attrs();
                 relay attributes(s, @a);
                 if (a.assumed.i != 0i64 && raw accept(s, Tok.Semi)) { Stmt:so = raw new_stmt(SOp.Expr, loc); so.a = raw taken_for_granted(s, a.assumed, loc); pass raw add_stmt(s, so); }
-                if (a.falls && raw accept(s, Tok.Semi)) { Stmt:goes = raw new_stmt(SOp.Empty, loc); goes.n = 1i64; pass raw add_stmt(s, goes); }
+                if (a.falls && raw at(s, Tok.Semi)) { drop goes_on(s, loc); drop advance(s); Stmt:goes = raw new_stmt(SOp.Empty, loc); goes.n = 1i64; pass raw add_stmt(s, goes); }
                 s.tail_wanted = a.tail && raw at(s, Tok.KwReturn);
                 pass relay statement(s);
             }

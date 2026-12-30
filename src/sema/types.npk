@@ -212,6 +212,9 @@ pub func:function_of = QT(Session->:s, QT:ret, Proto:proto, int64:count) never f
     pass raw plain(t);
 };
 
+// What a function's type keeps of a parameter's: that it's `const` is nobody else's business, but _Atomic makes it another type.
+pub func:as_parameter = QT(QT:t) pure never fails { pass QT{ t: t.t, q: t.q & Q_ATOMIC }; };
+
 // `t` with another way to call the function that it is, or that it leads to.
 pub func:called_as = QT(Session->:s, QT:t, int64:len) never fails {
     TypeDesc:d = s.types[t.t.i];
@@ -241,8 +244,8 @@ pub func:new_record = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_en
     d.depth = 0i64;
     drop list_push(@s.types, d);
     drop list_push(@s.records, Record{
-        tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false,
-        flexible: false, transparent: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, varies: false, modified: false, size_in: NO_DECL });
+        tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false, squeezed: false,
+        flexible: false, transparent: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, attrs: 0i64, attrs_too: 0i64, varies: false, modified: false, size_in: NO_DECL });
     pass RecordId{ i: r };
 };
 
@@ -442,8 +445,8 @@ pub func:compatible = bool(Session->:s, QT:a, QT:b) never fails {
         }
         if (x.proto != y.proto || x.count != y.count) { pass false; }
         for (int64:i in 0i64...x.count) {
-            QT:p = raw unqual(s.params[x.first + i]);
-            QT:o = raw unqual(s.params[y.first + i]);
+            QT:p = raw as_parameter(s.params[x.first + i]);
+            QT:o = raw as_parameter(s.params[y.first + i]);
             if (!(raw compatible(s, p, o)) && !(raw one_of(s, p, o)) && !(raw one_of(s, o, p))) { pass false; }
         }
         pass true;

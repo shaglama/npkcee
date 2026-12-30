@@ -24,6 +24,7 @@ pub struct:Symbol = {
     int64:bound;        // which of the bindings was its last, in a function
     Loc:poisoned;       // where #pragma GCC poison says that nobody is to use it
     int64:math;         // 1 for a function of the library that's about floating-point numbers alone, but for `errno`, and 2 where it never sets that
+    int64:attribute;    // its place in the table of attributes, from 1 on, or 0
     int64:foretold;     // what a #pragma says of it before it's declared: a place in the session's list, or 0
 };
 
@@ -67,6 +68,11 @@ pub struct:Root = { string:path; RootKind:kind; };
 // From this place in a file on, what a line of it is said to be: after #line, or when the rest counts as the system's.
 #[derive(Copy)]
 pub struct:LineNote = { int64:offset; int64:physical; int64:line; SymId:name; bool:system; };
+
+// One that has been replaced: `last` is its third character, and `at` where what it stands for is in the session's text. A `??/` at the end of a line
+// stands for nothing: it glues `line` to it, which is otherwise -1.
+#[derive(Copy)]
+pub struct:Trigraph = { int64:at; uint8:last; int64:line; };
 
 // A piece of text being read.
 #[derive(Copy)]

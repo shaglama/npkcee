@@ -22,7 +22,7 @@ func:put = NIL(Session->:s, int64:v, int64:width) never fails {
     pass NIL;
 };
 
-func:put_character = NIL(Session->:s, int64:c, int64:width, Charset:in_set, Loc:loc) never fails {
+pub func:put_character = NIL(Session->:s, int64:c, int64:width, Charset:in_set, Loc:loc) never fails {
     if (width == 4i64) { pass raw put(s, c, 4i64); }
     if (width == 2i64) {
         if (c < 65536i64) { pass raw put(s, c, 2i64); }
@@ -109,11 +109,16 @@ pub func:string_literal = ExprId(Session->:s) never fails {
 };
 
 // A string that's an argument of an attribute, as a name. An `_Static_assert`'s message too.
-pub func:string_name = SymId(Session->:s) {
+pub func:string_name = SymId(Session->:s) { pass relay read_name(s, false); };
+
+// The message of a _Static_assert can have wide letters, and then it's shown as well as it can be.
+pub func:read_name = SymId(Session->:s, bool:any_width) {
     if (!(raw at(s, Tok.Str))) { relay wrong(s, 4i64, `there should be a string here, and not "&{raw spelling(s, s.tok)}"`); }
     int64:before = s.bytes.count;
     Prefix:prefix = Prefix.None;
+    Loc:loc = s.tok.loc;
     StrLit:lit = raw read_strings(s, @prefix);
+    if (lit.width > 1i64 && !any_width) { drop err(s, loc, SYN + 4i64, "this string is for whoever compiles the program, so it can't be a wide one"); }
     int64:at = s.text.count;
     for (int64:i in 0i64...lit.len - lit.width) { drop list_push(@s.text, s.bytes[lit.at + i]); }
     drop list_truncate(@s.bytes, before);

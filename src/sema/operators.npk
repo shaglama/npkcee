@@ -19,6 +19,7 @@ use "./convert.npk".*;
 use "./doubts.npk".*;
 use "./settled.npk".*;
 use "./softfloat.npk".*;
+use "./slips.npk".*;
 use "./types.npk".*;
 use "./vector_ops.npk".*;
 use "./wide.npk".*;
@@ -263,6 +264,7 @@ pub func:target = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     if (inner.op == EOp.AddrOf && raw same(s.exprs[inner.a.i].ty, ty)) { pass inner.a; }
     Expr:e = raw node(EOp.Deref, ty, a, NO_EXPR, loc);
     e.lval = !(raw is_function(s, ty));
+    if (raw is_void(s, ty)) { drop warn_as(s, loc, " void-ptr-dereference ", TYP + 362i64, "there's nothing in a \"void\", so this points at nothing that has a value"); }
     pass raw add_expr(s, e);
 };
 
@@ -272,6 +274,7 @@ pub func:indexed = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails 
     // `v[2] = 1` only gives an array something, and reads nothing of it.
     ExprId:p = a;
     if (raw is_array(s, raw type_of(s, a))) {
+        if (!s.exprs[a.i].lval) { drop tell_newer(s, 9i64, loc, SYN + 102i64, "an element of an array that's only a value"); }
         ExprId:root = a;
         while (s.exprs[root.i].op == EOp.Member || s.exprs[root.i].op == EOp.Deref || s.exprs[root.i].op == EOp.PtrAdd || s.exprs[root.i].op == EOp.AddrOf || s.exprs[root.i].op == EOp.Cast) unbounded { root = s.exprs[root.i].a; }        // the tree ends
         int64:d = is (s.exprs[root.i].op == EOp.Var) : s.exprs[root.i].n : 0i64;
@@ -288,6 +291,7 @@ pub func:address = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     Expr:e = s.exprs[x.i];
     if (raw is_bad(e.ty)) { pass x; }
     drop mark_read(s, x);
+    if (e.op == EOp.Var) { s.decls[e.n].changed = true; }
     if (!e.lval && e.op != EOp.Fun && !(e.op == EOp.Deref)) {
         // An array in a returned struct has an address in all but name.
         drop err(s, loc, TYP + 17i64, "this is a value and not a thing, so it has no address");
@@ -297,8 +301,12 @@ pub func:address = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
         drop err(s, loc, TYP + 18i64, "a bit-field has no address of its own");
         pass raw bad_expr(s, loc);
     }
-    if (e.op == EOp.Var && s.decls[e.n].is_register) {
-        drop err(s, loc, TYP + 19i64, `"&{raw name_of(s, s.decls[e.n].name)}" was declared "register", so it has no address`);
+    // Neither has a part of what's in a register.
+    ExprId:whole = x;
+    while (s.exprs[whole.i].op == EOp.Member) unbounded { whole = s.exprs[whole.i].a; }        // the tree ends
+    if ((s.exprs[whole.i].op == EOp.Var || s.exprs[whole.i].op == EOp.Compound) && s.decls[s.exprs[whole.i].n].is_register) {
+        string:what = is (s.exprs[whole.i].op == EOp.Var) : `"&{raw name_of(s, s.decls[s.exprs[whole.i].n].name)}"` : "this literal" + "";
+        drop err(s, loc, TYP + 19i64, `&{what} was declared "register", so it has no address`);
     }
     ExprId:a = raw address_as(s, x, raw pointer_to(s, e.ty), loc);
     // That it's an element's address, and which array's, is for __builtin_object_size: see sema/room.npk.
@@ -344,13 +352,19 @@ func:pointers_compared = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc
     if (pa && pb) {
         QT:u = raw elem_of(s, p);
         QT:v = raw elem_of(s, q);
+        if ((raw is_function(s, u) && raw is_void(s, v) || raw is_void(s, u) && raw is_function(s, v)) && !(raw is_null(s, a)) && !(raw is_null(s, b))) { drop tell_extension(s, loc, TYP + 359i64, "C doesn't compare a function's address with another pointer"); }
+        else if (raw is_complete(s, u) != raw is_complete(s, v) && !(raw is_void(s, u)) && !(raw is_void(s, v)) && op != EOp.Eq && op != EOp.Ne) {
+            drop tell_newer(s, 11i64, loc, TYP + 359i64, "which of two pointers is larger, where only one points at something whose size is known,");
+        }
         if (!(raw same_target(s, u, v))) {
             drop warn_as(s, loc, " compare-distinct-pointer-types ", TYP + 21i64, `these point at different types: "&{raw type_text(s, u)}" and "&{raw type_text(s, v)}"`);
         }
         b = raw cast_to(s, b, p);
     }
-    else if (pa && raw is_null(s, b)) { b = raw cast_to(s, b, p); }
-    else if (pb && raw is_null(s, a)) { a = raw cast_to(s, a, q); }
+    else if (pa && raw is_null(s, b) || pb && raw is_null(s, a)) {
+        if (op != EOp.Eq && op != EOp.Ne && raw is_asked(s, loc, " pedantic extra ")) { drop warn_as(s, loc, " pedantic extra ", TYP + 359i64, "no pointer is less than a null pointer, or more: C only says whether they're the same"); }
+        if (pa) { b = raw cast_to(s, b, p); } else { a = raw cast_to(s, a, q); }
+    }
     else if (raw is_null(s, a) && raw is_null(s, b)) {
         a = raw cast_to(s, a, raw plain(T_ULONG));
         b = raw cast_to(s, b, raw plain(T_ULONG));
@@ -426,12 +440,11 @@ func:doubt_shift = NIL(Session->:s, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fa
     int128:v = s.exprs[a.i].v =>! int128;
     if (v < 0i128) {
         if (raw is_asked(s, loc, " shift-negative-value extra ")) { drop warn_as(s, loc, " shift-negative-value extra ", TYP + 316i64, "C doesn't say what comes of shifting a number that's below 0"); }
-        pass NIL;
     }
     if (!(raw is_int(s, b)) || s.opt.c89) { pass NIL; }
     int64:by = raw small_value(s, b);
     int64:bits = raw bits_of(s, ty);
-    if (by < 0i64 || by >= bits || bits > 64i64 || (v << (by =>! int128)) < (1i128 << (bits =>! int128))) { pass NIL; }
+    if (by < 0i64 || by >= bits || bits > 64i64 || v >= 0i128 && (v << (by =>! int128)) < (1i128 << (bits =>! int128)) || v < 0i128 && (0i128 - v) << (by =>! int128) <= (1i128 << ((bits - 1i64) =>! int128))) { pass NIL; }
     pass raw warn_as(s, loc, " shift-overflow ", TYP + 317i64, `this shifts bits out of the "&{raw type_text(s, ty)}"`);
 };
 
@@ -504,9 +517,11 @@ func:pointer_choice = QT(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
         int64:quals = (raw qualifiers(s, u) | raw qualifiers(s, v)) & ~Q_ALIGN;
         int64:all = (raw qualifiers_of(s, u) | raw qualifiers_of(s, v)) & ~Q_ALIGN;
         if (raw is_void(s, u) || raw is_void(s, v)) {
+            if (raw is_function(s, u) || raw is_function(s, v)) { drop tell_extension(s, loc, TYP + 359i64, "C has no type for either a function's address or another pointer"); }
             if ((all & ~quals) != 0i64) { drop warn_as(s, loc, LOST_BY_ARRAY, TYP + 3i64, `this goes &{raw both(s, is (raw is_void(s, u)) : q : p, is (raw is_void(s, u)) : p : q)}, which loses a qualifier`); }
             pass raw pointer_to(s, QT{ t: T_VOID, q: quals });
         }
+        if (raw is_array(s, u) && raw is_array(s, v) && raw qualifiers_of(s, u) != raw qualifiers_of(s, v)) { drop tell_newer(s, 23i64, loc, TYP + 359i64, "a pointer to an array of `const` things made from one to an array of others"); }
         if (raw same_target(s, u, v)) {
             QT:one = raw composite(s, raw without(s, u), raw without(s, v));
             pass raw pointer_to(s, raw qualified(s, one, all & ~(is (raw is_array(s, u)) : Q_ATOMIC : 0i64)));
@@ -553,6 +568,7 @@ pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) nev
     }
     if (y.i != 0i64) {
         drop doubt_sides(s, a, b, ty);
+        drop doubt_choice(s, a, b, loc);
         if (raw is_number(s, p) && raw is_number(s, q)) { drop doubt_side(s, a, ty, s.exprs[a.i].loc); drop doubt_side(s, b, ty, s.exprs[b.i].loc); }
     }
     a = raw cast_to(s, a, ty);
@@ -596,6 +612,7 @@ func:can_change = bool(Session->:s, ExprId:a, Loc:loc) never fails {
         drop err(s, loc, TYP + 1i64, `this is a "&{raw type_text(s, e.ty)}", and what's in one isn't known yet`);
         pass false;
     }
+    if (e.op == EOp.Var) { s.decls[e.n].changed = true; }
     if (raw has_const(s, e.ty)) { drop err(s, loc, TYP + 27i64, "this is const, so nothing can be assigned to it"); pass false; }
     pass true;
 };
@@ -617,6 +634,7 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
     drop mark_read(s, a);
     if (!(raw can_change(s, a, loc)) || raw is_bad_expr(s, b)) { pass raw bad_expr(s, loc); }
     QT:ty = raw unqual(raw type_of(s, a));
+    if (raw is_complex(s, ty) && s.exprs[b.i].op == EOp.Int && s.exprs[b.i].loc.v == loc.v) { drop tell_newer(s, 26i64, loc, TYP + 359i64, "`++` and `--` for a complex number"); }
     Expr:e = raw node(is (post) : EOp.PostOp : EOp.AssignOp, ty, a, b, loc);
     e.op2 = op;
     if (raw is_pointer(s, ty) && (op == EOp.Add || op == EOp.Sub) && raw is_integer(s, raw type_of(s, b))) {

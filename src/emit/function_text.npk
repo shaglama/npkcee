@@ -18,6 +18,7 @@ use "../contracts/session.npk".*;
 use "../driver/machine.npk".*;
 use "../driver/sanitizers.npk".*;
 use "../sema/softfloat.npk".*;
+use "../sema/type_keys.npk".*;
 use "../sema/types.npk".*;
 use "../source/intern.npk".*;
 
@@ -686,6 +687,13 @@ func:grows = bool(Session->:s) never fails {
     pass false;
 };
 
+// The number of the function's type, for -fsanitize=function: LLVM writes these eight bytes in front of the code.
+func:key_words = string(Session->:s, Decl:d) never fails {
+    if ((s.opt.sanitize & ~d.unchecked & SAN_FUNCTION) == 0i64) { pass ""; }
+    int64:key = raw type_key(s, d.ty);
+    pass is (key == 0i64) : "" : ` !func_sanitize !&{"{"}i32 &{KEY_MARK}, i32 &{key}&{"}"}`;
+};
+
 pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (raw is_beside(s, f.i)) { s.decls[f.i].beside = 1i64; }
     else if (s.decls[f.i].beside != 0i64) { s.decls[f.i].beside = 2i64; }
@@ -722,7 +730,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (s.cir.clears) { clears = "all-gpr"; }
     if (clears.len > 0i64 && !(raw clears.eq("skip"))) { drop put_code(s, ` "zero-call-used-regs"="&{clears}"`); }
     if (s.cir.flight != 0i64) { s.unwinds = true; }
-    drop put_code(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp" : "") + " " + raw group_of(s, d, s.rounds_somewhere) + raw place_words(s, d) + (is (s.cir.flight != 0i64) : " personality ptr @__gcc_personality_v0" : "") + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + " {\n");
+    drop put_code(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp" : "") + " " + raw group_of(s, d, s.rounds_somewhere) + raw place_words(s, d) + (is (s.cir.flight != 0i64) : " personality ptr @__gcc_personality_v0" : "") + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + raw key_words(s, d) + " {\n");
     for (int64:k in 0i64...s.cir.order.count) {
         int64:b = s.cir.order[k];
         if (!s.cir.blocks[b].reached) { continue; }

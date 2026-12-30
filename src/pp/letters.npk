@@ -1,0 +1,183 @@
+// The characters outside ASCII that a name can have, and what is said of the others where a program has them. Text that comes from a web page or a word
+// processor often has quotes, dashes and blanks that only look like the ones that C has.
+
+mod:letters;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../lex/literals.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+use "../source/warnings.npk".*;
+use "./normal_tables.npk".*;
+
+// C11's annex D: from the first of each two to the second. What C99 and C23 let names have is all in here too.
+fixed int64[62]:LETTERS = [
+    168i64, 168i64, 170i64, 170i64, 173i64, 173i64, 175i64, 175i64, 178i64, 181i64, 183i64, 186i64, 188i64, 190i64, 192i64, 214i64, 216i64, 246i64, 248i64, 255i64,
+    256i64, 5759i64, 5761i64, 6157i64, 6159i64, 8191i64, 8203i64, 8205i64, 8234i64, 8238i64, 8255i64, 8256i64, 8276i64, 8276i64, 8288i64, 8303i64,
+    8304i64, 8591i64, 9312i64, 9471i64, 10102i64, 10131i64, 11264i64, 11775i64, 11904i64, 12287i64, 12292i64, 12295i64, 12321i64, 12335i64, 12337i64, 12351i64,
+    12352i64, 55295i64, 63744i64, 64829i64, 64832i64, 64975i64, 65008i64, 65092i64, 65095i64, 65533i64 ];
+
+pub func:is_letter = bool(int64:v) pure never fails {
+    if (v >= 65536i64) { pass v < 983040i64 && (v & 65535i64) <= 65533i64; }
+    for (int64:i in 0i64...31i64) { if (v <= LETTERS[2i64 * i + 1i64]) { pass v >= LETTERS[2i64 * i]; } }
+    pass false;
+};
+
+// An accent and its like needs a letter before it.
+pub func:is_accent = bool(int64:v) pure never fails { pass v >= 768i64 && v <= 879i64 || v >= 7616i64 && v <= 7679i64 || v >= 8400i64 && v <= 8447i64 || v >= 65056i64 && v <= 65071i64; };
+
+// How many bytes the character outside ASCII at `p` has, if it's one for a name. Otherwise 0.
+pub func:letter_at = int64(Session->:s, int64:p) never fails {
+    Unit:u = raw utf8_at(s, p);
+    pass is (u.code_point && raw is_letter(u.value)) : u.next - p : 0i64;
+};
+
+func:in_hex = string(int64:v) never fails {
+    string:DIGITS = "0123456789ABCDEF";
+    string:t = "";
+    int64:left = v;
+    for (int64:i in 0i64...6i64) {
+        if (i >= 4i64 && left == 0i64) { break; }
+        t = (string_slice(DIGITS, left & 15i64, (left & 15i64) + 1i64) ?| "") + t;
+        left = left >> 4i64;
+    }
+    pass t;
+};
+
+// --- names that look the same and aren't -----------------------------------------------------------------------
+
+// `n` hexadecimal digits of `t` from `at` on.
+func:read_hex = int64(string:t, int64:at, int64:n) never fails {
+    int64:v = 0i64;
+    for (int64:i in at...at + n) { uint8:c = t.ptr[i]; v = v * 16i64 + ((is (c <= 57u8) : c - 48u8 : c - 87u8) => int64); }
+    pass v;
+};
+
+func:is_never = bool(int64:v) never fails {
+    int64:low = 0i64;
+    int64:high = NEVER_COUNT;
+    while (low < high) decreases high - low {
+        int64:mid = (low + high) / 2i64;
+        int64:row = mid / NEVER_IN_LINE;
+        int64:at = (mid % NEVER_IN_LINE) * 10i64;
+        if (v < raw read_hex(NEVER[row], at, 5i64)) { high = mid; }
+        else if (v > raw read_hex(NEVER[row], at + 5i64, 5i64)) { low = mid + 1i64; }
+        else { pass true; }
+    }
+    pass false;
+};
+
+// 0 for a character that stands for itself.
+func:class_of = int64(int64:v) never fails {
+    if (v < 768i64) { pass 0i64; }
+    int64:low = 0i64;
+    int64:high = CLASSES_COUNT;
+    while (low < high) decreases high - low {
+        int64:mid = (low + high) / 2i64;
+        int64:row = mid / CLASSES_IN_LINE;
+        int64:at = (mid % CLASSES_IN_LINE) * 12i64;
+        if (v < raw read_hex(CLASSES[row], at, 5i64)) { high = mid; }
+        else if (v > raw read_hex(CLASSES[row], at + 5i64, 5i64)) { low = mid + 1i64; }
+        else { pass raw read_hex(CLASSES[row], at + 10i64, 2i64); }
+    }
+    pass 0i64;
+};
+
+// Is there one character for these two?
+func:are_one = bool(int64:a, int64:b) never fails {
+    // Korean syllables, which are put together from up to three parts
+    if (a >= 4352i64 && a <= 4370i64 && b >= 4449i64 && b <= 4469i64) { pass true; }
+    if (a >= 44032i64 && a <= 55203i64 && (a - 44032i64) % 28i64 == 0i64 && b >= 4520i64 && b <= 4546i64) { pass true; }
+    int64:low = 0i64;
+    int64:high = PAIRS_COUNT;
+    int64:wanted = (a << 20i64) + b;
+    while (low < high) decreases high - low {
+        int64:mid = (low + high) / 2i64;
+        int64:row = mid / PAIRS_IN_LINE;
+        int64:here = raw read_hex(PAIRS[row], (mid % PAIRS_IN_LINE) * 10i64, 10i64);
+        if (wanted == here) { pass true; }
+        if (wanted < here) { high = mid; } else { low = mid + 1i64; }
+    }
+    pass false;
+};
+
+fixed string:NORMAL = " normalized ";
+
+// The name `sym` has characters outside ASCII. Unicode can have more than one way to write what looks like one name, and to C those are different names.
+// So GCC tells of any that isn't as NFC has it, with one character for a letter and its accent if there's one.
+pub func:check_normal = NIL(Session->:s, SymId:sym, Loc:loc) never fails {
+    int64:p = s.syms[sym.i].at;
+    int64:stop = p + s.syms[sym.i].len;
+    int64:before = 0i64;                // the last character that stands for itself
+    int64:last = 0i64;                  // the class of the one before this
+    bool:normal = true;
+    while (p < stop && normal) decreases stop - p {
+        Unit:u = raw utf8_at(s, p);
+        int64:class = raw class_of(u.value);
+        if (class != 0i64 && last > class || raw is_never(u.value)) { normal = false; }
+        if ((last == 0i64 || last < class) && raw are_one(before, u.value)) { normal = false; }
+        if (class == 0i64) { before = u.value; }
+        last = class;
+        p = u.next;
+    }
+    if (!normal) { drop warn_as(s, loc, NORMAL, LEX + 71i64, `"&{raw name_of(s, sym)}" isn't in Unicode's normal form (NFC), so another name can look just like it`); }
+    pass NIL;
+};
+
+// --- text that isn't UTF-8 -------------------------------------------------------------------------------------
+
+fixed string:NO_UTF8 = " invalid-utf8 ";
+
+// How many bytes from `p` on are a character of UTF-8, or 0.
+func:good_utf8 = int64(Session->:s, int64:p) never fails {
+    uint8:c = s.text[p];
+    if (c < 128u8) { pass 1i64; }
+    Unit:u = raw utf8_at(s, p);
+    int64:n = u.next - p;
+    if (!u.code_point || u.value > 1114111i64 || u.value >= 55296i64 && u.value <= 57343i64) { pass 0i64; }
+    pass is (n == 2i64 && u.value < 128i64 || n == 3i64 && u.value < 2048i64 || n == 4i64 && u.value < 65536i64) : 0i64 : n;
+};
+
+// For what's in a comment, a string or a name: compilers take any bytes there, and -Winvalid-utf8 tells of them.
+pub func:check_utf8 = NIL(Session->:s, int64:from, int64:stop) never fails {
+    if (s.now.file.i == 0i64 || !(raw is_asked(s, raw loc_in_file(s.now.file, from - s.files[s.now.file.i].at), NO_UTF8))) { pass NIL; }
+    int64:p = from;
+    while (p < stop) decreases stop - p {
+        int64:n = raw good_utf8(s, p);
+        if (n > 0i64) { p += n; continue; }
+        // as many as were meant to be one
+        int64:meant = is (s.text[p] >= 240u8) : 4i64 : (is (s.text[p] >= 224u8) : 3i64 : (is (s.text[p] >= 192u8) : 2i64 : 1i64));
+        n = 1i64;
+        while (n < meant && p + n < stop && (s.text[p + n] & 192u8) == 128u8) decreases meant - n { n += 1i64; }
+        string:text = "";
+        for (int64:i in p...p + n) { text = text + "<" + (string_slice(raw in_hex(s.text[i] => int64), 2i64, 4i64) ?| "") + ">"; }
+        drop warn_as(s, raw loc_in_file(s.now.file, p - s.files[s.now.file.i].at), NO_UTF8, LEX + 72i64, `&{text} is no character of UTF-8`);
+        p += n;
+    }
+    pass NIL;
+};
+
+// What the parser has no use for: a character that starts no token of C.
+pub func:tell_stray = NIL(Session->:s, Token:t) never fails {
+    uint8:c = s.text[t.at];
+    if (c == 34u8 || c == 39u8) { pass raw err(s, t.loc, LEX + 69i64, is (c == 34u8) : "there's no \" to close this one" : "there's no ' to close this one"); }
+    if (c < 128u8) {
+        if (t.len > 1i64) { pass NIL; }                 // a raw string, and what's wrong with it has been said
+        pass raw err(s, t.loc, LEX + 69i64, `C has no use for a "&{raw spelling(s, t)}" here`);
+    }
+    Unit:u = raw utf8_at(s, t.at);
+    if (!u.code_point) { pass raw err(s, t.loc, LEX + 69i64, "this byte is no character: the file isn't UTF-8 here"); }
+    int64:v = u.value;
+    string:name = "U+" + raw in_hex(v);
+    if (v == 8220i64 || v == 8221i64 || v == 8222i64 || v == 8243i64 || v == 171i64 || v == 187i64) { pass raw err(s, t.loc, LEX + 69i64, `this quote is &{name}, and the one that C has is "`); }
+    if (v == 8216i64 || v == 8217i64 || v == 8218i64 || v == 8242i64) { pass raw err(s, t.loc, LEX + 69i64, `this quote is &{name}, and the one that C has is '`); }
+    if (v >= 8208i64 && v <= 8213i64 || v == 8722i64) { pass raw err(s, t.loc, LEX + 69i64, `this dash is &{name}, and the one that C has is -`); }
+    if (v == 160i64 || v >= 8192i64 && v <= 8202i64 || v == 8239i64 || v == 8287i64 || v == 12288i64 || v == 65279i64) {
+        pass raw err(s, t.loc, LEX + 69i64, `here is &{name}, which looks like a blank but isn't one to C`);
+    }
+    pass raw err(s, t.loc, LEX + 69i64, `&{name} can only be in a string, a character or a comment`);
+};

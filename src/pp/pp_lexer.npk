@@ -7,10 +7,13 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../contracts/source.npk".*;
+use "../lex/literals.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "../source/source_map.npk".*;
+use "./bidi.npk".*;
+use "./letters.npk".*;
 
 pub func:is_digit = bool(uint8:c) pure never fails { pass c >= 48u8 && c <= 57u8; };
 
@@ -26,10 +29,25 @@ pub func:here = Loc(Session->:s, int64:at) never fails {
     pass raw loc_in_file(s.now.file, at - s.files[s.now.file.i].at);
 };
 
+// A comment, a string or a name goes from `from` to `stop`: does it have characters that aren't what they look like?
+func:check_text = NIL(Session->:s, int64:from, int64:stop, bool:comment) never fails {
+    drop check_turns(s, from, stop, comment);
+    if (s.opt.wishes.count > 0i64) { pass raw check_utf8(s, from, stop); }
+    pass NIL;
+};
+
 func:made = Token(Session->:s, Tok:kind, int64:flags, SymId:sym, int64:at, int64:len) never fails {
     s.now.pos = at + len;
     s.now.bol = false;
     pass Token{ kind: kind, flags: flags, sym: sym, at: at, len: len, loc: raw here(s, at) };
+};
+
+// `//` is no comment to C90. That's said once for a file, and never for the system's.
+func:tell_slashes = NIL(Session->:s, Loc:loc) never fails {
+    if (raw is_systems(s, loc)) { pass NIL; }
+    s.slashed = s.now.file;
+    if (s.opt.c89 && !s.opt.gnu) { pass raw err(s, loc, LEX + 64i64, "C90 has no comments with \"//\""); }
+    pass raw tell_newer(s, 9i64, loc, LEX + 64i64, "a comment with \"//\"");
 };
 
 // `\u1234` or `\U12345678` at `p`: how long it is, or 0.
@@ -37,12 +55,36 @@ func:universal = int64(Session->:s, int64:p) never fails {
     if (s.text[p] != 92u8) { pass 0i64; }
     int64:n = 0i64;
     if (s.text[p + 1i64] == 117u8) { n = 4i64; }
+    if (n == 4i64 && s.text[p + 2i64] == 123u8) {
+        // C2y's `\\u{1234}`
+        Braced:b = raw braced_at(s, p + 3i64, 16i64);
+        pass is (b.fine && !b.large) : b.next - p : 0i64;
+    }
     if (s.text[p + 1i64] == 85u8) { n = 8i64; }
     for (int64:i in 0i64...n) {
         uint8:c = s.text[p + 2i64 + i];
         if (!(raw is_digit(c) || c >= 97u8 && c <= 102u8 || c >= 65u8 && c <= 70u8)) { pass 0i64; }
     }
     pass is (n == 0i64) : 0i64 : n + 2i64;
+};
+
+func:number_of = uint32(Session->:s, int64:p, int64:n) never fails {
+    uint32:v = 0u32;
+    for (int64:i in p + 2i64...p + n) {
+        uint8:c = s.text[i];
+        if (c == 123u8 || c == 125u8) { continue; }
+        v = v * 16u32 + ((is (raw is_digit(c)) : c - 48u8 : (c | 32u8) - 87u8) => uint32);
+    }
+    pass v;
+};
+
+// Can the character that's written as a number at `p` be in a name?
+func:check_letter = NIL(Session->:s, int64:p, int64:n, bool:first) never fails {
+    int64:v = raw number_of(s, p, n) => int64;
+    string:text = raw text_of(s, p, n);
+    if (!(raw is_letter(v)) && v != 36i64) { pass raw err(s, raw here(s, p), LEX + 70i64, `&{text} is no letter, so it can't be in a name`); }
+    if (first && raw is_accent(v)) { pass raw err(s, raw here(s, p), LEX + 70i64, `&{text} goes with the letter before it, so no name starts with it`); }
+    pass NIL;
 };
 
 // A character as UTF-8.
@@ -56,17 +98,13 @@ pub func:push_character = NIL(List<uint8>->:to, uint32:v) never fails {
 };
 
 // The name from `at` to `stop`, with a letter that's written as `\\u1234` as itself. Both are the same name.
-func:with_letters = string(Session->:s, int64:at, int64:stop) never fails {
+pub func:with_letters = string(Session->:s, int64:at, int64:stop) never fails {
     List<uint8>:b = raw list_init::<uint8>(stop - at);
     int64:p = at;
     while (p < stop) decreases stop - p {
         int64:n = raw universal(s, p);
         if (n == 0i64) { drop list_push(@b, s.text[p]); p += 1i64; continue; }
-        uint32:v = 0u32;
-        for (int64:i in p + 2i64...p + n) {
-            uint8:c = s.text[i];
-            v = v * 16u32 + ((is (raw is_digit(c)) : c - 48u8 : (c | 32u8) - 87u8) => uint32);
-        }
+        uint32:v = raw number_of(s, p, n);
         p += n;
         drop push_character(@b, v);
     }
@@ -97,6 +135,7 @@ func:quoted = Token(Session->:s, int64:flags, int64:at, int64:quote_at) never fa
         }
         pass raw made(s, Tok.Other, flags, NO_SYM, at, quote_at + 1i64 - at);
     }
+    if (!s.keep_unknown) { drop check_text(s, quote_at, stop, false); }
     pass raw made(s, is (single) : Tok.Char : Tok.Str, flags, NO_SYM, at, stop - at);
 };
 
@@ -115,76 +154,106 @@ func:is_raw_prefix = bool(Session->:s, int64:at, int64:len) never fails {
     pass len == 1i64 || len == 2i64 && (c == 76u8 || c == 117u8 || c == 85u8) || len == 3i64 && c == 117u8 && s.text[at + 1i64] == 56u8;
 };
 
-// R"mark(...)mark", which can go over lines. Nothing in it is an escape, and a \ at the end of a line stays there: the text has such lines joined, and where
-// that was is known by where its lines begin. The whole of it is put at the end of the text then, as it was.
+// What can be in the mark of a raw string: most of ASCII, but no blanks, and none of ( ) \ @ $ `
+func:in_mark = bool(uint8:c) pure never fails {
+    pass c > 32u8 && c < 127u8 && c != 40u8 && c != 41u8 && c != 92u8 && c != 64u8 && c != 36u8 && c != 96u8;
+};
+
+// R"mark(...)mark", which can go over lines. Nothing in it is an escape, and it's the text as the file has it: a \ at the end of a line stays there, and so
+// does a trigraph. The session has the text with its lines joined. So the string is written once more, at the end of that, and stays there if it isn't the same.
 func:raw_string = Token(Session->:s, int64:flags, int64:at, int64:quote) never fails {
-    int64:mark = 0i64;
-    while (mark < 17i64 && s.text[quote + 1i64 + mark] != 40u8) decreases 17i64 - mark {
-        uint8:c = s.text[quote + 1i64 + mark];
-        if (c == 32u8 || c == 41u8 || c == 92u8 || c >= 9u8 && c <= 13u8) { mark = 16i64; }
-        mark += 1i64;
-    }
-    if (mark >= 17i64) {
-        if (!s.keep_unknown) { drop err(s, raw here(s, quote), LEX + 33i64, "between the quote of a raw string and its ( there can be 16 characters at most, and no blank, \\ or )"); }
-        pass raw made(s, Tok.Other, flags, NO_SYM, at, quote + 1i64 - at);
-    }
-    int64:p = quote + mark + 2i64;
-    int64:stop = 0i64;
-    while (p < s.now.stop && stop == 0i64) decreases s.now.stop - p {
-        if (s.text[p] == 41u8 && s.text[p + 1i64 + mark] == 34u8) {
-            bool:same = true;
-            for (int64:i in 0i64...mark) { if (s.text[p + 1i64 + i] != s.text[quote + 1i64 + i]) { same = false; } }
-            if (same) { stop = p + mark + 2i64; }
-        }
-        p += 1i64;
-    }
-    if (stop == 0i64) {
-        if (!s.keep_unknown) { drop err(s, raw here(s, quote), LEX + 34i64, "this raw string is never closed"); }
-        pass raw made(s, Tok.Other, flags, NO_SYM, at, s.now.stop - 1i64 - at);
-    }
-    // Were any of its lines joined?
-    bool:joined = false;
-    if (s.now.file.i != 0i64) {
-        int64:base = s.files[s.now.file.i].at;
-        int64:first = s.files[s.now.file.i].first_line;
-        int64:low = first;
-        int64:high = first + s.files[s.now.file.i].line_count;
-        while (low < high) decreases high - low { int64:mid = low + (high - low) / 2i64; if (s.lines[mid] + base <= at) { low = mid + 1i64; } else { high = mid; } }
-        int64:line = low;
-        int64:end_of_lines = first + s.files[s.now.file.i].line_count;
-        for (int64:k in line...end_of_lines) { if (s.lines[k] + base >= stop) { break; } if (s.text[s.lines[k] + base - 1i64] != 10u8) { joined = true; } }
-        if (joined) {
-            int64:to = s.text.count;
-            int64:k = line;
-            for (int64:i in at...stop) {
-                while (k < end_of_lines && s.lines[k] + base == i) unbounded {
-                    if (s.text[i - 1i64] != 10u8) { drop list_push(@s.text, 92u8); drop list_push(@s.text, 10u8); }
-                    k += 1i64;
-                }
-                drop list_push(@s.text, s.text[i]);
+    int64:to = s.text.count;
+    int64:base = is (s.now.file.i == 0i64) : 0i64 : s.files[s.now.file.i].at;
+    int64:line = is (s.now.file.i == 0i64) : 0i64 : s.files[s.now.file.i].first_line;       // the first that starts after the quote
+    int64:lines = is (s.now.file.i == 0i64) : 0i64 : line + s.files[s.now.file.i].line_count;
+    int64:high = lines;
+    while (line < high) decreases high - line { int64:mid = line + (high - line) / 2i64; if (s.lines[mid] + base <= quote) { line = mid + 1i64; } else { high = mid; } }
+    int64:sign = s.trigraphs.count;                                                         // and the first trigraph
+    while (sign > 0i64 && s.trigraphs[sign - 1i64].at > quote) decreases sign { sign -= 1i64; }
+    for (int64:i in at..quote) { drop list_push(@s.text, s.text[i]); }
+    int64:begins = s.text.count;
+    int64:mark = -1i64;                     // how long it is, once the ( after it was read
+    bool:same = true;
+    int64:p = quote + 1i64;
+    while (p < s.now.stop) decreases s.now.stop - p {
+        int64:had = s.text.count;
+        bool:ended = s.text[p - 1i64] == 10u8;          // the first line that starts here comes after a newline
+        while (line < lines && s.lines[line] + base <= p) decreases lines - line {
+            if (ended) { ended = false; } else {
+                same = false;
+                if (sign < s.trigraphs.count && s.trigraphs[sign].line == line) {
+                    drop list_push(@s.text, 63u8);
+                    drop list_push(@s.text, 63u8);
+                    drop list_push(@s.text, 47u8);
+                    sign += 1i64;
+                } else { drop list_push(@s.text, 92u8); }
+                drop list_push(@s.text, 10u8);
             }
-            Token:t = raw made(s, Tok.Str, flags, NO_SYM, at, stop - at);
-            t.at = to;
-            t.len = s.text.count - to;
-            drop list_push(@s.text, 10u8);
+            line += 1i64;
+        }
+        if (sign < s.trigraphs.count && s.trigraphs[sign].at == p) {
+            same = false;
+            drop list_push(@s.text, 63u8);
+            drop list_push(@s.text, 63u8);
+            drop list_push(@s.text, s.trigraphs[sign].last);
+            sign += 1i64;
+        } else { drop list_push(@s.text, s.text[p]); }
+        p += 1i64;
+        int64:n = s.text.count;
+        if (mark >= 0i64) {
+            if (s.text[n - 1i64] != 34u8 || n - begins < 2i64 * mark + 3i64 || s.text[n - mark - 2i64] != 41u8) { continue; }
+            bool:closes = true;
+            for (int64:i in 0i64...mark) { if (s.text[begins + i] != s.text[n - mark - 1i64 + i]) { closes = false; } }
+            if (!closes) { continue; }
+            if (same) { drop list_truncate(@s.text, to); } else { drop list_push(@s.text, 10u8); }
+            if (!s.keep_unknown) { drop check_text(s, quote, p, false); }
+            Token:t = raw made(s, Tok.Str, flags, NO_SYM, at, p - at);
+            if (!same) { t.at = to; t.len = n - to; }
             pass t;
         }
+        bool:opens = s.text[n - 1i64] == 40u8;
+        int64:marked = is (opens) : n - 1i64 : n;
+        bool:fine = marked - begins <= 16i64;
+        for (int64:i in had...marked) { if (!(raw in_mark(s.text[i]))) { fine = false; } }
+        if (opens && fine) { mark = marked - begins; }
+        if (!fine) {
+            drop list_truncate(@s.text, to);
+            if (!s.keep_unknown) { drop err(s, raw here(s, quote), LEX + 33i64, "between the quote of a raw string and its ( there can be 16 characters at most, and no blank, \\, ), @, $ or `"); }
+            pass raw made(s, Tok.Other, flags, NO_SYM, at, quote + 1i64 - at);
+        }
     }
-    pass raw made(s, Tok.Str, flags, NO_SYM, at, stop - at);
+    drop list_truncate(@s.text, to);
+    if (!s.keep_unknown) { drop err(s, raw here(s, quote), LEX + 34i64, "this raw string is never closed"); }
+    pass raw made(s, Tok.Other, flags, NO_SYM, at, s.now.stop - 1i64 - at);
 };
 
 func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
     uint64:h = HASH_START;
     int64:p = at;
     bool:numbered = false;                      // some letter is written as a number
+    bool:foreign = false;                       // or some isn't in ASCII
     while (true) unbounded {                    // the text ends with a newline
         uint8:c = s.text[p];
+        if (c == 36u8 && s.opt.c89 && !s.opt.assembly && !s.opt.no_dollars) { drop tell_extension(s, raw here(s, at), LEX + 65i64, "C has no `$` in a name"); }
+        if (c >= 128u8 && !s.opt.assembly) {
+            int64:n = raw letter_at(s, p);
+            if (n == 0i64 || p == at && raw is_accent((raw utf8_at(s, p)).value)) { break; }
+            for (int64:i in 0i64...n) { h = raw hash_byte(h, s.text[p + i]); }
+            p += n;
+            foreign = true;
+            continue;
+        }
         if (raw in_name(c) && !(c == 36u8 && (s.opt.assembly || s.opt.no_dollars))) { h = raw hash_byte(h, c); p += 1i64; continue; }
         if (c != 92u8) { break; }
         int64:n = raw universal(s, p);
         if (n == 0i64) { break; }
+        if (!s.keep_unknown) { drop check_letter(s, p, n, p == at); }
         numbered = true;
         p += n;
+    }
+    if (p == at) {
+        if (s.opt.wishes.count > 0i64 && !s.keep_unknown) { drop check_utf8(s, at, (raw utf8_at(s, at)).next); }
+        pass raw made(s, Tok.Other, flags, NO_SYM, at, (raw utf8_at(s, at)).next - at);        // no letter at all
     }
     uint8:next = s.text[p];
     // GCC has R"(...)" in GNU's modes from C99 on.
@@ -199,7 +268,8 @@ func:name_token = Token(Session->:s, int64:flags, int64:at) never fails {
     SymId:sym = NO_SYM;
     if (numbered) { sym = raw intern(s, raw with_letters(s, at, p)); } else { sym = raw intern_hashed(s, at, p - at, h); }
     Token:t = raw made(s, Tok.Ident, flags, sym, at, p - at);
-    if (!s.keep_unknown) { drop check_poison(s, t); }
+    if (!s.keep_unknown) { drop check_poison(s, t); drop check_text(s, at, p, false); }
+    if ((foreign || numbered) && !s.keep_unknown) { drop check_normal(s, sym, t.loc); }
     pass t;
 };
 
@@ -208,6 +278,7 @@ func:number_token = Token(Session->:s, int64:flags, int64:at) never fails {
     int64:p = at + 1i64;
     while (true) unbounded {                    // the text ends with a newline
         uint8:c = s.text[p];
+        if (c >= 128u8 && !s.opt.assembly) { int64:n = raw letter_at(s, p); if (n == 0i64) { break; } p += n; continue; }
         if (raw in_name(c) || c == 46u8) {
             p += 1i64;
             uint8:sign = s.text[p];
@@ -305,6 +376,7 @@ func:comment_token = Token(Session->:s, int64:flags, int64:at) never fails {
     int64:q = at + 2i64;
     while (q < s.now.stop && !(is (long) : s.text[q] == 42u8 && s.text[q + 1i64] == 47u8 : s.text[q] == 10u8)) decreases s.now.stop - q { q += 1i64; }
     if (long && q >= s.now.stop) { drop err(s, raw here(s, at), LEX + 2i64, "this comment is never closed"); }
+    drop check_text(s, at, q, true);
     pass raw made(s, Tok.Comment, flags, NO_SYM, at, is (q >= s.now.stop) : s.now.stop - at : q - at + (is (long) : 2i64 : 0i64));
 };
 
@@ -322,6 +394,7 @@ func:skip_blank = Blank(Session->:s, int64:from, int64:given) never fails {
         }
         else if (s.opt.comments && !s.in_directive && raw at_comment(s, p)) { break; }
         else if (c == 47u8 && s.text[p + 1i64] == 42u8) {
+            int64:starts = p;
             int64:q = p + 2i64;
             while (q < s.now.stop && !(s.text[q] == 42u8 && s.text[q + 1i64] == 47u8)) decreases s.now.stop - q {
                 if (s.text[q] == 47u8 && s.text[q + 1i64] == 42u8 && raw is_asked(s, raw here(s, q), IN_COMMENT)) { drop warn_as(s, raw here(s, q), IN_COMMENT, LEX + 60i64, `there's a "/*" in this comment, so one before it may not be closed`); }
@@ -331,12 +404,15 @@ func:skip_blank = Blank(Session->:s, int64:from, int64:given) never fails {
                 drop err(s, raw here(s, p), LEX + 2i64, "this comment is never closed");
                 p = s.now.stop;
             } else { p = q + 2i64; }
+            drop check_text(s, starts, q, true);
             flags |= AFTER_WS;
         }
         // `a //**/ b` divides in C90, which has only the other kind.
         else if (c == 47u8 && s.text[p + 1i64] == 47u8 && !(s.opt.c89 && !s.opt.gnu && s.text[p + 2i64] == 42u8)) {
             int64:starts = p;
+            if ((s.opt.wishes.count > 0i64 || s.opt.c89 && !s.opt.gnu) && s.now.file.i != s.slashed.i) { drop tell_slashes(s, raw here(s, p)); }
             while (s.text[p] != 10u8 && p < s.now.stop) decreases s.now.stop - p { p += 1i64; }
+            drop check_text(s, starts, p, true);
             if ((s.opt.wishes.count > 0i64 || s.changes.count > 0i64) && s.now.file.i != 0i64 && raw is_asked(s, raw here(s, starts), IN_COMMENT) && (raw place_of(s, raw here(s, p))).physical != (raw place_of(s, raw here(s, starts))).physical) {
                 drop warn_as(s, raw here(s, starts), IN_COMMENT, LEX + 61i64, `a "\\" at the end of this comment makes the next line a part of it`);
             }

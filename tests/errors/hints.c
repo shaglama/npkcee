@@ -11,8 +11,8 @@ void *m2(void) __attribute__((assume_aligned(16, 4)));
 void f3(void) { for (int i = 0, g(void); i < 3; i++) ; } //~ warning SYN-056
 void f4(...); //~ warning SYN-044
 int v[4], x;
-__asm__ volatile("nop");
-void f5(void) { __asm__("" :: "m"(({ int k = x; k; }))); } //~ warning SYN-051
+__asm__ volatile("nop"); //~ error SYN-054
+void f5(void) { __asm__("" :: "m"(({ int k = x; k; }))); } //~ warning SYN-051 warning SYN-103
 __attribute__((interrupt)) int i1(struct frame *f) { return 1; } //~ error TYP-344
 __attribute__((interrupt)) void i2(int f) { } //~ error TYP-344
 void f1(void) { i3(0, 1); } //~ error TYP-343

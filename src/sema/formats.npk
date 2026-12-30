@@ -19,6 +19,8 @@ use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
 use "../source/warnings.npk".*;
 use "./convert.npk".*;
+use "./doubts.npk".*;
+use "./library.npk".*;
 use "./settled.npk".*;
 use "./types.npk".*;
 
@@ -317,7 +319,24 @@ func:shown = NIL(Session->:s, Course->:r, Expr:call) never fails {
     else if (c == 112i64) { want = raw pointer_to(s, raw plain(T_VOID)); }
     else if (c == 110i64) { want = raw pointer_to(s, raw whole(z, false)); }
     if (number < 0i64) { r.counted = true; }
-    pass raw compare(s, r, raw argument(s, r, call, number, want), want);
+    ExprId:e = raw argument(s, r, call, number, want);
+    if (c == 115i64 && e.i != 0i64) { drop check_text(s, r, call, e); }
+    pass raw compare(s, r, e, want);
+};
+
+// `sprintf(t, "%s", t)` reads what it's writing. And there has to be something to show.
+func:check_text = NIL(Session->:s, Course->:r, Expr:call, ExprId:e) never fails {
+    if (raw is_null_here(s, e)) {
+        string:names = " format-overflow format all ";
+        if (raw is_asked(s, r.loc, names)) { drop warn_as(s, r.loc, names, TYP + 368i64, `"&{raw as_written(s, r)}" in this format shows a text, and here's a null pointer for it`); }
+        pass NIL;
+    }
+    Expr:f = s.exprs[call.a.i];
+    if (f.op != EOp.AddrOf || s.exprs[f.a.i].op != EOp.Fun || call.count < 2i64) { pass NIL; }
+    SymId:name = s.decls[s.exprs[f.a.i].n].name;
+    if (!(raw sym_reads(s, name, "sprintf")) && !(raw sym_reads(s, name, "snprintf"))) { pass NIL; }
+    if (!(raw same_expression(s, raw bare_pointer(s, e), raw bare_pointer(s, s.elist[call.n])))) { pass NIL; }
+    pass raw warn_as(s, r.loc, " restrict all ", TYP + 302i64, `"&{raw as_written(s, r)}" reads the text that "&{raw name_of(s, name)}" is writing: both are in the same place`);
 };
 
 // After a `%` of a scanf.

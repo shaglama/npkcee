@@ -13,6 +13,7 @@ use "../sema/linker_names.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "./unused.npk".*;
 
 // The answer is for close_scope.
@@ -65,7 +66,7 @@ pub func:back_to_scope = NIL(Session->:s, int64:mark, int64:depth) never fails {
 
 // From here to the end of scope `scope` there's no jumping in from outside.
 pub func:open_reach = NIL(Session->:s, int64:scope, bool:in_expression) never fails {
-    drop list_push(@s.reaches, Reach{ outer: s.reach, scope: scope, in_expression: in_expression });
+    drop list_push(@s.reaches, Reach{ outer: s.reach, scope: scope, in_expression: in_expression, by_defer: false });
     s.reach = s.reaches.count - 1i64;
     pass NIL;
 };
@@ -80,6 +81,7 @@ pub func:is_reached = bool(Session->:s, int64:from, int64:to) never fails {
 pub func:check_jump = NIL(Session->:s, int64:from, int64:to, Loc:loc) never fails {
     if (raw is_reached(s, from, to)) { pass NIL; }
     if (s.reaches[to].in_expression) { pass raw err(s, loc, SYN + 55i64, "this jumps into a block that's in an expression"); }
+    if (s.reaches[to].by_defer) { pass raw err(s, loc, SYN + 55i64, "this jumps past a `defer`, to where that would have to be done"); }
     pass raw err(s, loc, SYN + 55i64, "this jumps past the declaration of something whose length depends on a variable");
 };
 
@@ -161,7 +163,7 @@ pub func:declare_here = DeclId(Session->:s, Decl:new) never fails {
     if (was.i != 0i64 && !(raw is_bad(s.decls[was.i].ty))) {        // a bad one has been told of
         Decl:o = s.decls[was.i];
         if (o.kind == DKind.Typedef && new.kind == DKind.Typedef) {
-            if (raw same(o.ty, new.ty) && !(raw is_modified(s, o.ty))) { pass was; }
+            if (raw same(o.ty, new.ty) && !(raw is_modified(s, o.ty))) { drop tell_newer(s, 11i64, new.loc, SYN + 102i64, "the same typedef twice"); pass was; }
             if (o.ty.t.i == new.ty.t.i && (o.ty.q & ~Q_ALIGN) == (new.ty.q & ~Q_ALIGN) && !(raw is_modified(s, o.ty))) {
                 // GNU lets another say more of its alignment, and goes by the largest.
                 if ((new.ty.q & Q_ALIGN) > (o.ty.q & Q_ALIGN)) { s.decls[was.i].ty = new.ty; }
@@ -219,6 +221,11 @@ pub func:keep_words = NIL(Decl->:to, Decl:from) never fails {
     if (from.format != 0i64) { to.format = from.format; }
     if (from.format_arg != 0i64) { to.format_arg = from.format_arg; }
     to.nonnull = to.nonnull | from.nonnull;
+    to.attrs = to.attrs | from.attrs;
+    to.attrs_too = to.attrs_too | from.attrs_too;
+    if (to.promises < 0i64) { to.promises = from.promises; }
+    to.alone = to.alone | from.alone;
+    to.frees = to.frees || from.frees;
     to.no_string = to.no_string || from.no_string;
     to.says_signed = to.says_signed || from.says_signed;
     if (from.sentinel != 0i64) { to.sentinel = from.sentinel; }
@@ -286,6 +293,21 @@ func:keep = NIL(Session->:s, Decl->:to, Decl:from) never fails {
     pass NIL;
 };
 
+fixed string:MIXED = " enum-int-mismatch all ";
+
+// Has one of these an enum where the other has the integer that it's stored as?
+func:enum_beside = bool(Session->:s, QT:a, QT:b) never fails {
+    if (a.t.i == b.t.i) { pass false; }
+    TypeDesc:x = raw desc(s, a);
+    TypeDesc:y = raw desc(s, b);
+    if ((x.kind == TKind.Enum) != (y.kind == TKind.Enum)) { pass true; }
+    if (x.kind != y.kind || x.kind != TKind.Function && x.kind != TKind.Pointer && x.kind != TKind.Array) { pass false; }
+    if (raw enum_beside(s, x.elem, y.elem)) { pass true; }
+    if (x.kind != TKind.Function || x.proto == Proto.Open || y.proto == Proto.Open || x.count != y.count) { pass false; }
+    for (int64:i in 0i64...x.count) { if (raw enum_beside(s, s.params[x.first + i], s.params[y.first + i])) { pass true; } }
+    pass false;
+};
+
 // A function, or a variable that has linkage: every declaration of it is about the same
 // thing, wherever it stands. `new.linkage` is what this one says, and None when it says
 // neither `static` nor anything that settles it.
@@ -331,6 +353,10 @@ pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
         s.decls[was.i].ty = new.ty;
     }
     else {
+        if (raw enum_beside(s, o.ty, new.ty) && raw is_asked(s, new.loc, MIXED)) {
+            drop warn_as(s, new.loc, MIXED, TYP + 386i64, `"&{name}" was a "&{raw type_text(s, o.ty)}", and here it's a "&{raw type_text(s, new.ty)}": whether an enum is that is the compiler's choice`);
+            drop note_first(s, was);
+        }
         QT:one = raw composite(s, o.ty, new.ty);
         s.decls[was.i].ty = one;
     }

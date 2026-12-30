@@ -20,10 +20,12 @@ use "../sema/room.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
 use "../source/warnings.npk".*;
+use "./ways.npk".successors;
 
 #[derive(Copy)]
-pub enum:Ground = { Unknown; Own; Lasting; Text; Heap; Several; };          // a function's own variable, one that stays, a string, what malloc gave
+pub enum:Ground = { Unknown; Own; Lasting; Text; Heap; Made; Several; };          // a function's own variable, one that stays, a string, what malloc gave
 
 #[derive(Copy)]
 pub struct:Aim = {
@@ -33,9 +35,10 @@ pub struct:Aim = {
     bool:exact;             // that's known: v[i] isn't
     bool:held;              // the pointer was in a variable in between, or a function gave it
     int64:decl;             // the variable, if it's one
+    int64:maker;            // or the function that gave it
 };
 
-fixed Aim:NOWHERE = Aim{ ground: Ground.Unknown, size: -1i64, offset: 0i64, exact: false, held: false, decl: 0i64 };
+fixed Aim:NOWHERE = Aim{ ground: Ground.Unknown, size: -1i64, offset: 0i64, exact: false, held: false, decl: 0i64, maker: 0i64 };
 
 // What's put in each of the function's slots, and which ones anyone can write to who has their address.
 struct:Kept = { int64:slot; int64:value; };
@@ -79,6 +82,23 @@ pub func:new_trail = Trail(Session->:s) never fails {
 
 func:is_known_number = bool(Session->:s, int64:v) never fails { pass s.cir.ins[v].op == IOp.Const && s.cir.ins[v].v <= 1073741824u128; };
 
+// The C library's functions that give something back that others made: a name, and then those. A header can say it too, and does for newer versions of GCC.
+fixed string[3]:PAIRED = [ " fclose fopen fopen64 fdopen freopen freopen64 fmemopen open_memstream tmpfile tmpfile64 ", " pclose popen ", " closedir opendir fdopendir " ];
+
+// Which of them this name is in, or -1. With `gives_back` it has to be the first there.
+func:paired = int64(Session->:s, int64:d, bool:gives_back) never fails {
+    if (d <= 0i64 || s.decls[d].linkage != Linkage.External || !((raw place_of(s, s.decls[d].loc)).system)) { pass -1i64; }
+    string:it = " " + raw name_of(s, s.decls[d].name) + " ";
+    for (int64:i in 0i64...3i64) {
+        for (int64:k in 0i64..PAIRED[i].len - it.len) {
+            bool:same_here = true;
+            for (int64:j in 0i64...it.len) { if (PAIRED[i].ptr[k + j] != it.ptr[j]) { same_here = false; break; } }
+            if (same_here) { pass is (gives_back == (k == 0i64)) : i : -1i64; }
+        }
+    }
+    pass -1i64;
+};
+
 // What a call of malloc and the like gives, or a function that has the attribute alloc_size.
 func:made_room = Aim(Session->:s, Ins:c) never fails {
     if (s.cir.ins[c.a].op != IOp.Global) { pass NOWHERE; }
@@ -92,8 +112,17 @@ func:made_room = Aim(Session->:s, Ins:c) never fails {
         if (raw sym_reads(s, name, "calloc")) { by = 1i64; times = 2i64; heap = true; }
         if (raw sym_reads(s, name, "realloc") || raw sym_reads(s, name, "aligned_alloc")) { by = 2i64; heap = true; }
     }
-    if (by == 0i64 || by > c.count || times > c.count) { pass NOWHERE; }
     Aim:r = NOWHERE;
+    r.maker = d;
+    bool:has_own = raw paired(s, d, false) >= 0i64;
+    int64:i = s.decls[d].promises;
+    while (i >= 0i64) unbounded { if (s.promises[i].says == Promise.FreedBy) { has_own = true; } i = s.promises[i].next; }             // the chain ends
+    if (by == 0i64 || by > c.count || times > c.count) {
+        if (!has_own) { pass NOWHERE; }
+        r.ground = Ground.Made;
+        r.held = true;
+        pass r;
+    }
     r.ground = is (heap) : Ground.Heap : Ground.Lasting;
     r.exact = true;
     r.held = true;
@@ -118,7 +147,20 @@ func:either = Aim(Aim:a, Aim:b) pure never fails {
     if (!r.exact && r.size >= 0i64) { r.size = raw left_at(r); r.offset = 0i64; }
     r.held = a.held || b.held;
     if (a.decl != b.decl) { r.decl = 0i64; }
+    if (a.maker != b.maker) { r.maker = 0i64; }
     pass r;
+};
+
+fixed string[14]:SAME = [ "memcpy", "memmove", "memset", "strcpy", "strncpy", "strcat", "strncat", "__memcpy_chk", "__memmove_chk", "__memset_chk", "__strcpy_chk", "__strncpy_chk", "__strcat_chk",
+    "__strncat_chk" ];
+
+// Is it a call of one of the C library's functions that give back the pointer that they got first?
+func:gives_first = bool(Session->:s, Ins:c) never fails {
+    if (c.count == 0i64 || s.opt.no_builtin || s.cir.ins[c.a].op != IOp.Global) { pass false; }
+    Decl:d = s.decls[s.cir.ins[c.a].n];
+    if (d.linkage != Linkage.External) { pass false; }
+    for (int64:i in 0i64...14i64) { if (raw sym_reads(s, d.name, SAME[i])) { pass true; } }
+    pass false;
 };
 
 pub func:aim_of = Aim(Session->:s, Trail->:t, int64:v) never fails {
@@ -129,7 +171,7 @@ pub func:aim_of = Aim(Session->:s, Trail->:t, int64:v) never fails {
         (IOp.SlotAddr) {
             int64:d = s.cir.slots[x.n].decl;
             if (d == 0i64 || raw is_variable(s, s.decls[d].ty)) { pass NOWHERE; }
-            pass Aim{ ground: Ground.Own, size: s.cir.slots[x.n].size, offset: 0i64, exact: true, held: false, decl: d };
+            pass Aim{ ground: Ground.Own, size: s.cir.slots[x.n].size, offset: 0i64, exact: true, held: false, decl: d, maker: 0i64 };
         },
         (IOp.Global) {
             Decl:d = s.decls[x.n];
@@ -139,7 +181,7 @@ pub func:aim_of = Aim(Session->:s, Trail->:t, int64:v) never fails {
             if (d.kind == DKind.Var && raw is_complete(s, d.ty) && !d.weak && !(raw may_grow(s, x.n))) { r.size = raw size_of(s, d.ty); }
             pass r;
         },
-        (IOp.StrAddr) { pass Aim{ ground: Ground.Text, size: s.strs[x.n].len, offset: 0i64, exact: true, held: false, decl: 0i64 }; },
+        (IOp.StrAddr) { pass Aim{ ground: Ground.Text, size: s.strs[x.n].len, offset: 0i64, exact: true, held: false, decl: 0i64, maker: 0i64 }; },
         (IOp.Offset) {
             r = raw aim_of(s, t, x.a);
             r.offset = r.offset +% x.n;
@@ -158,7 +200,7 @@ pub func:aim_of = Aim(Session->:s, Trail->:t, int64:v) never fails {
             if (raw is_known_number(s, x.a)) { r.size = s.cir.ins[x.a].v =>! int64; }
             pass r;
         },
-        (IOp.Call, IOp.Invoke) { pass raw made_room(s, x); },
+        (IOp.Call, IOp.Invoke) { pass is (raw gives_first(s, x)) : raw aim_of(s, t, s.cir.args[x.n].val) : raw made_room(s, x); },
         (IOp.Load) {
             if (s.cir.ins[x.a].op != IOp.SlotAddr || x.is_volatile) { pass NOWHERE; }
             int64:slot = s.cir.ins[x.a].n;
@@ -196,6 +238,119 @@ func:once = bool(Session->:s, Loc:loc) never fails {
     pass true;
 };
 
+fixed string:GONE = " use-after-free all ";
+
+// Does the block's step `i` go on with the pointer that the step `v` has? To compare it with another is no harm, though the C standard doesn't promise even that.
+func:goes_on_with = bool(Session->:s, int64:i, int64:v) never fails {
+    Ins:x = s.cir.ins[i];
+    pick (x.op) {
+        (IOp.Load, IOp.Offset, IOp.Index) { pass x.a == v; },
+        (IOp.Store) { pass x.a == v; },
+        (IOp.Call, IOp.Invoke) { for (int64:k in 0i64...x.count) { if (s.cir.args[x.n + k].val == v) { pass true; } } pass false; },
+        (*) { pass false; }
+    }
+};
+
+// `free(p);` and then `p->next`, with nothing put in `p` on the way. The step `from` of the block `b` is that call, and it's of the variable in `slot`. A block that
+// can be come to in another way as well isn't looked at: there an `if` can have seen to it.
+func:tell_gone = NIL(Session->:s, int64:b, int64:from, int64:slot) never fails {
+    List<bool>:been = raw list_init::<bool>(s.cir.blocks.count);
+    for (int64:i in 0i64...s.cir.blocks.count) { drop list_push(@been, false); }
+    List<int64>:left = raw list_init::<int64>(8i64);
+    drop list_push(@left, b);
+    int64:turn = 0i64;
+    while (turn < left.count) unbounded {               // each block is looked at once
+        int64:here = left[turn];
+        been[here] = true;
+        bool:ends = false;
+        for (int64:i in (is (turn == 0i64) : from + 1i64 : s.cir.blocks[here].first)...s.cir.blocks[here].stop) {
+            Ins:x = s.cir.ins[i];
+            if (x.op == IOp.Store && s.cir.ins[x.a].op == IOp.SlotAddr && s.cir.ins[x.a].n == slot) { ends = true; break; }
+            if (x.op != IOp.Load || s.cir.ins[x.a].op != IOp.SlotAddr || s.cir.ins[x.a].n != slot) { continue; }
+            for (int64:k in i + 1i64...s.cir.blocks[here].stop) {
+                if (!(raw goes_on_with(s, k, i))) { continue; }
+                Loc:loc = is (s.cir.ins[k].loc.v != 0i64) : s.cir.ins[k].loc : x.loc;
+                int64:d = s.cir.slots[slot].decl;
+                if (loc.v == 0i64 || d == 0i64 || !(raw is_asked(s, loc, GONE)) || !(raw once(s, loc))) { pass NIL; }
+                drop warn_as(s, loc, GONE, TYP + 388i64, `"&{raw name_of(s, s.decls[d].name)}" is used here, and what it points at was given back before`);
+                if (s.said && s.cir.ins[from].loc.v != 0i64) { drop note(s, s.cir.ins[from].loc, "here"); }
+                pass NIL;
+            }
+        }
+        turn += 1i64;
+        if (ends) { continue; }
+        List<int64>:next = raw list_init::<int64>(2i64);
+        drop successors(s, here, @next);
+        for (int64:i in 0i64...next.count) {
+            if (been[next[i]]) { continue; }
+            bool:only = true;
+            for (int64:p in 1i64...s.cir.blocks.count) {
+                if (!s.cir.blocks[p].reached || been[p]) { continue; }
+                List<int64>:to = raw list_init::<int64>(2i64);
+                drop successors(s, p, @to);
+                for (int64:k in 0i64...to.count) { if (to[k] == next[i]) { only = false; } }
+            }
+            if (only) { been[next[i]] = true; drop list_push(@left, next[i]); }
+        }
+    }
+    pass NIL;
+};
+
+fixed string:LEFT = " dangling-pointer all ";
+
+// { int x; p = &x; } and then *p: what's there is gone with the block that it was in. `at` is the step in the block `b` that uses the pointer `v`.
+func:tell_left = NIL(Session->:s, Trail->:t, int64:v, int64:b, int64:at) never fails {
+    if (v <= 0i64 || s.cir.ins[v].op != IOp.Load) { pass NIL; }
+    Aim:a = raw aim_of(s, t, v);
+    if (a.ground != Ground.Own || !a.held || a.decl == 0i64 || s.decls[a.decl].ends != 2i64) { pass NIL; }
+    // Has its life ended, in this block before this?
+    int64:i = at;
+    while (i > s.cir.blocks[b].first) decreases i {
+        i -= 1i64;
+        Ins:x = s.cir.ins[i];
+        if (x.op != IOp.Intrinsic || x.which != Intrin.LifeStart && x.which != Intrin.LifeEnd || s.cir.ins[x.a].op != IOp.SlotAddr || s.cir.slots[s.cir.ins[x.a].n].decl != a.decl) { continue; }
+        Loc:loc = s.cir.ins[at].loc;
+        if (x.which == Intrin.LifeStart || loc.v == 0i64 || !(raw is_asked(s, loc, LEFT)) || !(raw once(s, loc))) { pass NIL; }
+        string:name = is (s.decls[a.decl].name.i == 0i64) : "something without a name" + "" : `"&{raw name_of(s, s.decls[a.decl].name)}"`;
+        pass raw warn_as(s, loc, LEFT, TYP + 391i64, `this pointer points at &{name}, which was gone with the block that it's in`);
+    }
+    pass NIL;
+};
+
+fixed string:MISMATCHED = " mismatched-dealloc ";
+
+// `free` of what fopen gave, or fclose of what malloc did.
+func:tell_mismatched = NIL(Session->:s, Trail->:t, Ins:x, int64:b, int64:at) never fails {
+    int64:g = s.cir.ins[x.a].n;
+    if (s.opt.no_builtin || g <= 0i64) { pass NIL; }
+    SymId:name = s.decls[g].name;
+    bool:is_free = s.decls[g].linkage == Linkage.External && (raw sym_reads(s, name, "free") || raw sym_reads(s, name, "realloc") || raw sym_reads(s, name, "reallocarray"));
+    int64:pair = raw paired(s, g, true);
+    if (!is_free && !s.decls[g].frees && pair < 0i64 || s.cir.ins[s.cir.args[x.n].val].ty != M_PTR) { pass NIL; }
+    Ins:given = s.cir.ins[s.cir.args[x.n].val];
+    if (given.op == IOp.Load && s.cir.ins[given.a].op == IOp.SlotAddr && !t.open[s.cir.ins[given.a].n] && !(raw sym_reads(s, name, "realloc")) && !(raw sym_reads(s, name, "reallocarray"))) {
+        drop tell_gone(s, b, at, s.cir.ins[given.a].n);
+    }
+    Aim:a = raw aim_of(s, t, s.cir.args[x.n].val);
+    if (a.maker == 0i64 || a.maker == g) { pass NIL; }
+    // Which functions give it back? What malloc and its like gave goes to `free`, and so does what has no function of its own.
+    bool:fits = false;
+    bool:has_own = false;
+    int64:i = s.decls[a.maker].promises;
+    while (i >= 0i64) unbounded {                       // the chain ends
+        Promised:p = s.promises[i];
+        i = p.next;
+        if (p.says != Promise.FreedBy) { continue; }
+        has_own = true;
+        if (p.n == g || is_free && raw sym_reads(s, s.decls[p.n].name, "free")) { fits = true; }
+    }
+    int64:wanted = raw paired(s, a.maker, false);
+    if (wanted >= 0i64) { has_own = true; fits = fits || pair == wanted; }
+    if (!has_own) { fits = is_free || a.ground != Ground.Heap; }
+    if (fits || !(raw once(s, x.loc))) { pass NIL; }
+    pass raw warn_as(s, x.loc, MISMATCHED, TYP + 387i64, `"&{raw name_of(s, name)}" is no way to give back what "&{raw name_of(s, s.decls[a.maker].name)}" returned`);
+};
+
 // Steps that read or write past the end of what a pointer points at, `free` of what isn't from malloc, and the address of a function's own variable that's
 // returned.
 pub func:tell_followed = NIL(Session->:s, Trail->:t) never fails {
@@ -206,7 +361,9 @@ pub func:tell_followed = NIL(Session->:s, Trail->:t) never fails {
         for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
             Ins:x = s.cir.ins[i];
             if (x.loc.v == 0i64) { continue; }
+            if (x.op == IOp.Call) { for (int64:k in 0i64...x.count) { drop tell_left(s, t, s.cir.args[x.n + k].val, b, i); } }
             if (x.op == IOp.Load || x.op == IOp.Store) {
+                drop tell_left(s, t, x.a, b, i);
                 Aim:a = raw aim_of(s, t, x.a);
                 if (!a.held || !a.exact || a.size < 0i64) { continue; }
                 int64:bytes = raw m_bytes(is (x.op == IOp.Load) : x.ty : s.cir.ins[x.b].ty);
@@ -219,6 +376,7 @@ pub func:tell_followed = NIL(Session->:s, Trail->:t) never fails {
                 if (a.ground != Ground.Own || a.decl == 0i64 || !(raw once(s, x.loc))) { continue; }
                 drop warn_as(s, x.loc, " return-local-addr return-stack-address ", TYP + 307i64, `this returns the address of "&{raw name_of(s, s.decls[a.decl].name)}", which is gone when the function ends`);
             }
+            if ((x.op == IOp.Call || x.op == IOp.Invoke) && x.count >= 1i64 && s.cir.ins[x.a].op == IOp.Global) { drop tell_mismatched(s, t, x, b, i); }
             if ((x.op == IOp.Call || x.op == IOp.Invoke) && x.count == 1i64 && s.cir.ins[x.a].op == IOp.Global && raw sym_reads(s, s.decls[s.cir.ins[x.a].n].name, "free") && !s.opt.no_builtin && s.cir.ins[s.cir.args[x.n].val].op != IOp.SlotAddr) {
                 Aim:a = raw aim_of(s, t, s.cir.args[x.n].val);
                 if (!a.held) { continue; }

@@ -18,12 +18,14 @@ use "../sema/operators.npk".*;
 use "../sema/room.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/softfloat.npk".*;
+use "../sema/slips.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
 use "../sema/wide.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
+use "./asked.npk".*;
 use "./builtins.npk".*;
 use "./declarator.npk".*;
 use "./specifiers.npk".*;
@@ -43,6 +45,10 @@ func:int_literal = ExprId(Session->:s, Token:t) never fails {
     }
     if (!n.fits && !n.bits) { drop err(s, t.loc, LEX + 41i64, "this number is too large for any type"); }
     uint128:v = n.value => uint128;
+    if (n.base == 2i64) { drop tell_newer(s, 23i64, t.loc, LEX + 63i64, "`0b`"); }
+    if (n.base == 8i64 && t.len > 1i64 && (s.text[t.at + 1i64] | 32u8) == 111u8) { drop tell_newer(s, 26i64, t.loc, LEX + 63i64, "`0o`"); }
+    if (n.longs == 2i64) { drop tell_newer_as(s, 9i64, t.loc, LEX + 63i64, "`long long`", "long-long"); }
+    if (n.bits) { drop tell_newer(s, 23i64, t.loc, LEX + 63i64, "`wb`"); }
     if (n.bits) {
         Wide:w = raw wide_of(0u128, true);
         bool:other = n.base == 16i64 || n.base == 2i64 || n.base == 8i64 && t.len > 1i64 && (s.text[t.at + 1i64] | 32u8) == 111u8;           // 0x, 0b or 0o comes first
@@ -90,6 +96,8 @@ func:number = ExprId(Session->:s, Token:t) never fails {
         drop list_push(@s.text, 0u8);
         ExprId:v = raw number(s, rest);
         QT:ty = raw type_of(s, v);
+        if (raw is_float(s, ty)) { drop tell_newer(s, 26i64, t.loc, LEX + 63i64, "the `i` for an imaginary number"); }
+        else { drop tell_extension(s, t.loc, LEX + 63i64, "only GNU C has whole numbers that are imaginary"); }
         pass raw pair(s, raw cast_to(s, raw int_of(s, 0i64, T_INT, t.loc), ty), v, raw complex_of(s, ty), t.loc);
     }
     bool:hex = t.len > 1i64 && s.text[t.at] == 48u8 && (s.text[t.at + 1i64] | 32u8) == 120u8;
@@ -104,6 +112,9 @@ func:number = ExprId(Session->:s, Token:t) never fails {
     int64:left = t.len - r.used;
     uint8:c = is (left > 0i64) : s.text[t.at + r.used] | 32u8 : 0u8;
     TypeId:named = raw float_named(s, t.at + r.used, left);
+    if (hex && r.fine) { drop tell_newer(s, 9i64, t.loc, LEX + 63i64, "a floating-point number in base 16"); }
+    if (c == 102u8 && left > 1i64) { drop tell_newer(s, 23i64, t.loc, LEX + 63i64, "the types that this suffix is for"); }
+    else if (named.i != 0i64 || left == 1i64 && c == 100u8) { drop tell_extension(s, t.loc, LEX + 63i64, "only GNU C has this suffix for a number"); }
     if (left == 1i64 && c == 102u8) { ty = T_FLOAT; }
     else if (left == 1i64 && c == 108u8) { ty = T_LDOUBLE; }
     else if (named.i != 0i64) { ty = named; left = 0i64; }
@@ -112,7 +123,25 @@ func:number = ExprId(Session->:s, Token:t) never fails {
     if (!r.fine) { drop err(s, t.loc, LEX + 40i64, `"&{raw spelling(s, t)}" isn't a number that C knows`); }
     if (ty.i == T_DOUBLE.i && t.len == r.used && raw is_asked(s, t.loc, " unsuffixed-float-constants ")) { drop warn_as(s, t.loc, " unsuffixed-float-constants ", TYP + 318i64, "nothing says of which type this number is, so it's a double"); }
     if (ty.i == T_DOUBLE.i && s.opt.single) { ty = T_FLOAT; }
-    pass raw float_expr(s, r.value, raw plain(ty), t.loc);
+    ExprId:e = raw float_expr(s, r.value, raw plain(ty), t.loc);
+    drop doubt_size_of(s, e, t, hex);
+    pass e;
+};
+
+// 1e999, or 1e-999: what's left of that is no longer the number.
+func:doubt_size_of = NIL(Session->:s, ExprId:e, Token:t, bool:hex) never fails {
+    if (s.exprs[e.i].op != EOp.Flt) { pass NIL; }
+    Class:c = (raw real_of(s, e)).class;
+    if (c == Class.Infinite) { pass raw warn_as(s, t.loc, " overflow literal-range ", TYP + 385i64, `this number is larger than any "&{raw type_text(s, raw type_of(s, e))}"`); }
+    if (c != Class.Zero) { pass NIL; }
+    for (int64:i in (is (hex) : 2i64 : 0i64)...t.len) {
+        uint8:d = s.text[t.at + i];
+        bool:is_digit_here = d >= 48u8 && d <= 57u8 || d == 46u8 || d == 39u8 || hex && (d | 32u8) >= 97u8 && (d | 32u8) <= 102u8;
+        if (!is_digit_here) { break; }
+        bool:counts = d >= 49u8 && d <= 57u8 || hex && (d | 32u8) >= 97u8 && (d | 32u8) <= 102u8;
+        if (counts) { pass raw warn_as(s, t.loc, " overflow literal-range ", TYP + 385i64, `this number is so small that it's 0 as a "&{raw type_text(s, raw type_of(s, e))}"`); }
+    }
+    pass NIL;
 };
 
 func:character = ExprId(Session->:s, Token:t) never fails {
@@ -130,6 +159,7 @@ func:character = ExprId(Session->:s, Token:t) never fails {
 // --- names --------------------------------------------------------------------------------------------
 
 pub func:function_node = ExprId(Session->:s, DeclId:d, Loc:loc) never fails {
+    if (s.aside == 0i64) { s.decls[d.i].read = true; }
     Expr:e = raw node(EOp.Fun, s.decls[d.i].ty, NO_EXPR, NO_EXPR, loc);
     e.n = d.i;
     pass raw add_expr(s, e);
@@ -214,7 +244,14 @@ func:function_name = ExprId(Session->:s, Token:t) never fails {
     if (s.fun.i == 0i64) { drop warn(s, t.loc, TYP + 102i64, `"&{raw spelling(s, t)}" is empty outside of a function`); }
     int64:at = s.bytes.count;
     SymId:name = s.decls[s.fun.i].name;
-    for (int64:i in 0i64...s.syms[name.i].len) { drop list_push(@s.bytes, s.text[s.syms[name.i].at + i]); }
+    int64:p = s.syms[name.i].at;
+    int64:stop = p + s.syms[name.i].len;
+    while (p < stop) decreases stop - p {
+        if (s.text[p] < 128u8 || s.opt.strings_in == Charset.Utf8) { drop list_push(@s.bytes, s.text[p]); p += 1i64; continue; }
+        Unit:u = raw utf8_at(s, p);
+        drop put_character(s, u.value, 1i64, s.opt.strings_in, t.loc);
+        p = u.next;
+    }
     drop list_push(@s.bytes, 0u8);
     pass raw string_expr(s, StrLit{ at: at, len: s.bytes.count - at, width: 1i64, used: false }, QT{ t: T_CHAR, q: Q_CONST }, t.loc);
 };
@@ -222,10 +259,11 @@ func:function_name = ExprId(Session->:s, Token:t) never fails {
 // --- primary --------------------------------------------------------------------------------------------
 
 func:generic = ExprId(Session->:s, Loc:loc) {
+    drop tell_newer(s, 11i64, loc, SYN + 102i64, "_Generic");
     relay expect(s, Tok.LParen, `"("`);
     QT:asked = NO_QT;
     bool:by_type = raw starts_type(s, s.tok);
-    if (by_type) { asked = relay type_name(s); }                            // C2y's
+    if (by_type) { drop tell_newer(s, 26i64, s.tok.loc, SYN + 102i64, "a _Generic that asks about a type"); asked = relay type_name(s); }
     else {
         ExprId:e = raw value_of(s, relay assignment(s));
         asked = raw unqual(raw type_of(s, e));
@@ -244,9 +282,7 @@ func:generic = ExprId(Session->:s, Loc:loc) {
         else {
             Loc:its = s.tok.loc;
             QT:ty = relay type_name(s);
-            if ((raw is_function(s, ty) || !(raw is_complete(s, ty)) && !(raw is_bad(ty))) && !by_type) {
-                drop err(s, its, TYP + 115i64, `no value has the type "&{raw type_text(s, ty)}", so a _Generic can't ask about it`);
-            }
+            if (raw is_function(s, ty) || !(raw is_complete(s, ty)) && !(raw is_bad(ty))) { drop tell_newer(s, 26i64, its, SYN + 102i64, "a type that no value has, in a _Generic,"); }
             else if (raw is_modified(s, ty)) { drop err(s, its, TYP + 115i64, "a _Generic can't ask about a type whose size depends on a variable"); }
             relay expect(s, Tok.Colon, `":"`);
             ExprId:e = relay assignment(s);
@@ -275,6 +311,7 @@ func:statement_expr = ExprId(Session->:s, Loc:loc) {
         drop skip_brackets(s);
         pass raw bad_expr(s, loc);
     }
+    drop tell_extension(s, loc, SYN + 103i64, "only GNU C has statements inside an expression");
     drop open_reach(s, s.scope + 1i64, true);
     StmtId:b = relay block(s);
     relay expect(s, Tok.RParen, `")"`);
@@ -302,6 +339,7 @@ func:offset_of = ExprId(Session->:s, Loc:loc) {
     QT:ty = relay type_name(s);
     relay expect(s, Tok.Comma, `","`);
     ExprId:e = raw target(s, raw int_expr(s, 0u128, raw pointer_to(s, ty), loc), loc);
+    bool:tight = true;
     SymId:name = relay expect_name(s, "the name of a member");
     e = raw member(s, e, name, false, loc);
     while (!(raw at(s, Tok.RParen))) unbounded {        // each turn reads a step
@@ -314,6 +352,7 @@ func:offset_of = ExprId(Session->:s, Loc:loc) {
         else {
             relay expect(s, Tok.LBracket, `".", "[" or ")"`);
             ExprId:i = relay expression(s);
+            tight = tight && !(raw is_loose(s, i));
             relay expect(s, Tok.RBracket, `"]"`);
             e = raw target(s, raw binary(s, EOp.Add, e, i, loc), loc);
         }
@@ -321,7 +360,9 @@ func:offset_of = ExprId(Session->:s, Loc:loc) {
     drop advance(s);
     if (raw is_bad_expr(s, e)) { pass e; }
     if (raw is_bit_field(s, e)) { drop err(s, loc, TYP + 18i64, "a bit-field has no address of its own"); pass raw bad_expr(s, loc); }
-    pass raw cast_to(s, raw address(s, e, loc), raw plain(T_ULONG));
+    ExprId:r = raw cast_to(s, raw address(s, e, loc), raw plain(T_ULONG));
+    if (raw is_int(s, r) && tight) { s.exprs[r.i].loose = false; }          // it's a constant to C, however it's worked out
+    pass r;
 };
 
 // Past an argument that isn't to be looked at.
@@ -350,14 +391,21 @@ func:primary = ExprId(Session->:s) {
     Token:t = s.tok;
     pick (t.kind) {
         (Tok.Ident) { drop advance(s); pass relay named(s, t); },
-        (Tok.Number) { drop advance(s); pass raw number(s, t); },
-        (Tok.Char) { drop advance(s); pass raw character(s, t); },
+        (Tok.Number) {
+            drop advance(s);
+            ExprId:e = raw number(s, t);
+            s.literal_before = s.literal;
+            s.literal = is (s.text[t.at] == 48u8 && t.len > 1i64) : NO_EXPR : e;                 // 0x10 is no way to write a power
+            pass e;
+        },
+        (Tok.Char) { drop advance(s); s.letter = raw character(s, t); pass s.letter; },
         (Tok.Str) { pass raw string_literal(s); },
         (Tok.KwTrue) { drop advance(s); pass raw int_of(s, 1i64, T_BOOL, t.loc); },
         (Tok.KwFalse) { drop advance(s); pass raw int_of(s, 0i64, T_BOOL, t.loc); },
-        (Tok.KwNullptr) { drop advance(s); pass raw int_of(s, 0i64, T_NULLPTR, t.loc); },
+        (Tok.KwNullptr) { drop tell_newer(s, 23i64, t.loc, SYN + 102i64, "nullptr"); drop advance(s); pass raw int_of(s, 0i64, T_NULLPTR, t.loc); },
         (Tok.KwFuncName) { drop advance(s); pass raw function_name(s, t); },
         (Tok.KwGeneric) { drop advance(s); pass relay generic(s, t.loc); },
+        (Tok.KwBuiltinHasAttribute) { drop advance(s); pass relay has_attribute(s, t.loc); },
         (Tok.KwBuiltinOffsetof) { drop advance(s); pass relay offset_of(s, t.loc); },
         (Tok.KwBuiltinChooseExpr) { drop advance(s); pass relay choose_expr(s); },
         (Tok.KwBuiltinTypesCompatible) {
@@ -503,7 +551,7 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
             s.packs -= 1i64;
         }
         if (i < d.count) {
-            QT:to = s.params[d.first + i];
+            QT:to = raw unqual(s.params[d.first + i]);
             if (raw is_record(s, to) && s.records[(raw desc(s, to)).rec.i].transparent && (raw type_of(s, a)).t.i != to.t.i) { a = raw to_transparent(s, a, to, loc); }
             else { a = raw assign_to(s, a, to, "an argument"); }
         }
@@ -583,6 +631,8 @@ func:after_type = ExprId(Session->:s, Loc:loc) {
     QT:ty = relay type_with(s, @p);
     relay expect(s, Tok.RParen, `")"`);
     if (raw at(s, Tok.LBrace)) {
+        drop tell_newer(s, 9i64, loc, SYN + 102i64, "a literal of any type");
+        if (p.storage != Storage.None || p.is_constexpr || p.tls) { drop tell_newer(s, 23i64, loc, SYN + 102i64, "a word such as `static` in it"); }
         ExprId:lit = relay compound_literal(s, ty, @p, loc);
         if (s.sizes.count > sizes) {        // still a thing with an address
             QT:is_a = raw type_of(s, lit);
@@ -635,6 +685,38 @@ pub func:cast = ExprId(Session->:s) {
     pass relay unary(s);
 };
 
+// C2y's `_Countof a`: how many elements the array has. As with sizeof, it's only worked out where that depends on a variable.
+func:count_of = ExprId(Session->:s, Loc:loc) {
+    drop tell_newer(s, 26i64, loc, SYN + 101i64, "_Countof");
+    QT:ty = NO_QT;
+    ExprId:e = NO_EXPR;
+    int64:sizes = s.sizes.count;
+    s.aside += 1i64;
+    if (raw at(s, Tok.LParen) && raw starts_typed(s, raw peek(s))) {
+        drop advance(s);
+        Spec:p = raw no_spec(loc);
+        ty = relay type_with(s, @p);
+        relay expect(s, Tok.RParen, `")"`);
+        if (raw at(s, Tok.LBrace)) { e = relay postfix(s, relay compound_literal(s, ty, @p, loc)); } else { drop only_a_type(s, @p); }
+    }
+    else { e = relay unary(s); }
+    s.aside -= 1i64;
+    if (e.i != 0i64) {
+        if (raw is_bad_expr(s, e)) { pass e; }
+        drop mark_read(s, e);
+        ty = raw type_of(s, e);
+    }
+    if (raw is_bad(ty)) { pass raw bad_expr(s, loc); }
+    TypeDesc:d = raw desc(s, ty);
+    if (d.kind != TKind.Array || d.len == UNKNOWN_LEN) {
+        drop err(s, loc, TYP + 357i64, `this counts an array's elements, and a "&{raw type_text(s, ty)}" &{is (d.kind == TKind.Array) : "doesn't say how many it has" : "is none"}`);
+        pass raw bad_expr(s, loc);
+    }
+    if (d.len >= 0i64) { drop list_truncate(@s.sizes, sizes); pass raw int_of(s, d.len, T_ULONG, loc); }
+    if (e.i != 0i64 && s.scope > 0i64 && !(raw is_quiet(s, e))) { drop worked_out(s, raw value_of(s, e), loc); }
+    pass raw with_sizes(s, sizes, raw binary(s, EOp.Div, raw size_expr(s, ty, loc), raw size_expr(s, d.elem, loc), loc), loc);
+};
+
 func:size_or_align = ExprId(Session->:s, bool:align, Loc:loc) {
     QT:ty = NO_QT;
     ExprId:e = NO_EXPR;
@@ -661,6 +743,7 @@ func:size_or_align = ExprId(Session->:s, bool:align, Loc:loc) {
     // Nothing in the brackets happens but what a size needs.
     if (align || !(raw is_variable(s, ty))) { drop list_truncate(@s.sizes, sizes); }
     if (align) {
+        if (e.i == 0i64) { drop need_alignment(s, ty, loc); }
         int64:a = raw align_of(s, ty);
         if (e.i != 0i64 && s.exprs[e.i].op == EOp.Member) { a = s.members[s.exprs[e.i].n].align; }
         if (e.i != 0i64 && (s.exprs[e.i].op == EOp.Var || s.exprs[e.i].op == EOp.Fun) && s.decls[s.exprs[e.i].n].align > 0i64) { a = s.decls[s.exprs[e.i].n].align; }
@@ -692,7 +775,12 @@ pub func:unary = ExprId(Session->:s) {
         (Tok.Plus, Tok.Minus, Tok.Tilde, Tok.Bang, Tok.Star, Tok.Amp, Tok.KwExtension) {
             relay deeper(s);
             drop advance(s);
-            ExprId:e = relay cast(s);
+            int64:lenient = s.lenient;
+            if (t.kind == Tok.KwExtension) { s.lenient += 1i64; }
+            Result<ExprId>:r = cast(s);
+            s.lenient = lenient;
+            if (r.is_error) { fail Syntax; }
+            ExprId:e = r ?! Syntax;
             s.nest -= 1i64;
             pick (t.kind) {
                 (Tok.Plus) { pass raw plus(s, e, t.loc); },
@@ -722,15 +810,18 @@ pub func:unary = ExprId(Session->:s) {
             drop advance(s);
             SymId:name = relay expect_name(s, "a label");
             if (s.fun.i == 0i64) { relay wrong(s, 33i64, "a label belongs to a function"); }
+            drop tell_extension(s, t.loc, SYN + 103i64, "only GNU C has a label's address");
             Expr:e = raw node(EOp.LabelAddr, raw pointer_to(s, raw plain(T_VOID)), NO_EXPR, NO_EXPR, t.loc);
             LabelId:l = raw label_ahead(s, name, t.loc);
             s.labels[l.i].taken = true;
             e.n = l.i;
             pass raw add_expr(s, e);
         },
+        (Tok.KwCountof) { relay deeper(s); drop advance(s); ExprId:e = relay count_of(s, t.loc); s.nest -= 1i64; pass e; },
         (Tok.KwSizeof, Tok.KwAlignof) {
             relay deeper(s);
             drop advance(s);
+            if (t.kind == Tok.KwAlignof && !(raw starts_low(s, t))) { drop tell_newer(s, 11i64, t.loc, SYN + 102i64, "_Alignof"); }
             ExprId:e = relay size_or_align(s, t.kind == Tok.KwAlignof, t.loc);
             s.nest -= 1i64;
             pass e;
@@ -783,6 +874,7 @@ func:operators_from = ExprId(Session->:s, int64:least) {
         if (known == (is (l.op == EOp.LogAnd) : Truth.No : Truth.Yes)) { s.aside += 1i64; }
         ExprId:b = relay operators_from(s, l.n + 1i64);
         s.aside = aside;
+        if (l.op == EOp.BitXor && s.literal.i == b.i && s.literal_before.i == a.i && a.i != 0i64) { drop doubt_power(s, a, b, t.loc); }
         a = is (l.n <= 2i64) : raw logical(s, l.op, a, b, t.loc) : raw binary(s, l.op, a, b, t.loc);
         s.exprs[a.i].written = l.op;
     }
@@ -806,6 +898,7 @@ pub func:conditional = ExprId(Session->:s) {
         int64:aside = s.aside;
         if (known == Truth.No) { s.aside += 1i64; }
         if (!(raw at(s, Tok.Colon))) { q.a = relay expression(s); }
+        else { drop tell_extension(s, q.loc, SYN + 103i64, "only GNU C lets the middle of a `?:` be left out"); }
         s.aside = is (known == Truth.Yes) : aside + 1i64 : aside;
         relay expect(s, Tok.Colon, `":"`);
         drop list_push(@before, q);
@@ -859,7 +952,10 @@ pub func:constant = ExprId(Session->:s, string:what) { pass relay constant_like(
 // `given` is whether what a const variable starts with will do, as it does for a bit-field's width.
 pub func:constant_like = ExprId(Session->:s, string:what, bool:given) {
     ExprId:e = raw settled(s, raw value_of(s, relay conditional(s)), given);
-    if (raw is_int(s, e) && raw is_integer(s, raw type_of(s, e))) { pass e; }
+    if (raw is_int(s, e) && raw is_integer(s, raw type_of(s, e))) {
+        if (raw is_loose(s, e)) { drop tell_extension(s, s.exprs[e.i].loc, TYP + 360i64, `&{what} has to be what C calls a constant. This is only one because it can be worked out`); }
+        pass e;
+    }
     if (raw is_big(s, e)) { drop err(s, s.exprs[e.i].loc, CEV + 1i64, `&{what} can't be a number of more than 128 bits`); }
     else if (!(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, CEV + 1i64, `&{what} has to be an integer that's known now, and this isn't`); }
     pass raw int_of(s, 1i64, T_INT, s.exprs[e.i].loc);
@@ -872,6 +968,7 @@ pub func:case_constant = ExprId(Session->:s, QT:ty) {
         if (!(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, CEV + 1i64, "a case has to be an integer that's known now, and this isn't"); }
         pass raw int_of(s, 1i64, T_INT, s.exprs[e.i].loc);
     }
+    if (raw is_loose(s, e)) { drop tell_extension(s, s.exprs[e.i].loc, TYP + 360i64, "a case has to be what C calls a constant. This is only one because it can be worked out"); }
     if (!(raw is_integer(s, ty)) || !(raw is_big(s, e)) && raw bits_of(s, ty) <= 128i64) { pass e; }
     ExprId:c = raw cast_to(s, e, ty);
     if (raw wide_order(raw wide_value(s, c), raw wide_value(s, e), false) != 0i64) { drop warn(s, s.exprs[e.i].loc, TYP + 130i64, `this doesn't fit in "&{raw type_text(s, ty)}", which the switch is about`); }
@@ -885,11 +982,13 @@ pub func:constant_value = int64(Session->:s, string:what) {
 
 pub func:static_assertion = NIL(Session->:s) {
     Loc:loc = s.tok.loc;
+    drop tell_newer(s, 11i64, loc, SYN + 102i64, "_Static_assert");
     drop advance(s);
     relay expect(s, Tok.LParen, `"("`);
     ExprId:e = relay constant(s, "what _Static_assert checks");
     string:message = "";
-    if (raw accept(s, Tok.Comma)) { message = raw name_of(s, relay string_name(s)); }
+    if (raw accept(s, Tok.Comma)) { message = raw name_of(s, relay read_name(s, true)); }
+    else { drop tell_newer(s, 23i64, loc, SYN + 102i64, "a _Static_assert with no text"); }
     relay expect(s, Tok.RParen, `")"`);
     relay expect(s, Tok.Semi, `";"`);
     if (raw truth_of(s, e) == Truth.No) {

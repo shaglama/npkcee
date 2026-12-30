@@ -16,6 +16,7 @@ use "./changes.npk".*;
 use "./doubts.npk".*;
 use "./settled.npk".*;
 use "./softfloat.npk".*;
+use "./packed.npk".*;
 use "./types.npk".*;
 use "./vector_ops.npk".*;
 use "./wide.npk".*;
@@ -96,6 +97,9 @@ pub func:is_loose = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].
 // The same for what isn't worked out, where a comma does no harm.
 pub func:is_loose_aside = bool(Session->:s, ExprId:e) never fails {
     if (s.exprs[e.i].op == EOp.Comma) { pass raw is_loose_aside(s, s.exprs[e.i].a) || raw is_loose_aside(s, s.exprs[e.i].b); }
+    // `1 ? 2 : 3 / 0` is a constant too: nobody divides.
+    EOp:op = s.exprs[e.i].op;
+    if (op == EOp.Div || op == EOp.Rem) { pass raw is_loose_aside(s, s.exprs[e.i].a) || raw is_loose_aside(s, s.exprs[e.i].b); }
     pass raw is_loose(s, e);
 };
 
@@ -274,6 +278,13 @@ func:changes = bool(Session->:s, ExprId:e, ExprId:c) never fails {
     }
     ExprId:back = raw cast_constant(s, c, from);
     pass back.i == 0i64 || s.exprs[back.i].op != s.exprs[e.i].op || s.exprs[back.i].v != s.exprs[e.i].v;
+};
+
+// Is the constant `e` the same number as a `ty`?
+pub func:survives = bool(Session->:s, ExprId:e, QT:ty) never fails {
+    if (raw same(raw unqual(raw type_of(s, e)), ty)) { pass true; }
+    ExprId:c = raw cast_constant(s, e, ty);
+    pass c.i != 0i64 && !(raw changes(s, e, c));
 };
 
 pub func:cast_to = ExprId(Session->:s, ExprId:e, QT:want) never fails {
@@ -503,12 +514,15 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
         if (raw is_null(s, e)) { pass raw cast_to(s, e, to); }
         if (t == TKind.Pointer && from_pointer) {
             drop doubt_room(s, e, to);
+            drop doubt_packed(s, e, raw elem_of(s, to));
             QT:p = raw elem_of(s, to);
             QT:q = raw elem_of(s, x.ty);
             if (raw segment_of(s, p) != raw segment_of(s, q)) {
                 drop err(s, x.loc, TYP + 354i64, `&{what} goes &{raw both(s, x.ty, to)}: only a cast makes a pointer into a segment one that isn't, or the other way round`);
                 pass raw bad_expr(s, x.loc);
             }
+            if (raw is_array(s, p) && raw is_array(s, q) && raw qualifiers_of(s, p) != raw qualifiers_of(s, q)) { drop tell_newer(s, 23i64, x.loc, TYP + 359i64, "a pointer to an array of `const` things made from one to an array of others"); }
+            if (raw is_function(s, p) && raw is_void(s, q) || raw is_void(s, p) && raw is_function(s, q)) { drop tell_extension(s, x.loc, TYP + 359i64, `&{what} goes &{raw both(s, x.ty, to)}, and C doesn't let a function's address be another pointer`); }
             if ((raw qualifiers_of(s, q) & ~(raw qualifiers_of(s, p)) & ~Q_ALIGN) != 0i64 && !(raw is_function(s, q)) && !(raw is_array(s, q) && !(raw same_target(s, p, q)))) {
                 drop warn_as(s, x.loc, is (raw is_array(s, q)) : LOST_BY_ARRAY + "" : raw names_of(TYP + 3i64), TYP + 3i64, `&{what} goes &{raw both(s, x.ty, to)}, which loses a qualifier`);
             }

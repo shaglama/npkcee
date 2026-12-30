@@ -141,6 +141,26 @@ pub func:warn_as = NIL(Session->:s, Loc:loc, string:names, int64:code, string:me
     pass raw say_as(s, how, loc, names, code, message);
 };
 
+// What came with a newer C than the one that's followed, for -Wpedantic. -Wc11-c23-compat and its like tell of it in the newer one too, for programs
+// that have to do for older compilers as well. `since` is 9, 11, 23 or 26, for C2y, and `what` something that "came with" it.
+pub func:tell_newer = NIL(Session->:s, int64:since, Loc:loc, int64:code, string:what) never fails { pass raw tell_newer_as(s, since, loc, code, what, ""); };
+
+// `also` is another name that the warning goes by.
+pub func:tell_newer_as = NIL(Session->:s, int64:since, Loc:loc, int64:code, string:what, string:also) never fails {
+    if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass NIL; }
+    string:name = is (since == 9i64) : " c90-c99-compat " + "" : (is (since == 11i64) : " c99-c11-compat " + "" : (is (since == 23i64) : " c11-c23-compat " + "" : " c23-c2y-compat " + ""));
+    bool:older = s.opt.c89 || s.opt.std < since;
+    string:names = (is (also.len > 0i64) : " " + also : "" + "") + name + (is (older) : "pedantic " : "");
+    if (!(raw is_asked(s, loc, names))) { pass NIL; }
+    pass raw warn_as(s, loc, names, code, `&{what} came with &{is (since == 9i64) : "C99" : (is (since == 26i64) : "C2y" : `C&{since}`)}`);
+};
+
+// What no C has, and GNU's does.
+pub func:tell_extension = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
+    if (raw is_asked(s, loc, " pedantic ")) { drop warn_as(s, loc, " pedantic ", code, message); }
+    pass NIL;
+};
+
 pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
     pass raw warn_as(s, loc, raw names_of(code), code, message);
 };

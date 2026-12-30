@@ -19,6 +19,7 @@ use "../sema/types.npk".*;
 use "./build.npk".*;
 use "./nested.npk".*;
 use "./calls.npk".*;
+use "../sema/type_keys.npk".*;
 use "./values.npk".*;
 
 // Is one of these checks for the function that's being made?
@@ -333,6 +334,22 @@ pub func:check_answer = NIL(Session->:s, int64:v, Loc:loc) never fails {
     Tell:t = raw tell_of(s, Check.Answer, NO_QT, NO_QT);
     t.other = s.decls[s.fun.i].loc;
     pass raw tell_if(s, raw is_null_m(s, v), SAN_NONNULL_RET, t, 0i64, true, 0i64, true);
+};
+
+// The function at `f` is called as a `fty`. If npkcee made it, its type's number is in front of it.
+pub func:check_called = NIL(Session->:s, int64:f, QT:fty, Loc:loc) never fails {
+    int64:key = raw type_key(s, fty);
+    if (key == 0i64 || s.cir.now == 0i64) { pass NIL; }
+    s.cir.doing = loc;
+    int64:marked = raw new_block(s);
+    int64:past = raw new_block(s);
+    int64:mark = raw load_m(s, M_I32, raw offset_m(s, f, -8i64), 1i64, false);
+    drop go_if(s, raw compare_m(s, Test.Eq, mark, raw number_m(s, M_I32, KEY_MARK)), marked, past);
+    drop start_block(s, marked);
+    int64:has = raw load_m(s, M_I32, raw offset_m(s, f, -4i64), 1i64, false);
+    drop tell_if(s, raw compare_m(s, Test.Ne, has, raw number_m(s, M_I32, key)), SAN_FUNCTION, raw tell_of(s, Check.Called, raw pointer_to(s, fty), NO_QT), f, true, 0i64, true);
+    drop go_to(s, past);
+    pass raw start_block(s, past);
 };
 
 // __builtin_ctz (0) or __builtin_clz (1) of 0.

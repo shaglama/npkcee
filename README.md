@@ -30,7 +30,7 @@ Another linker or assembler can take the place of LLVM's: `--ld-path=`, `-fuse-l
 | [c-testsuite](https://github.com/c-testsuite/c-testsuite) | 220 of 220, at `-O0` and `-O2` |
 | GCC 13's torture tests (the ones that run) | 1,668 of 1,695. [The rest, with the reason for each](tests/torture_known.txt): Clang 20 refuses or fails most of those as well |
 | The programs that GCC's tests only compile | 1,898 of 1,927 at `-O0 -g` and `-O2`. [The rest](tests/compiles_known.txt) are mostly mistakes that Clang refuses too |
-| GCC's tests of what a compiler takes, refuses and says (`gcc.dg`) | 5,314 of 5,876 are taken or refused as they should be, and give what they should. Most of [the others](tests/diagnoses_known.txt) want an error only for `-pedantic-errors`, or something that Clang doesn't have either |
+| GCC's tests of what a compiler takes, refuses and says (`gcc.dg`) | 5,431 of 5,876 are taken or refused as they should be, and give what they should. Most of [the others](tests/diagnoses_known.txt) want an error only for `-pedantic-errors`, or something that Clang doesn't have either |
 | Lua 5.4.7, LZ4, xxHash, QOI | pass their own tests |
 | SQLite 3.50.4 | gives the same answers as when Clang builds it, and passes its `fuzzcheck` |
 | [chibicc](https://github.com/rui314/chibicc), another C compiler | passes its tests, and builds itself: three generations of it are the same, byte for byte, and the same as when Clang builds the first |
@@ -67,13 +67,13 @@ Another linker or assembler can take the place of LLVM's: `--ld-path=`, `-fuse-l
 | Checks of lengths | [1,000 random programs](tests/fortified.py) with `_FORTIFY_SOURCE` at levels 1 to 3 write up to the end of 30 places each and past it. npkcee's never stop where neither GCC's nor Clang's do, and they stop where both do, but for one rare kind of pointer |
 | Warnings | [48,000 random functions](tests/doubts.py) of one line: of npkcee's 36,863 warnings there are 24 on lines where neither GCC nor Clang has one, and it has all but 49 of the 24,226 that both have. On 917 files of real programs with `-Wall -Wextra` it has 3,483 of GCC's 3,579, and 26 that are only its own |
 | Warnings of what's written past the end | Of [60,000 random calls](tests/overflows.py) to variables, members and by pointers, npkcee warns of all that GCC and Clang both warn of. Where only npkcee warns, the call is too long. Of as many random formats for `sprintf` it knows how much they make |
-| `-fsanitize=` | In [119 cases](tests/checks.py), each compiled in two to four ways, the checks for addresses, threads, leaks, memory without a value and C's own rules say what Clang's or GCC's say, in the same words and on the same line. In 1,627 of GCC's torture tests they complain where GCC's and Clang's do, but for 2 |
+| `-fsanitize=` | In [139 cases](tests/checks.py), each compiled in two to four ways, the checks for addresses, threads, leaks, memory without a value and C's own rules say what Clang's or GCC's say, in the same words and on the same line. In 1,627 of GCC's torture tests they complain where GCC's and Clang's do, but for 2 |
 | `--coverage` | gcov gives [the same numbers](tests/coverage.py) as for GCC's programs, line for line, and lcov and gcovr read it as well |
 | Options that make a program safer | [80,000 random sums](tests/safer.py) with `-ftrapv` end the program when the result doesn't fit, and only then. In 344,000 looks at variables in random functions, with jumps past their declarations, `-ftrivial-auto-var-init` had given them the right bytes. After a call, the registers that `-fzero-call-used-regs` is asked to clear hold nothing but the result, with each of its 13 kinds |
 | Processors, macros, sizes and profiles | In [6,000 random mixes](tests/options.py) of `-march=`, `-msse4.2` and their like, npkcee refuses the same names as GCC and tells a program of the same instructions, up to AVX2. Other options change the same macros, sizes, stack frames and tables, programs with 6 GB of arrays run, and gprof counts the same calls |
 | Programs of one line | [611 of them](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for five that are marked with the reason |
 | Being stopped | INT, TERM and HUP at any moment, to npkcee alone or to all that it runs: [no folder, no program and no half of a file](tests/stopping.py) is left |
-| Broken C | 860 mistakes get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
+| Broken C | 2,269 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
 
@@ -81,7 +81,6 @@ Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed
 
 - AVX-512, decimal floating point.
 - What `-m32` and `-fopenmp` ask for. An option that would change what a program does is refused, and not left out without a word.
-- Most of what `-pedantic-errors` asks for: extensions are taken without a word.
 - `_BitInt` with more than 4096 bits.
 - Anything but x86-64 Linux.
 

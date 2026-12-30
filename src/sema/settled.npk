@@ -66,7 +66,7 @@ func:fixed_from = Fixed(Session->:s, ExprId:e, bool:reading) never fails {
                 uint128:v = raw fitted(s, (f.add => int128) =>! uint128, x.ty);
                 pass raw further(raw standing_on(Base.Nothing, 0i64), v =>! int64);
             }
-            if (raw size_of(s, x.ty) == 8i64 && !(raw is_float(s, x.ty)) || f.fine && f.minus != 0i64) { pass f; }
+            if (raw size_of(s, x.ty) == 8i64 && !(raw is_float(s, x.ty)) || f.fine && f.minus != 0i64 && raw size_of(s, x.ty) < 8i64) { pass f; }
             pass NOT_FIXED;
         },
         (EOp.PtrAdd) {

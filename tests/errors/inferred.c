@@ -2,7 +2,7 @@
 /* What can't have its type from its value, and what's wrong of one that has. */
 void nothing(void); int number; void clean(void *);
 struct s { int a; };
-typedef auto a1 = 5;                                    //~ error SYN-015
+typedef auto a1 = 5;                                    //~ error SYN-015 SYN-010
 register auto a2 = 5;                                   //~ error SYN-062
 auto a3;                                                //~ error SYN-001
 auto a4 = number;                                       //~ error CEV-*

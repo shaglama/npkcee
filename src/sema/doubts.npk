@@ -16,6 +16,7 @@ use "../source/warnings.npk".*;
 use "./changes.npk".*;
 use "./convert.npk".*;
 use "./operators.npk".*;
+use "./slips.npk".*;
 use "./types.npk".*;
 
 fixed string:BRACKETS = " parentheses all ";
@@ -314,6 +315,7 @@ pub func:doubt_pair = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, Exp
         drop warn_as(s, loc, NOT_WHOLE, TYP + 212i64, `"!" is for what's left of this "&{raw op_text(op)}" alone, and not for all of it`);
     }
     if (raw is_integer(s, p) && raw is_integer(s, q)) {
+        if (equality && raw is_int(s, b) && s.exprs[b.i].v == 0u128) { drop doubt_text_equal(s, a, loc); }
         drop complement(s, op, a, b, loc);
         drop bits_compared(s, op, a, b, loc);
         bool:one = raw is_int(s, a);
@@ -326,6 +328,10 @@ pub func:doubt_pair = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, Exp
     }
     else if (!(raw is_constant(s, a)) && !(raw is_expansion(loc)) && s.exprs[a.i].written != EOp.Cast && s.exprs[b.i].written != EOp.Cast && raw same_expression(s, a, b) && !(raw at_known_index(s, a)) && raw is_asked(s, loc, SAME)) {
         drop warn_as(s, loc, SAME, TYP + 213i64, `both sides of this are the same, so it's &{raw always(raw comes_out(op, 0i64))}`);
+    }
+    ExprId:letter = is (raw is_pointer(s, p)) : y : (is (raw is_pointer(s, q)) : x : NO_EXPR);
+    if (letter.i != 0i64 && letter.i == s.letter.i && raw is_int(s, letter) && s.exprs[letter.i].v == 0u128 && !(raw is_expansion(s.exprs[letter.i].loc))) {
+        drop warn_as(s, loc, " pointer-compare ", TYP + 381i64, "this compares a pointer with '\\0', a character: what it points at may be meant");
     }
     if (raw is_pointer(s, p) || raw is_pointer(s, q)) { drop places_compared(s, op, x, y, a, b, loc); }
     QT:m = raw enum_of(s, a);
@@ -360,6 +366,7 @@ func:doubt_logic = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never f
     if (raw is_constant(s, a) || !(raw is_asked(s, loc, LOGIC))) { pass NIL; }
     if (raw is_int(s, b) && s.exprs[b.i].v > 1u128 && !(raw is_truth(s, b))) { pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `what's right of this "&{raw op_text(op)}" is always true, so "&{is (op == EOp.LogAnd) : "&" : "|"}" may be meant`); }
     if (!(raw is_expansion(loc)) && raw same_expression(s, a, b)) { pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `both sides of this "&{raw op_text(op)}" are the same`); }
+    drop doubt_reaches(s, op, a, b, loc);
     // x == 1 && x == 2, or x != 1 || x != 2.
     Expr:x = s.exprs[a.i];
     Expr:y = s.exprs[b.i];
@@ -433,6 +440,7 @@ func:places_compared = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, Ex
     }
     if (op != EOp.Eq && op != EOp.Ne) { pass NIL; }
     ExprId:other = is (zero_b) : a : (is (zero_a) : b : NO_EXPR);
+    if (other.i != 0i64) { drop doubt_never_null(s, other, loc); }
     if (other.i == 0i64 || s.exprs[x.i].op == EOp.Str || s.exprs[y.i].op == EOp.Str || raw is_expansion(loc) || !(raw is_somewhere(s, other, true)) || !(raw is_asked(s, loc, PLACES))) { pass NIL; }
     pass raw warn_as(s, loc, PLACES, TYP + 218i64, `&{raw whose_address(s, other)}, so this is &{raw always(op == EOp.Ne)}`);
 };
@@ -462,7 +470,8 @@ pub func:doubt_truth = NIL(Session->:s, ExprId:x, ExprId:a) never fails {
     if (raw is_pointer(s, raw type_of(s, a)) && raw is_somewhere(s, a, false) && s.exprs[x.i].op != EOp.Str && raw is_asked(s, s.exprs[a.i].loc, PLACES)) {
         drop warn_as(s, s.exprs[a.i].loc, PLACES, TYP + 218i64, `&{raw whose_address(s, a)}, so this is always true`);
     }
-    if (raw is_integer(s, raw type_of(s, a))) { drop doubt_number_as_truth(s, a); }
+    if (raw is_integer(s, raw type_of(s, a))) { drop doubt_number_as_truth(s, a); drop doubt_text_equal(s, a, s.exprs[a.i].loc); }
+    if (raw is_pointer(s, raw type_of(s, a))) { drop doubt_never_null(s, a, s.exprs[a.i].loc); }
     pass NIL;
 };
 
@@ -557,6 +566,14 @@ func:doubt_left = NIL(Session->:s, ExprId:e) never fails {
     if (x.op == EOp.Cond) { drop doubt_left(s, x.b); pass raw doubt_left(s, x.c); }
     if (x.op == EOp.StmtExpr && x.a.i != 0i64) { pass raw doubt_left(s, x.a); }
     DeclId:d = raw called_by(s, e);
+    if (x.op == EOp.Call && (raw is_record(s, x.ty) || raw kind_of(s, x.ty) == TKind.Enum)) {
+        // The type can say it, for all functions that return one.
+        Record:r = s.records[(raw desc(s, x.ty)).rec.i];
+        int64:which = s.syms[(raw intern(s, "nodiscard")).i].attribute;
+        if (which > 0i64 && ((is (which > 63i64) : r.attrs_too >> (which - 64i64) : r.attrs >> (which - 1i64)) & 1i64) != 0i64) {
+            pass raw warn_as(s, x.loc, " unused-result ", TYP + 266i64, `nobody looks at the "&{raw type_text(s, x.ty)}" that this returns, and that says that somebody has to`);
+        }
+    }
     if (d.i == 0i64 || !s.decls[d.i].must_use || raw is_void(s, x.ty)) { pass NIL; }
     pass raw warn_as(s, x.loc, " unused-result ", TYP + 266i64, `nobody looks at what "&{raw name_of(s, s.decls[d.i].name)}" returns, and it says that somebody has to`);
 };
@@ -618,6 +635,7 @@ pub func:doubt_cast = NIL(Session->:s, ExprId:a, QT:ty, Loc:loc) never fails {
     QT:p = raw elem_of(s, from);
     QT:q = raw elem_of(s, ty);
     if (raw is_function(s, p) && raw is_function(s, q)) { pass raw doubt_functions(s, p, q, loc); }
+    if (raw is_function(s, p) != raw is_function(s, q) && !(raw is_null(s, a))) { drop tell_extension(s, loc, TYP + 359i64, "C doesn't let a function's address be another pointer"); }
     int64:lost = raw qualifiers_of(s, p) & ~(raw qualifiers_of(s, q)) & (Q_CONST | Q_VOLATILE);
     if (lost != 0i64 && !(raw is_function(s, p)) && raw is_asked(s, loc, " cast-qual ")) {
         drop warn_as(s, loc, " cast-qual ", TYP + 295i64, `this cast takes away the "&{is ((lost & Q_CONST) != 0i64) : "const" : "volatile"}" of what's pointed at`);

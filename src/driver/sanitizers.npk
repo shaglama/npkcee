@@ -32,9 +32,11 @@ pub fixed int64:SAN_NOTHING     = 8388608i64;           // what's only for C++, 
 
 pub fixed int64:SAN_COVERAGE    = 16777216i64;          // -fsanitize-coverage=, for the attribute that keeps a function out of it
 
+pub fixed int64:SAN_FUNCTION    = 33554432i64;          // a function that's called by a pointer to another type
+
 pub fixed int64:SAN_RUNTIMES    = 15i64;
-pub fixed int64:SAN_UNDEFINED   = 10484976i64;          // -fsanitize=undefined
-pub fixed int64:SAN_RULES       = 16777200i64;          // all but the first four
+pub fixed int64:SAN_UNDEFINED   = 44039408i64;          // -fsanitize=undefined
+pub fixed int64:SAN_RULES       = 50331632i64;          // all but the first four
 
 fixed string[34]:NAMES = [ "address", "thread", "memory", "leak", "alignment", "bool", "bounds", "array-bounds", "builtin", "float-cast-overflow", "float-divide-by-zero",
     "integer-divide-by-zero", "nonnull-attribute", "null", "object-size", "pointer-overflow", "returns-nonnull-attribute", "shift-base", "shift-exponent",
@@ -42,8 +44,8 @@ fixed string[34]:NAMES = [ "address", "thread", "memory", "leak", "alignment", "
     "local-bounds", "function", "nullability", "integer" ];
 fixed int64[34]:BITS = [ 1i64, 2i64, 4i64, 8i64, 16i64, 32i64, 64i64, 64i64, 128i64, 256i64, 512i64,
     1024i64, 2048i64, 4096i64, 8192i64, 16384i64, 32768i64, 65536i64, 131072i64,
-    262144i64, 524288i64, 1048576i64, 2097152i64, 4194368i64, 8388608i64, 8388608i64, 8388608i64, 10484976i64, 196608i64, 16777215i64,
-    8388608i64, 8388608i64, 8388608i64, 2556928i64 ];
+    262144i64, 524288i64, 1048576i64, 2097152i64, 4194368i64, 8388608i64, 8388608i64, 8388608i64, 44039408i64, 196608i64, 50331647i64,
+    8388608i64, 33554432i64, 8388608i64, 2556928i64 ];
 
 pub struct:Sanitize = {
     int64:asked;
@@ -60,7 +62,7 @@ pub struct:Sanitize = {
 
 pub func:no_sanitizers = Sanitize() never fails {
     // As with GCC and Clang: a mistake in the use of memory ends the program, and one about C's rules doesn't.
-    pass Sanitize{ asked: 0i64, goes_on: 16252912i64, traps: 0i64, minimal: false, scopes: true, origins: 0i64, shared: false, unlinked: false, watch: "", wrong: "" };
+    pass Sanitize{ asked: 0i64, goes_on: 49807344i64, traps: 0i64, minimal: false, scopes: true, origins: 0i64, shared: false, unlinked: false, watch: "", wrong: "" };
 };
 
 func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };

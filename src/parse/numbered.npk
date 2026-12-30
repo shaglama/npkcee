@@ -1,0 +1,182 @@
+// Attributes that name parameters by their numbers: access(read_only, 1, 2), nonnull(1), format(printf, 1, 2) and others like them. When one is read,
+// it isn't known yet what function it's for. So each is kept until that is, and then looked at.
+
+mod:numbered;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./attributes.npk".*;
+use "./builtins.npk".library_named;
+use "./expression.npk".*;
+use "./tokens.npk".*;
+
+// One number for `says`, on top of those that `a` has.
+pub func:remember = NIL(Session->:s, Attrs->:a, Promise:says, int64:n, int64:m, Loc:loc) never fails {
+    drop list_push(@s.promises, Promised{ says: says, n: n, m: m, loc: loc, next: a.d.promises });
+    a.d.promises = s.promises.count - 1i64;
+    pass NIL;
+};
+
+func:named = string(Promise:p) never fails {
+    pick (p) {
+        (Promise.Reads) { pass "access(read_only)"; },
+        (Promise.Writes) { pass "access(write_only)"; },
+        (Promise.Changes) { pass "access(read_write)"; },
+        (Promise.Ignores) { pass "access(none)"; },
+        (Promise.NotNull) { pass "nonnull"; },
+        (Promise.Aligns) { pass "alloc_align"; },
+        (Promise.Ends) { pass "null_terminated_string_arg"; },
+        (Promise.Descriptor) { pass "fd_arg"; },
+        (Promise.Passes) { pass "format_arg"; },
+        (Promise.Prints) { pass "format"; },
+        (Promise.Stops) { pass "sentinel"; },
+        (Promise.Room, Promise.FullRoom, Promise.RoomBy, Promise.FreedBy) { pass ""; }
+    }
+};
+
+func:is_text = bool(Session->:s, QT:ty) never fails {
+    pass raw is_pointer(s, ty) && (raw elem_of(s, ty)).t.i == T_CHAR.i;
+};
+
+// access(MODE, N) and access(MODE, N, M): what the function does with what its parameter N points at, and how many of those there are.
+pub func:access_attribute = NIL(Session->:s, Attrs->:a, Loc:loc) {
+    if (!(raw at(s, Tok.LParen)) || (raw peek(s)).kind == Tok.RParen) {
+        drop err(s, loc, TYP + 52i64, "the attribute \"access\" needs to know what's done, and with which parameter");
+        if (raw accept(s, Tok.LParen)) { drop advance(s); }
+        pass NIL;
+    }
+    drop advance(s);
+    Promise:says = Promise.Reads;
+    bool:known = raw at(s, Tok.Ident);
+    if (known) {
+        SymId:w = s.tok.sym;
+        if (raw sym_reads(s, w, "read_only") || raw sym_reads(s, w, "__read_only__")) { says = Promise.Reads; }
+        else if (raw sym_reads(s, w, "write_only") || raw sym_reads(s, w, "__write_only__")) { says = Promise.Writes; }
+        else if (raw sym_reads(s, w, "read_write") || raw sym_reads(s, w, "__read_write__")) { says = Promise.Changes; }
+        else if (raw sym_reads(s, w, "none") || raw sym_reads(s, w, "__none__")) { says = Promise.Ignores; }
+        else { known = false; }
+    }
+    if (!known) { drop err(s, s.tok.loc, TYP + 52i64, `what "access" says is read_only, write_only, read_write or none, and not "&{raw spelling(s, s.tok)}"`); }
+    drop advance(s);
+    int64[2]:n = [ 0i64, 0i64 ];
+    int64:count = 0i64;
+    while (raw accept(s, Tok.Comma)) unbounded {        // the brackets end
+        ExprId:e = raw value_of(s, relay assignment(s));
+        if (count < 2i64) {
+            n[count] = is (raw is_int(s, e)) : raw small_value(s, e) : 0i64;
+            if (n[count] < 1i64) { drop err(s, s.exprs[e.i].loc, TYP + 52i64, "this isn't the number of a parameter: they count from 1"); known = false; }
+        }
+        count += 1i64;
+    }
+    if (known && (count < 1i64 || count > 2i64)) {
+        drop err(s, loc, TYP + 52i64, "after what's done, \"access\" has the number of a pointer, and maybe that of how many things it points at");
+        known = false;
+    }
+    relay expect(s, Tok.RParen, `")"`);
+    if (known) { drop remember(s, a, says, n[0i64], n[1i64], loc); }
+    pass NIL;
+};
+
+// A list of numbers in brackets, one of them at least where some are `needed`.
+pub func:numbers_attribute = NIL(Session->:s, Attrs->:a, Promise:says, Loc:loc) {
+    if (!(raw at(s, Tok.LParen)) || (raw peek(s)).kind == Tok.RParen) {
+        drop err(s, loc, TYP + 52i64, `the attribute "&{raw named(says)}" needs the number of a parameter`);
+        if (raw accept(s, Tok.LParen)) { drop advance(s); }
+        pass NIL;
+    }
+    drop advance(s);
+    int64:count = 0i64;
+    while (true) unbounded {                            // the brackets end
+        ExprId:e = raw value_of(s, relay assignment(s));
+        if (raw is_int(s, e)) { drop remember(s, a, says, raw small_value(s, e), 0i64, loc); }
+        else { drop warn(s, s.exprs[e.i].loc, TYP + 52i64, `this is no number, so "&{raw named(says)}" does nothing`); }
+        count += 1i64;
+        if (!(raw accept(s, Tok.Comma))) { break; }
+    }
+    if (count > 1i64) { drop err(s, loc, TYP + 52i64, `the attribute "&{raw named(says)}" is about one parameter`); }
+    pass relay expect(s, Tok.RParen, `")"`);
+};
+
+// malloc(NAME) and malloc(NAME, N): the function NAME gives back what this one returns, as its parameter N. free() is no way to do that then.
+pub func:freeing_attribute = NIL(Session->:s, Attrs->:a, Loc:loc) {
+    relay expect(s, Tok.LParen, `"("`);
+    Loc:its = s.tok.loc;
+    SymId:name = relay expect_name(s, "the name of a function");
+    int64:n = is (raw accept(s, Tok.Comma)) : relay constant_value(s, "an attribute's argument") : 1i64;
+    relay expect(s, Tok.RParen, `")"`);
+    DeclId:d = s.syms[name.i].decl;
+    string:t = raw name_of(s, name);
+    if (d.i == 0i64 && t.len > 10i64 && raw "__builtin_".eq(string_slice(t, 0i64, 10i64) ?| "")) { d = raw library_named(s, raw intern(s, string_slice(t, 10i64, t.len) ?| ""), its); }
+    if (d.i == 0i64) { pass raw err(s, its, TYP + 101i64, `"&{raw name_of(s, name)}" hasn't been declared`); }
+    if (s.decls[d.i].kind != DKind.Func) { pass raw err(s, its, TYP + 52i64, `"&{raw name_of(s, name)}" isn't a function that could give memory back`); }
+    TypeDesc:f = raw desc(s, s.decls[d.i].ty);
+    if (f.proto != Proto.Open && (n < 1i64 || n > f.count)) { pass raw err(s, its, TYP + 52i64, `"&{raw name_of(s, name)}" has no parameter &{n}`); }
+    if (f.proto != Proto.Open && !(raw is_pointer(s, s.params[f.first + n - 1i64]))) {
+        pass raw err(s, its, TYP + 52i64, `parameter &{n} of "&{raw name_of(s, name)}" is a "&{raw type_text(s, s.params[f.first + n - 1i64])}", so it can't give memory back`);
+    }
+    s.decls[d.i].frees = true;
+    if (n == 1i64) { drop remember(s, a, Promise.FreedBy, d.i, 0i64, loc); }
+    pass NIL;
+};
+
+func:tell_number = NIL(Session->:s, Promised:p, string:why, bool:wrong) never fails {
+    string:message = `"&{raw named(p.says)}" does nothing here: &{why}`;
+    if (wrong) { pass raw err(s, p.loc, TYP + 52i64, message); }
+    pass raw warn(s, p.loc, TYP + 52i64, message);
+};
+
+// `ty` is what they were all given to: a function, or something that points at one.
+pub func:check_promises = NIL(Session->:s, Attrs->:a, QT:ty, SymId:name) never fails {
+    if (a.d.promises < 0i64) { pass NIL; }
+    QT:f = is (raw is_pointer(s, ty)) : raw elem_of(s, ty) : ty;
+    if (!(raw is_function(s, f))) { pass NIL; }
+    TypeDesc:d = raw desc(s, f);
+    if (d.proto == Proto.Open) { pass NIL; }
+    int64:i = a.d.promises;
+    while (i >= 0i64) unbounded {                       // the chain ends
+        Promised:p = s.promises[i];
+        i = p.next;
+        if (p.says == Promise.Room || p.says == Promise.FullRoom || p.says == Promise.RoomBy || p.says == Promise.FreedBy) { continue; }         // the parameter said it itself
+        bool:strict = p.says == Promise.Reads || p.says == Promise.Writes || p.says == Promise.Changes || p.says == Promise.Ignores || p.says == Promise.Passes || p.says == Promise.Prints;
+        if (p.says == Promise.Stops) {
+            if (d.proto != Proto.Variadic) { drop tell_number(s, p, `"&{raw name_of(s, name)}" has no "..."`, false); }
+            else if (p.n < 0i64) { drop tell_number(s, p, "it counts from the last argument on, so there's nothing before 0", false); }
+            continue;
+        }
+        if (p.n < 1i64) { drop tell_number(s, p, `there's no parameter &{p.n}`, false); continue; }
+        if (p.n > d.count) { drop tell_number(s, p, `"&{raw name_of(s, name)}" has no parameter &{p.n}`, strict); continue; }
+        QT:one = s.params[d.first + p.n - 1i64];
+        string:kind = `parameter &{p.n} is a "&{raw type_text(s, one)}"`;
+        pick (p.says) {
+            (Promise.Reads, Promise.Writes, Promise.Changes, Promise.Ignores) {
+                if (!(raw is_pointer(s, one))) { drop tell_number(s, p, kind + ", which isn't a pointer", true); continue; }
+                if ((p.says == Promise.Writes || p.says == Promise.Changes) && raw has_q(raw elem_of(s, one), Q_CONST)) { drop tell_number(s, p, kind + ", so nothing is written there", true); continue; }
+                if (p.m > d.count) { drop tell_number(s, p, `"&{raw name_of(s, name)}" has no parameter &{p.m}`, true); }
+                else if (p.m > 0i64 && !(raw is_integer(s, s.params[d.first + p.m - 1i64]))) {
+                    drop tell_number(s, p, `parameter &{p.m} is a "&{raw type_text(s, s.params[d.first + p.m - 1i64])}", which can't say how many there are`, true);
+                }
+            },
+            (Promise.NotNull, Promise.Ends) { if (!(raw is_pointer(s, one))) { drop tell_number(s, p, kind + ", which isn't a pointer", false); } },
+            (Promise.Aligns, Promise.Descriptor) { if (!(raw is_integer(s, one))) { drop tell_number(s, p, kind + ", which isn't an integer", false); } },
+            (Promise.Passes) {
+                if (!(raw is_text(s, one))) { drop tell_number(s, p, kind + ", which isn't a string", true); }
+                else if (!(raw is_text(s, d.elem))) { drop tell_number(s, p, `"&{raw name_of(s, name)}" returns a "&{raw type_text(s, d.elem)}", which isn't a string`, true); }
+            },
+            (Promise.Prints) {
+                if (!(raw is_text(s, one))) { drop tell_number(s, p, kind + ", which isn't a string", true); }
+                else if (p.m > 0i64 && d.proto != Proto.Variadic) { drop tell_number(s, p, `"&{raw name_of(s, name)}" has no "..."`, true); }
+                else if (p.m > 0i64 && p.m != d.count + 1i64) { drop tell_number(s, p, `the "..." is argument &{d.count + 1i64}, and not &{p.m}`, true); }
+            },
+            (*) { }
+        }
+    }
+    pass NIL;
+};

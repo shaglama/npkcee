@@ -9,7 +9,7 @@ int s4(int e) { switch (e) { case A: return 1; } return 0; } //~ warning TYP-239
 int s5(enum E e) { switch ((int)e) { case A: return 1; } return 0; } //~ warning TYP-239 TYP-240 TYP-240
 int s6(enum F e) { switch (e) { case X ... Y: return 1; } return 0; } //~ warning TYP-239
 int s7(_Bool b, int n) { switch (b) { case 1: return 1; } switch (n > 1) { case 0: return 1; } switch (!n) { case 0: return 1; default: ; } return 0; } //~ warning TYP-239 TYP-239
-int s8(char c) { switch (c) { case 1000: return 1; case 128: return 2; case -129: return 1; } return 0; } //~ warning TYP-239
+int s8(char c) { switch (c) { case 1000: return 1; case 128: return 2; case -129: return 1; } return 0; } //~ warning TYP-239 TYP-374 TYP-374 TYP-374
 int s9(int n) { switch (n) { int q; q = 1; g(q); case 1: return q; } switch (n) { return 1; } switch (n) { g(1); default: ; } switch (n) { } return 0; } //~ warning TYP-239 TYP-242 TYP-239 TYP-242 TYP-242 TYP-239 TYP-233
 int s10(int n) { switch (n) { default: return 1; } }
 int t1(int n) { switch (n) { case 1: g(1); case 2: g(2); break; case 3: g(3); /* fall through */ case 4: g(4); __attribute__((fallthrough)); case 5: g(5); //~ warning TYP-232

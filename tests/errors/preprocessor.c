@@ -61,7 +61,7 @@ int GLUE(+, /);                 //~ error PP-018 SYN-*
 #pragma pack(3)                 //~ warning PP-032
 #pragma pack(pop)               //~ warning PP-033
 #pragma pack 1                  //~ warning PP-031
-#pragma push_macro(A)           //~ warning PP-030
+#pragma push_macro(A)           //~ error PP-030
 _Pragma(3)                      //~ error PP-016
 #ifdef A it's a lone quote      //~ warning PP-001
 #endif it's                     //~ warning PP-001

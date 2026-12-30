@@ -88,13 +88,18 @@ func:template_text = string(Session->:s, AsmStmt:x, int64:before, List<int64>->:
             else { t = t + raw one_byte(s, x.at + i - 1i64); }
             continue;
         }
-        if (i >= x.len) { break; }
+        if (i >= x.len) { drop err(s, loc, SYN + 94i64, "there's a % at the end of this asm, and nothing after it"); break; }
         c = s.text[x.at + i];
         i += 1i64;
         if (c == 37u8 || c == 123u8 || c == 125u8 || c == 124u8) { t = t + raw one_byte(s, x.at + i - 1i64); continue; }
         if (c == 61u8) { t = t + `$&{"{"}:uid&{"}"}`; continue; }        // %= is another number each time
+        // What GCC has for instructions that aren't the same for all: `call %*%0` has the * in AT&T's way alone, and `vbroadcast%~128` is an i with AVX2.
+        if (c == 42u8) { if (!s.opt.intel) { t = t + "*"; } continue; }
+        if (c == 126u8) { t = t + (is ((s.cpu_here & CPU_AVX2) != 0i64) : "i" : "f"); continue; }
+        if (c == 43u8 || c == 59u8 || c == 33u8 || c == 94u8) { continue; }
         // %0, %w0, %[name], %w[name]
         string:how_shown = "";
+        int64:from_here = i - 1i64;
         if (!(raw digits_at(c)) && c != 91u8 && i < x.len) {
             how_shown = raw one_byte(s, x.at + i - 1i64);
             c = s.text[x.at + i];
@@ -104,6 +109,7 @@ func:template_text = string(Session->:s, AsmStmt:x, int64:before, List<int64>->:
         if (c == 91u8) {
             int64:from = i;
             while (i < x.len && s.text[x.at + i] != 93u8) decreases x.len - i { i += 1i64; }
+            if (i >= x.len) { drop err(s, loc, SYN + 94i64, "there's no ] for the [ in this asm"); break; }
             n = raw operand_called(s, x, x.at + from, i - from, loc);
             i += 1i64;
         }
@@ -112,7 +118,7 @@ func:template_text = string(Session->:s, AsmStmt:x, int64:before, List<int64>->:
             while (i < x.len && raw digits_at(s.text[x.at + i])) decreases x.len - i { if (n < 1000i64) { n = n * 10i64 + ((s.text[x.at + i] - 48u8) => int64); } i += 1i64; }
             if (n >= labels + x.label_count) { drop err(s, loc, SYN + 94i64, `this asm has no operand &{n}`); }
         }
-        else { continue; }
+        else { drop err(s, loc, SYN + 94i64, `"%&{raw text_of(s, x.at + from_here, i - from_here)}" in this asm says nothing`); continue; }
         if (n < labels && n >= x.outs + x.ins) { n = raw both_named(s, x, n - x.outs - x.ins); }
         int64:size = is (n < sizes.count) : (<-sizes)[n] : 0i64;
         if (s.opt.intel && how_shown.len == 0i64) { t = t + raw how_large(size % SEGMENT); }
@@ -150,11 +156,11 @@ func:has_room = bool(uint8:c, uint128:v) never fails {
 
 struct:Wanted = { string:text; bool:memory; bool:both; bool:tied; };
 
-// A register's name, without the % that it can have.
+// A register's name, without the % or # that it can have.
 pub func:register_called = string(Session->:s, SymId:n) never fails {
     int64:at = s.syms[n.i].at;
     int64:len = s.syms[n.i].len;
-    if (len > 1i64 && s.text[at] == 37u8) { pass raw text_of(s, at + 1i64, len - 1i64); }
+    if (len > 1i64 && (s.text[at] == 37u8 || s.text[at] == 35u8)) { pass raw text_of(s, at + 1i64, len - 1i64); }
     pass raw text_of(s, at, len);
 };
 

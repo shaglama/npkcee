@@ -1,0 +1,63 @@
+// The address of a member that isn't aligned as its type wants, since its struct is packed. As the member of that struct it's read byte by byte where
+// that's needed, but nobody can tell it from a pointer to its type.
+
+mod:packed;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+use "./types.npk".*;
+
+// How a place is aligned for sure, and the member that has less than its type wants, or -1.
+#[derive(Copy)]
+struct:Footing = { int64:align; int64:member; };
+
+func:its_type = QT(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].ty; };
+
+func:lesser = int64(int64:a, int64:b) pure never fails { pass is (b != 0i64 && (b & (0i64 -% b)) < a) : b & (0i64 -% b) : a; };
+
+func:footing = Footing(Session->:s, ExprId:at) never fails {
+    Expr:x = s.exprs[at.i];
+    Footing:f = Footing{ align: is (raw is_complete(s, x.ty)) : raw align_of(s, x.ty) : 1i64, member: -1i64 };
+    if (x.op == EOp.Part) { f = raw footing(s, x.a); pass f; }
+    if (x.op == EOp.Deref) {
+        // v[i] of an array that's a member is as well aligned as that and its elements are.
+        Expr:p = s.exprs[x.a.i];
+        int64:step = 0i64;
+        while (p.op == EOp.PtrAdd || p.op == EOp.Cast && raw is_pointer(s, p.ty) && raw is_pointer(s, raw its_type(s, p.a))) unbounded {        // the tree ends
+            if (p.op == EOp.PtrAdd) { step = step | p.n; }
+            p = s.exprs[p.a.i];
+        }
+        if (p.op != EOp.AddrOf || !(raw is_array(s, raw its_type(s, p.a)))) { pass f; }
+        Footing:whole = raw footing(s, p.a);
+        if (whole.member >= 0i64) { whole.align = raw lesser(whole.align, step); pass whole; }
+        pass f;
+    }
+    if (x.op != EOp.Member || s.members[x.n].is_bits) { pass f; }
+    Footing:outer = raw footing(s, x.a);
+    int64:here = raw lesser(outer.align, s.members[x.n].offset);
+    if (outer.member < 0i64 && here >= f.align) { pass f; }
+    Record:r = s.records[(raw desc(s, raw its_type(s, x.a))).rec.i];
+    if (outer.member < 0i64 && !r.packed && (r.squeezed || s.members[x.n].align >= f.align)) { pass f; }       // GCC and Clang say nothing of #pragma pack
+    pass Footing{ align: here, member: x.n };
+};
+
+fixed string:UNALIGNED = " address-of-packed-member ";
+
+// The pointer `e` becomes one to `ty`.
+pub func:doubt_packed = NIL(Session->:s, ExprId:e, QT:ty) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Comma) { pass raw doubt_packed(s, x.b, ty); }
+    if (x.op == EOp.Cond) { drop doubt_packed(s, x.b, ty); pass raw doubt_packed(s, x.c, ty); }
+    if (x.op == EOp.Cast && raw is_pointer(s, x.ty) && raw is_pointer(s, raw its_type(s, x.a))) { pass raw doubt_packed(s, x.a, ty); }
+    if (x.op == EOp.PtrAdd) { pass raw doubt_packed(s, x.a, ty); }
+    if (x.op != EOp.AddrOf || raw is_void(s, ty) || raw is_function(s, ty) || !(raw is_complete(s, ty))) { pass NIL; }
+    Footing:f = raw footing(s, x.a);
+    if (f.member < 0i64 || f.align >= raw align_of(s, ty)) { pass NIL; }
+    pass raw warn_as(s, x.loc, UNALIGNED, TYP + 370i64, `"&{raw name_of(s, s.members[f.member].name)}" is a member of a packed struct, so a pointer to it needn't be aligned as one to "&{raw type_text(s, raw unqual(ty))}" is`);
+};

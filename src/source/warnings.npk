@@ -47,7 +47,7 @@ pub func:names_of = string(int64:code) never fails {
         (TYP + 10i64)  { pass " div-by-zero division-by-zero "; },
         (TYP + 12i64)  { pass " overflow integer-overflow "; },
         (TYP + 22i64)  { pass " pointer-integer-compare "; },
-        (TYP + 23i64)  { pass " int-conversion conditional-type-mismatch "; },
+        (TYP + 23i64)  { pass " int-conversion conditional-type-mismatch pedantic "; },
         (TYP + 52i64)  { pass " attributes unknown-attributes ignored-attributes "; },
         (TYP + 102i64) { pass " predefined-identifier-outside-function "; },
         (TYP + 120i64, TYP + 121i64) { pass " excess-initializers "; },
@@ -84,6 +84,8 @@ pub func:wish_of = Wish(Session->:s, Said:what, string:name) never fails {
     if (raw name.eq("shadow=local")) { pass Wish{ what: what, name: raw intern(s, "shadow-local") }; }
     if (raw name.eq("shadow=compatible-local")) { pass Wish{ what: what, name: raw intern(s, "shadow-compatible-local") }; }
     if (raw name.eq("cast-align=strict")) { pass Wish{ what: what, name: raw intern(s, "cast-align=strict") }; }
+    if (raw name.eq("c11-c2x-compat")) { pass Wish{ what: what, name: raw intern(s, "c11-c23-compat") }; }              // before C23 had its number
+    if (raw name.eq("normalized=none")) { pass Wish{ what: Said.Off, name: raw intern(s, "normalized") }; }
     int64:n = 0i64;
     while (n < name.len && name.ptr[n] != 61u8) decreases name.len - n { n += 1i64; }                // up to a `=`
     bool:none = n + 2i64 == name.len && name.ptr[n + 1i64] == 48u8;
@@ -173,14 +175,24 @@ pub func:is_pedantic = bool(string:names) never fails {
     pass false;
 };
 
+func:is_of_pedants = bool(string:names) never fails {
+    if (raw found_in(names, "pedantic") >= 0i64) { pass true; }
+    string[4]:others = [ "c90-c99-compat", "c99-c11-compat", "c11-c23-compat", "c23-c2y-compat" ];
+    for (int64:i in 0i64...4i64) { if (raw found_in(names, others[i]) >= 0i64) { pass true; } }
+    pass false;
+};
+
 // Is a warning with these names to be said at `loc`, which nobody hears of unless an option or a #pragma asks for it?
 pub func:is_asked = bool(Session->:s, Loc:loc, string:names) never fails {
+    if (s.lenient > 0i64 && raw is_of_pedants(names)) { pass false; }
     if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64 || s.stopped || s.opt.quiet && !(s.opt.pedantic_errors && raw is_pedantic(names))) { pass false; }
     pass raw said_of(s, loc, names, Said.Off) != Said.Off && (s.opt.of_system || !(raw is_systems(s, loc)));
 };
 
 // What GCC calls a warning with these names, and Clang if GCC has none: the first of them, for a message to show.
 pub func:first_name = string(string:names) never fails {
+    // One that an option about older compilers can take away is still about what C has.
+    if (raw is_of_pedants(names) && raw found_in(names, "pedantic") > 1i64 && raw found_in(names, "extra") < 0i64) { pass "pedantic"; }
     for (int64:i in 1i64...names.len) { if (names.ptr[i] == 32u8) { pass (string_slice(names, 1i64, i) ?| "") + ""; } }
     pass "";
 };

@@ -14,10 +14,11 @@ use "../source/source_map.npk".*;
 use "./function_text.npk".*;
 
 // By the order in `Check`: the library's name, how many handles it takes, and what an instruction that traps says of it, as with Clang.
-fixed string[16]:NAMES = [ "add_overflow", "sub_overflow", "mul_overflow", "negate_overflow", "divrem_overflow", "shift_out_of_bounds", "out_of_bounds", "type_mismatch_v1",
-    "pointer_overflow", "float_cast_overflow", "load_invalid_value", "vla_bound_not_positive", "nonnull_arg", "nonnull_return_v1", "invalid_builtin", "builtin_unreachable" ];
-fixed int64[16]:HANDLES = [ 2i64, 2i64, 2i64, 1i64, 2i64, 2i64, 1i64, 1i64, 2i64, 1i64, 1i64, 1i64, 0i64, 1i64, 0i64, 0i64 ];
-fixed int64[16]:NUMBERS = [ 0i64, 21i64, 12i64, 13i64, 3i64, 20i64, 18i64, 22i64, 19i64, 5i64, 10i64, 24i64, 16i64, 17i64, 8i64, 1i64 ];
+fixed string[17]:NAMES = [ "add_overflow", "sub_overflow", "mul_overflow", "negate_overflow", "divrem_overflow", "shift_out_of_bounds", "out_of_bounds", "type_mismatch_v1",
+    "pointer_overflow", "float_cast_overflow", "load_invalid_value", "vla_bound_not_positive", "nonnull_arg", "nonnull_return_v1", "invalid_builtin", "builtin_unreachable",
+    "function_type_mismatch" ];
+fixed int64[17]:HANDLES = [ 2i64, 2i64, 2i64, 1i64, 2i64, 2i64, 1i64, 1i64, 2i64, 1i64, 1i64, 1i64, 0i64, 1i64, 0i64, 0i64, 1i64 ];
+fixed int64[17]:NUMBERS = [ 0i64, 21i64, 12i64, 13i64, 3i64, 20i64, 18i64, 22i64, 19i64, 5i64, 10i64, 24i64, 16i64, 17i64, 8i64, 1i64, 6i64 ];
 
 func:function_for = string(Session->:s, int64:kind, bool:stops) never fails {
     string:name = NAMES[kind] + "";
@@ -69,11 +70,11 @@ pub func:tells_text = string(Session->:s) never fails {
     List<SymId>:files = raw list_init::<SymId>(4i64);
     List<QT>:types = raw list_init::<QT>(8i64);
     string:t = "\n";
-    bool[32]:used = [];
+    bool[64]:used = [];
     for (int64:i in 0i64...s.tells.count) {
         Tell:w = s.tells[i];
         int64:kind = (w.what =>! int32) => int64;
-        used[kind + (is (w.stops) : 16i64 : 0i64)] = true;
+        used[kind + (is (w.stops) : 32i64 : 0i64)] = true;
         if (s.opt.minimal) { continue; }
         string:place = raw file_place(s, w.loc, @files);
         string:data = `{ ptr, i32, i32 } &{place}`;
@@ -100,11 +101,11 @@ pub func:tells_text = string(Session->:s) never fails {
         string:name = raw name_of(s, files[i]) + "";
         t = t + `@.told.file.&{i} = private unnamed_addr constant [&{name.len + 1i64} x i8] c"&{raw quoted(name)}\00", align 1` + "\n";
     }
-    for (int64:k in 0i64...32i64) {
+    for (int64:k in 0i64...64i64) {
         if (!used[k]) { continue; }
-        int64:kind = k % 16i64;
+        int64:kind = k % 32i64;
         string:args = is (s.opt.minimal) : "" : (is (HANDLES[kind] == 2i64) : "ptr, i64, i64" : (is (HANDLES[kind] == 1i64) : (is (kind == 13i64) : "ptr, ptr" : "ptr, i64") : "ptr"));
-        t = t + `declare void @&{raw function_for(s, kind, k >= 16i64)}(&{args})` + "\n";
+        t = t + `declare void @&{raw function_for(s, kind, k >= 32i64)}(&{args})` + "\n";
     }
     pass t;
 };

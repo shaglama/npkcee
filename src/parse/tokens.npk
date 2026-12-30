@@ -12,6 +12,7 @@ use "../contracts/c_types.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../pp/letters.npk".*;
 use "../pp/macro_expand.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
@@ -47,6 +48,7 @@ func:fetch = Token(Session->:s) never fails {
     if (s.blob_at < s.blob_stop) { pass raw from_blob(s); }
     s.parsing = false;
     Token:t = raw pp_next(s);
+    while (t.kind == Tok.Other && !s.stopped) unbounded { drop tell_stray(s, t); t = raw pp_next(s); }
     s.parsing = true;
     if (s.changes.count > 0i64) { drop list_push(@s.had, t.loc); }
     if (t.kind == Tok.Blob) {
@@ -119,6 +121,9 @@ pub func:is_type_name = bool(Session->:s, Token:t) never fails {
     if (t.kind != Tok.Ident) { pass false; }
     pass s.decls[s.syms[t.sym.i].decl.i].kind == DKind.Typedef;
 };
+
+// GNU's own word for something, such as `__alignof__`: nobody takes that for C.
+pub func:starts_low = bool(Session->:s, Token:t) never fails { pass t.len > 1i64 && s.text[t.at] == 95u8 && s.text[t.at + 1i64] == 95u8; };
 
 // Can a type start with this?
 pub func:starts_type = bool(Session->:s, Token:t) never fails {

@@ -6,7 +6,8 @@
 Which register an operand gets is LLVM's choice, so a program that runs seldom shows that npkcee asked for the wrong
 kind, or left out that memory changes. COUNT random statements are compiled by both, and what they ask for has to
 agree: the text, each operand's kind of place, what's lost, and whether the statement may be left out. Where C gives
-a choice ("rm"), npkcee takes one of them, and Clang may leave it to LLVM.
+a choice ("rm"), npkcee takes one of them, and Clang may leave it to LLVM. What can't be done at all, as with two values
+in one register, Clang leaves to LLVM as well. There GCC has to refuse what npkcee does.
 """
 import argparse, concurrent.futures, os, random, re, subprocess, sys
 
@@ -71,14 +72,18 @@ def main():
     p.add_argument("-j", type=int, default=os.cpu_count())
     a = p.parse_args()
     asked = [statement(s) for s in range(a.first, a.first + a.count)]
-    bad = refused = 0
+    bad = refused = full = 0
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
         for text, (mine, theirs) in zip(asked, pool.map(lambda q: [words(c, q) for c in (NPKCEE, "clang-20")], asked)):
             refused += theirs is None
+            if mine is None and theirs is not None:
+                other = subprocess.run(["gcc", "-w", "-c", "-x", "c", "-", "-o", "/dev/null"], input=text, capture_output=True, text=True)
+                full += other.returncode != 0
+                if other.returncode: continue
             if not agree(mine, theirs):
                 bad += 1
                 print(f"{text}    npkcee: {mine}\n    Clang:  {theirs}")
-    print(f"{a.count} asm statements, {refused} that both refuse, {bad} that ask for something else than Clang's")
+    print(f"{a.count} asm statements, {refused} that both refuse, {full} that GCC does too, {bad} that ask for something else than Clang's")
     return bad > 0
 
 

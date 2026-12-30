@@ -166,7 +166,7 @@ pub struct:Ins = {
 
 // What a check of -fsanitize=undefined finds, by the function of the library that says it (emit/tells_text.npk).
 #[derive(Copy)]
-pub enum:Check = { Add; Sub; Mul; Negate; Divide; Shift; Index; Access; Pointer; FloatCast; Value; Length; Argument; Answer; Builtin; Unreachable; };
+pub enum:Check = { Add; Sub; Mul; Negate; Divide; Shift; Index; Access; Pointer; FloatCast; Value; Length; Argument; Answer; Builtin; Unreachable; Called; };
 
 #[derive(Copy)]
 pub struct:Tell = {
