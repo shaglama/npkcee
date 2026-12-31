@@ -33,15 +33,16 @@ use "./specifiers.npk".*;
 use "./strings.npk".*;
 use "./tokens.npk".*;
 
-// Which member of a union has been given a value.
+// Which member of a union has been given a value, or -1 once that's gone.
 #[derive(Copy)]
-struct:Chosen = { int64:offset; TypeId:ty; int64:member; };
+struct:Chosen = { int64:offset; TypeId:ty; int64:member; int64:older; };
 
 struct:Fill = {
     QT:whole;           // the type of all of it
     bool:told;          // of a flexible array where none can have anything in it
     List<Item>:items;
-    List<Chosen>:chosen;
+    List<Chosen>:chosen;    // [0] is none
+    List<int64>:unions;     // for each 64 bytes the last in `chosen` that starts there, whose `older` is the one before
     int64:extent;           // where the last value ends: a flexible member makes that more than the type's size
     List<ExprId>:shared;    // values for more than one element that do something besides: once is enough
     bool:jumped;            // there was a designator, so a value can take another's place
@@ -49,7 +50,21 @@ struct:Fill = {
     bool:does_more;         // of one that's more than a value, such as a call
     int64:low;              // all of the items are from this bit
     int64:high;             // to this one
+    List<int64>:blocks;     // for each 64 bytes the first in `near` of the values that are there, once there are more than a few
+    List<Near>:near;        // [0] is none
+    List<int64>:wide;       // the items that are in too many of those
+    int64:sorted;           // so many items are in there
+    int64:ranges;           // so many `[low ... high] =` are around what's read now. What they do is kept, to do it for the other elements too:
+    List<Spot>:emptied;     // for braces, which leave nothing of what was there
+    List<Chosen>:picked;    // and for the members of unions
 };
+
+#[derive(Copy)]
+struct:Near = { int64:item; int64:next; };
+
+fixed int64:BLOCK = 512i64;                 // bits
+fixed int64:A_FEW = 64i64;                  // values, or blocks
+fixed int64:MOST_BLOCKS = 4194304i64;
 
 #[derive(Copy)]
 struct:Step = {
@@ -114,11 +129,14 @@ func:open_ended = NIL(Session->:s, Fill->:f, QT:ty, int64:offset, Loc:loc) never
 
 // --- one value in place of another ---------------------------------------------------------------------
 
-// For an item's `next`, until the items are kept: it's not what a designator is about.
-fixed int64:LEFT_OVER = -1i64;
+// For an item's `next`, until the items are kept: it's what's left of the item `i`.
+func:left_of = int64(int64:i) never fails { pass -1i64 - i; };
 
-// The elements from `from` to `stop` of a string that's in place already.
-func:part_of_string = NIL(Session->:s, Fill->:f, Item:whole, int64:from, int64:stop) never fails {
+// Did a value before the item `from` put this here?
+func:is_older = bool(Item:it, int64:from) never fails { pass it.next < 0i64 && raw left_of(it.next) < from; };
+
+// The elements from `from` to `stop` of a string that's in place already, as the item `i`.
+func:part_of_string = NIL(Session->:s, Fill->:f, int64:i, Item:whole, int64:from, int64:stop) never fails {
     if (from >= stop) { pass NIL; }
     QT:elem = raw elem_of(s, whole.ty);
     int64:wide = raw size_of(s, elem);
@@ -126,7 +144,7 @@ func:part_of_string = NIL(Session->:s, Fill->:f, Item:whole, int64:from, int64:s
     if (from * wide >= lit.len) { pass NIL; }           // past its end it's all 0
     StrLit:part = StrLit{ at: lit.at + from * wide, len: is (stop * wide < lit.len) : (stop - from) * wide : lit.len - from * wide, width: lit.width, used: false };
     ExprId:e = raw string_expr(s, part, elem, s.exprs[whole.e.i].loc);
-    drop list_push(@f.items, Item{ offset: whole.offset + from * wide, ty: raw array_of(s, elem, stop - from), bit: 0i64, width: 0i64, e: e, next: LEFT_OVER });
+    drop list_push(@f.items, Item{ offset: whole.offset + from * wide, ty: raw array_of(s, elem, stop - from), bit: 0i64, width: 0i64, e: e, next: is (whole.next < 0i64) : whole.next : raw left_of(i) });
     pass NIL;
 };
 
@@ -134,28 +152,64 @@ func:part_of_string = NIL(Session->:s, Fill->:f, Item:whole, int64:from, int64:s
 // compiler does it.
 func:clear_bits = NIL(Session->:s, Fill->:f, int64:from, int64:stop) never fails {
     if (!f.jumped || stop <= f.low || from >= f.high) { pass NIL; }              // most lists go up or down
-    int64:count = f.items.count;
-    for (int64:i in 0i64...count) {
+    int64:first = from / BLOCK;
+    int64:last = (stop - 1i64) / BLOCK;
+    if (f.items.count < A_FEW || last - first > A_FEW || f.high / BLOCK >= MOST_BLOCKS) {
+        int64:count = f.items.count;
+        for (int64:i in 0i64...count) { drop take_out(s, f, i, from, stop); }
+        pass NIL;
+    }
+    drop sort_in(s, f);
+    int64:wide = f.wide.count;
+    for (int64:i in 0i64...wide) { int64:n = f.wide[i]; drop take_out(s, f, n, from, stop); }
+    for (int64:b in first..last) {
+        int64:k = is (b < f.blocks.count) : f.blocks[b] : 0i64;
+        while (k != 0i64) unbounded { Near:one = f.near[k]; drop take_out(s, f, one.item, from, stop); k = one.next; }          // each leads to an older one
+    }
+    pass NIL;
+};
+
+// Puts the items that came since the last time where `clear_bits` finds them.
+func:sort_in = NIL(Session->:s, Fill->:f) never fails {
+    if (f.near.count == 0i64) { drop list_push(@f.near, Near{ item: 0i64, next: 0i64 }); }
+    for (int64:i in f.sorted...f.items.count) {
         Item:it = f.items[i];
-        if (raw is_void(s, it.ty)) { continue; }
+        if (raw is_void(s, it.ty) || it.offset < 0i64) { continue; }
         int64:low = it.offset * 8i64 + it.bit;
-        int64:high = low + (is (it.width > 0i64) : it.width : raw size_of(s, it.ty) * 8i64);
-        if (low < stop && high > from) {
-            f.covered = true;
-            if (!(raw is_quiet(s, it.e))) { f.does_more = true; }
-            if (s.exprs[it.e.i].op == EOp.Str && raw is_array(s, it.ty)) {
-                // `{ "foo" }, [0].text[0] = 'b'` leaves the rest of the string.
-                int64:wide = raw size_of(s, raw elem_of(s, it.ty));
-                int64:before = is (from > low) : (from - low) / 8i64 / wide : 0i64;
-                int64:after = is (stop < high) : ((stop - low + 7i64) / 8i64 + wide - 1i64) / wide : (high - low) / 8i64 / wide;
-                drop part_of_string(s, f, it, 0i64, before);
-                drop part_of_string(s, f, it, after, (high - low) / 8i64 / wide);
-            }
-            it.ty = raw plain(T_VOID);
-            it.offset = -1i64;                                      // nothing is left of it
-            f.items[i] = it;
+        int64:first = low / BLOCK;
+        int64:last = (low + (is (it.width > 0i64) : it.width : raw size_of(s, it.ty) * 8i64) - 1i64) / BLOCK;
+        if (last - first > A_FEW) { drop list_push(@f.wide, i); continue; }
+        while (f.blocks.count <= last) decreases last + 1i64 - f.blocks.count { drop list_push(@f.blocks, 0i64); }
+        for (int64:b in first..last) {
+            int64:older = f.blocks[b];
+            drop list_push(@f.near, Near{ item: i, next: older });
+            f.blocks[b] = f.near.count - 1i64;
         }
     }
+    f.sorted = f.items.count;
+    pass NIL;
+};
+
+// What the item `i` has in the bits from `from` to `stop`.
+func:take_out = NIL(Session->:s, Fill->:f, int64:i, int64:from, int64:stop) never fails {
+    Item:it = f.items[i];
+    if (raw is_void(s, it.ty)) { pass NIL; }
+    int64:low = it.offset * 8i64 + it.bit;
+    int64:high = low + (is (it.width > 0i64) : it.width : raw size_of(s, it.ty) * 8i64);
+    if (low >= stop || high <= from) { pass NIL; }
+    f.covered = true;
+    if (!(raw is_quiet(s, it.e))) { f.does_more = true; }
+    if (s.exprs[it.e.i].op == EOp.Str && raw is_array(s, it.ty)) {
+        // `{ "foo" }, [0].text[0] = 'b'` leaves the rest of the string.
+        int64:wide = raw size_of(s, raw elem_of(s, it.ty));
+        int64:before = is (from > low) : (from - low) / 8i64 / wide : 0i64;
+        int64:after = is (stop < high) : ((stop - low + 7i64) / 8i64 + wide - 1i64) / wide : (high - low) / 8i64 / wide;
+        drop part_of_string(s, f, i, it, 0i64, before);
+        drop part_of_string(s, f, i, it, after, (high - low) / 8i64 / wide);
+    }
+    it.ty = raw plain(T_VOID);
+    it.offset = -1i64;                                      // nothing is left of it
+    f.items[i] = it;
     pass NIL;
 };
 
@@ -174,15 +228,25 @@ func:clear_spot = NIL(Session->:s, Fill->:f, Spot->:at) never fails {
     int64:len = is (at.width > 0i64) : at.width : raw size_of(s, at.ty) * 8i64;
     if (!(raw is_complete(s, at.ty))) { len = NO_END - from; }
     drop clear_bits(s, f, from, from + len);
-    if (f.jumped && at.width == 0i64) {
+    if (f.jumped && at.width == 0i64 && f.chosen.count > 0i64) {
         // And what was chosen inside it.
-        int64:kept = 0i64;
-        for (int64:i in 0i64...f.chosen.count) {
-            Chosen:c = f.chosen[i];
-            if (c.offset < at.offset || c.offset * 8i64 >= from + len || !(raw is_within(s, c.ty, at.ty))) { f.chosen[kept] = c; kept += 1i64; }
+        int64:stop = from + len;
+        if (len > A_FEW * BLOCK) { for (int64:i in 1i64...f.chosen.count) { drop forget(s, f, at, stop, i); } }
+        else {
+            for (int64:b in from / BLOCK..(stop - 1i64) / BLOCK) {
+                int64:slot = b % MOST_BLOCKS;
+                int64:i = is (slot < f.unions.count) : f.unions[slot] : 0i64;
+                while (i != 0i64) unbounded { drop forget(s, f, at, stop, i); i = f.chosen[i].older; }
+            }
         }
-        drop list_truncate(@f.chosen, kept);
     }
+    pass NIL;
+};
+
+// Nothing is chosen any more in the union `i`, if it's in what's at `at`, which goes to the bit `stop`.
+func:forget = NIL(Session->:s, Fill->:f, Spot->:at, int64:stop, int64:i) never fails {
+    Chosen:c = f.chosen[i];
+    if (c.member >= 0i64 && c.offset >= at.offset && c.offset * 8i64 < stop && raw is_within(s, c.ty, at.ty)) { f.chosen[i].member = -1i64; }
     pass NIL;
 };
 
@@ -190,19 +254,27 @@ func:clear_spot = NIL(Session->:s, Fill->:f, Spot->:at) never fails {
 func:choose = NIL(Session->:s, Fill->:f, Step->:p) never fails {
     TypeDesc:d = raw desc(s, p.ty);
     if (d.kind != TKind.Record || !s.records[d.rec.i].is_union) { pass NIL; }
-    for (int64:i in 0i64...f.chosen.count) {
-        Chosen:c = f.chosen[i];
-        if (c.offset == p.offset && c.ty.i == p.ty.t.i) {
-            if (c.member != p.next) {
-                drop clear_bits(s, f, p.offset * 8i64, (p.offset + d.size) * 8i64);
-                f.chosen[i].member = p.next;
-            }
-            pass NIL;
-        }
+    pass raw choose_member(s, f, Chosen{ offset: p.offset, ty: p.ty.t, member: p.next, older: 0i64 });
+};
+
+func:choose_member = NIL(Session->:s, Fill->:f, Chosen:one) never fails {
+    if (f.ranges > 0i64) { drop list_push(@f.picked, one); }
+    if (f.chosen.count == 0i64) { drop list_push(@f.chosen, one); }
+    int64:slot = one.offset * 8i64 / BLOCK % MOST_BLOCKS;
+    while (f.unions.count <= slot) decreases slot + 1i64 - f.unions.count { drop list_push(@f.unions, 0i64); }
+    int64:i = f.unions[slot];
+    while (i != 0i64) unbounded {                           // each leads to an older one
+        if (f.chosen[i].offset == one.offset && f.chosen[i].ty.i == one.ty.i) { break; }
+        i = f.chosen[i].older;
     }
-    // The first value went to the first member, if there's any.
-    if (p.next != 0i64) { drop clear_bits(s, f, p.offset * 8i64, (p.offset + d.size) * 8i64); }
-    drop list_push(@f.chosen, Chosen{ offset: p.offset, ty: p.ty.t, member: p.next });
+    // When none was chosen the first value went to the first member, if there's any.
+    int64:before = is (i != 0i64 && f.chosen[i].member > 0i64) : f.chosen[i].member : 0i64;
+    if (before != one.member) { drop clear_bits(s, f, one.offset * 8i64, (one.offset + raw size_of(s, raw plain(one.ty))) * 8i64); }
+    if (i != 0i64) { f.chosen[i].member = one.member; pass NIL; }
+    Chosen:new = one;
+    new.older = f.unions[slot];
+    drop list_push(@f.chosen, new);
+    f.unions[slot] = f.chosen.count - 1i64;
     pass NIL;
 };
 
@@ -303,7 +375,13 @@ func:to_member = bool(Session->:s, Fill->:f, List<Step>->:steps, SymId:name) nev
 };
 
 #[derive(Copy)]
-struct:Range = { int64:top; int64:low; int64:high; };       // the step whose elements it's for
+struct:Range = {
+    int64:top;              // the step whose elements it's for
+    int64:low;
+    int64:high;
+    int64:emptied;          // what's in those lists from here on belongs to it
+    int64:picked;
+};
 
 func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, List<Range>->:many) {
     drop list_truncate(steps, 1i64);
@@ -340,7 +418,10 @@ func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, List<Range>->:m
             }
             (<-steps)[top].next = low;
             named += 1i64;
-            if (high > low) { drop list_push(many, Range{ top: top, low: low, high: high }); }
+            if (high > low) {
+                drop list_push(many, Range{ top: top, low: low, high: high, emptied: f.emptied.count, picked: f.picked.count });
+                f.ranges += 1i64;
+            }
         }
         else {
             if (!(raw is_record(s, ty))) { relay wrong(s, 41i64, `"." is for a struct or union, and this is a "&{raw type_text(s, ty)}"`); }
@@ -360,21 +441,40 @@ func:designator = NIL(Session->:s, Fill->:f, List<Step>->:steps, List<Range>->:m
     pass NIL;
 };
 
+// Braces come here.
+func:empty_spot = NIL(Session->:s, Fill->:f, Spot->:at) never fails {
+    if (f.ranges > 0i64) { drop list_push(@f.emptied, <-at); }
+    pass raw clear_spot(s, f, at);
+};
+
 // The same value for the rest of `[low ... high]`.
 func:repeat = NIL(Session->:s, Fill->:f, List<Step>->:steps, Range:many, int64:from) never fails {
     Step:p = (<-steps)[many.top];
     int64:size = raw size_of(s, raw elem_of(s, p.ty));
     int64:stop = f.items.count;
+    int64:emptied = f.emptied.count;
+    int64:picked = f.picked.count;
+    f.ranges -= 1i64;
     if (many.high > many.low && s.scope > 0i64) {
         for (int64:i in from...stop) {
             Item:it = f.items[i];
-            if (it.offset >= 0i64 && it.next != LEFT_OVER && !(raw is_quiet(s, it.e))) { drop list_push(@f.shared, it.e); }
+            if (it.offset >= 0i64 && !(raw is_older(it, from)) && !(raw is_quiet(s, it.e))) { drop list_push(@f.shared, it.e); }
         }
     }
     for (int64:k in 1i64..(many.high - many.low)) {
+        for (int64:i in many.emptied...emptied) {
+            Spot:at = f.emptied[i];
+            at.offset += k * size;
+            drop empty_spot(s, f, @at);
+        }
+        for (int64:i in many.picked...picked) {
+            Chosen:c = f.picked[i];
+            c.offset += k * size;
+            drop choose_member(s, f, c);
+        }
         for (int64:i in from...stop) {
             Item:it = f.items[i];
-            if (it.offset < 0i64 || it.next == LEFT_OVER) { continue; }
+            if (it.offset < 0i64 || raw is_older(it, from)) { continue; }
             Spot:at = Spot{ ty: it.ty, offset: it.offset + k * size, bit: it.bit, width: it.width };
             drop put_item(s, f, @at, it.e);
         }
@@ -426,6 +526,57 @@ func:takes_bytes = bool(Session->:s, Step:p) never fails {
     if (!(raw is_array(s, p.ty))) { pass false; }
     QT:elem = raw elem_of(s, p.ty);
     pass raw is_integer(s, elem) && raw size_of(s, elem) == 1i64 && raw number_kind(s, elem) != TKind.Bool;
+};
+
+// A number that's as good as a byte, up to `most`, and written in the plainest way, or -1.
+func:byte_in = int64(Session->:s, Token:t, int64:most) never fails {
+    if (t.kind != Tok.Number || t.len < 1i64 || t.len > 4i64) { pass -1i64; }
+    bool:hex = t.len > 2i64 && s.text[t.at] == 48u8 && (s.text[t.at + 1i64] | 32u8) == 120u8;
+    if (!hex && t.len > 1i64 && s.text[t.at] == 48u8) { pass -1i64; }               // 010 is 8
+    int64:v = 0i64;
+    for (int64:i in (is (hex) : 2i64 : 0i64)...t.len) {
+        int64:c = s.text[t.at + i] => int64;
+        int64:digit = is (c >= 48i64 && c <= 57i64) : c - 48i64 : (is (hex && (c | 32i64) >= 97i64 && (c | 32i64) <= 102i64) : (c | 32i64) - 87i64 : -1i64);
+        if (digit < 0i64) { pass -1i64; }
+        v = v * (is (hex) : 16i64 : 10i64) + digit;
+    }
+    pass is (v <= most) : v : -1i64;
+};
+
+// Files are kept in C as `{ 0x7f, 0x45, ... }`, with millions of numbers. As many of them as come in a row are put in place as a string: the answer is how many.
+// The parser is at the first, and then behind the last.
+func:bytes_in_a_row = int64(Session->:s, Fill->:f, Step:p, Spot:spot) never fails {
+    QT:elem = raw unqual(spot.ty);
+    int64:most = is (raw is_unsigned(s, elem)) : 255i64 : 127i64;
+    int64:room = p.count - p.next;
+    Loc:loc = s.tok.loc;
+    if (raw byte_in(s, s.tok, most) < 0i64) { pass 0i64; }
+    List<uint8>:row = raw list_init::<uint8>(16i64);
+    while (true) unbounded {                        // each turn takes a number
+        int64:v = raw byte_in(s, s.tok, most);
+        Tok:after = (raw peek(s)).kind;
+        if (after != Tok.Comma && after != Tok.RBrace) { break; }           // only the first can be `1 + 2`
+        drop list_push(@row, v =>! uint8);
+        drop advance(s);
+        if (after == Tok.RBrace || row.count >= room || raw byte_in(s, raw peek(s), most) < 0i64) { break; }
+        Tok:behind = (raw peek_further(s)).kind;
+        if (behind != Tok.Comma && behind != Tok.RBrace) { break; }
+        drop advance(s);
+    }
+    int64:n = row.count;
+    if (n < 16i64) {
+        for (int64:i in 0i64...n) {
+            Spot:one = Spot{ ty: spot.ty, offset: spot.offset + i, bit: 0i64, width: 0i64 };
+            drop put_item(s, f, @one, raw int_expr(s, row[i] => uint128, elem, loc));
+        }
+        pass n;
+    }
+    int64:at = s.bytes.count;
+    for (int64:i in 0i64...n) { drop list_push(@s.bytes, row[i]); }
+    drop list_push(@s.bytes, 0u8);
+    Spot:all = Spot{ ty: raw array_of(s, elem, n), offset: spot.offset, bit: 0i64, width: 0i64 };
+    drop put_item(s, f, @all, raw string_expr(s, StrLit{ at: at, len: n + 1i64, width: 1i64, used: false }, elem, loc));
+    pass n;
 };
 
 // A number has no use for braces of its own: most often something is missing, as in `int a[2][2] = { { { 1, 2 }, { 3, 4 } } }`.
@@ -489,14 +640,25 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
         }
         drop open_ended(s, f, steps[top].ty, steps[top].offset, s.tok.loc);
         if (steps[top].next >= steps[top].count) {
+            f.ranges -= many.count;
             drop warn_rule(s, s.tok.loc, TYP + 121i64, "there's no place for this value");
             if (raw at(s, Tok.LBrace)) { drop advance(s); drop skip_brackets(s); } else { discard(relay assignment(s)); }
         }
         else {
             Spot:spot = raw spot_of(s, steps[top]);
             int64:from = f.items.count;
-            if (raw at(s, Tok.LBrace)) {
-                drop clear_spot(s, f, @spot);
+            bool:told = false;
+            int64:row = is (!named && s.tok.kind == Tok.Number && raw takes_bytes(s, steps[top])) : raw bytes_in_a_row(s, f, steps[top], spot) : 0i64;
+            if (row > 0i64) {
+                steps[top].next += row - 1i64;
+                values += row - 1i64;
+                zero = row == 1i64 && s.exprs[f.items[f.items.count - 1i64].e.i].v == 0u128;
+                told = f.covered;
+                drop tell_covered(s, f, its);
+            }
+            else if (raw at(s, Tok.LBrace)) {
+                drop empty_spot(s, f, @spot);
+                told = f.covered;
                 drop tell_covered(s, f, its);
                 if (!(raw is_aggregate(s, spot.ty))) { drop tell_braces(s); }
                 int64:n = relay braced(s, f, spot.ty, @spot);
@@ -533,6 +695,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
                     int64:deep = steps.count;
                     drop put_value(s, f, @steps, spot, e);
                     deeper = deeper || steps.count > deep;
+                    told = f.covered;
                     drop tell_covered(s, f, its);
                 }
             }
@@ -544,6 +707,8 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
                 drop repeat(s, f, @steps, one, from);
                 if (one.top == 0i64) { largest = is (one.high >= largest) : one.high + 1i64 : largest; }
             }
+            if (told) { f.covered = false; f.does_more = false; } else { drop tell_covered(s, f, its); }
+            if (f.ranges == 0i64) { drop list_truncate(@f.emptied, 0i64); drop list_truncate(@f.picked, 0i64); }
             if (steps[0i64].next >= largest) { largest = steps[0i64].next + 1i64; }
             drop go_on(s, @steps[steps.count - 1i64]);
         }
@@ -609,7 +774,7 @@ func:as_long = bool(Session->:s, QT:ty, QT:its) never fails {
 // What comes after the `=`, for a variable of type `ty`, whose length it can settle. The
 // answer is the first of its items, or 0 when there are none.
 pub func:initializer = int64(Session->:s, QT->:ty) {
-    Fill:f = Fill{ items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), extent: 0i64, shared: raw list_init::<ExprId>(1i64), jumped: false, covered: false, does_more: false, low: 0i64, high: 0i64, whole: <-ty, told: false };
+    Fill:f = Fill{ blocks: raw list_init::<int64>(0i64), near: raw list_init::<Near>(0i64), wide: raw list_init::<int64>(0i64), sorted: 0i64, ranges: 0i64, emptied: raw list_init::<Spot>(0i64), picked: raw list_init::<Chosen>(0i64), unions: raw list_init::<int64>(0i64), items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), extent: 0i64, shared: raw list_init::<ExprId>(1i64), jumped: false, covered: false, does_more: false, low: 0i64, high: 0i64, whole: <-ty, told: false };
     Spot:whole = Spot{ ty: <-ty, offset: 0i64, bit: 0i64, width: 0i64 };
     TypeDesc:d = raw desc(s, whole.ty);
     int64:count = 0i64;

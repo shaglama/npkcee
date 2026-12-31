@@ -73,13 +73,13 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Macros | 50,000 random uses of macros and of `#if` give the tokens that Clang or GCC gives, and the same spaces where `#` shows them |
 | Headers that ask for each other | in 3,000 [random programs](tests/random_headers.py), the program's own headers and the system's: of 29,744 lines npkcee says which file they're from, and if that's the system's, as GCC or Clang does |
 | Types | Of 80,000 pairs of random types, npkcee says which go together as Clang or GCC does |
-| Long programs | with 20,000 cases, `else if`s, functions, strings or members in one go: right, and in seconds |
+| Long programs | with 20,000 cases, `else if`s, functions, strings, members or values in a random order in one go: right, and in seconds |
 | Which operator goes first | 45,000 random expressions with few brackets are read as Clang reads them |
 | Numbers | [every operator between every two of 23 types](tests/number_pairs.py), 116,000 uses in constants and at run time, and [84 kinds of bit-field, each used in 37 ways](tests/bitfields.py), give the types and values that Clang's do |
 | Ways out of a block | break, continue, goto and return in 1,200 random functions with cleanups and arrays of variable length do what Clang's and GCC's do, in the same order. With `-fexceptions` so do 300 that are left from within a call, as by an exception of C++ or a cancelled thread |
 | Structs, unions, arrays and pointers | 700 random programs about them do what Clang's and GCC's do, at `-O0` and `-O2` |
 | Where a struct's members are | 10,000 [random structs](tests/layouts.py) with bit-fields, `packed`, `aligned` and `#pragma pack` have every bit where GCC puts it. So have 10,000 with Windows' bit-fields, 5,000 with [an array of variable size](tests/varying.py), and 3,000 whose numbers have [their highest byte first](tests/storage.py) |
-| Values for designators | 550 random programs give the same bytes as Clang's or GCC's |
+| Values for designators | 960 [random programs](tests/designators.py) give the same bytes as Clang's or GCC's, and so do 1,300 with [large tables](tests/tables.py) whose values are in any order, for ranges, or given twice |
 | Random programs | 10,000 of npkcee's own and 1,400 by Csmith, each run as npkcee and Clang build it. They found one mistake in npkcee, now corrected |
 | What variables hold | 72,000 with random types and values: the same bytes in the object file as Clang's, after three mistakes were corrected |
 | Names in the object file | [4,092 mixes](tests/linkage.py) of `static`, `extern`, `inline`, attributes, aliases, `#pragma weak` and `redefine_extname`: the same names, bound in the same way, as in Clang's or GCC's file |

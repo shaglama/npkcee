@@ -190,11 +190,27 @@ pub func:image_of = int64(Session->:s, DeclId:d, int64:first) never fails {
     for (int64:i in 0i64...len) { drop list_push(@s.bytes, b[i]); }
     in_it.len = len;
     // In the order they stand in: most are already.
-    for (int64:i in 1i64...r.count) {
-        Reloc:x = r[i];
-        int64:k = i;
-        while (k > 0i64 && r[k - 1i64].offset > x.offset) decreases k { Reloc:up = r[k - 1i64]; r[k] = up; k -= 1i64; }
-        r[k] = x;
+    int64:step = r.count;
+    for (int64:i in 1i64...r.count) { if (r[i].offset < r[i - 1i64].offset) { step = 1i64; break; } }
+    while (step < r.count) decreases r.count - step {
+        // Rows of `step` are in order, and two of them become one.
+        List<Reloc>:to = raw list_init::<Reloc>(r.count);
+        int64:from = 0i64;
+        while (from < r.count) decreases r.count - from {
+            int64:middle = is (from + step < r.count) : from + step : r.count;
+            int64:stop = is (middle + step < r.count) : middle + step : r.count;
+            int64:a = from;
+            int64:c = middle;
+            for (int64:i in from...stop) {
+                bool:left = a < middle && (c >= stop || r[a].offset <= r[c].offset);
+                Reloc:x = is (left) : r[a] : r[c];
+                drop list_push(@to, x);
+                if (left) { a += 1i64; } else { c += 1i64; }
+            }
+            from = stop;
+        }
+        for (int64:i in 0i64...r.count) { r[i] = to[i]; }
+        step = step * 2i64;
     }
     for (int64:i in 0i64...r.count) { drop list_push(@s.relocs, r[i]); }
     drop list_push(@s.inits, in_it);

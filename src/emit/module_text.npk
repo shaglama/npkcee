@@ -331,7 +331,7 @@ func:mark_needed = NIL(Session->:s) never fails {
             Reloc:r = s.relocs[in_it.first + i];
             pick (r.base) {
                 (Base.Decl) { drop need(s, @left, r.n); },
-                (Base.Str) { s.strs[r.n].used = true; },
+                (Base.Str) { int64:one = raw pooled(s, r.n); s.strs[one].used = true; },
                 (Base.Label) { drop need(s, @left, r.fun.i); },
                 (Base.Nothing) { }
             }
