@@ -303,6 +303,7 @@ pub func:check_required = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
         if (!order) { continue; }
         bool:fine = raw is_kind(s, i, stop, Tok.LParen) && raw is_kind(s, i + 2i64, stop, Tok.RParen) && raw is_one_of(" seq_cst acq_rel acquire release relaxed ", raw spelling(s, s.omp_tokens[i + 1i64]));
         if (!fine) { relay not_so(s, at, "atomic_default_mem_order is seq_cst, acq_rel, acquire, release or relaxed"); }
+        s.omp_order = raw order_called(raw spelling(s, s.omp_tokens[i + 1i64]));
         i += 3i64;
     }
     pass NIL;

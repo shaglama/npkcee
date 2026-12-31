@@ -40,6 +40,15 @@ def cases():
         if "*" not in t:
             for s in ("a += 3;", "v = a++;", "v = --a;", "a |= 5;", "v = a -= 1;", "a &= v;", "a ^= v;", "v = __sync_fetch_and_add(p, 1);", "v = __sync_sub_and_fetch(p, 1);", "v = __sync_fetch_and_nand(p, 1);"):
                 yield d, s
+        if "*" not in t:
+            for o in "", " relaxed", " acquire", " release", " acq_rel", " seq_cst":
+                if o not in (" release", " acq_rel"): yield d, f"\n#pragma omp atomic read{o}\nv = *p;"
+                if o not in (" acquire", " acq_rel"): yield d, f"\n#pragma omp atomic write{o}\n*p = v;"
+                if t in ("char", "short"): continue             # Clang takes a loop for some of those
+                for s in ("*p += 3;", "*p -= v;", "*p &= v;", "*p = *p | 4;", "*p ^= v;", "++*p;") if o not in (" acquire", " acq_rel") else ():        # Clang doesn't take those
+                    yield d, f"\n#pragma omp atomic update{o}\n{s}"
+                for s in "v = *p += 3;", "v = (*p)++;", "v = --*p;", "{ v = *p; *p -= 5; }", "{ v = *p; *p = 5; }", "{ *p ^= 5; v = *p; }":
+                    yield d, f"\n#pragma omp atomic capture{o}\n{s}"
     for o in ORDERS:
         yield "", f"__atomic_thread_fence({o});"
         yield "", f"__atomic_signal_fence({o});"
@@ -55,7 +64,7 @@ def cases():
 
 
 def steps(compiler, declared, statement):
-    r = subprocess.run([compiler, "-w", "-O0", "-S", "-emit-llvm", "-x", "c", "-", "-o", "-"], input=f"{declared}\nvoid work(void) {{\n{statement}\n}}\n", capture_output=True, text=True, timeout=60)
+    r = subprocess.run([compiler, "-w", *(["-fopenmp"] if "omp" in statement else []), "-O0", "-S", "-emit-llvm", "-x", "c", "-", "-o", "-"], input=f"{declared}\nvoid work(void) {{\n{statement}\n}}\n", capture_output=True, text=True, timeout=60)
     if r.returncode:
         return ["doesn't compile: " + r.stderr[:200]]
     found = []

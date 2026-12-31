@@ -227,12 +227,13 @@ pub struct:Region = {
     bool:has_numbers;   // of a loop's tasks: which part of the loop it is comes in its first 16 bytes
     bool:acc;           // it's one of OpenACC's
     int64:event;        // the variable of a `detach`, which comes first in those
+    bool:waits;         // of a task: it has a `depend`
     int64:size;         // of the bytes that a task is given, once they're counted
     int64:align;
     Loc:loc;
 };
 
-pub fixed Region:BLANK_REGION = Region{ kind: RegionKind.None, fun: 0i64, rest: Unnamed.Usual, numbers: Unnamed.Usual, pointers: Unnamed.Usual, wholes: Unnamed.Usual, first_decl: 0i64, told: 0i64, has_numbers: false, acc: false, event: 0i64, size: 0i64, align: 8i64, loc: NO_LOC };
+pub fixed Region:BLANK_REGION = Region{ waits: false, kind: RegionKind.None, fun: 0i64, rest: Unnamed.Usual, numbers: Unnamed.Usual, pointers: Unnamed.Usual, wholes: Unnamed.Usual, first_decl: 0i64, told: 0i64, has_numbers: false, acc: false, event: 0i64, size: 0i64, align: 8i64, loc: NO_LOC };
 
 // What a clause says of the variable `decl` in a region: it's everybody's, or each has a copy.
 #[derive(Copy)]

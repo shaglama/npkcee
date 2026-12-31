@@ -1,0 +1,122 @@
+// What ThreadSanitizer is told of OpenMP.
+//
+// It watches what the program's own code does, and libgomp isn't made with it. So it doesn't see that threads wait for each other in there, and takes every variable
+// that two of them ever use for a race: GCC's documentation says so of GCC, too. Here it's told at each call who waits for whom, by the two functions that it has for
+// that: __tsan_release(p) is said by whoever gets there first, and __tsan_acquire(p) by those who go on from there. `p` can be any address that all agree on.
+// It does see where libgomp calls malloc, free and memcpy, which comes after that has been said. `trust_libgomp` in the driver has it overlook those.
+// What it's told is never less than what libgomp does. It can be more: every critical region without a name is the same one, and so are all barriers.
+
+mod:thread_orders;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../driver/sanitizers.npk".*;
+use "../sema/types.npk".*;
+use "../source/intern.npk".*;
+use "./build.npk".*;
+use "./libgcc.npk".*;
+use "./values.npk".*;
+
+func:starts = bool(string:t, string:with_what) never fails { pass t.len >= with_what.len && raw with_what.eq(string_slice(t, 0i64, with_what.len) ?| ""); };
+func:stops = bool(string:t, string:with_what) never fails { pass t.len >= with_what.len && raw with_what.eq(string_slice(t, t.len - with_what.len, t.len) ?| ""); };
+
+// What there is to wait for. Each is a place some bytes into a function of libgomp's, which has the same address in all of the program.
+fixed int64:AT_BARRIER  = 1i64;
+fixed int64:AT_TEAM     = 2i64;         // some threads begin
+fixed int64:TEAM_DONE   = 4i64;
+fixed int64:AT_TASK     = 8i64;         // a task has been put on the list
+fixed int64:TASK_DONE   = 16i64;
+fixed int64:AT_CRITICAL = 32i64;        // the ones without a name
+fixed int64:AT_ATOMIC   = 64i64;
+fixed int64:AT_ORDERED  = 128i64;
+fixed int64:AT_TURN     = 256i64;       // depend(source)
+
+// Before a call and after it, and whether the first argument is a lock that's given back before it, or taken once it's done. `unseen` is one that ends with a jump to
+// `free`, which looks as if the program itself had called that.
+#[derive(Copy)]
+pub struct:Waits = { int64:before; int64:after; bool:frees; bool:takes; bool:unseen; };
+
+pub fixed Waits:NO_WAITS = Waits{ before: 0i64, after: 0i64, frees: false, takes: false, unseen: false };
+
+func:both = Waits(int64:before, int64:after) never fails { pass Waits{ before: before, after: after, frees: false, takes: false, unseen: false }; };
+
+pub func:has_orders = bool(Session->:s) never fails { pass (s.opt.sanitize & SAN_THREAD) != 0i64 && s.opt.openmp; };
+
+// What the function `n` does, which the program calls or a directive. The names are those of libgomp.
+pub func:waits_of = Waits(Session->:s, int64:n) never fails {
+    if (n == 0i64 || s.decls[n].defined) { pass NO_WAITS; }
+    string:t = raw name_of(s, s.decls[n].name);
+    if (raw t.eq("omp_set_lock") || raw t.eq("omp_test_lock") || raw t.eq("omp_set_nest_lock") || raw t.eq("omp_test_nest_lock") || raw t.eq("GOMP_critical_name_start")) {
+        pass Waits{ before: 0i64, after: 0i64, frees: false, takes: true, unseen: false };
+    }
+    if (raw t.eq("omp_unset_lock") || raw t.eq("omp_unset_nest_lock") || raw t.eq("GOMP_critical_name_end")) { pass Waits{ before: 0i64, after: 0i64, frees: true, takes: false, unseen: false }; }
+    if (raw t.eq("omp_fulfill_event")) { pass Waits{ before: TASK_DONE, after: 0i64, frees: false, takes: false, unseen: true }; }
+    if (!(raw starts(t, "GOMP_"))) { pass NO_WAITS; }
+    string:what = (string_slice(t, 5i64, t.len) ?| "") + "";
+    if (raw what.eq("critical_start")) { pass raw both(0i64, AT_CRITICAL); }
+    if (raw what.eq("critical_end")) { pass raw both(AT_CRITICAL, 0i64); }
+    if (raw what.eq("atomic_start")) { pass raw both(0i64, AT_ATOMIC); }
+    if (raw what.eq("atomic_end")) { pass raw both(AT_ATOMIC, 0i64); }
+    if (raw what.eq("ordered_start")) { pass raw both(0i64, AT_ORDERED); }
+    if (raw what.eq("ordered_end")) { pass raw both(AT_ORDERED, 0i64); }
+    if (raw starts(what, "doacross_")) { pass is (raw stops(what, "_post")) : raw both(AT_TURN, 0i64) : is (raw stops(what, "_wait")) : raw both(0i64, AT_TURN) : NO_WAITS; }
+    if (raw starts(what, "parallel") || raw starts(what, "teams")) { pass raw both(AT_TEAM, TEAM_DONE | TASK_DONE); }
+    if (raw what.eq("task") || raw starts(what, "taskloop")) { pass raw both(AT_TASK, is (raw what.eq("task")) : 0i64 : TASK_DONE); }
+    if (raw starts(what, "taskwait") || raw what.eq("taskgroup_end")) { pass raw both(0i64, TASK_DONE); }
+    bool:ends = raw stops(what, "_end") || raw stops(what, "_end_cancel");
+    if (raw starts(what, "barrier") || (raw starts(what, "loop") || raw starts(what, "sections")) && ends || raw starts(what, "single_copy") || raw starts(what, "workshare_task_reduction")) {
+        pass raw both(AT_BARRIER, AT_BARRIER | TASK_DONE);
+    }
+    pass NO_WAITS;
+};
+
+func:tell = NIL(Session->:s, string:name, int64:p) never fails {
+    List<Given>:args = raw list_init::<Given>(1i64);
+    drop list_push(@args, Given{ v: p, ty: raw pointer_to(s, raw plain(T_VOID)) });
+    discard(raw libgcc_call(s, name, raw plain(T_VOID), @args));
+    pass NIL;
+};
+
+func:tell_nothing = NIL(Session->:s, string:name) never fails {
+    List<Given>:none = raw list_init::<Given>(1i64);
+    discard(raw libgcc_call(s, name, raw plain(T_VOID), @none));
+    pass NIL;
+};
+
+func:tell_all = NIL(Session->:s, string:name, int64:which) never fails {
+    if (which == 0i64 || s.cir.now == 0i64) { pass NIL; }
+    int64:one = raw global_address(s, raw plain_function(s, "GOMP_barrier"));
+    for (int64:i in 0i64...9i64) { if (((which >> i) & 1i64) == 1i64) { drop tell(s, name, raw offset_m(s, one, i * 8i64)); } }
+    pass NIL;
+};
+
+pub func:tell_before = NIL(Session->:s, Waits:w, int64:first) never fails {
+    if (w.frees && s.cir.now != 0i64) { drop tell(s, "__tsan_release", first); }
+    drop tell_all(s, "__tsan_release", w.before);
+    if (w.unseen && s.cir.now != 0i64) { drop tell_nothing(s, "__tsan_ignore_thread_begin"); }
+    pass NIL;
+};
+
+pub func:tell_after = NIL(Session->:s, Waits:w, int64:first) never fails {
+    if (w.unseen && s.cir.now != 0i64) { drop tell_nothing(s, "__tsan_ignore_thread_end"); }
+    if (w.takes && s.cir.now != 0i64) { drop tell(s, "__tsan_acquire", first); }
+    pass raw tell_all(s, "__tsan_acquire", w.after);
+};
+
+// Where a region's function begins, and where it ends.
+pub func:tell_begun = NIL(Session->:s, Region:r) never fails {
+    if (!(raw has_orders(s))) { pass NIL; }
+    if (r.kind == RegionKind.Parallel || r.kind == RegionKind.Teams) { pass raw tell_all(s, "__tsan_acquire", AT_TEAM); }
+    if (r.kind == RegionKind.Task || r.kind == RegionKind.Taskloop) { pass raw tell_all(s, "__tsan_acquire", AT_TASK | (is (r.waits) : TASK_DONE : 0i64)); }
+    pass NIL;
+};
+
+pub func:tell_done = NIL(Session->:s, Region:r) never fails {
+    if (!(raw has_orders(s))) { pass NIL; }
+    if (r.kind == RegionKind.Parallel || r.kind == RegionKind.Teams) { pass raw tell_all(s, "__tsan_release", TEAM_DONE); }
+    if (r.kind == RegionKind.Task || r.kind == RegionKind.Taskloop) { pass raw tell_all(s, "__tsan_release", TASK_DONE); }
+    pass NIL;
+};

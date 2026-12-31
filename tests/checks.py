@@ -5,7 +5,7 @@
 
 A file's `// options:` lines say how it's compiled, one way each, and with `only=` which compiler has that. The program is run for each `T(NUMBER, ...)` in it, with that number, and what
 the checks say is compared: the line, and the words but for addresses. npkcee's program has to say what Clang's does or what GCC's does. A case
-where all three differ is in DIFFERENT, with what's right.
+where all three differ is in DIFFERENT, with what's right. In a file with `// found by NUMBER` behind some lines, those are what has to be found, and nothing else: then nobody else is asked.
 """
 import concurrent.futures, glob, os, re, shutil, subprocess, sys, tempfile
 
@@ -23,6 +23,15 @@ DIFFERENT = {
 }
 
 
+def written(text):
+    """What a file itself says of its cases: for each number, the lines of which one has to be found."""
+    lines = {}
+    for at, line in enumerate(text.split("\n"), 1):
+        if m := re.search(r"// found by (\d+)$", line):
+            lines.setdefault(int(m[1]), []).append(at)
+    return lines
+
+
 def build(way):
     compiler, path, options, out = way
     r = subprocess.run([COMPILERS[compiler], "-w", *options, path, "-o", out], capture_output=True, text=True)
@@ -33,7 +42,7 @@ def found(job):
     out, number = job
     # Where the kernel mixes the addresses more than the libraries for threads and memory expect, they start the program again without that.
     try:
-        r = subprocess.run([out, str(number)], capture_output=True, timeout=60, env={**os.environ, "ASAN_OPTIONS": "detect_leaks=1", "LC_ALL": "C"})
+        r = subprocess.run([out, str(number)], capture_output=True, timeout=60, env={**os.environ, "ASAN_OPTIONS": "detect_leaks=1", "TSAN_OPTIONS": "atexit_sleep_ms=200", "LC_ALL": "C"})
     except subprocess.TimeoutExpired:
         return ["it takes too long"]
     said = set()
@@ -81,6 +90,14 @@ def main():
             own = said[out, n]
             others = {c: said[out[:-6] + c, n] for c in ("clang", "gcc") if (out[:-6] + c, n) in said}
             checked += 1
+            if lines := written(open(path).read()):
+                right = f"line {' or '.join(map(str, lines[n]))}" if n in lines else "fine"
+                # The library can miss a race, once in some thousand runs.
+                for _ in range(3):
+                    if n in lines and own == ["fine"]: own = found((out, n))
+                good = own == ["fine"] if n not in lines else own and own != ["fine"] and all(o == "fine" or o in [f"ThreadSanitizer: data line {at}" for at in lines[n]] for o in own)
+                if good: continue
+                others = {"right": right}
             if own in others.values() or own and re.search(DIFFERENT.get((os.path.basename(path), n), "$^"), own[0]):
                 continue
             wrong += 1

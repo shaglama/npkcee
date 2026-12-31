@@ -27,6 +27,7 @@ use "./nested.npk".*;
 use "./overflows.npk".*;
 use "./statements.npk".*;
 use "./unwinding.npk".*;
+use "./thread_orders.npk".*;
 use "./values.npk".*;
 use "./vectors.npk".*;
 
@@ -267,6 +268,8 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     c.count = args.count;
     c.loc = x.loc;
     for (int64:i in 0i64...args.count) { drop list_push(@s.cir.args, args[i]); }
+    Waits:waits = is (raw has_orders(s)) : raw waits_of(s, n) : NO_WAITS;
+    drop tell_before(s, waits, steps[0i64]);
     if (tail) {
         drop undo_to(s, 0i64);          // the variables of blocks are gone before that
         c.sig.tail = true;
@@ -278,6 +281,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         pass 0i64;
     }
     int64:r = raw add_call(s, c);
+    drop tell_after(s, waits, steps[0i64]);
     if (copy >= 0i64) { drop calls_copy(s, copy, x.loc); }
     if (c.sig.noreturn && raw wants(s, SAN_UNREACHABLE)) { drop tell_unreachable(s, x.loc); }
     else if (c.sig.noreturn) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); }

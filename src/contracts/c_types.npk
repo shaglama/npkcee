@@ -17,6 +17,9 @@ pub fixed int64:Q_ANYWHERE = 128i64;        // `may_alias`: something of this ty
 // wherever a qualifier does: here is one more than its power of two, or 0. What makes no other type of it is in here too.
 pub fixed int64:Q_ALIGN    = 16256i64;
 pub fixed int64:Q_ALIGN_1  = 256i64;
+// OpenMP's `atomic` says in what order others may see it. What's _Atomic has the strictest, which is 0 here, and any other is one more than C's number for it.
+pub fixed int64:Q_ORDER    = 114688i64;
+pub fixed int64:Q_ORDER_1  = 16384i64;
 
 // A type with its qualifiers.
 #[derive(Copy)]

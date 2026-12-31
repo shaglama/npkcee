@@ -74,6 +74,8 @@ What fitted well: `pick` over an enum that has to name every case, when a new ki
 
 **A thread's own variable, and a function that doesn't know it.** [findings/own_copy.c](findings/own_copy.c). In a region with `private(k)` or `firstprivate(k)` stands one of GNU's functions inside others, which reads `k`. The region's `k` is what's meant there, but GCC 15.2's program reads the one outside, at every level. In a `parallel for simd` the loop's own variable is lost to such a function in the same way.
 
+**And one that's there for all of them.** [findings/one_for_all.c](findings/one_for_all.c). A variable that's declared within the region is each thread's own. When a function inside another one uses it, GCC 15.2 puts it where the outer function has what's shared, so the threads write over each other's. The number that the program prints is another one each time, up to `-O1`; at `-O2` the function is gone before it does harm here, but not in larger programs.
+
 **A condition that's masked, and counts all the same.** [findings/masked_condition.c](findings/masked_condition.c). With `-fcondition-coverage`, GCC 15.2 tells which conditions of a decision have shown that they matter. In `(a || f(b)) && c` with `c` false, `a` doesn't. GCC says that it does, though it gets `(a || (b & 1)) && c` right: a call splits the piece of code that it looks at. npkcee has the same numbers as GCC for decisions without a call.
 
 ## About programs

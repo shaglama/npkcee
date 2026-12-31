@@ -29,6 +29,7 @@ use "./calls.npk".*;
 use "./nested.npk".*;
 use "./statements.npk".*;
 use "./unwinding.npk".*;
+use "./thread_orders.npk".*;
 use "./values.npk".*;
 
 func:is_later = bool(RegionKind:k) never fails { pass k == RegionKind.Task || k == RegionKind.Taskloop; };
@@ -145,6 +146,7 @@ func:caught_from = int64(Session->:s, Caught:c) never fails {
 pub func:begin_region = NIL(Session->:s, int64:p) never fails {
     Region:r = s.regions[s.decls[s.fun.i].region];
     s.cir.given = p;
+    drop tell_begun(s, r);
     if (raw is_later(r.kind)) { s.cir.chain = raw load_m(s, M_PTR, raw offset_m(s, p, raw frame_at(r)), 8i64, false); }
     pass NIL;
 };
@@ -174,6 +176,7 @@ func:library_call = int64(Session->:s, string:name, int64:given, int64:its, int6
 // At the end of a task, what its creator put on the heap for it goes.
 pub func:end_region = NIL(Session->:s) never fails {
     int64:r = s.decls[s.fun.i].region;
+    drop tell_done(s, s.regions[r]);
     if (!(raw is_later(s.regions[r].kind))) { pass NIL; }
     for (int64:i in 0i64...s.caught.count) {
         Caught:c = s.caught[i];
