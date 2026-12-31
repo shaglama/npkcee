@@ -47,7 +47,7 @@ pub func:number_m = int64(Session->:s, int64:ty, int64:v) never fails { pass raw
 // --- blocks --------------------------------------------------------------------------------------
 
 pub func:new_block = int64(Session->:s) never fails {
-    drop list_push(@s.cir.blocks, Block{ first: 0i64, stop: 0i64, placed: false, reached: false, taken: false });
+    drop list_push(@s.cir.blocks, Block{ first: 0i64, stop: 0i64, placed: false, reached: false, taken: false, reach: 0i64 });
     pass s.cir.blocks.count - 1i64;
 };
 
@@ -104,10 +104,16 @@ pub func:slot_address = int64(Session->:s, int64:slot) never fails {
     pass raw add(s, i);
 };
 
+// How a slot for one value is aligned. With -m32 a value can have twelve bytes, and that's aligned to four.
+pub func:even_m = int64(int64:m) pure never fails {
+    int64:n = raw m_bytes(m);
+    if (n >= 16i64) { pass 16i64; }
+    pass is (n % 8i64 == 0i64) : 8i64 : is (n % 4i64 == 0i64) : 4i64 : is (n % 2i64 == 0i64) : 2i64 : 1i64;
+};
+
 // A slot for one value.
 pub func:scratch = int64(Session->:s, int64:ty) never fails {
-    int64:n = raw m_bytes(ty);
-    pass raw slot_address(s, raw new_slot(s, n, is (n > 16i64) : 16i64 : n, ty, 0i64));
+    pass raw slot_address(s, raw new_slot(s, raw m_bytes(ty), raw even_m(ty), ty, 0i64));
 };
 
 pub func:load_m = int64(Session->:s, int64:ty, int64:from, int64:align, bool:is_volatile) never fails {

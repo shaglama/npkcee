@@ -951,6 +951,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
             if (raw accept(s, Tok.Star)) {
                 drop tell_extension(s, loc, SYN + 103i64, "only GNU C can go to where a pointer says");
                 st.op = SOp.GotoValue;
+                st.n = s.reach;
                 ExprId:place = relay expression(s);
                 TKind:what = raw kind_of(s, raw type_of(s, place));
                 if (what == TKind.Array || what == TKind.Function || what == TKind.Nullptr) { drop err(s, s.exprs[place.i].loc, TYP + 136i64, `this has to be a label's address, and it's a "&{raw type_text(s, raw type_of(s, place))}"`); }

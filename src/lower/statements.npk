@@ -24,6 +24,7 @@ pub func:block_of = int64(Session->:s, int64:label) never fails {
     if (s.labels[label].block == 0i64) {
         int64:b = raw new_block(s);
         s.labels[label].block = b;
+        s.cir.blocks[b].reach = s.labels[label].reach;
     }
     pass s.labels[label].block;
 };
@@ -515,7 +516,11 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
             drop jump_to(s, st.label.i);
             drop it_is_meant(s);
         },
-        (SOp.GotoValue) { drop end_with(s, raw step(IOp.IndirectBr, M_NONE, raw value(s, st.a), 0i64)); },
+        (SOp.GotoValue) {
+            Ins:go = raw step(IOp.IndirectBr, M_NONE, raw value(s, st.a), 0i64);
+            go.n = st.n;
+            drop end_with(s, go);
+        },
         (SOp.Break, SOp.Continue) {
             int64:n = s.cir.leaves.count - 4i64 * st.n - (is (st.op == SOp.Break) : 4i64 : 2i64);
             drop undo_to(s, s.cir.leaves[n + 1i64]);

@@ -16,6 +16,7 @@ static _Atomic long long ll; static _Atomic double d; static _Atomic(int *) ap =
 static void jumps(void) { __builtin_longjmp(own, 1); }
 static int nested(int n) { int k = n; int add(int m) { return k += m; } int (*f)(int) = add; f(1); return add(2) + k; }
 static int labels(int n) { static const int to[] = { &&a - &&a, &&b - &&a }; goto *(&&a + to[n]); a: return 10; b: return 20; }
+static __attribute__((noinline)) unsigned long long widest(int n, unsigned long long v) { return (unsigned long long) ((n ? (unsigned _BitInt(65)) v * 4 : 1) >> 1); }          // twelve bytes
 int main(void) {
     printf("%zu %zu %zu %zu %zu %zu %zu\n", sizeof(long), sizeof(void *), sizeof(size_t), sizeof(long double), sizeof(jmp_buf), sizeof(max_align_t), sizeof(wchar_t));
     printf("%s %s %s %s %s %s %s\n", KIND(sizeof 1), KIND(p - x), KIND(L'a'), KIND(2147483648), KIND(0xffffffff), KIND(4294967296u), KIND((intmax_t) 0));
@@ -30,4 +31,5 @@ int main(void) {
     if (__builtin_setjmp(own)) puts("back too"); else jumps();
     int k = 3; char vla[k + 5][k]; printf("%zu %zu %s\n", sizeof vla, sizeof vla[0], KIND(sizeof vla)); char *m = malloc(100); memset(m, 'a', 99); m[99] = 0; printf("%zu %d\n", strlen(m), __builtin_object_size(x, 0) == sizeof x); free(m);
     printf("%ls %lc\n", L"wide", (wint_t) L'c'); _BitInt(200) b = 1; for (int j = 1; j < 40; j++) b *= j; printf("%llx %g %d\n", (unsigned long long) (b >> 64), (double) b, (int) (b % 41)); printf("%.0f %d\n", (double) (__float128) 1e30 / 1e10, (__float128) 1 / 3 > (__float128) 0.33);
+    printf("%llx %llx\n", widest(1, 0xf000000000000003), widest(0, 5));
 }
