@@ -349,6 +349,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     Machine:machine = raw any_machine();
     string:asked = "";                          // more attributes of LLVM's that options ask for
     bool:at_entry = false;                                          // -mfentry: before the function has done anything
+    bool:longer = false;                                            // -m128bit-long-double
+    bool:without_x87 = false;                                       // -mno-fp-ret-in-387
     bool:without_leaves = false;                                    // -momit-leaf-frame-pointer
     // -Ofast is -O3 -ffast-math, if no other -O comes after it. Whatever is said of its parts counts, wherever that is.
     if (raw last_level(argv, "-Ofast")) { discard(raw read_floating(@s.opt, "-ffast-math")); }
@@ -544,6 +546,25 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         }
         else if (raw starts(a, "-ftabstop=")) { s.opt.tab = raw number_after(s, a, 10i64); if (s.opt.tab < 1i64) { s.opt.tab = 8i64; } }
         else if (raw a.eq("-fstrict-aliasing") || raw a.eq("-fno-strict-aliasing")) { s.opt.aliases = is (raw a.eq("-fstrict-aliasing")) : 1i64 : 2i64; }
+        // Whoever calls these functions has the stack aligned to less than the ABI says.
+        else if (raw starts(a, "-mincoming-stack-boundary=")) { if (raw number_after(s, a, 26i64) < 4i64) { s.opt.realigns = true; } }
+        else if (raw a.eq("-malign-double") || raw a.eq("-mno-align-double")) { s.opt.double_eight = raw a.eq("-malign-double"); }
+        else if (raw a.eq("-m128bit-long-double") || raw a.eq("-m96bit-long-double")) { longer = raw a.eq("-m128bit-long-double"); }
+        else if (raw a.eq("-mno-fp-ret-in-387") || raw a.eq("-mfp-ret-in-387")) { without_x87 = raw a.eq("-mno-fp-ret-in-387"); }
+        else if (raw a.eq("-mdirect-extern-access") || raw a.eq("-fdirect-access-external-data")) { s.opt.far_externs = false; s.opt.notes_far = false; }
+        else if (raw a.eq("-mno-direct-extern-access") || raw a.eq("-fno-direct-access-external-data")) { s.opt.far_externs = true; s.opt.notes_far = raw starts(a, "-m"); }
+        else if (raw a.eq("-mno-tls-direct-seg-refs")) { asked = asked + ` "indirect-tls-seg-refs"`; }
+        else if (raw a.eq("-fstrict-volatile-bitfields") || raw a.eq("-fno-strict-volatile-bitfields")) { s.opt.strict_fields = raw a.eq("-fstrict-volatile-bitfields"); }
+        else if (raw a.eq("-fkeep-static-functions")) { s.opt.keeps = s.opt.keeps | 1i64; }
+        else if (raw a.eq("-fkeep-inline-functions")) { s.opt.keeps = s.opt.keeps | 2i64; }
+        else if (raw a.eq("-fkeep-static-consts")) { s.opt.keeps = s.opt.keeps | 4i64; }
+        else if (raw a.eq("-fkeep-persistent-storage-variables")) { s.opt.keeps = s.opt.keeps | 8i64; }
+        else if (raw a.eq("-femit-all-decls")) { s.opt.keeps = 15i64; }
+        else if (raw starts(a, "-fmin-function-alignment=")) {
+            s.opt.align_least = raw number_after(s, a, 25i64);
+            if (s.opt.align_least < 0i64 || s.opt.align_least > 65536i64 || (s.opt.align_least & (s.opt.align_least - 1i64)) != 0i64) { drop complain(s, `"&{a}" isn't -fmin-function-alignment= with a power of 2 up to 65536 after it`); }
+        }
+        else if (raw starts(a, "--command-line=")) { s.opt.command_line = raw part(a, 15i64, a.len); }
         else if (raw a.eq("-mstackrealign") || raw a.eq("-mno-stackrealign")) { s.opt.realigns = raw a.eq("-mstackrealign"); }
         else if (raw a.eq("-m64")) { s.opt.bits = 64i64; s.opt.code16 = false; }
         else if (raw a.eq("-m32") || raw a.eq("-m16")) { s.opt.bits = 32i64; s.opt.code16 = raw a.eq("-m16"); }
@@ -626,7 +647,12 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw read_machine(@machine, a)) { }
         else if (raw starts(a, "-m") && raw ask_cpu(@cpu, a)) { }
         else if (raw a.eq("-fdollars-in-identifiers") || raw a.eq("-fno-dollars-in-identifiers")) { s.opt.no_dollars = raw a.eq("-fno-dollars-in-identifiers"); }
-        else if (raw a.eq("-fpcc-struct-return") || raw a.eq("-freg-struct-return")) { s.opt.all_in_memory = raw a.eq("-fpcc-struct-return"); s.opt.small_back = !s.opt.all_in_memory; }
+        else if (raw a.eq("-fpcc-struct-return") || raw a.eq("-freg-struct-return") || raw a.eq("-fno-pcc-struct-return") || raw a.eq("-fno-reg-struct-return")) {
+            s.opt.all_in_memory = raw a.eq("-fpcc-struct-return") || raw a.eq("-fno-reg-struct-return");
+            s.opt.small_back = !s.opt.all_in_memory;
+        }
+        else if (raw a.eq("-mmanual-endbr") || raw a.eq("-mno-manual-endbr")) { s.opt.marked_by_hand = raw a.eq("-mmanual-endbr"); }
+        else if (raw a.eq("-fident") || raw a.eq("-fno-ident")) { s.opt.no_ident = raw a.eq("-fno-ident"); }
         else if (raw starts(a, "-fstack-check") && !(raw a.eq("-fstack-check=no"))) { s.opt.probes = true; }
         else if (raw a.eq("-undef")) { s.opt.nameless = true; }
         else if (raw a.eq("-nostdinc")) { s.opt.no_headers = true; }
@@ -665,6 +691,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     if (clashing.len > 0i64) { drop complain(s, clashing); }
     s.opt.sanitize = checks.asked;
     // What the libraries for these are given is a number as large as a pointer, and LLVM has them for few 32-bit systems.
+    if (s.opt.bits == 32i64 && longer) { drop complain(s, "npkcee can't have a \"long double\" take 16 bytes with -m32, as -m128bit-long-double asks for"); }
+    if (s.opt.bits == 32i64 && without_x87) { drop complain(s, "npkcee can't have floating-point numbers come back in whole registers, as -mno-fp-ret-in-387 asks for"); }
     if (s.opt.bits == 32i64 && ((checks.asked & ~checks.traps) != 0i64 || checks.watch.len > 0i64)) { drop complain(s, "with -m32 there's no -fsanitize= but with -fsanitize-trap=, which ends the program without a word"); }
     s.opt.goes_on = checks.goes_on;
     s.opt.traps = checks.traps;
@@ -679,7 +707,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.only_directives = only_directives && !s.opt.assembly;
     if (s.opt.only_directives && job.only_pp) { s.opt.keep_defines = true; s.opt.comments = true; }
     if (machine.wrong.len > 0i64) { drop complain(s, machine.wrong); }
-    if (machine.by_four && s.opt.bits == 64i64) { drop complain(s, "after -mpreferred-stack-boundary= there can be 3 to 12, and 2 with -m32"); }
+    if (machine.by_four && s.opt.bits == 64i64) { drop complain(s, "the stack can be aligned to 4 bytes only with -m32"); }
     // With -m32 there are processors without SSE, which count in floating point as the x87 does. If none is named, it's any that has 64 bits as well.
     Older:older = raw older_one(cpu.model);
     bool:is_older = s.opt.bits == 32i64 && older.known;
@@ -689,7 +717,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.no_sse2 = machine.no_sse2;
     s.opt.no_x87 = machine.no_x87;
     s.opt.features = raw machine_features(@machine);
-    s.opt.more_words = machine.words + asked + raw floating_words(@s.opt);
+    s.opt.more_words = (is (machine.guards_loads) : " speculative_load_hardening" : "") + asked + raw floating_words(@s.opt);
     s.fast_words = raw flag_words(@s.opt);
     int64:fused = s.opt.fused;
     if (fused == 0i64) { s.opt.fused = 1i64; }
@@ -703,6 +731,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.cpu = is (machine.no_sse2) : 0i64 : raw cpu_has(@cpu);
     s.opt.model = is (is_older) : older.names + "" : raw macro_names(cpu.model);
     s.opt.rarer = (raw cpu_rarer(@cpu, machine.no_sse2)) & (is (machine.no_mmx) : ~13i64 : -1i64);       // mmx, 3dnow and 3dnowa
+    s.opt.features = s.opt.features + raw rarer_features(s.opt.rarer);
     s.opt.tuned = raw macro_names(is (cpu.tuned.len > 0i64) : cpu.tuned + "" : cpu.model + "");
     if (counted) { s.opt.counts = is (at_entry) : ` "fentry-call"="true"` : ` "instrument-function-entry-inlined"="mcount"`; }
     if (s.opt.frames.len == 0i64) { s.opt.frames = is (s.opt.optimize) : "none" : "all"; }

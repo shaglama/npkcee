@@ -41,6 +41,7 @@ pub struct:Place = {
     int64:align;
     int64:width;        // a bit-field's, or 0
     int64:bit;
+    int64:cell;         // the bits that are read and written with it in one go, or 0 where that doesn't matter
 };
 
 // --- places -----------------------------------------------------------------------------------------
@@ -103,7 +104,7 @@ func:variable_place = Place(Session->:s, int64:n, QT:ty) never fails {
         at = raw variable_slot(s, n);
         if (raw is_variable(s, d.ty)) { at = raw load_m(s, M_PTR, at, 8i64, false); }
     }
-    pass Place{ at: at, ty: ty, align: align, width: 0i64, bit: 0i64 };
+    pass Place{ at: at, ty: ty, align: align, width: 0i64, bit: 0i64, cell: 0i64 };
 };
 
 func:height_of = int64(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].height; };
@@ -179,7 +180,7 @@ pub func:place_of = Place(Session->:s, ExprId:e) never fails {
 
 func:place_found = Place(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
-    Place:p = Place{ at: 0i64, ty: x.ty, align: raw align_of(s, x.ty), width: 0i64, bit: 0i64 };
+    Place:p = Place{ at: 0i64, ty: x.ty, align: raw align_of(s, x.ty), width: 0i64, bit: 0i64, cell: 0i64 };
     int64:how = s.cir.touch;
     s.cir.touch = 0i64;
     pick (x.op) {
@@ -202,7 +203,19 @@ func:place_found = Place(Session->:s, ExprId:e) never fails {
             p.at = raw offset_m(s, of.at, m.offset);
             // What's known of the alignment is what the record's and the offset leave of it.
             p.align = raw lowest_bit(of.align | m.offset | 1073741824i64);
-            if (m.is_bits) { p.width = m.width; p.bit = m.bit; }
+            if (m.is_bits) {
+                p.width = m.width;
+                p.bit = m.bit;
+                // -fstrict-volatile-bitfields: as much at a time as its type has, if it's in one of those.
+                int64:whole = raw size_of(s, m.ty);
+                int64:apart = is (whole > 0i64) : m.offset % whole : 0i64;
+                if (s.opt.strict_fields && raw has_q(x.ty, Q_VOLATILE) && !(raw has_q(x.ty, Q_SWAPPED)) && whole <= 8i64 && of.align >= whole && apart * 8i64 + m.bit + m.width <= whole * 8i64) {
+                    p.at = raw offset_m(s, of.at, m.offset - apart);
+                    p.bit = apart * 8i64 + m.bit;
+                    p.align = whole;
+                    p.cell = whole * 8i64;
+                }
+            }
         },
         (EOp.Part) {
             Place:of = raw thing(s, x.a);
@@ -226,7 +239,7 @@ func:thing = Place(Session->:s, ExprId:e) never fails {
     s.cir.touch = 0i64;
     int64:at = raw in_memory(s, raw value(s, e));
     QT:ty = s.exprs[e.i].ty;
-    pass Place{ at: at, ty: ty, align: raw align_of(s, ty), width: 0i64, bit: 0i64 };
+    pass Place{ at: at, ty: ty, align: raw align_of(s, ty), width: 0i64, bit: 0i64, cell: 0i64 };
 };
 
 // --- reading and writing ---------------------------------------------------------------------------------
@@ -294,9 +307,9 @@ pub func:read_place = int64(Session->:s, Place:p) never fails {
     }
     if (p.width > 0i64) {
         // All the bytes that have some of it, and no others.
-        int64:room = (p.bit + p.width + 7i64) / 8i64 * 8i64;
+        int64:room = is (p.cell > 0i64) : p.cell : (p.bit + p.width + 7i64) / 8i64 * 8i64;
         int64:n = raw whole_m(room);
-        int64:v = raw load_m(s, n, p.at, 1i64, is_volatile);
+        int64:v = raw load_m(s, n, p.at, is (p.cell > 0i64) : p.align : 1i64, is_volatile);
         if (raw is_unsigned(s, p.ty)) {
             v = raw op2(s, IOp.LShr, n, v, raw number_m(s, n, p.bit));
             if (p.bit + p.width < room) { v = raw op2(s, IOp.And, n, v, raw ones_m(s, n, p.width, 0i64)); }
@@ -378,17 +391,17 @@ func:write_there = int64(Session->:s, Place:p, int64:v) never fails {
         pass is (s.cir.ins[p.at].op == IOp.InSegment) : v : p.at;
     }
     if (p.width > 0i64) {
-        int64:room = (p.bit + p.width + 7i64) / 8i64 * 8i64;
+        int64:room = is (p.cell > 0i64) : p.cell : (p.bit + p.width + 7i64) / 8i64 * 8i64;
         int64:n = raw whole_m(room);
         int64:bits = raw resized(s, v, n, true);
         bits = raw op2(s, IOp.And, n, bits, raw ones_m(s, n, p.width, 0i64));
         bits = raw op2(s, IOp.Shl, n, bits, raw number_m(s, n, p.bit));
         if (p.width < room) {
-            int64:was = raw load_m(s, n, p.at, 1i64, is_volatile);
+            int64:was = raw load_m(s, n, p.at, is (p.cell > 0i64) : p.align : 1i64, is_volatile);
             int64:rest = raw op2(s, IOp.And, n, was, raw op2(s, IOp.Xor, n, raw ones_m(s, n, p.width, p.bit), raw const_m(s, n, ~0u128)));
             bits = raw op2(s, IOp.Or, n, rest, bits);
         }
-        drop store_m(s, p.at, bits, 1i64, is_volatile);
+        drop store_m(s, p.at, bits, is (p.cell > 0i64) : p.align : 1i64, is_volatile);
         pass raw left_of(s, v, p);
     }
     if (raw goes_as_bytes(s, m) && raw has_q(p.ty, Q_ATOMIC)) {
@@ -1023,7 +1036,7 @@ pub func:fill_place = NIL(Session->:s, Place:p, int64:first) never fails {
         Expr:e = s.exprs[it.e.i];
         if (raw is_void(s, it.ty)) { discard(raw value(s, it.e)); continue; }
         Place:to = Place{
-            at: 0i64, ty: QT{ t: it.ty.t, q: (is (watched || raw has_q(it.ty, Q_VOLATILE)) : Q_VOLATILE : 0i64) | it.ty.q & Q_SWAPPED }, align: raw lowest_bit(p.align | it.offset | 1073741824i64), width: it.width, bit: it.bit };
+            at: 0i64, ty: QT{ t: it.ty.t, q: (is (watched || raw has_q(it.ty, Q_VOLATILE)) : Q_VOLATILE : 0i64) | it.ty.q & Q_SWAPPED }, align: raw lowest_bit(p.align | it.offset | 1073741824i64), width: it.width, bit: it.bit, cell: 0i64 };
         if (e.op == EOp.Str) {
             int64:n = s.strs[e.n].len;
             if (raw is_complete(s, it.ty) && raw size_of(s, it.ty) < n) { n = raw size_of(s, it.ty); }

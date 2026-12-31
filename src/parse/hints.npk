@@ -18,15 +18,15 @@ use "./expression.npk".*;
 use "./strings.npk".*;
 use "./tokens.npk".*;
 
-fixed string[18]:NAMES = [ "pure", "const", "malloc", "cold", "hot", "flatten", "noplt", "nocf_check", "force_align_arg_pointer", "no_caller_saved_registers", "retain",
-    "noipa", "designated_init", "flag_enum", "interrupt", "noinit", "persistent", "no_callee_saved_registers" ];
-fixed int64[18]:BITS = [ HINT_PURE, HINT_CONST, HINT_NEW, HINT_COLD, HINT_HOT, HINT_FLAT, HINT_NO_PLT, HINT_NO_CF, HINT_REALIGN, HINT_SAVES, HINT_RETAIN,
-    HINT_ALONE, HINT_NAMED_ONLY, HINT_FLAGS, HINT_INTERRUPT, HINT_NO_INIT, HINT_PERSISTENT, HINT_SAVES_NONE ];
+fixed string[19]:NAMES = [ "pure", "const", "malloc", "cold", "hot", "flatten", "noplt", "nocf_check", "force_align_arg_pointer", "no_caller_saved_registers", "retain",
+    "noipa", "designated_init", "flag_enum", "interrupt", "noinit", "persistent", "no_callee_saved_registers", "cf_check" ];
+fixed int64[19]:BITS = [ HINT_PURE, HINT_CONST, HINT_NEW, HINT_COLD, HINT_HOT, HINT_FLAT, HINT_NO_PLT, HINT_NO_CF, HINT_REALIGN, HINT_SAVES, HINT_RETAIN,
+    HINT_ALONE, HINT_NAMED_ONLY, HINT_FLAGS, HINT_INTERRUPT, HINT_NO_INIT, HINT_PERSISTENT, HINT_SAVES_NONE, HINT_CF ];
 
 // The attribute `name`, with or without underscores around it.
 pub func:hint_of = int64(string:name) never fails {
     string:bare = is (name.len > 4i64 && name.ptr[0i64] == 95u8 && name.ptr[1i64] == 95u8) : string_slice(name, 2i64, name.len - 2i64) ?| "" : name + "";
-    for (int64:i in 0i64...18i64) { if (raw bare.eq(NAMES[i])) { pass BITS[i]; } }
+    for (int64:i in 0i64...19i64) { if (raw bare.eq(NAMES[i])) { pass BITS[i]; } }
     pass 0i64;
 };
 

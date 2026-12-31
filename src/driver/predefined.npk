@@ -58,6 +58,7 @@ func:fast_macros = string(Session->:s) never fails {
     if (s.opt.unsafe && s.opt.no_trap && s.opt.no_errno && (f & FAST_FINITE) == FAST_FINITE && (f & FAST_NO_SIGN) != 0i64) { t = t + raw ones("__FAST_MATH__"); }
     if (s.opt.no_errno) { t = t + raw ones("__NO_MATH_ERRNO__"); }
     if (s.opt.no_trap) { t = t + raw ones("__NO_TRAPPING_MATH__"); }
+    if (s.opt.signals) { t = t + raw ones("__SUPPORT_SNAN__"); }
     if ((f & FAST_INVERSE) != 0i64) { t = t + raw ones("__RECIPROCAL_MATH__"); }
     if ((f & FAST_NO_SIGN) != 0i64) { t = t + raw ones("__NO_SIGNED_ZEROS__"); }
     if (raw moves_sums(@s.opt)) { t = t + raw ones("__ASSOCIATIVE_MATH__"); }
@@ -91,7 +92,8 @@ func:claimed = string(string:version) never fails {
 };
 
 pub func:predefined = string(Session->:s) never fails {
-    string:t = raw ones(is (!s.opt.c89 && (s.opt.gnu || s.opt.std >= 11i64)) : "__STDC__ __STDC_UTF_16__ __STDC_UTF_32__" : "__STDC__");
+    string:t = is (s.opt.traditional) : "" : raw ones("__STDC__");                  // -traditional-cpp is for C from before the standard
+    if (!s.opt.c89 && (s.opt.gnu || s.opt.std >= 11i64)) { t = t + raw ones("__STDC_UTF_16__ __STDC_UTF_32__"); }
     t = t + raw def("__STDC_EMBED_NOT_FOUND__", "0") + raw def("__STDC_EMBED_FOUND__", "1") + raw def("__STDC_EMBED_EMPTY__", "2");
     t = t + raw def("__STDC_HOSTED__", is (s.opt.freestanding) : "0" : "1");
     if (s.opt.c94) { t = t + raw def("__STDC_VERSION__", "199409L"); }
@@ -206,7 +208,7 @@ pub func:predefined = string(Session->:s) never fails {
     if (s.opt.rounding && s.opt.rounds_too) { t = t + raw ones("__ROUNDING_MATH__"); }
     if (s.opt.exceptions) { t = t + raw ones("__EXCEPTIONS"); }
     // The standard for floating point isn't kept with these.
-    bool:loose_sums = s.opt.single || (s.opt.fast & (FAST_NO_NAN | FAST_NO_INF | FAST_NO_SIGN | FAST_MOVED | FAST_INVERSE)) != 0i64;
+    bool:loose_sums = s.opt.single || (s.opt.fast & (FAST_NO_NAN | FAST_NO_INF | FAST_NO_SIGN | FAST_MOVED | FAST_INVERSE)) != 0i64 || s.opt.no_sse && s.opt.no_x87;
     t = t + raw def("__GCC_IEC_559", is (loose_sums) : "0" : "2") + raw def("__GCC_IEC_559_COMPLEX", is (loose_sums || s.opt.limited) : "0" : "2") + raw ones("__FLT_IS_IEC_60559__ __DBL_IS_IEC_60559__ __LDBL_IS_IEC_60559__");
     t = t + raw def("__GNUC_EXECUTION_CHARSET_NAME", `"&{s.opt.strings_named}"`) + raw def("__GNUC_WIDE_EXECUTION_CHARSET_NAME", is (s.opt.short_wchar) : `"UTF-16LE"` : `"UTF-32LE"`) + raw def("__GCC_DESTRUCTIVE_SIZE", "64") + raw def("__GCC_CONSTRUCTIVE_SIZE", "64");
     t = t + raw def("__FINITE_MATH_ONLY__", is ((s.opt.fast & FAST_FINITE) == FAST_FINITE) : "1" : "0") + raw fast_macros(s) + raw cpu_macros();            // all of them: see show_cpu in src/pp/pragmas.npk

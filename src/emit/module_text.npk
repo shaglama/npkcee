@@ -281,6 +281,15 @@ func:check_sections = NIL(Session->:s) never fails {
     pass NIL;
 };
 
+// -fkeep-static-functions and its like: what nothing needs stays in the file all the same.
+func:is_kept = bool(Session->:s, Decl:d) never fails {
+    if (s.opt.keeps == 0i64 || d.linkage != Linkage.Internal || d.home != 0i64) { pass false; }
+    if (d.kind == DKind.Var && d.defined && (s.opt.keeps & 8i64) != 0i64) { pass true; }
+    if (d.owner != 0i64) { pass false; }
+    if (d.kind == DKind.Func) { pass d.body != 0i64 && (s.opt.keeps & (is (d.is_inline) : 2i64 : 1i64)) != 0i64; }
+    pass d.kind == DKind.Var && d.defined && (s.opt.keeps & 4i64) != 0i64 && raw is_fixed(s, d.ty);
+};
+
 func:mark_needed = NIL(Session->:s) never fails {
     drop join_names(s);
     List<int64>:left = raw list_init::<int64>(64i64);
@@ -288,6 +297,7 @@ func:mark_needed = NIL(Session->:s) never fails {
     for (int64:i in 0i64...s.globals.count) {
         int64:n = s.globals[i].i;
         Decl:d = s.decls[n];
+        if (raw is_kept(s, d)) { s.decls[n].used = true; d.used = true; }
         bool:here = is (d.kind == DKind.Func) : d.body != 0i64 && !(raw only_here_too(s, d)) : d.defined;
         if (d.weak && d.is_inline && d.only_inline && !d.by_gnu) { here = false; }              // there if something here needs it, as with Clang
         if (d.alias.i != 0i64) { here = true; }
@@ -343,7 +353,7 @@ func:look = string(Session->:s, Decl:d, bool:here) never fails {
     // Nothing from elsewhere can take its place.
     if (here && (!s.opt.pic || s.opt.pie)) { t = "dso_local " + t; }
     // A library can have it all the same. The linker makes up for that, but not for what each thread has.
-    if (!here && !s.opt.pic && !d.weak && !d.tls) { t = "dso_local " + t; }
+    if (!here && !s.opt.pic && !d.weak && !d.tls && !s.opt.far_externs) { t = "dso_local " + t; }
     pass t;
 };
 
@@ -612,6 +622,11 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         relay nio_put(out, `target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"` + "\n");
         relay nio_put(out, `target triple = "x86_64-unknown-linux-gnu"` + "\n\n");
     }
+    if (s.opt.notes_far) {
+        // The linker is told that this program has no copies of what's in a library.
+        string[8]:note = [ ".pushsection .note.gnu.property,\\22a\\22,@note", ".p2align 3", ".long 4, 16, 5", ".asciz \\22GNU\\22", ".long 0xb0008000, 4, 1", ".p2align 3", ".popsection", "" ];
+        for (int64:i in 0i64...7i64) { relay nio_put(out, `module asm "&{note[i]}"` + "\n"); }
+    }
     if (s.runs_stack) { relay nio_put(out, `module asm "&{raw quoted(".section .note.GNU-stack,\"x\",@progbits")}"` + "\n"); }
     // What LLVM's functions go back by with -mfunction-return=: a processor that guesses where to waits in a loop. LLVM leaves it to somebody else.
     string[12]:thunk = [ ".pushsection .text.__x86_return_thunk,\\22axG\\22,@progbits,__x86_return_thunk,comdat", ".globl __x86_return_thunk", ".hidden __x86_return_thunk", ".type __x86_return_thunk, @function",
@@ -755,6 +770,15 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         }
         relay nio_put(out, whole);
     }
-    relay nio_put(out, "\n" + `!llvm.module.flags = !{&{list}}` + "\n" + `!llvm.ident = !{!4}` + "\n" + `&{flags}!4 = !{!"npkcee"}` + "\n");
+    if (s.opt.command_line.len > 0i64) { flags = flags + `!llvm.commandline = !{!13}` + "\n" + `!13 = !{!"&{raw quoted(s.opt.command_line)}"}` + "\n"; }
+    relay nio_put(out, "\n" + `!llvm.module.flags = !{&{list}}` + "\n" + flags);
+    if (s.opt.no_ident) { pass NIL; }
+    // For the section .comment, which the program `ident` reads
+    string:idents = "!4";
+    for (int64:i in 0i64...s.idents.count) {
+        idents = idents + `, !&{9100000i64 + i}`;
+        relay nio_put(out, `!&{9100000i64 + i} = !{!"&{raw quoted(s.idents[i])}"}` + "\n");
+    }
+    relay nio_put(out, `!llvm.ident = !{&{idents}}` + "\n" + `!4 = !{!"npkcee"}` + "\n");
     pass NIL;
 };

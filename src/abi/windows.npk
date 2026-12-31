@@ -21,7 +21,7 @@ pub func:how_ms = How(Session->:s, QT:ty, bool:returned) never fails {
     if (h.align > 8i64) { h.footing = h.align; }
     if (raw is_void(s, ty)) { h.way = Way.Nothing; h.size = 0i64; pass h; }
     if (raw is_variable(s, ty)) { pass raw how(s, ty, returned); }
-    if (size != 1i64 && size != 2i64 && size != 4i64 && size != 8i64) {
+    if (size != 1i64 && size != 2i64 && size != 4i64 && size != 8i64 || returned && s.opt.all_in_memory && raw is_record(s, ty)) {
         // __int128, a _BitInt as large, and SSE's vectors come back in xmm0.
         bool:in_sse = returned && size == 16i64 && (raw is_vector(s, ty) || raw is_integer(s, ty));
         if (in_sse) { h.t1 = is (raw is_vector(s, ty)) : m : raw vector_m(2i64, M_I64); pass h; }

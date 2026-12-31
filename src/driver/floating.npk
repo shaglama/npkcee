@@ -25,6 +25,9 @@ pub func:read_floating = bool(Options->:o, string:a) never fails {
         o.fused = is (raw a.eq("-ffp-contract=off") || raw a.eq("-ffp-contract=on")) : 1i64 : 2i64;
         pass true;
     }
+    // Clang's word for -ftrapping-math
+    if (raw a.eq("-ffp-exception-behavior=ignore")) { o.no_trap = true; o.asks_traps = false; pass true; }
+    if (raw a.eq("-ffp-exception-behavior=maytrap") || raw a.eq("-ffp-exception-behavior=strict")) { o.no_trap = false; o.asks_traps = true; pass true; }
     if (a.len < 3i64 || a.ptr[0i64] != 45u8 || a.ptr[1i64] != 102u8) { pass false; }
     bool:yes = !(a.len > 5i64 && a.ptr[2i64] == 110u8 && a.ptr[3i64] == 111u8 && a.ptr[4i64] == 45u8);
     string:name = (string_slice(a, is (yes) : 2i64 : 5i64, a.len) ?| "") + "";
@@ -46,6 +49,7 @@ pub func:read_floating = bool(Options->:o, string:a) never fails {
     if (raw name.eq("associative-math")) { o.fast = raw turn(o.fast, FAST_MOVED, yes); pass true; }
     if (raw name.eq("approx-func")) { o.fast = raw turn(o.fast, FAST_NEAR, yes); pass true; }
     if (raw name.eq("math-errno")) { o.no_errno = !yes; pass true; }
+    if (raw name.eq("signaling-nans")) { o.signals = yes; if (yes) { o.no_trap = false; o.asks_traps = true; } pass true; }
     if (raw name.eq("trapping-math")) { o.no_trap = !yes; o.asks_traps = yes; pass true; }
     if (raw name.eq("cx-limited-range")) { o.limited = yes; pass true; }
     if (raw name.eq("cx-fortran-rules")) { o.limited = yes; pass true; }

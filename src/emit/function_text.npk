@@ -614,6 +614,7 @@ pub func:place_words = string(Session->:s, Decl:d) never fails {
     string:t = "";
     if (d.section.i != 0i64) { t = t + ` section "&{raw quoted(raw name_of(s, d.section))}"`; }
     int64:align = is (d.kind == DKind.Func && s.opt.align_functions > d.align) : s.opt.align_functions : d.align;
+    if (d.kind == DKind.Func && s.opt.align_least > align) { align = s.opt.align_least; }
     if (align > 0i64) { t = t + ` align &{align}`; }
     pass t;
 };
@@ -679,13 +680,13 @@ pub func:hint_words = string(Session->:s, Decl:d, bool:here) never fails {
     string:t = is ((s.opt.no_plt || (d.hints & HINT_NO_PLT) != 0i64) && !here) : " nonlazybind" : "" + "";
     bool:as_written = (d.hints & HINT_NO_OPT) != 0i64 && !d.inline_always;              // optimize(0): then it isn't made smaller either
     if (here && !as_written && s.opt.small > 0i64) { t = t + (is (s.opt.small == 2i64) : " minsize optsize" : " optsize"); }
+    if ((d.hints & HINT_NO_CF) != 0i64 || here && s.opt.marked_by_hand && (d.hints & HINT_CF) == 0i64) { t = t + " nocf_check"; }
     if (d.hints == 0i64) { pass t; }
     if (!d.noreturn && !d.returns_twice) {
         if ((d.hints & (HINT_CONST | HINT_PURE)) != 0i64) { t = t + raw memory_word(s, d) + " willreturn nounwind"; }
     }
     if ((d.hints & HINT_COLD) != 0i64) { t = t + " cold"; }
     else if ((d.hints & HINT_HOT) != 0i64) { t = t + " hot"; }
-    if ((d.hints & HINT_NO_CF) != 0i64) { t = t + " nocf_check"; }
     if ((d.hints & HINT_REALIGN) != 0i64 && here) { t = t + ` "stackrealign"`; }
     if ((d.hints & HINT_SAVES) != 0i64) { t = t + ` "no_caller_saved_registers"`; }
     if ((d.hints & HINT_SAVES_NONE) != 0i64) { t = t + ` "no_callee_saved_registers"`; }

@@ -93,6 +93,13 @@ func:rounding_text = string(Session->:s, ExprId:e, bool:only_quiet, Loc:loc) nev
     pass "";
 };
 
+// Does `t` end with a `+`, for something to add to what comes next?
+func:is_added = bool(string:t) never fails {
+    int64:i = t.len;
+    while (i > 0i64 && t.ptr[i - 1i64] == 32u8) decreases i { i -= 1i64; }
+    pass i > 0i64 && t.ptr[i - 1i64] == 43u8;
+};
+
 func:template_text = string(Session->:s, AsmStmt:x, int64:before, List<int64>->:sizes, List<int64>->:shown, Loc:loc) never fails {
     string:t = "";
     int64:labels = x.outs + x.ins + raw twice(s, x);
@@ -100,6 +107,8 @@ func:template_text = string(Session->:s, AsmStmt:x, int64:before, List<int64>->:
     while (i < x.len) decreases x.len - i {
         uint8:c = s.text[x.at + i];
         i += 1i64;
+        // The same as below for `16+(%0)`.
+        if (c == 40u8 && i < x.len && s.text[x.at + i] == 37u8 && !x.intel && raw is_added(t)) { t = t + "0("; continue; }
         if (c == 36u8) { t = t + "$$"; continue; }
         if (c != 37u8 || x.basic) {
             if (c == 123u8 && !x.basic) { t = t + "$("; }
@@ -158,6 +167,9 @@ func:template_text = string(Session->:s, AsmStmt:x, int64:before, List<int64>->:
         }
         if (raw how_shown.eq("p")) { how_shown = "P"; }                 // the bare name or number, which is another letter for LLVM
         if (raw how_shown.eq("d")) { t = t + `$&{n}` + (is ((s.cpu_here & CPU_AVX) != 0i64) : `, $&{n}` : ""); continue; }
+        // LLVM writes no number for the very top of the stack, and `16+(%rsp)`, which GNU's assembler takes for 16, is a mistake for its own. With an `H` there
+        // is always one, 8 larger.
+        if (how_shown.len == 0i64 && size % SEGMENT > 0i64 && size < SEGMENT && !x.intel && raw is_added(t)) { t = t + `-8+$&{"{"}&{n}:H&{"}"}`; continue; }
         t = t + (is (how_shown.len > 0i64) : `$&{"{"}&{n}:&{how_shown}&{"}"}` : `$&{n}`);
     }
     pass t;
