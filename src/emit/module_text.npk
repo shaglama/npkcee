@@ -366,9 +366,55 @@ func:renamed_since = int64(Session->:s, Body:b, string:name) never fails {
     for (int64:i in 0i64...s.renamed.count) {
         Renamed:r = s.renamed[i];
         if (b.at >= r.before || !(raw (raw quoted(raw name_of(s, r.was))).eq(name))) { continue; }
+        Decl:d = s.decls[r.decl.i];
+        if (d.body != 0i64 && s.bodies[d.body].at == b.at) { pass r.decl.i; }                           // it's its own
         for (int64:k in b.first...b.first + b.count) { if (!s.refs[k].is_str && s.refs[k].n == r.decl.i) { pass r.decl.i; } }
     }
     pass 0i64;
+};
+
+// One of those that `target_clones` makes: the same text, under its own name and for its own processor. Only the usual one is for a debugger, as LLVM lets one function
+// have what's said of it.
+func:write_version = NIL(Session->:s, NioW->:out, int64:n) {
+    Decl:d = s.decls[n];
+    Body:b = s.bodies[d.body];
+    string:was = raw global_name(s, d.version_of);
+    uint8[]:view = s.code[b.at...b.at + b.len];
+    string:t = string_from_bytes(view.ptr, view.len) + "";
+    int64:at = 0i64;
+    while (at + was.len < t.len && !(raw was.eq(string_slice(t, at, at + was.len) ?| ""))) decreases t.len - at { at += 1i64; }
+    relay nio_put(out, "\ndefine internal " + (string_slice(t, 0i64, at) ?| "") + raw global_name(s, n));
+    int64:i = at + was.len;
+    // ` #0`, or ` #1` where the rounding can be changed
+    int64:from = i;
+    while (i + 2i64 < t.len && !(t.ptr[i] == 32u8 && t.ptr[i + 1i64] == 35u8 && t.ptr[i + 2i64] >= 48u8 && t.ptr[i + 2i64] <= 57u8)) decreases t.len - i { i += 1i64; }
+    relay nio_put(out, string_slice(t, from, i) ?| "");
+    int64:stop = i + 2i64;
+    while (stop < t.len && t.ptr[stop] >= 48u8 && t.ptr[stop] <= 57u8) decreases t.len - stop { stop += 1i64; }
+    relay nio_put(out, " " + raw group_of(s, d, ((t.ptr[stop - 1i64] - 48u8) & 1u8) == 1u8));
+    from = stop;
+    if (d.version == 1i64 || !s.opt.debug) { pass relay nio_put(out, string_slice(t, from, t.len) ?| ""); }
+    i = from;
+    while (i < t.len) unbounded {                               // each turn goes on
+        // `, !dbg !12`, `!dbg !12`, and a line that begins with #dbg_
+        bool:comma = t.ptr[i] == 44u8 && i + 2i64 < t.len && t.ptr[i + 2i64] == 33u8;
+        int64:mark = is (comma) : i + 2i64 : i;
+        if (t.ptr[mark] == 33u8 && raw (string_slice(t, mark, is (mark + 6i64 < t.len) : mark + 6i64 : t.len) ?| "").eq("!dbg !")) {
+            relay nio_put(out, string_slice(t, from, i) ?| "");
+            i = mark + 6i64;
+            while (i < t.len && t.ptr[i] >= 48u8 && t.ptr[i] <= 57u8) decreases t.len - i { i += 1i64; }
+            from = i;
+            continue;
+        }
+        if (t.ptr[i] == 35u8 && raw (string_slice(t, i, is (i + 5i64 < t.len) : i + 5i64 : t.len) ?| "").eq("#dbg_")) {
+            relay nio_put(out, string_slice(t, from, i) ?| "");
+            while (i < t.len && t.ptr[i] != 10u8) decreases t.len - i { i += 1i64; }
+            from = i;
+            continue;
+        }
+        i += 1i64;
+    }
+    pass relay nio_put(out, string_slice(t, from, t.len) ?| "");
 };
 
 func:write_code = NIL(Session->:s, NioW->:out, Body:b) {
@@ -508,6 +554,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         Decl:d = s.decls[n];
         if (!d.needed || d.kind != DKind.Func || d.alias.i != 0i64) { continue; }
         if (raw has_text(s, d)) {
+            if (d.version != 0i64) { relay write_version(s, out, n); continue; }
             string:own = `&{raw global_name(s, n)}`;
             if (d.beside != 0i64) { own = (string_slice(own, 0i64, own.len - 1i64) ?| "") + `.inline"`; }
             if (raw stands_beside(s, d)) {
@@ -581,7 +628,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         relay write_pool(out, @s.dbg.shared, 0i64, s.dbg.shared.count);
         for (int64:i in 0i64...s.globals.count) {
             Decl:d = s.decls[s.globals[i].i];
-            if (!d.needed || d.kind != DKind.Func || d.alias.i != 0i64 || !(raw has_text(s, d))) { continue; }
+            if (!d.needed || d.kind != DKind.Func || d.alias.i != 0i64 || !(raw has_text(s, d)) || d.version == 2i64) { continue; }
             relay write_pool(out, @s.dbg.own, s.bodies[d.body].notes, s.bodies[d.body].notes_len);
         }
         relay nio_put(out, whole);

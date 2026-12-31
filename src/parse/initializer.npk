@@ -130,8 +130,8 @@ func:part_of_string = NIL(Session->:s, Fill->:f, Item:whole, int64:from, int64:s
     pass NIL;
 };
 
-// Takes out what was put in the bits from `from` to `stop`. A value that does something
-// is still worked out.
+// Takes out what was put in the bits from `from` to `stop`. What a value does besides isn't done then: C17 6.7.9.23 leaves that open, and no other
+// compiler does it.
 func:clear_bits = NIL(Session->:s, Fill->:f, int64:from, int64:stop) never fails {
     if (!f.jumped || stop <= f.low || from >= f.high) { pass NIL; }              // most lists go up or down
     int64:count = f.items.count;
@@ -152,7 +152,7 @@ func:clear_bits = NIL(Session->:s, Fill->:f, int64:from, int64:stop) never fails
                 drop part_of_string(s, f, it, after, (high - low) / 8i64 / wide);
             }
             it.ty = raw plain(T_VOID);
-            if (raw is_quiet(s, it.e)) { it.offset = -1i64; }        // nothing is left of it
+            it.offset = -1i64;                                      // nothing is left of it
             f.items[i] = it;
         }
     }
@@ -407,7 +407,7 @@ func:tell_covered = NIL(Session->:s, Fill->:f, Loc:loc) never fails {
     bool:more = f.does_more;
     f.covered = false;
     f.does_more = false;
-    if (more) { drop warn_as(s, loc, " override-init-side-effects ", TYP + 272i64, "this takes the place of a value that was given before, and that did something besides"); }
+    if (more) { drop warn_as(s, loc, " override-init-side-effects ", TYP + 272i64, "this takes the place of a value that was given before, and what that did besides is not done"); }
     else if (raw is_asked(s, loc, TWICE)) { drop warn_as(s, loc, TWICE, TYP + 272i64, "this takes the place of a value that was given before"); }
     pass NIL;
 };

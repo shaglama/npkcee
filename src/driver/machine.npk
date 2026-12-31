@@ -36,6 +36,12 @@ func:number = int64(string:t) never fails {
     pass v;
 };
 
+// `t` without that part of it, if it's there.
+func:without = string(string:t, string:piece) never fails {
+    for (int64:i in 0i64...t.len) { if (i + piece.len <= t.len && raw piece.eq(string_slice(t, i, i + piece.len) ?| "")) { pass raw part(t, 0i64, i) + raw part(t, i + piece.len, t.len); } }
+    pass t + "";
+};
+
 // The last one counts.
 func:set_flag = NIL(Machine->:m, string:how, string:name, string:value) never fails {
     string:start = how + " " + name + " ";
@@ -69,10 +75,14 @@ pub func:read_machine = bool(Machine->:m, string:a) never fails {
     else if (raw a.eq("-mdaz-ftz") || raw a.eq("-mno-daz-ftz")) { m.flushes = raw a.eq("-mdaz-ftz"); m.keeps_small = !m.flushes; }
     else if (raw name.eq("-mindirect-branch")) {
         if (!(raw one_of(value, " keep thunk thunk-inline thunk-extern "))) { m.wrong = `after -mindirect-branch= there can be keep, thunk, thunk-inline or thunk-extern, and not "&{value}"`; pass true; }
+        // The last one counts.
+        m.features = raw without(raw without(m.features, "+retpoline-indirect-calls,+retpoline-indirect-branches,"), "+retpoline-external-thunk,");
         if (raw value.eq("keep")) { pass true; }
         m.features = m.features + "+retpoline-indirect-calls,+retpoline-indirect-branches," + (is (raw value.eq("thunk-extern")) : "+retpoline-external-thunk," : "");
     }
     else if (raw name.eq("-mfunction-return")) {
+        m.words = raw without(m.words, " fn_ret_thunk_extern");
+        m.thunk = false;
         if (raw value.eq("keep")) { pass true; }
         if (!(raw one_of(value, " thunk thunk-inline thunk-extern "))) { m.wrong = `after -mfunction-return= there can be keep, thunk, thunk-inline or thunk-extern, and not "&{value}"`; pass true; }
         m.thunk = !(raw value.eq("thunk-extern"));

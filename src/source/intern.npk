@@ -175,10 +175,11 @@ pub func:fill_words = NIL(Session->:s) never fails {
         "designated_init", "flag_enum", "interrupt", "noinit", "persistent" ];
     for (int64:i in 0i64...16i64) { drop word_both(s, hints[i], Word.Hint); }
     // What these say is for GCC's own passes and analyser, or for another language.
-    string[20]:said = [ "noclone", "no_icf", "no_split_stack", "no_stack_limit", "tainted_args", "expected_throw",
-        "nodirect_extern_access", "objc_nullability", "objc_root_class", "warn_if_not_aligned", "warn_unused", "simd", "target_clones", "cf_check", "indirect_return",
+    string[19]:said = [ "noclone", "no_icf", "no_split_stack", "no_stack_limit", "tainted_args", "expected_throw",
+        "nodirect_extern_access", "objc_nullability", "objc_root_class", "warn_if_not_aligned", "warn_unused", "simd", "cf_check", "indirect_return",
         "function_return", "indirect_branch", "leaf", "uncounted", "ms_hook_prologue" ];
-    for (int64:i in 0i64...20i64) { drop known(s, said[i]); }
+    for (int64:i in 0i64...19i64) { drop known(s, said[i]); }
+    drop word_both(s, "target_clones", Word.TargetClones);
     drop word_both(s, "optimize", Word.Optimize); drop word_both(s, "assume_aligned", Word.AlignedPlace); drop word_both(s, "copy", Word.CopyFrom); drop word_both(s, "assume", Word.Assume);
     drop word_both(s, "nothrow", Word.Nothrow);
     drop word_both(s, "alloc_size", Word.AllocSize); drop word_both(s, "alloc_align", Word.AllocAlign); drop word_both(s, "access", Word.Access);

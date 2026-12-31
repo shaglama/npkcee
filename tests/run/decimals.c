@@ -20,5 +20,8 @@ int main(void) {
   printf("%d%d%d%d%d%d %d%d\n", x < y, x <= y, x == y, x != y, x > y, x >= y, !x, x && y); x += 1; x *= z; y -= d == 0.5; y /= 3; S(x); S(y);
   _Decimal64 g = -x; S(g); _Decimal64 inf = __builtin_infd64(), nan = __builtin_nand64(""); S(inf); S(nan); printf("%d%d%d%d%d%d %d%d\n", __builtin_isnan(nan), __builtin_isinf(inf), __builtin_isfinite(x), __builtin_signbit(g), nan == nan, __builtin_isunordered(x, nan), __builtin_isnormal(x), __builtin_isnormal(1e-398dd * i));
   printf("%zu %zu %zu %d\n", sizeof(_Decimal32), sizeof(_Decimal64), _Alignof(_Decimal128), _Generic(1.0dd + 1, _Decimal64: 1, default: 0)); if (x) puts("true"); for (_Decimal32 e = 0; e < 1; e += 0.25df) printf("."); puts("");
+  // Between these and whole numbers of any size, to the last digit, and rounded once
+  _BitInt(1500) w1 = 1e400dl, w2 = 1; for (int j = 0; j < 400; j++) w2 *= 10; _BitInt(300) w3 = -1234567890123456789e70dl; volatile _Decimal128 far = -1234567890123456789e70dl; volatile _BitInt(300) w4 = 100000000000000050000000000000000000000000000000000000000001wb, w5 = 100000000000000050000000000000000000000000000000000000000000wb;
+  _Decimal64 h1 = 100000000000000050000000000000000000000000000000000000000001wb, h2 = 100000000000000050000000000000000000000000000000000000000000wb; printf("%d%d %d%d %d%d\n", w1 == w2, w3 == (_BitInt(300)) far, h1 == (_Decimal64) w4, h2 == (_Decimal64) w5, h1 > h2, h2 == 1e59dd); S(h1); S(h2);
   return (int) __DEC64_MAX_EXP__ - 385;
 }

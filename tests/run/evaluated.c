@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <stdatomic.h>
 #include <string.h>
+#include <stdlib.h>
+#include <math.h>
 struct S { int x, y; long z[4]; };
 int calls; int f(void) { return ++calls; }
 #define T(...) TT((__VA_ARGS__), #__VA_ARGS__)
@@ -35,6 +37,9 @@ int main(void) {
     T(__builtin_constant_p(n++)); T(__builtin_expect(n++, 0)); T(__builtin_choose_expr(1, 1, n++)); T(__builtin_types_compatible_p(int, int));
     T((void *)0 == (n++, (void *)0)); T(&*&a[n++] ? 1 : 0); T(&(&s)[n++].y ? 1 : 0); T((long)&a[n++] ? 1 : 0); T(-(n++, 1)); T(~(n++, 1)); T((char)(n++, 256)); T((n++, 2.0) && 1); T(!(n++, 2.0)); T((n++, 1.0) ? 1 : 0); T((float)(n++, 0.0));
     T(__builtin_object_size(&a[n++], 0));   T(__builtin_isnan(n++ + 0.0)); T(__builtin_signbit((n++, 1.0)));
+    // Functions whose value is known early
+    T(strncmp((n++, "a"), "b", 0)); T(strncmp("a", (n++, "b"), 0)); T(memcmp(&a[n++], a, 0)); T(memcmp(a, a, n++ * 0)); T(__builtin_strncmp(++c, "b", 0)); T(strcmp((n++, "a"), "a")); T(strlen((n++, "ab"))); T(abs((n++, 3)));
+    T(__builtin_strlen(&"abc"[n++])); T(strncmp(n++ ? "a" : "b", "b", 1)); T(__builtin_memcmp("a", "a", (n++, 1))); T(__builtin_sqrt((n++, 4.0)) == 2); T(__builtin_fabs(n++ - 1.0)); T(__builtin_popcount((n++, 3)));
     orders();
     return 0;
 }

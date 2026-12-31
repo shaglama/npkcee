@@ -43,6 +43,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 
 | | |
 |---|---|
+| [Linux](https://kernel.org) 6.12 | the kernel with its usual settings for x86-64 (`x86_64_defconfig`), 2,900 files and every warning an error, starts and runs programs |
 | Lua 5.4.7, LZ4, xxHash, QOI | pass their own tests |
 | SQLite 3.50.4 | gives the same answers as when Clang builds it, and passes its `fuzzcheck` |
 | [chibicc](https://github.com/rui314/chibicc), another C compiler | passes its tests, and builds itself: three generations of it are the same, byte for byte, and the same as when Clang builds the first |

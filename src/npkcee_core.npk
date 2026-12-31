@@ -111,11 +111,32 @@ fixed string:NO_FOLDER = " missing-include-dirs ";
 // Is there such a folder for headers?
 func:doubt_folder = NIL(Session->:s, string:path) never fails {
     if (s.opt.wishes.count == 0i64 || (raw said_by_options(s, NO_FOLDER, Said.Off)) == Said.Off) { pass NIL; }
+    if (!(raw is_folder(path))) { pass raw warn_as(s, NO_LOC, NO_FOLDER, DRV + 3i64, `there's no folder "&{path}" to look for headers in`); }
+    pass NIL;
+};
+
+func:is_folder = bool(string:path) never fails {
     Result<cstring>:c = to_cstring(path + "/.");
-    if (c.is_error) { pass NIL; }
+    if (c.is_error) { pass false; }
     Result<fd>:f = open(c.value, 0i64, 0i64);
-    if (f.is_error) { pass raw warn_as(s, NO_LOC, NO_FOLDER, DRV + 3i64, `there's no folder "&{path}" to look for headers in`); }
+    if (f.is_error) { pass false; }
     Result<NIL>:r = close(f.value);
+    pass true;
+};
+
+// For -v, in GCC's words: CMake, Meson and others read there where a compiler has its headers.
+func:show_folders = NIL(Session->:s) never fails {
+    string:t = "";
+    for (int64:i in 0i64...s.roots.count) { if (!(raw is_folder(s.roots[i].path))) { t = t + `ignoring nonexistent directory "&{s.roots[i].path}"` + "\n"; } }
+    t = t + "#include \"...\" search starts here:\n";
+    bool:angle = false;
+    for (int64:i in 0i64...s.roots.count) {
+        if (!angle && s.roots[i].kind != RootKind.Quote) { angle = true; t = t + "#include <...> search starts here:\n"; }
+        if (raw is_folder(s.roots[i].path)) { t = t + " " + s.roots[i].path + "\n"; }
+    }
+    if (!angle) { t = t + "#include <...> search starts here:\n"; }
+    Result<NIL>:r = nio_put(@s.err, t + "End of search list.\n");
+    if (r.is_error) { }
     pass NIL;
 };
 
@@ -300,6 +321,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     int64:exceptions = 0i64;                                        // 1 for -fexceptions, 2 for -fno-exceptions, 0 if it goes by the next one
     bool:at_faults = false;                                         // -fnon-call-exceptions
     bool:counted = false;                                           // -pg
+    bool:shows_folders = false;                                     // -v
     bool:only_directives = false;
     bool:keeps = false;                                             // -C, which is only for -E
     Sanitize:checks = raw no_sanitizers();
@@ -353,6 +375,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "--zone=")) { s.opt.zone = raw part(a, 7i64, a.len); }
         else if (raw starts(a, "--told-time=")) { s.opt.is_told = true; s.opt.told = raw part(a, 12i64, a.len); }
         else if (raw a.eq("--only-options")) { job.only_options = true; }
+        else if (raw a.eq("--show-folders")) { shows_folders = true; }
         else if (raw a.eq("--direct")) { s.opt.direct = true; }
         else if (raw starts(a, "--called=")) { job.called = raw part(a, 9i64, a.len); }
         else if (raw starts(a, "--frames=")) { job.frames = raw part(a, 9i64, a.len); }
@@ -541,8 +564,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-fexceptions") || raw a.eq("-fno-exceptions")) { exceptions = is (raw a.eq("-fexceptions")) : 1i64 : 2i64; }
         else if (raw a.eq("-fnon-call-exceptions") || raw a.eq("-fno-non-call-exceptions")) { at_faults = raw a.eq("-fnon-call-exceptions"); }
         else if (raw a.eq("-fdwarf2-cfi-asm") || raw a.eq("-fno-dwarf2-cfi-asm")) { s.opt.no_cfi = raw a.eq("-fno-dwarf2-cfi-asm"); }
-        else if (raw a.eq("-frounding-math")) { s.opt.rounding = true; s.rounds = true; }
-        else if (raw a.eq("-fno-rounding-math")) { s.opt.rounding = false; s.rounds = false; }
+        else if (raw a.eq("-frounding-math")) { s.opt.rounding = true; s.opt.rounds_too = true; s.rounds = true; }
+        else if (raw a.eq("-fno-rounding-math")) { s.opt.rounding = false; s.opt.rounds_too = false; s.rounds = false; }
         else if (raw a.eq("-fno-builtin")) { s.opt.no_builtin = true; }
         // round is made of an addition otherwise, and that says that something was lost. The others have an instruction that doesn't.
         else if (raw a.eq("-fno-fp-int-builtin-inexact")) { s.opt.not_built_in = s.opt.not_built_in + ` "no-builtin-round" "no-builtin-roundf" "no-builtin-roundeven" "no-builtin-roundevenf"`; }
@@ -599,6 +622,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.exceptions = exceptions == 1i64 || exceptions == 0i64 && at_faults;
     s.opt.no_tables = !any_time && !at_calls && !s.opt.exceptions;
     s.opt.comments = keeps && job.only_pp;
+    // LLVM does divisions in advance otherwise, as with Clang. It leaves them where they are if the rounding could be another one, too.
+    if (s.opt.asks_traps && !s.opt.no_trap) { s.opt.rounding = true; s.rounds = true; }
     if (only_directives && job.only_pp) { drop complain(s, "with -E npkcee always puts in what macros stand for, so it can't do what -fdirectives-only asks for"); }
     if (machine.wrong.len > 0i64) { drop complain(s, machine.wrong); }
     s.opt.no_sse = machine.no_sse;
@@ -655,6 +680,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             if (!again) { drop doubt_folder(s, roots[j].path); drop add_root(s, roots[j].path, roots[j].kind); }
         }
     }
+    if (shows_folders) { drop show_folders(s); }
     pass NIL;
 };
 

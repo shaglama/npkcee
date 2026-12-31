@@ -406,7 +406,7 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
         },
         (Word.Fallthrough) { a.falls = true; },
         (Word.MustTail) { a.tail = true; },
-        (Word.Target) {
+        (Word.Target, Word.TargetClones) {
             relay expect(s, Tok.LParen, `"("`);
             string:all = "";
             while (true) unbounded {                    // each turn reads a string
@@ -414,6 +414,7 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
                 if (!(raw accept(s, Tok.Comma))) { break; }
             }
             relay expect(s, Tok.RParen, `")"`);
+            if (w == Word.TargetClones) { a.d.clones = raw intern(s, all); pass NIL; }
             string:unknown = "";
             a.d.cpu = raw cpu_after(is (a.d.cpu > 0i64) : a.d.cpu - 1i64 : s.opt.cpu, all, @unknown) + 1i64;         // a second one adds to the first
             if (unknown.len > 0i64) { drop warn_as(s, name.loc, " attributes ", TYP + 52i64, `npkcee doesn't know the "&{unknown}" in this "target"`); }
@@ -609,6 +610,7 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     to.d.gives_place = to.d.gives_place || from.d.gives_place;
     to.d.uncounted = to.d.uncounted || from.d.uncounted;
     if (from.d.cpu != 0i64) { to.d.cpu = from.d.cpu; }
+    if (from.d.clones.i != 0i64) { to.d.clones = from.d.clones; }
     if (from.d.padded != 0i64) { to.d.padded = from.d.padded; to.d.padded_before = from.d.padded_before; }
     if (from.d.clears.i != 0i64) { to.d.clears = from.d.clears; }
     if (from.d.room_by != 0i64) { to.d.room_by = from.d.room_by; to.d.room_times = from.d.room_times; }

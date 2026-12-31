@@ -13,6 +13,7 @@ use "../sema/linker_names.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
 use "../source/warnings.npk".*;
 use "./unused.npk".*;
 use "./omp_variants.npk".has_variants;
@@ -314,6 +315,7 @@ func:keep = NIL(Session->:s, Decl->:to, Decl:from) never fails {
     to.gives_place = to.gives_place || from.gives_place;
     to.uncounted = to.uncounted || from.uncounted;
     if (from.cpu != 0i64) { to.cpu = from.cpu; }
+    if (from.clones.i != 0i64) { to.clones = from.clones; }
     if (from.padded != 0i64) { to.padded = from.padded; to.padded_before = from.padded_before; }
     if (from.clears.i != 0i64) { to.clears = from.clears; }
     if (from.room_by != 0i64) { to.room_by = from.room_by; to.room_times = from.room_times; }
@@ -335,6 +337,11 @@ func:enum_beside = bool(Session->:s, QT:a, QT:b) never fails {
     pass false;
 };
 
+func:gives_way = bool(Session->:s, Decl:o, Decl:new) never fails {
+    pass o.kind == DKind.Func && new.kind == DKind.Func && o.linkage == Linkage.Internal && o.inline_always && raw of_headers(s, o.loc) && !(raw of_headers(s, new.loc));
+};
+func:of_headers = bool(Session->:s, Loc:loc) never fails { pass s.files[(raw loc_file(raw in_file(s, loc))).i].later; };
+
 // A function, or a variable that has linkage: every declaration of it is about the same
 // thing, wherever it stands. `new.linkage` is what this one says, and None when it says
 // neither `static` nor anything that settles it.
@@ -347,6 +354,13 @@ pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
     string:name = raw name_of(s, new.name);
     DeclId:clash = raw here_already(s, new.name);
     DeclId:was = s.syms[new.name.i].shared;
+    // A function of npkcee's headers for instructions gives way to the program's own one, as with GCC, whose are `extern inline`. What has called it before has that one.
+    if (s.with_body && was.i != 0i64 && clash.i == was.i && raw gives_way(s, s.decls[was.i], new)) {
+        SymId:other = raw intern(s, name + ".npkcee");
+        drop step_aside(s, was, other);
+        clash = NO_DECL;
+        was = NO_DECL;
+    }
     if (clash.i != 0i64 && clash.i != was.i) {
         drop err(s, new.loc, TYP + 41i64, `"&{name}" is declared twice`);
         drop note_first(s, clash);

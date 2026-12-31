@@ -161,6 +161,17 @@ func:classify_wide = NIL(Session->:s, QT:ty, int64:offset, int64[8]->:all) never
         for (int64:i in 0i64...(is (one > 0i64 && size <= 64i64) : size / one : 0i64)) { drop classify_wide(s, elem, offset + i * one, all); }
         pass NIL;
     }
+    if (raw is_complex(s, ty)) {
+        QT:part = raw elem_of(s, ty);
+        drop classify_wide(s, part, offset, all);
+        pass raw classify_wide(s, part, offset + raw size_of(s, part), all);
+    }
+    TKind:k = raw kind_of(s, ty);
+    if ((k == TKind.Quad || k == TKind.Dec128) && n < 7i64) {
+        if ((<-all)[n] != 3i64) { (<-all)[n] = 1i64; }
+        if ((<-all)[n + 1i64] == 0i64) { (<-all)[n + 1i64] = 2i64; }
+        pass NIL;
+    }
     bool:fits = n < 8i64 && offset % 8i64 == 0i64;
     if (raw is_vector(s, ty) && !(raw lone_float(s, ty)) && (raw kind_of(s, raw elem_of(s, ty))) != TKind.Int128 && (raw kind_of(s, raw elem_of(s, ty))) != TKind.UInt128 && size >= 8i64 && size <= 64i64 && fits) {
         for (int64:i in 0i64...size / 8i64) {

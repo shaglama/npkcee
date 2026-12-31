@@ -1645,7 +1645,9 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         },
         // __builtin_strlen("abc") is 3 before the program starts, and an array can have as many elements.
         (Builtin.Library) {
-            ExprId:e = raw by_float(s, name, args, loc);
+            ExprId:e = raw by_itself(s, name, args, loc);
+            if (e.i != 0i64) { pass e; }
+            e = raw by_float(s, name, args, loc);
             if (e.i != 0i64) { pass e; }
             pass raw library_value(s, raw call_with(s, raw library_node(s, name, loc), args, loc));
         },
@@ -1701,7 +1703,21 @@ func:holds = bool(string:text, string:word) never fails {
     pass false;
 };
 
-// A built-in function's name, which the parser has just gone past.
+// These three are a comparison or an `&`, and with GCC there's never a call: a kernel has no library. None if it isn't one of them.
+func:by_itself = ExprId(Session->:s, SymId:name, List<ExprId>->:args, Loc:loc) never fails {
+    string:t = raw name_of(s, name);
+    bool:digit = raw t.eq("__builtin_isdigit");
+    bool:ascii = raw t.eq("__builtin_isascii");
+    if (args.count != 1i64 || !digit && !ascii && !(raw t.eq("__builtin_toascii"))) { pass NO_EXPR; }
+    drop converted(s, args, 0i64, raw plain(T_INT));
+    ExprId:c = (<-args)[0i64];
+    if (raw is_bad_expr(s, c)) { pass c; }
+    if (!digit && !ascii) { pass raw binary(s, EOp.BitAnd, c, raw int_of(s, 127i64, T_INT, loc), loc); }
+    ExprId:n = raw cast_to(s, c, raw plain(T_UINT));
+    if (digit) { n = raw binary(s, EOp.Sub, n, raw int_of(s, 48i64, T_UINT, loc), loc); }
+    pass raw binary(s, EOp.Le, n, raw int_of(s, is (digit) : 9i64 : 127i64, T_UINT, loc), loc);
+};
+
 // No library has functions for _Float16. A float's do as well: `__builtin_sqrtf16(x)` is `(_Float16)__builtin_sqrtf(x)`, as with GCC. None if it isn't one of those.
 func:by_float = ExprId(Session->:s, SymId:name, List<ExprId>->:args, Loc:loc) never fails {
     string:t = raw name_of(s, name) + "";
@@ -1717,6 +1733,7 @@ func:by_float = ExprId(Session->:s, SymId:name, List<ExprId>->:args, Loc:loc) ne
     pass is (raw is_bad_expr(s, e) || !(raw is_float(s, raw type_of(s, e)))) : e : raw cast_to(s, e, raw plain(T_HALF));
 };
 
+// A built-in function's name, which the parser has just gone past.
 pub func:builtin_name = ExprId(Session->:s, Token:t) {
     Builtin:b = s.syms[t.sym.i].builtin;
     if (b == Builtin.None) { b = Builtin.Alloca; }              // by its own name

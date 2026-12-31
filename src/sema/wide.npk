@@ -12,6 +12,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../source/diag.npk".*;
 use "./convert.npk".*;
+use "./decimal.npk".*;
 use "./softfloat.npk".*;
 use "./types.npk".*;
 
@@ -225,6 +226,46 @@ pub func:real_wide = Wide(Real:r, int64:bits, bool:uns) never fails {
     w = raw wide_of(r.sig, true);
     w = is (r.exp >= 127i64) : raw wide_shifted_left(w, r.exp - 127i64) : raw wide_shifted_right(w, 127i64 - r.exp);
     pass is (r.neg) : raw wide_negated(w) : w;
+};
+
+func:wide_ten_to = Wide(int64:n) never fails {
+    Wide:r = raw wide_of(1u128, true);
+    Wide:by = raw wide_of(10u128, true);
+    int64:left = n;
+    while (left > 0i64) decreases left {
+        if (left % 2i64 == 1i64) { r = raw wide_product(r, by); }
+        left = left / 2i64;
+        if (left > 0i64) { by = raw wide_product(by, by); }
+    }
+    pass r;
+};
+
+// The whole part of a decimal number, to the last digit: 1e400dl has 1,329 bits. False if there's no room for it.
+pub func:dec_wide = bool(Dec:d, int64:bits, bool:uns, Wide->:to) never fails {
+    if (d.class != Class.Finite) { <-to = raw blank(); pass d.class == Class.Zero; }
+    Wide:w = raw blank();
+    if (d.tens > 0i64) { w = raw wide_product(raw wide_of(d.digits, true), raw wide_ten_to(d.tens)); }
+    else {
+        uint128:v = d.digits;
+        for (int64:i in 0i64...(is (d.tens < -40i64) : 40i64 : 0i64 - d.tens)) { v = v / 10u128; }
+        w = raw wide_of(v, true);
+    }
+    if (d.neg) { w = raw wide_negated(w); }
+    <-to = w;
+    pass raw is_nothing(raw wide_less(w, raw wide_fitted(w, bits, uns)));
+};
+
+// As a decimal number: rounded once, from its 60 highest digits and whether there was something below them.
+pub func:wide_dec = Dec(Wide:v, bool:uns, TKind:k) never fails {
+    bool:neg = !uns && raw is_below_zero(@v);
+    Wide:w = is (neg) : raw wide_negated(v) : v;
+    int64:digits = (raw highest_bit(@w) + 1i64) * 30103i64 / 100000i64 + 1i64;          // or one fewer
+    if (digits <= 38i64) { pass raw dec_fit(neg, (raw lowest_two(@w)) => uint256, 0i64, false, k); }
+    int64:cut = is (digits > 60i64) : digits - 60i64 : 0i64;
+    Parted:p = raw wide_parted(w, raw wide_ten_to(cut));
+    uint256:high = 0u256;
+    for (int64:i in 0i64...4i64) { high = high << 64u256 | (p.whole.limb[3i64 - i] => uint256); }
+    pass raw dec_fit(neg, high, cut, !(raw is_nothing(p.rest)), k);
 };
 
 // `width` bits from the bit `bit` of the byte `by` on, of `len` bytes at `at`: what a constant of the type `ty` has there.

@@ -1,0 +1,142 @@
+// `target_clones("avx2", "default")`: the function is there once for each of these processors, and the first call finds out which one it is.
+//
+//     int sum(...) { ... }        is sum.avx2 and sum.default, and
+//     sum                         is an ifunc, whose resolver asks the processor
+//
+// The function has one body (src/emit/module_text.npk writes it under each name, for another processor each time), so what's `static` in it is there once.
+
+mod:versions;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../driver/processor.npk".cpu_after;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+use "./omp_words.npk".*;
+use "./scope.npk".*;
+
+// In the order of what they can do, as libgcc's makers see it. The last one that the processor has is taken.
+fixed string:ORDER = " mmx sse sse2 x86-64 sse3 ssse3 sse4a sse4.1 sse4.2 popcnt x86-64-v2 aes pclmul avx bmi fma4 xop fma bmi2 avx2 x86-64-v3 avx512f x86-64-v4 ";
+
+func:place_in = int64(string:all, string:name) never fails {
+    for (int64:i in 1i64...all.len - name.len) { if (name.len > 0i64 && all.ptr[i - 1i64] == 32u8 && all.ptr[i + name.len] == 32u8 && raw name.eq(string_slice(all, i, i + name.len) ?| "")) { pass i; } }
+    pass -1i64;
+};
+
+// `avx2`, `arch=haswell`: how much that is, by the last name in ORDER that it has all of.
+func:rank = int64(string:item) never fails {
+    if (raw item.eq("default")) { pass 0i64; }
+    string:plain = is (item.len > 5i64 && raw (string_slice(item, 0i64, 5i64) ?| "").eq("arch=")) : (string_slice(item, 5i64, item.len) ?| "") + "" : item + "";
+    int64:at = raw place_in(ORDER, plain);
+    if (at >= 0i64) { pass 2i64 * at; }
+    string:unknown = "";
+    int64:has = raw cpu_after(0i64, item, @unknown);
+    int64:best = 1i64;
+    int64:from = 1i64;
+    for (int64:i in 1i64...ORDER.len) {
+        if (ORDER.ptr[i] != 32u8) { continue; }
+        string:name = (string_slice(ORDER, from, i) ?| "") + "";
+        int64:bits = raw cpu_after(0i64, is (name.len > 6i64 && raw (string_slice(name, 0i64, 6i64) ?| "").eq("x86-64")) : "arch=" + name : name + "", @unknown);
+        if (bits != 0i64 && (has & bits) == bits) { best = 2i64 * from + 1i64; }          // a processor comes after what it's made of
+        from = i + 1i64;
+    }
+    pass best;
+};
+
+// The function has been read, and its body is written. The parser gets the resolver.
+pub func:make_versions = NIL(Session->:s, DeclId:f) never fails {
+    Decl:d = s.decls[f.i];
+    string:all = raw name_of(s, d.clones) + "";
+    s.decls[f.i].clones = NO_SYM;
+    if (d.body == 0i64 || d.home != 0i64 || d.alias.i != 0i64 || d.inline_always) { pass NIL; }
+    // Where a label's address is in the code or in a variable, it's an address in one function.
+    for (int64:i in s.bodies[d.body].at...s.bodies[d.body].at + s.bodies[d.body].len - 13i64) {
+        if (s.code[i] == 98u8 && s.code[i + 5i64] == 97u8 && s.code[i + 1i64] == 108u8 && s.code[i + 12i64] == 40u8 && s.code[i + 11i64] == 115u8) { pass NIL; }          // blockaddress(
+    }
+    for (int64:i in 0i64...s.relocs.count) { if (s.relocs[i].base == Base.Label && s.relocs[i].fun.i == f.i) { pass NIL; } }
+
+    // The best one comes first, so that it's asked about first.
+    List<string>:items = raw list_init::<string>(4i64);
+    List<int64>:ranks = raw list_init::<int64>(4i64);
+    int64:from = 0i64;
+    bool:usual = false;
+    for (int64:i in 0i64..all.len) {
+        if (i < all.len && all.ptr[i] != 44u8) { continue; }
+        string:item = (string_slice(all, from, i) ?| "") + "";
+        from = i + 1i64;
+        if (item.len == 0i64) { continue; }
+        if (raw item.eq("default")) { usual = true; }
+        int64:r = raw rank(item);
+        int64:to = items.count;
+        while (to > 0i64 && ranks[to - 1i64] < r) decreases to { to -= 1i64; }
+        drop list_push(@items, move(item));
+        drop list_push(@ranks, r);
+        // Down to its place.
+        int64:k = items.count - 1i64;
+        while (k > to) decreases k {
+            string:one = items[k] + "";
+            string:other = items[k - 1i64] + "";
+            items[k] = move(other);
+            items[k - 1i64] = move(one);
+            ranks[k] = ranks[k - 1i64];
+            ranks[k - 1i64] = r;
+            k -= 1i64;
+        }
+    }
+    if (items.count == 1i64) { pass raw warn_as(s, d.loc, " attributes ", TYP + 52i64, "one processor alone makes no versions, so nothing is done with this \"target_clones\""); }
+    for (int64:i in 0i64...items.count) {
+        string:unknown = "";
+        int64:has = raw cpu_after(d.cpu - 1i64, items[i], @unknown);
+        if (unknown.len > 0i64) { pass raw err(s, d.loc, TYP + 52i64, `npkcee doesn't know the "&{unknown}" in this "target_clones"`); }
+    }
+    if (!usual) { pass raw err(s, d.loc, TYP + 52i64, `"target_clones" needs a "default" among them, for all other processors`); }
+
+    string:name = raw name_of(s, is (d.link_name.i != 0i64) : d.link_name : d.name) + "";
+    int64:n = f.i;
+    s.omp_loc = d.loc;
+    drop put(s, `static void *__npkcee_choose_&{n}(void) __asm__("&{name}.resolver");`);
+    drop put(s, `__attribute__((__unused__, __no_sanitize__("all"), __no_stack_protector__, __no_instrument_function__)) static void *__npkcee_choose_&{n}(void) { __builtin_cpu_init();`);
+    for (int64:i in 0i64...items.count) {
+        Decl:c = d;
+        string:item = items[i] + "";
+        bool:last = raw item.eq("default");
+        string:suffix = "";
+        for (int64:k in 0i64...item.len) {
+            uint8:b = item.ptr[k];
+            bool:plain = b >= 97u8 && b <= 122u8 || b >= 48u8 && b <= 57u8 || b >= 65u8 && b <= 90u8;
+            suffix = suffix + (is (plain) : (string_slice(item, k, k + 1i64) ?| "") + "" : "_");
+        }
+        string:unknown = "";
+        SymId:own = raw intern(s, `__npkcee_clone_&{n}_&{i}`);
+        c.name = own;
+        c.link_name = raw intern(s, name + "." + suffix);
+        c.linkage = Linkage.Internal;
+        c.version = is (last) : 1i64 : 2i64;
+        c.version_of = f.i;
+        c.weak = false; c.used = false; c.is_inline = false; c.is_extern = false; c.only_inline = false; c.gnu_inline = false; c.clones = NO_SYM; c.seen = true; c.symver = NO_SYM;
+        c.visibility = Visibility.Unsaid;
+        c.cpu = raw cpu_after(d.cpu - 1i64, item, @unknown) + 1i64;
+        int64:scope = s.scope;
+        DeclId:made = raw add_decl(s, c);
+        drop list_push(@s.globals, made);
+        s.syms[own.i].decl = made;
+        s.syms[own.i].shared = made;
+        s.scope = scope;
+        bool:model = item.len > 5i64 && raw (string_slice(item, 0i64, 5i64) ?| "").eq("arch=");
+        string:asks = is (model) : (string_slice(item, 5i64, item.len) ?| "") + "" : item + "";
+        bool:level = asks.len >= 6i64 && raw (string_slice(asks, 0i64, 6i64) ?| "").eq("x86-64");
+        if (!last) { drop put(s, `if (__builtin_cpu_&{is (model && !level) : "is" : "supports"}("&{asks}")) `); }
+        drop put(s, `return (void *) __npkcee_clone_&{n}_&{i};`);
+        if (last) { break; }
+    }
+    drop put(s, "}");
+    s.decls[f.i].body = 0i64;
+    SymId:chooser = raw intern(s, name + ".resolver");
+    s.decls[f.i].alias = chooser;
+    s.decls[f.i].chosen = true;
+    s.decls[f.i].defined = false;
+    pass NIL;
+};

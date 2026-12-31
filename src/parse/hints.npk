@@ -126,7 +126,7 @@ pub func:copy_attribute = NIL(Session->:s, Attrs->:a, Loc:loc) {
             from.d.gives_aligned = d.gives_aligned; from.d.room_by = d.room_by; from.d.room_times = d.room_times; from.d.returns_twice = d.returns_twice;
             from.d.inline_never = d.inline_never; from.d.no_string = d.no_string; from.d.unused = d.unused; from.d.used = d.used; from.d.align = d.align; from.d.section = d.section;
             from.d.tls_model = d.tls_model; from.d.unprotected = d.unprotected; from.d.guarded = d.guarded; from.d.unwatched = d.unwatched; from.d.unchecked = d.unchecked;
-            from.d.cpu = d.cpu; from.d.clears = d.clears; from.d.padded = d.padded; from.d.padded_before = d.padded_before; from.d.nocommon = d.nocommon;
+            from.d.cpu = d.cpu; from.d.clones = d.clones; from.d.clears = d.clears; from.d.padded = d.padded; from.d.padded_before = d.padded_before; from.d.nocommon = d.nocommon;
             drop merge_attrs(s, a, @from, loc);
         }
     }

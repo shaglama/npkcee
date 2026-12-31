@@ -345,6 +345,8 @@ pub func:library_value_as = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
         if (most < 0i64 || most > 1048576i64) { pass e; }
     }
     Fixed:b = raw fixed_value(s, s.elist[x.n + 1i64]);
+    // With none to compare it's 0, and `++p` is still to be done.
+    if (most == 0i64 && !(raw is_quiet(s, s.elist[x.n]) && raw is_quiet(s, s.elist[x.n + 1i64]))) { pass e; }
     for (int64:i in 0i64...most) {
         int64:c = raw letter(s, a, i);
         int64:d = raw letter(s, b, i);

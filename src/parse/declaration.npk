@@ -36,12 +36,14 @@ use "./file_asm.npk".*;
 use "./initializer.npk".*;
 use "./numbered.npk".*;
 use "./omp_rules.npk".check_pairs;
+use "./omp_words.npk".read_made;
 use "./openmp.npk".*;
 use "./scope.npk".*;
 use "./specifiers.npk".*;
 use "./statement.npk".*;
 use "./strings.npk".*;
 use "./tokens.npk".*;
+use "./versions.npk".make_versions;
 use "./unused.npk".*;
 
 // alloc_size(1, 2) is about whole numbers that a function is given and about a pointer that it returns. As with GCC it does nothing for
@@ -951,7 +953,9 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     if (!inside) { drop doubt_unknown(s, p, v, was); drop doubt_main(s, p, v, op); if (p.storage != Storage.Static) { drop doubt_library(s, v); } }
     if (op.names_only && op.count > 0i64 && raw is_asked(s, v.loc, " old-style-definition ")) { drop warn_as(s, v.loc, " old-style-definition ", TYP + 278i64, `the parameters of "&{raw name_of(s, v.name)}" are written the old way, so nothing is checked where it's called`); }
     if (was.i != 0i64) { drop doubt_lengths(s, s.decls[was.i], v); }
+    s.with_body = true;
     DeclId:f = is (inside) : raw declare_inner(s, v) : raw declare_function(s, p, v);
+    s.with_body = false;
     if (gives_way) { s.decls[f.i].is_extern = false; s.decls[f.i].gnu_inline = false; s.decls[f.i].only_inline = false; s.decls[f.i].is_inline = false; }
     if (s.decls[f.i].defined && !gives_way) {
         drop err(s, v.loc, TYP + 150i64, `"&{raw name_of(s, v.name)}" has a body already`);
@@ -1024,12 +1028,13 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
         if (s.packs > 0i64 && s.errors == errors) { drop misplaced_pack(s, s.pack_loc); }
         drop check_inner(s, f, decls);
         if ((raw is_sound(s)) && s.passes_on) { drop keep_tree(s, f, c.first); }
-        else if (raw is_sound(s)) { drop lower_function(s, f, c.first); drop lower_copies(s); }
+        else if (raw is_sound(s)) { drop lower_function(s, f, c.first); drop lower_copies(s); if (s.decls[f.i].clones.i != 0i64) { drop make_versions(s, f); } }
     }
     s.fun = NO_DECL;
     s.nest = nest;
     if (r.is_error) { fail Syntax; }
     if (!bare) { drop advance(s); }
+    if (s.decls[f.i].chosen && s.omp_out.count > 0i64) { drop read_made(s); }
     pass NIL;
 };
 

@@ -56,13 +56,17 @@ pub struct:Sanitize = {
     int64:origins;              // -fsanitize-memory-track-origins=
     bool:shared;                // -shared-libasan: the library isn't part of the program
     bool:unlinked;              // -fno-sanitize-link-runtime
+    bool:kernel;                // -fsanitize=kernel-address: the kernel itself tells of them, and there's no library
+    bool:aborts;                // and it doesn't go on after one
+    bool:pairs;                 // one of these is about pairs of pointers
+    string:asan;                // --param asan-stack=0 and its like, as options of LLVM's pass
     string:watch;               // -fsanitize-coverage=: what LLVM's pass is asked for
     string:wrong;               // what's wrong with an option, or nothing
 };
 
 pub func:no_sanitizers = Sanitize() never fails {
     // As with GCC and Clang: a mistake in the use of memory ends the program, and one about C's rules doesn't.
-    pass Sanitize{ asked: 0i64, goes_on: 49807344i64, traps: 0i64, minimal: false, scopes: true, origins: 0i64, shared: false, unlinked: false, watch: "", wrong: "" };
+    pass Sanitize{ asked: 0i64, goes_on: 49807344i64, traps: 0i64, minimal: false, scopes: true, origins: 0i64, shared: false, unlinked: false, kernel: false, aborts: false, pairs: false, asan: "", watch: "", wrong: "" };
 };
 
 func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
@@ -74,6 +78,25 @@ pub func:sanitizer = int64(string:name) never fails {
     pass 0i64;
 };
 
+// Where ` -NAME=` is, or -1.
+func:place_of = int64(string:t, string:name) never fails {
+    string:whole = " -" + name + "=";
+    for (int64:i in 0i64...t.len) { if (i + whole.len <= t.len && raw whole.eq(string_slice(t, i, i + whole.len) ?| "")) { pass i; } }
+    pass -1i64;
+};
+
+// An option for LLVM's pass. It can be there once, so the last one that's asked for counts.
+func:ask = NIL(Sanitize->:w, string:name, string:value) never fails {
+    int64:at = raw place_of(w.asan, name);
+    if (at >= 0i64) {
+        int64:stop = at + 1i64;
+        while (stop < w.asan.len && w.asan.ptr[stop] != 32u8) decreases w.asan.len - stop { stop += 1i64; }
+        w.asan = raw part(w.asan, 0i64, at) + raw part(w.asan, stop, w.asan.len);
+    }
+    w.asan = w.asan + " -" + name + "=" + value;
+    pass NIL;
+};
+
 // And for some with commas between them, after the `=`.
 func:listed = int64(Sanitize->:w, string:a, int64:from) never fails {
     int64:all = 0i64;
@@ -81,7 +104,11 @@ func:listed = int64(Sanitize->:w, string:a, int64:from) never fails {
     for (int64:i in from..a.len) {
         if (i < a.len && a.ptr[i] != 44u8) { continue; }
         string:name = raw part(a, start, i);
-        int64:bits = raw sanitizer(name);
+        int64:bits = is (raw name.eq("kernel-address")) : SAN_ADDRESS : raw sanitizer(name);
+        if ((bits & SAN_ADDRESS) != 0i64 && raw starts(a, "-fsanitize=")) { w.kernel = raw name.eq("kernel-address"); }
+        // Two pointers that are compared, or one taken from the other, have to be of the same object.
+        bool:pairs = raw name.eq("pointer-compare") || raw name.eq("pointer-subtract");
+        if (pairs) { bits = SAN_NOTHING; if (raw starts(a, "-fsanitize=")) { drop ask(w, is (raw name.eq("pointer-compare")) : "asan-detect-invalid-pointer-cmp" : "asan-detect-invalid-pointer-sub", "1"); w.pairs = true; } }
         if (bits == 0i64) { w.wrong = `npkcee doesn't know the "&{name}" in "&{a}"`; }
         all = all | bits;
         start = i + 1i64;
@@ -91,7 +118,7 @@ func:listed = int64(Sanitize->:w, string:a, int64:from) never fails {
 
 // The names after -fsanitize-coverage=, as the options of LLVM's pass. GCC only has trace-pc and trace-cmp.
 func:coverage_words = string(Sanitize->:w, string:a, int64:from) never fails {
-    string[13]:known = [ "trace-pc-guard", "trace-pc", "trace-cmp", "trace-div", "trace-gep", "trace-loads", "trace-stores", "inline-8bit-counters", "inline-bool-flag", "pc-table", "no-prune", "stack-depth", "indirect-calls" ];
+    string[12]:known = [ "trace-pc-guard", "trace-pc", "trace-cmp", "trace-div", "trace-gep", "trace-loads", "trace-stores", "inline-8bit-counters", "inline-bool-flag", "pc-table", "no-prune", "stack-depth" ];
     string:t = "";
     string:level = "";
     int64:start = from;
@@ -103,11 +130,12 @@ func:coverage_words = string(Sanitize->:w, string:a, int64:from) never fails {
         if (raw name.eq("bb")) { level = "2"; continue; }
         if (raw name.eq("edge")) { level = "3"; continue; }
         bool:good = false;
-        for (int64:k in 0i64...13i64) {
+        for (int64:k in 0i64...12i64) {
             if (!(raw known[k].eq(name))) { continue; }
             good = true;
             if (raw name.eq("no-prune")) { t = t + " -sanitizer-coverage-prune-blocks=false"; }
-            else if (raw name.eq("indirect-calls")) { t = t + " -sanitizer-coverage-indirect-calls"; }      // only with the others
+            else if (raw name.eq("trace-cmp")) { t = t + " -sanitizer-coverage-trace-compares"; }
+            else if (raw name.eq("trace-div") || raw name.eq("trace-gep")) { t = t + ` -sanitizer-coverage-&{name}s`; }
             else { t = t + ` -sanitizer-coverage-&{name}`; }
         }
         if (!good) { w.wrong = `npkcee doesn't know the "&{name}" in "&{a}"`; }
@@ -123,8 +151,9 @@ pub func:read_sanitizer = bool(Sanitize->:w, string:a) never fails {
     }
     else if (raw starts(a, "-fno-sanitize=")) { w.asked = w.asked & ~(raw listed(w, a, 14i64)); }
     else if (raw a.eq("-fsanitize-recover")) { w.goes_on = w.goes_on | 16252912i64; }
-    else if (raw a.eq("-fno-sanitize-recover")) { w.goes_on = 0i64; }
+    else if (raw a.eq("-fno-sanitize-recover")) { w.goes_on = 0i64; w.aborts = true; }
     else if (raw starts(a, "-fsanitize-recover=")) { w.goes_on = w.goes_on | raw listed(w, a, 19i64); }
+    else if (raw a.eq("-fno-sanitize-recover=kernel-address")) { w.aborts = true; }
     else if (raw starts(a, "-fno-sanitize-recover=")) { w.goes_on = w.goes_on & ~(raw listed(w, a, 22i64)); }
     else if (raw a.eq("-fsanitize-trap") || raw a.eq("-fsanitize-undefined-trap-on-error")) { w.traps = SAN_RULES; }
     else if (raw a.eq("-fno-sanitize-trap") || raw a.eq("-fno-sanitize-undefined-trap-on-error")) { w.traps = 0i64; }
@@ -141,6 +170,10 @@ pub func:read_sanitizer = bool(Sanitize->:w, string:a) never fails {
     else if (raw a.eq("-static-libsan") || raw a.eq("-static-libasan") || raw a.eq("-static-libtsan") || raw a.eq("-static-liblsan") || raw a.eq("-static-libubsan")) { w.shared = false; }
     else if (raw a.eq("-fsanitize-link-runtime")) { w.unlinked = false; }
     else if (raw a.eq("-fno-sanitize-link-runtime")) { w.unlinked = true; }
+    else if (raw a.eq("-fsanitize-address-use-after-return=always") || raw a.eq("-fsanitize-address-use-after-return=never") || raw a.eq("-fsanitize-address-use-after-return=runtime")) { drop ask(w, "asan-use-after-return", raw part(a, 36i64, a.len)); }
+    else if (raw a.eq("-fsanitize-address-use-odr-indicator")) { drop ask(w, "asan-use-odr-indicator", "1"); }
+    // Where the bytes are that say which others can be used.
+    else if (raw starts(a, "-fasan-shadow-offset=") && a.len > 21i64) { drop ask(w, "asan-mapping-offset", raw part(a, 21i64, a.len)); }
     else if (raw starts(a, "-fsanitize-coverage=")) { w.watch = raw coverage_words(w, a, 20i64); }
     else if (raw starts(a, "-fno-sanitize-coverage=")) { w.watch = ""; }
     // About how LLVM goes about it.
@@ -149,9 +182,21 @@ pub func:read_sanitizer = bool(Sanitize->:w, string:a) never fails {
     pass true;
 };
 
+// `--param asan-stack=0`: GCC's names for what LLVM's pass can leave out.
+pub func:read_asan_param = NIL(Sanitize->:w, string:given) never fails {
+    string[7]:names = [ "asan-stack", "asan-globals", "asan-instrument-allocas", "asan-instrumentation-with-call-threshold", "asan-kernel-mem-intrinsic-prefix", "asan-instrument-reads", "asan-instrument-writes" ];
+    if (raw given.eq("asan-use-after-return=0")) { drop ask(w, "asan-use-after-return", "never"); }
+    for (int64:i in 0i64...7i64) {
+        if (!(raw starts(given, names[i] + "="))) { continue; }
+        drop ask(w, is (i == 2i64) : "asan-instrument-dynamic-allocas" : names[i] + "", raw part(given, names[i].len + 1i64, given.len));
+    }
+    pass NIL;
+};
+
 // What can't be, once all options are read, or nothing.
 pub func:clash = string(Sanitize->:w) never fails {
     if (w.wrong.len > 0i64) { pass w.wrong + ""; }
+    if (w.pairs && (w.asked & SAN_ADDRESS) == 0i64) { pass "-fsanitize=pointer-compare and -fsanitize=pointer-subtract need -fsanitize=address as well"; }
     int64:big = w.asked & SAN_RUNTIMES;
     if (big == (SAN_ADDRESS | SAN_LEAK)) { pass ""; }           // the first one finds leaks too
     if ((big & (big -% 1i64)) == 0i64) { pass ""; }
@@ -167,7 +212,7 @@ pub func:check_passes = string(Sanitize->:w) never fails {
     if (w.watch.len > 0i64) { t = t + ",sancov-module"; }
     if ((w.asked & SAN_MEMORY) != 0i64) { t = t + `,msan<&{is ((w.goes_on & SAN_MEMORY) != 0i64) : "recover;" : ""}track-origins=&{w.origins}>`; }
     if ((w.asked & SAN_THREAD) != 0i64) { t = t + ",tsan-module,function(tsan)"; }
-    if ((w.asked & SAN_ADDRESS) != 0i64) { t = t + ",asan"; }
+    if ((w.asked & SAN_ADDRESS) != 0i64) { t = t + (is (w.kernel) : ",asan<kernel>" : ",asan"); }
     pass t;
 };
 
@@ -175,14 +220,21 @@ pub func:check_options = string(Sanitize->:w) never fails {
     string:t = w.watch + "";
     if ((w.asked & SAN_ADDRESS) != 0i64) {
         if (w.scopes) { t = t + " -asan-use-after-scope"; }
-        if ((w.goes_on & SAN_ADDRESS) != 0i64) { t = t + " -asan-recover"; }
+        if ((w.goes_on & SAN_ADDRESS) != 0i64 && !w.kernel) { t = t + " -asan-recover"; }
+        if (w.kernel) {
+            // With GCC there's a call for each use of memory here, and nothing about the stack and the program's variables, unless somebody says otherwise.
+            string[4]:usual = [ "asan-stack", "asan-globals", "asan-instrument-dynamic-allocas", "asan-instrumentation-with-call-threshold" ];
+            for (int64:i in 0i64...4i64) { if (raw place_of(w.asan, usual[i]) < 0i64) { drop ask(w, usual[i] + "", "0"); } }
+            if (!w.aborts) { t = t + " -asan-recover"; }
+        }
+        t = t + w.asan;
     }
     pass t;
 };
 
 // The library that a program needs for them, by what LLVM calls it after libclang_rt, or nothing. Each has what the next ones do.
 pub func:runtime_for = string(Sanitize->:w) never fails {
-    if (w.unlinked) { pass ""; }
+    if (w.unlinked || w.kernel) { pass ""; }
     if ((w.asked & SAN_ADDRESS) != 0i64) { pass "asan"; }
     if ((w.asked & SAN_MEMORY) != 0i64) { pass "msan"; }
     if ((w.asked & SAN_THREAD) != 0i64) { pass "tsan"; }

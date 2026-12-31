@@ -46,7 +46,7 @@ pub func:read_floating = bool(Options->:o, string:a) never fails {
     if (raw name.eq("associative-math")) { o.fast = raw turn(o.fast, FAST_MOVED, yes); pass true; }
     if (raw name.eq("approx-func")) { o.fast = raw turn(o.fast, FAST_NEAR, yes); pass true; }
     if (raw name.eq("math-errno")) { o.no_errno = !yes; pass true; }
-    if (raw name.eq("trapping-math")) { o.no_trap = !yes; pass true; }
+    if (raw name.eq("trapping-math")) { o.no_trap = !yes; o.asks_traps = yes; pass true; }
     if (raw name.eq("cx-limited-range")) { o.limited = yes; pass true; }
     if (raw name.eq("cx-fortran-rules")) { o.limited = yes; pass true; }
     pass false;

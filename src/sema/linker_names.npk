@@ -71,6 +71,13 @@ func:rename = bool(Session->:s, DeclId:d, SymId:name) never fails {
     pass true;
 };
 
+// The function has another name for good, whatever has been written of it: something else has its name from now on.
+pub func:step_aside = NIL(Session->:s, DeclId:d, SymId:name) never fails {
+    drop list_push(@s.renamed, Renamed{ decl: d, was: s.decls[d.i].link_name, before: s.code.count + 1i64 });
+    s.decls[d.i].link_name = name;
+    pass NIL;
+};
+
 // What it stands for by an attribute or a #pragma, or NO_SYM. A weakref is only the linker's name for something.
 func:stands_for = SymId(Decl:d) never fails { pass is (d.weakref) : d.link_name : d.alias; };
 

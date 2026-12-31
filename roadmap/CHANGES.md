@@ -16,7 +16,7 @@ The documents in [research/](../research) are the plan as it was written, and st
 12. **Halfway constants.** Clang takes minutes for one number of thousands of digits that's halfway between two others. Those are compared with Python's whole numbers.
 13. **`_BitInt` has up to 64 bits.** The plan has 128 in Stage 1.
 14. **The tables of the calling rules are checked by a generator of npkcee's own** (`tests/abi.py`), and so are random programs (`tests/random_c.py`) and damaged ones (`tests/malformed.py`). So are the bytes that variables start with (`tests/data.py`). Csmith's programs are run too (`tests/csmith.py`); YARPGen's aren't.
-15. **`__GNUC__` is 4.2.1.** With 4.2.1, the same version that Clang claims, glibc's headers and the programs tried so far choose what npkcee has.
+15. **`__GNUC__` is 4.2.1.** With 4.2.1, the same version that Clang claims, glibc's headers and the programs tried so far choose what npkcee has. (Since 188 it's 15.2.)
 16. **The order of the stages.** With one writer, the parts of a later stage were done as soon as something needed them. Structs, the calling rules and `va_arg` came before the driver command, and c-testsuite, Lua and SQLite before the tests of npkcee's own.
 17. **Fewer tests of its own than planned.** The plan has 320 small programs. `tests/run` has 43, with several hundred checks among them, and `tests/errors` has 456 mistakes. What a small program would show is mostly there. What's missing is that a failure points at one feature.
 18. **NIKOS is told that types can differ.** The plan has it take pointer types from the debug information, and it does. It also compares that with the LLVM types, and npkcee's don't match everywhere: its structs are packed ones with the gaps written out, and unions are bytes. So `npkcee --nikos-verify` passes `-allow-dbg-mismatch`, and NIKOS's own tests show that nothing is lost by it. What's in a variable is written with its real type now, rather than as bytes, because NIKOS finds less otherwise.
@@ -552,3 +552,20 @@ The documents in [research/](../research) are the plan as it was written, and st
     - Some hundred rules about what a clause can say and where a directive can be (`src/parse/omp_rules.npk`). After a mistake in the statement of a directive, npkcee goes on behind it.
     - `tests/openmp.py` has GCC 15's tests now, 893 of them that are only compiled among them. Where npkcee doesn't take or refuse one of these as GCC does, it's [in a list](../tests/openmp_known.txt): 3 are refused, and 73 have a mistake that npkcee doesn't find.
 187. **`static const double pi = 4 * atan(1);`** GCC works out the functions of `<math.h>` where a constant is needed, and now npkcee does, for all five sizes of number (`src/sema/mathematics.npk`): with 256 bits, by the usual series, and rounded once. For `sin(1e4900L)` it takes 16,000 places of pi. `tests/mathematics.py` has random calls beside GCC's: 60,000 of them have the same bytes.
+188. **npkcee says that it's like GCC 15.2**, and not 4.2 (15 above). It has what programs ask that number for by now, and some refused the older one or had a way of their own for it: zlib-ng, libdeflate and c-blosc2 didn't build. `-fgnuc-version=4.2.1` has the old number.
+    - Meson can build with npkcee: it knows a compiler by what `--version` says, and asks its linker with `-Wl,--version` and no file. `-v` shows the folders for headers in GCC's words, which CMake and others read.
+    - The C library's headers have more to say to GCC 15, such as how much a function reads and writes. What npkcee knew of these functions itself isn't said twice.
+    - A program that defines a function of `<immintrin.h>` itself, since its compiler may lack it, has its own from there on, as c-blosc2 does. It was called a second definition.
+    - With `-ffast-math` and its like `__GCC_IEC_559` is 0, and `__STDC_IEC_559__` isn't there.
+189. **`target_clones("avx2", "default")`**: a function is there once for each of these processors, and an `ifunc` finds out which one it is (`src/parse/versions.npk`). Before, only the usual one was made. All of them have one body, so what's `static` in it is there once, as with GCC.
+190. **More options do what they say**:
+    - `-ftrapping-math`: no division is done in advance where nobody may need it, which can stop a program that asked for that. As with Clang it's only so if it's asked for; with GCC it's always so. Two of pixman's tests need it.
+    - `-fsanitize=kernel-address`, with GCC's `--param asan-...` and `-fasan-shadow-offset=`, and `-fsanitize=pointer-compare` and `pointer-subtract`. *Quiet until now:* `--param asan-stack=0` and its like did nothing.
+    - `-fsanitize-coverage=trace-cmp`, `trace-div` and `trace-gep` ended with a message of LLVM's.
+    - `-mindirect-branch=keep` and `-mfunction-return=keep` after another one.
+    - `__builtin_isdigit`, `__builtin_isascii` and `__builtin_toascii` never call a function: a kernel has none.
+191. **What the rest of GCC 15's own tests showed**: the programs that check themselves in its folders for vectors, links, graphite, decimal numbers, `#embed` and others, 1,500 of them at three levels each.
+    - *Quiet until now:* **`strncmp(++a, ++b, 0)`** and `memcmp` of nothing were 0, and the `++` were lost.
+    - *Quiet until now:* a union with a `_Complex float` or a `__float128` beside a vector of 32 bytes was passed in memory with AVX, and GCC and Clang have it in one register.
+    - *Quiet until now:* `_BitInt(1500) x = 1e400dl` had only its first 38 digits right, and a whole number that large became a decimal one that was rounded twice, as GCC still does it.
+    - A value in braces that another one takes the place of isn't worked out any more: `{ [0] = f(), [0] = 1 }` calls nothing. C leaves that open, and GCC and Clang have it so.
