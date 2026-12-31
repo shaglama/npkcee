@@ -507,3 +507,12 @@ pub func:is_listed = bool(Session->:s, Directive->:d, Of:of, SymId:name) never f
     }
     pass false;
 };
+
+// C's number for an order, or -1 if it's no name of one.
+pub func:order_called = int64(string:word) never fails {
+    if (raw word.eq("relaxed")) { pass 0i64; }
+    if (raw word.eq("acquire")) { pass 2i64; }
+    if (raw word.eq("release")) { pass 3i64; }
+    if (raw word.eq("acq_rel")) { pass 4i64; }
+    pass is (raw word.eq("seq_cst")) : 5i64 : -1i64;
+};

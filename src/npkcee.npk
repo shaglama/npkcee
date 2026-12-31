@@ -1530,6 +1530,25 @@ func:runtime_file = string(Work->:w, string:name, string:ending) never fails {
     pass "";
 };
 
+// ThreadSanitizer watches every malloc, free and memcpy, those of libgomp's too, but it doesn't see how the threads wait for each other in there. (What it's told of
+// that is in lower/thread_orders.npk.) It asks the program for a list of what to overlook, and it takes the first that the linker finds, unless the program has its own.
+func:trust_libgomp = NIL(Work->:w, List<string>->:words) {
+    string:text = raw between(w, "libgomp", ".s");
+    string:object = raw between(w, "libgomp", ".o");
+    if (!w.only_told) {
+        relay put_in(text, "\t.text\n\t.weak __tsan_default_suppressions\n\t.type __tsan_default_suppressions, @function\n__tsan_default_suppressions:\n"
+            + "\tleaq .Llist(%rip), %rax\n\tret\n\t.size __tsan_default_suppressions, .-__tsan_default_suppressions\n"
+            + "\t.section .rodata.str1.1,\"aMS\",@progbits,1\n.Llist:\n\t.asciz \"called_from_lib:libgomp.so\"\n\t.section .note.GNU-stack,\"\",@progbits\n");
+    }
+    string:dwo = w.dwo + "";
+    w.dwo = "";
+    Result<NIL>:r = assemble(w, text, object, false);
+    w.dwo = move(dwo);
+    if (r.is_error) { fail Failed; }
+    drop list_push(words, move(object));
+    pass NIL;
+};
+
 // The library for the checks that -fsanitize= asks for, before everything else, so that it takes the place of malloc and the like. LLVM's, or
 // GCC's if that isn't here: they come from the same source. True if there's one.
 func:link_checks = bool(Work->:w, string:gcc, List<string>->:words) {
@@ -1539,6 +1558,7 @@ func:link_checks = bool(Work->:w, string:gcc, List<string>->:words) {
     if (w.musl) { drop say("npkcee: the libraries for -fsanitize= are only for the C library of GNU, and not for musl. With -fsanitize-trap= the checks of C's rules need none"); fail Failed; }
     if (w.is_static && is_big) { drop say("npkcee: with -static there's no -fsanitize= with address, thread, memory or leak: their library has to take the place of what's in others"); fail Failed; }
     string:here = raw runtime_file(w, name, is (w.checks.shared) : ".so" : ".a");
+    if ((w.checks.asked & SAN_THREAD) != 0i64 && w.openmp && !w.shared) { relay trust_libgomp(w, words); }
     if (here.len > 0i64) {
         if (raw name.eq("asan")) { drop list_push(words, "--whole-archive"); drop list_push(words, raw runtime_file(w, "asan_static", ".a")); drop list_push(words, "--no-whole-archive"); }
         // A library leaves it to the program that has it.

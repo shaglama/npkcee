@@ -246,9 +246,9 @@ func:thing = Place(Session->:s, ExprId:e) never fails {
 
 // In a packed struct too it's one step of the processor's, as `lock add` is beside it. LLVM would call libatomic, which may take
 // a lock that the others know nothing of. For 16 bytes there's nothing else.
-func:atomic_order = NIL(Session->:s) never fails {
+func:atomic_order = NIL(Session->:s, QT:ty) never fails {
     int64:last = s.cir.ins.count - 1i64;
-    s.cir.ins[last].order = Order.SeqCst;
+    s.cir.ins[last].order = raw order_for(ty);
     int64:v = s.cir.ins[last].b;
     int64:m = is (s.cir.ins[last].op == IOp.Store) : raw type_m(s, v) : raw type_m(s, last);
     int64:size = raw m_bytes(m);
@@ -292,7 +292,7 @@ pub func:read_place = int64(Session->:s, Place:p) never fails {
             }
             int64:here = raw slot_address(s, raw new_slot(s, n, n, 0i64, 0i64));
             int64:all = raw load_m(s, n * 8i64, p.at, p.align, is_volatile);
-            drop atomic_order(s);
+            drop atomic_order(s, p.ty);
             drop store_m(s, here, all, n, false);
             pass here;
         }
@@ -322,13 +322,13 @@ pub func:read_place = int64(Session->:s, Place:p) never fails {
     if (raw goes_as_bytes(s, m) && raw has_q(p.ty, Q_ATOMIC)) {
         // LLVM's steps are for one number, as the processor's are.
         int64:n = raw atomic_bytes(s, m);
-        if (raw is_lock_size(s, n)) { pass raw from_whole(s, raw atomic_load(s, p.at, n * 8i64, Order.SeqCst), m); }
+        if (raw is_lock_size(s, n)) { pass raw from_whole(s, raw atomic_load(s, p.at, n * 8i64, raw order_for(p.ty)), m); }
         int64:copy = raw slot_address(s, raw new_slot(s, raw m_bytes(m), 16i64, m, 0i64));
         discard(raw big_atomic(s, Intrin.BigLoad, n, p.at, copy, 0i64, Order.SeqCst, Order.SeqCst));
         pass raw fit_bits(s, raw load_m(s, m, copy, 16i64, false), p.ty);
     }
     int64:v = raw load_m(s, m, p.at, p.align, is_volatile);
-    if (raw has_q(p.ty, Q_ATOMIC)) { drop atomic_order(s); }
+    if (raw has_q(p.ty, Q_ATOMIC)) { drop atomic_order(s, p.ty); }
     if (raw number_kind(s, p.ty) == TKind.Bool && raw wants(s, SAN_BOOL)) { drop check_truth(s, v, p.ty); }
     pass raw fit_bits(s, v, p.ty);                 // other compilers leave anything in what a _BitInt doesn't use
 };
@@ -382,7 +382,7 @@ func:write_there = int64(Session->:s, Place:p, int64:v) never fails {
         if (raw has_q(p.ty, Q_ATOMIC)) {
             int64:all = raw load_m(s, size * 8i64, v, raw plain_align(s, p.ty), false);
             drop store_m(s, p.at, all, p.align, is_volatile);
-            drop atomic_order(s);
+            drop atomic_order(s, p.ty);
             pass v;
         }
         if (is_volatile && raw is_complex(s, p.ty)) { drop write_parts(s, p.at, raw read_parts(s, v, p.ty), p.ty, p.align, true); pass v; }
@@ -405,12 +405,12 @@ func:write_there = int64(Session->:s, Place:p, int64:v) never fails {
         pass raw left_of(s, v, p);
     }
     if (raw goes_as_bytes(s, m) && raw has_q(p.ty, Q_ATOMIC)) {
-        if (raw is_lock_size(s, raw atomic_bytes(s, m))) { drop atomic_store(s, p.at, raw to_whole(s, v), Order.SeqCst); pass v; }
+        if (raw is_lock_size(s, raw atomic_bytes(s, m))) { drop atomic_store(s, p.at, raw to_whole(s, v), raw order_for(p.ty)); pass v; }
         discard(raw big_atomic(s, Intrin.BigStore, raw atomic_bytes(s, m), p.at, raw in_memory(s, v), 0i64, Order.SeqCst, Order.SeqCst));
         pass v;
     }
     drop store_m(s, p.at, v, p.align, is_volatile);
-    if (raw has_q(p.ty, Q_ATOMIC)) { drop atomic_order(s); }
+    if (raw has_q(p.ty, Q_ATOMIC)) { drop atomic_order(s, p.ty); }
     pass v;
 };
 

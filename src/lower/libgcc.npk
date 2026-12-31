@@ -22,21 +22,31 @@ use "./vectors.npk".*;
 #[derive(Copy)]
 pub struct:Given = { int64:v; QT:ty; };
 
-pub func:libgcc_call = int64(Session->:s, string:name, QT:gives_back, List<Given>->:args) never fails {
+// The function with this name, whether the program has said anything of it or not. What it takes are the last `count` of the session's `params`.
+func:known_function = DeclId(Session->:s, string:name, QT:gives_back, int64:count) never fails {
     SymId:id = raw intern(s, name);
     DeclId:f = s.syms[id.i].shared;
     if (f.i == 0i64) {
-        for (int64:i in 0i64...args.count) { drop list_push(@s.params, (<-args)[i].ty); }
         Decl:d = BLANK_DECL;
         d.kind = DKind.Func;
         d.name = id;
-        d.ty = raw function_of(s, gives_back, Proto.Fixed, args.count);
+        d.ty = raw function_of(s, gives_back, Proto.Fixed, count);
         d.nothrow = true;
         DeclId:known = s.syms[id.i].decl;
         f = raw declare_shared(s, d);
         s.syms[id.i].decl = known;
     }
     s.decls[f.i].seen = true;
+    pass f;
+};
+
+// And one that takes nothing and gives nothing back.
+pub func:plain_function = int64(Session->:s, string:name) never fails { pass (raw known_function(s, name, raw plain(T_VOID), 0i64)).i; };
+
+pub func:libgcc_call = int64(Session->:s, string:name, QT:gives_back, List<Given>->:args) never fails {
+    bool:is_new = s.syms[(raw intern(s, name)).i].shared.i == 0i64;
+    for (int64:i in 0i64...args.count) { if (is_new) { drop list_push(@s.params, (<-args)[i].ty); } }
+    DeclId:f = raw known_function(s, name, gives_back, args.count);
     // With -m32 the largest numbers come back in memory.
     QT:fty = s.decls[f.i].ty;
     How:back = raw how_for(s, fty, gives_back, true);

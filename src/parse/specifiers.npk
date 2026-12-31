@@ -684,6 +684,14 @@ pub func:specifiers = Spec(Session->:s, bool:storage) { pass relay specifiers_af
 fixed string:LATE_WORD = " old-style-declaration extra ";
 fixed string:TWO_WORDS = " duplicate-decl-specifier all ";
 
+// `_Atomic __omp_order_3`, which only what's made of a directive has: one more than C's number for that order, or 0 if there's none.
+func:order_named = int64(Session->:s) never fails {
+    if (s.tok.kind != Tok.Ident) { pass 0i64; }
+    string:t = raw spelling(s, s.tok);
+    if (t.len != 13i64 || !(raw (string_slice(t, 0i64, 12i64) ?| "").eq("__omp_order_"))) { pass 0i64; }
+    pass (t.ptr[12i64] =>! int64) - 47i64;
+};
+
 pub func:doubt_twice = NIL(Session->:s, int64:had, int64:which, Token:t) never fails {
     if ((had & which) != 0i64) { drop tell_newer(s, 9i64, t.loc, SYN + 102i64, "the same qualifier twice"); }
     if ((had & which) != 0i64 && !(raw is_expansion(t.loc)) && raw is_asked(s, t.loc, TWO_WORDS)) { drop warn_as(s, t.loc, TWO_WORDS, TYP + 283i64, `"&{raw spelling(s, t)}" is here twice`); }
@@ -774,6 +782,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                     if (p.ty.q != 0i64) { drop err(s, within, TYP + 75i64, `"_Atomic( )" takes a type without "const" and the like, and not a "&{raw type_text(s, p.ty)}"`); }
                     relay expect(s, Tok.RParen, `")"`);
                 }
+                else if ((raw order_named(s)) > 0i64) { q = q | (raw order_named(s)) * Q_ORDER_1; drop advance(s); }
                 else { drop doubt_twice(s, q, Q_ATOMIC, t); }
                 q = q | Q_ATOMIC;
                 continue;

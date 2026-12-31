@@ -316,6 +316,7 @@ pub func:put_task = NIL(Session->:s, Directive->:d) {
     drop put_body_of(s, 0i64, false, TASK_ENDS, d.k, TASK);
     drop put(s, raw end_of(TASK_ENDS, d.k) + ": ; }");
     bool:waits = relay put_depends(s, d);
+    s.regions[region].waits = waits;
     drop put(s, "{ extern void GOMP_task(void (*)(void *), void *, void (*)(void *, void *), long, long, _Bool, unsigned, void **, int, void *); GOMP_task(" + raw called(region));
     drop put(s, `, 0, __builtin_omp_size(&{region}), __builtin_omp_align(&{region}), `);
     drop put_condition(s, d, "task", "1");

@@ -123,6 +123,12 @@ pub func:read_change = Altered(Session->:s, int64:from, int64:to) {
     pass c;
 };
 
+// What `_Atomic` has behind it for the order that's asked for.
+func:order_word = string(Session->:s) never fails { pass is (s.omp_order_now == 5i64) : "" + "" : `__omp_order_&{s.omp_order_now}`; };
+
+// Those of an exchange that can fail, and is tried again then.
+func:orders = string(Session->:s) never fails { pass is (s.omp_order_now == 5i64) : "5, 5" + "" : `&{s.omp_order_now}, 0`; };
+
 pub fixed string:LOCK = "extern void GOMP_atomic_start(void); extern void GOMP_atomic_end(void);";
 
 // A value that `c` gives: what x was, or what it is after that. Up to 8 bytes the processor does it, and for the rest there's one lock, as with GCC.
@@ -137,13 +143,23 @@ pub func:put_change = NIL(Session->:s, Altered:c, bool:before) never fails {
     string:e = `__omp_e_&{n}`;
     string:o = `__omp_o_&{n}`;
     string:new = is (c.op == Tok.Eq) : e + "" : (is (c.behind) : e + " " + raw op_text(c.op) + " " + o : o + " " + raw op_text(c.op) + " " + e);
-    drop put(s, `; __builtin_choose_expr(sizeof *__omp_p_&{n} <= 8, ({ __atomic_load(__omp_p_&{n}, &__omp_o_&{n}, 0); do __omp_x_&{n} = &{new}; while (!__atomic_compare_exchange(__omp_p_&{n}, &__omp_o_&{n}, &__omp_x_&{n}, 0, 5, 5)); 0; }), `);
+    drop put(s, `; __builtin_choose_expr(sizeof *__omp_p_&{n} <= 8, `);
+    bool:turns = !c.behind && (c.op == Tok.Plus || c.op == Tok.Minus || c.op == Tok.Caret);
+    if (c.op == Tok.Eq) { drop put(s, `({ __omp_x_&{n} = &{e}; __atomic_exchange(__omp_p_&{n}, &__omp_x_&{n}, &__omp_o_&{n}, &{s.omp_order_now}); 0; }), `); }
+    else {
+        // With whole numbers it's one step of the processor's, and what was there comes of what's there now.
+        if (turns) {
+            drop put(s, `__builtin_choose_expr(__builtin_classify_type(&{o}) == 1 && __builtin_classify_type(&{e}) == 1 && (__typeof_unqual__(&{o})) 2 == 2, ({ __omp_x_&{n} = *(_Atomic &{raw order_word(s)} __typeof_unqual__(&{o}) *) __omp_p_&{n} &{raw op_text(c.op)}= &{e}; `);
+            drop put(s, `&{o} = (__typeof_unqual__(&{o})) ((unsigned long long) __omp_x_&{n} &{is (c.op == Tok.Plus) : "-" : is (c.op == Tok.Minus) : "+" : "^"} (unsigned long long) &{e}); 0; }), `);
+        }
+        drop put(s, `({ __atomic_load(__omp_p_&{n}, &__omp_o_&{n}, 0); do __omp_x_&{n} = &{new}; while (!__atomic_compare_exchange(__omp_p_&{n}, &__omp_o_&{n}, &__omp_x_&{n}, 0, &{raw orders(s)})); 0; })&{is (turns) : ")" : ""}, `);
+    }
     drop put(s, "({ " + LOCK + ` GOMP_atomic_start(); __omp_o_&{n} = *__omp_p_&{n}; __omp_x_&{n} = &{new}; *__omp_p_&{n} = __omp_x_&{n}; GOMP_atomic_end(); 0; })); `);
     pass raw put(s, is (before) : o + "; })" : `__omp_x_&{n}; })`);
 };
 
 pub func:put_atomic_x = NIL(Session->:s, Altered:c) never fails {
-    drop put(s, "(*(_Atomic __typeof_unqual__");
+    drop put(s, `(*(_Atomic &{raw order_word(s)} __typeof_unqual__`);
     drop put_range(s, c.x, c.x_count);
     drop put(s, "*) &");
     drop put_range(s, c.x, c.x_count);
@@ -295,7 +311,7 @@ pub func:put_compare = NIL(Session->:s) {
     drop put_range(s, x, n);
     drop put(s, ` *__omp_p_&{k} = (void *) &`);
     drop put_range(s, x, n);
-    drop put(s, `, __omp_o_&{k}, __omp_x_&{k}; if (sizeof *__omp_p_&{k} > 8) { ` + LOCK + `GOMP_atomic_start(); } else __builtin_memcpy(&__omp_o_&{k}, __omp_p_&{k}, 0); do { if (sizeof *__omp_p_&{k} > 8) __omp_x_&{k} = *__omp_p_&{k}; else { __builtin_choose_expr(sizeof *__omp_p_&{k} <= 8, ({ __atomic_load(__omp_p_&{k}, &__omp_o_&{k}, 5); 0; }), 0); __omp_x_&{k} = __omp_o_&{k}; }`);
+    drop put(s, `, __omp_o_&{k}, __omp_x_&{k}; if (sizeof *__omp_p_&{k} > 8) { ` + LOCK + `GOMP_atomic_start(); } else __builtin_memcpy(&__omp_o_&{k}, __omp_p_&{k}, 0); do { if (sizeof *__omp_p_&{k} > 8) __omp_x_&{k} = *__omp_p_&{k}; else { __builtin_choose_expr(sizeof *__omp_p_&{k} <= 8, ({ __atomic_load(__omp_p_&{k}, &__omp_o_&{k}, &{is (s.omp_order_now == 5i64) : 5i64 : 0i64}); 0; }), 0); __omp_x_&{k} = __omp_o_&{k}; }`);
     int64:i = first;
     while (i < stop) unbounded {                                // each turn goes on
         if (i == same_from) {
@@ -310,13 +326,14 @@ pub func:put_compare = NIL(Session->:s) {
         else if (i + n <= stop && raw same_tokens(s, x, i, n)) { drop put(s, `__omp_x_&{k}`); i += n; }
         else { drop put_token(s, s.omp_tokens[i]); i += 1i64; }
     }
-    pass raw put(s, `if (sizeof *__omp_p_&{k} > 8) { ` + LOCK + `*__omp_p_&{k} = __omp_x_&{k}; GOMP_atomic_end(); break; } } while (!__builtin_choose_expr(sizeof *__omp_p_&{k} <= 8, __atomic_compare_exchange(__omp_p_&{k}, &__omp_o_&{k}, &__omp_x_&{k}, 0, 5, 5), 1)); }`);
+    pass raw put(s, `if (sizeof *__omp_p_&{k} > 8) { ` + LOCK + `*__omp_p_&{k} = __omp_x_&{k}; GOMP_atomic_end(); break; } } while (!__builtin_choose_expr(sizeof *__omp_p_&{k} <= 8, __atomic_compare_exchange(__omp_p_&{k}, &__omp_o_&{k}, &__omp_x_&{k}, 0, &{raw orders(s)}), 1)); }`);
 };
 
 pub func:put_atomic = NIL(Session->:s, int64:first, int64:stop) {
     bool:capture = false;
     bool:compare = false;
     int64:how = 0i64;                                           // 1 for read, 2 for write
+    int64:order = s.omp_order;
     int64:i = first;
     while (i < stop) unbounded {                                // each turn reads a word
         string:word = raw spelling(s, s.omp_tokens[i]);
@@ -330,11 +347,16 @@ pub func:put_atomic = NIL(Session->:s, int64:first, int64:stop) {
         else if (raw word.eq("compare")) { compare = true; }
         else if (raw word.eq("weak")) { }                       // one that doesn't fail without a reason is one of those
         else if (raw word.eq("fail") && raw is_kind(s, i, stop, Tok.LParen)) { i = raw past_brackets(s, i, stop); }
-        else if (!(raw word.eq("update")) && !(raw word.eq("seq_cst")) && !(raw word.eq("acq_rel")) && !(raw word.eq("acquire")) && !(raw word.eq("release")) && !(raw word.eq("relaxed"))) {
+        else if ((raw order_called(word)) >= 0i64) { order = raw order_called(word); }
+        else if (!(raw word.eq("update"))) {
             drop err(s, loc, SYN + 111i64, `OpenMP has no clause "&{word}" for this directive`);
             fail Syntax;
         }
     }
+    // Who only reads has nothing to release, and who only writes nothing to acquire.
+    if (how == 1i64 && order != 5i64) { order = is (order == 4i64 || order == 2i64) : 2i64 : 0i64; }
+    if (how == 2i64 && order != 5i64) { order = is (order == 4i64 || order == 3i64) : 3i64 : 0i64; }
+    s.omp_order_now = order;
     if (compare) { pass relay put_compare(s); }
     if (capture && raw at(s, Tok.LBrace)) {
         // Two statements: one that takes the value, and one that changes it.
