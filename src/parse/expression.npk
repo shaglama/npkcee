@@ -30,6 +30,8 @@ use "../sema/wide.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
+use "./acc_rules.npk".check_routine;
+use "./acc_rules.npk".check_declared;
 use "./asked.npk".*;
 use "./builtins.npk".*;
 use "./declaration.npk".*;
@@ -294,12 +296,14 @@ func:named = ExprId(Session->:s, Token:t) {
                 pass relay builtin_name(s, own);
             }
             if (s.omp_open.count > 0i64) { drop check_called(s, d, t); }
+            if (x.acc != 0i64 && raw at(s, Tok.LParen)) { drop check_routine(s, d, t.loc); }
             if (s.omp_variants.count > 0i64 && raw at(s, Tok.LParen) && (t.flags & NO_VARIANT) == 0i64) { pass relay called_variant(s, d, t.loc); }
             pass raw function_node(s, d, t.loc);
         },
         (DKind.Var) {
             if (raw is_bad(x.ty)) { pass raw bad_expr(s, t.loc); }
             if (s.regions.count > 1i64) { drop check_named(s, d, t); }
+            if (s.opt.openacc && x.lasting && (t.flags & FROM_OMP) == 0i64) { drop check_declared(s, d, t.loc); }
             pass raw variable(s, d, t.loc);
         },
         (DKind.Typedef, DKind.None) { relay wrong(s, 30i64, `"&{raw name_of(s, t.sym)}" is a type, and there should be a value here`); }

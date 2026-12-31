@@ -1,0 +1,14 @@
+# Where npkcee doesn't take or refuse one of GCC 15's OpenACC sources as GCC does, and which of its programs don't work: tests/openacc.py.
+
+# There's no vector of `long double`.
+npkcee refuses it: c-c++-common/goacc/firstprivate-mappings-1.c
+refused: libgomp.oacc-c-c++-common/firstprivate-mappings-1.c
+# It takes the address of a variable that no `declare` names, in a function for another device. GCC refuses that only where the variable itself is used.
+npkcee refuses it: c-c++-common/goacc/privatization-1-routine_gang-loop.c
+# It's about macros that only GCC's <acc_prof.h> has.
+refused: libgomp.oacc-c-c++-common/acc_prof-valid_bytes-1.c
+# A function with `nohost` is called here. GCC has made it a part of its callers before it leaves it out.
+refused: libgomp.oacc-c-c++-common/routine-nohost-1.c
+
+# A mistake that npkcee doesn't find: "data movement for component 'v.base[0]' is not compatible with movement for struct 'v'".
+npkcee takes it: c-c++-common/goacc/struct-component-kind-1.c

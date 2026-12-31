@@ -520,11 +520,15 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-mstackrealign") || raw a.eq("-mno-stackrealign")) { s.opt.realigns = raw a.eq("-mstackrealign"); }
         else if (raw a.eq("-m64")) { s.opt.bits = 64i64; s.opt.code16 = false; }
         else if (raw a.eq("-m32") || raw a.eq("-m16")) { s.opt.bits = 32i64; s.opt.code16 = raw a.eq("-m16"); }
-        else if (s.opt.bits == 32i64 && (raw a.eq("-mrtd") || raw a.eq("-mno-rtd"))) { s.opt.calls = is (raw a.eq("-mrtd")) : CALLS_STD : 0i64; }
+        else if (s.opt.bits == 32i64 && (raw a.eq("-mrtd") || raw a.eq("-mno-rtd"))) {
+            int64:n = is (s.opt.calls >= CALLS_REGPARM) : (s.opt.calls - CALLS_REGPARM) % 4i64 : 0i64;
+            s.opt.calls = is (raw a.eq("-mrtd")) : (is (n > 0i64) : CALLS_REGPARM + 4i64 + n : CALLS_STD) : (is (n > 0i64) : CALLS_REGPARM + n : 0i64);
+        }
         else if (s.opt.bits == 32i64 && raw starts(a, "-mregparm=")) {
             int64:n = raw number_after(s, a, 10i64);
             if (n < 0i64 || n > 3i64) { drop complain(s, `"&{a}" isn't -mregparm= with 0 to 3 after it`); n = 0i64; }
-            s.opt.calls = is (n > 0i64) : CALLS_REGPARM + n : 0i64;
+            bool:std = s.opt.calls == CALLS_STD || s.opt.calls >= CALLS_REGPARM + 4i64;
+            s.opt.calls = is (n > 0i64) : CALLS_REGPARM + (is (std) : 4i64 : 0i64) + n : (is (std) : CALLS_STD : 0i64);
         }
         // They're about how a 32-bit program calls a function. GCC says so too.
         else if (raw a.eq("-mrtd") || raw starts(a, "-mregparm=")) { drop warn(s, NO_LOC, 2i64, `"&{a}" changes nothing, since this is for x86-64`); }
@@ -558,6 +562,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-mabi=ms")) { s.opt.ms_calls = true; }
         else if (raw a.eq("-mabi=sysv")) { s.opt.ms_calls = false; }
         else if (raw a.eq("-fopenmp")) { s.opt.openmp = true; }
+        else if (raw a.eq("-fopenacc") || raw a.eq("-fno-openacc")) { s.opt.openacc = raw a.eq("-fopenacc"); }
         else if (raw a.eq("-fno-openmp")) { s.opt.openmp = false; }
         else if (raw a.eq("-fopenmp-simd")) { s.opt.openmp_simd = true; }
         else if (raw a.eq("-fno-openmp-simd")) { s.opt.openmp_simd = false; }
@@ -638,6 +643,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     if (s.opt.asks_traps && !s.opt.no_trap) { s.opt.rounding = true; s.rounds = true; }
     if (only_directives && job.only_pp) { drop complain(s, "with -E npkcee always puts in what macros stand for, so it can't do what -fdirectives-only asks for"); }
     if (machine.wrong.len > 0i64) { drop complain(s, machine.wrong); }
+    if (machine.by_four && s.opt.bits == 64i64) { drop complain(s, "after -mpreferred-stack-boundary= there can be 3 to 12, and 2 with -m32"); }
     // With -m32 there are processors without SSE, which count in floating point as the x87 does. If none is named, it's any that has 64 bits as well.
     Older:older = raw older_one(cpu.model);
     bool:is_older = s.opt.bits == 32i64 && older.known;
@@ -748,6 +754,13 @@ func:put_in = NIL(Session->:s, string:path, string:text, bool:added) {
 
 func:write_kind = NIL(Session->:s, Job->:job, NioW->:out) {
     if (job.only_pp && job.only_macros) { pass relay emit_macros(s, out); }
+    if (job.only_pp && s.opt.keep_defines && !s.opt.preprocessed) {
+        // What there is before the program's first line.
+        if (job.marks) { relay nio_put(out, "# 1 \"<built-in>\"\n"); }
+        relay nio_put(out, raw predefined(s));
+        if (job.marks) { relay nio_put(out, "# 1 \"<command-line>\"\n"); }
+        relay nio_put(out, job.setup + "");
+    }
     if (job.only_pp) { pass relay emit_preprocessed(s, out, job.marks); }
     pass relay write_module(s, out);
 };

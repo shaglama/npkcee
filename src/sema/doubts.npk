@@ -545,6 +545,13 @@ pub func:use_of = Use(Session->:s, ExprId:e) never fails {
             pass is (u == Use.Idle && raw does_something(s, x.a)) : Use.Lost : u;
         },
         (EOp.Cond) { pass is (raw does_something(s, e)) : Use.Fine : Use.Idle; },
+        (EOp.Cast) {
+            // `(void *)(p = q)` is there for what it does, in macros, and GCC has nothing to say of it.
+            ExprId:of = x.a;
+            while (s.exprs[of.i].op == EOp.Cast) unbounded { of = s.exprs[of.i].a; }              // the tree ends
+            EOp:inner = s.exprs[of.i].op;
+            if (raw number_kind(s, x.ty) != TKind.Bool && (inner == EOp.Assign || inner == EOp.AssignOp || inner == EOp.Cond && raw does_something(s, of))) { pass Use.Fine; }
+        },
         (EOp.LogAnd, EOp.LogOr) {
             // `ok || (stop(), 0)` is one way to write an `if`.
             ExprId:last = x.b;

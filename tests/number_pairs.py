@@ -91,7 +91,7 @@ def program(rng, x, howmany):
                 if op in ("++", "--"): lines.append(f"    {{ {xt} a = {text(a, xt)}; SHOW(a{op}); SHOW(a); }}")
     # What a number is, in the widest type, or as it's written where the rounding is another each time. C says nothing of a NaN's sign: LLVM's and the processor's differ.
     shown = """static void show(int line, int kind, long double f, __int128 i) { printf("%d %d %La %llx%016llx\\n", line, kind, f, (unsigned long long)(i >> 64), (unsigned long long)i); }
-""" if ROUNDS else """static void show(int line, int kind, __float128 f, __int128 i) { __int128 b; if (f != f) f = __builtin_nanq(""); memcpy(&b, &f, 16); printf("%d %d %llx%016llx %llx%016llx\\n", line, kind, (unsigned long long)(b >> 64), (unsigned long long)b, (unsigned long long)(i >> 64), (unsigned long long)i); }
+""" if ROUNDS else """static void show(int line, int kind, __float128 f, __int128 i) { __int128 b; if (f != f) f = __builtin_nan(""); memcpy(&b, &f, 16); printf("%d %d %llx%016llx %llx%016llx\\n", line, kind, (unsigned long long)(b >> 64), (unsigned long long)b, (unsigned long long)(i >> 64), (unsigned long long)i); }
 """
     head = ("#include <fenv.h>\n#pragma STDC FENV_ACCESS ON\n" if ROUNDS else "") + """#include <stdio.h>
 #include <string.h>

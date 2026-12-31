@@ -63,7 +63,7 @@ pub func:same_tokens = bool(Session->:s, int64:a, int64:b, int64:count) never fa
 pub struct:Altered = { bool:fine; int64:x; int64:x_count; Tok:op; int64:e; int64:e_count; bool:behind; bool:after; int64:again; };        // `behind`: x is on the right. `after`: its value is what x was. The op is Eq for `x = e`
 
 pub func:not_atomic = NIL(Session->:s) {
-    drop err(s, s.omp_loc, SYN + 112i64, "this isn't one of the statements that OpenMP can do in one step, such as `x += e;`");
+    drop err(s, s.omp_loc, SYN + 112i64, "this isn't one of the statements that can be done in one step, such as `x += e;`");
     fail Syntax;
 };
 

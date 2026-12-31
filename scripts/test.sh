@@ -74,6 +74,7 @@ step "volatile things that nothing shows, against Clang and GCC" tests/unseen.py
 step "whole numbers of any width, against GCC" tests/wide.py $(pick 40 2000)
 step "decimal floating point, against GCC" tests/decimals.py $(pick 20 1000)
 step "OpenMP, and GCC's tests for it" tests/openmp.py $(pick --some "")
+step "OpenACC, and GCC's tests for it" tests/openacc.py $(pick --some "")
 step "functions inside others, against GCC" tests/nested.py $(pick 40 1500)
 step "questions about the bits of numbers, against GCC" tests/bits.py $(pick 20 500)
 step "rounding in four ways, against Clang" tests/number_pairs.py $(pick 2 20) 1 rounds

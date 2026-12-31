@@ -5,6 +5,7 @@ mod:machine;
 
 pub struct:Machine = {
     bool:no_mmx;
+    bool:by_four;               // -mpreferred-stack-boundary=2: the stack is aligned to 4 bytes, which only -m32 can have
     bool:asks_mmx;              // -mmmx, -msse and -msse2: whatever -march= has
     bool:asks_sse;
     bool:asks_sse2;
@@ -25,7 +26,7 @@ pub struct:Machine = {
 };
 
 pub func:any_machine = Machine() never fails {
-    pass Machine{ no_mmx: false, asks_mmx: false, asks_sse: false, asks_sse2: false, no_sse2: false, no_sse: false, no_x87: false, features: "", words: "", flags: raw list_init::<string>(2i64), thunk: false, padded: 0i64, padded_before: 0i64, precision: "", flushes: false, keeps_small: false, traps: false, wrong: "" };
+    pass Machine{ no_mmx: false, by_four: false, asks_mmx: false, asks_sse: false, asks_sse2: false, no_sse2: false, no_sse: false, no_x87: false, features: "", words: "", flags: raw list_init::<string>(2i64), thunk: false, padded: 0i64, padded_before: 0i64, precision: "", flushes: false, keeps_small: false, traps: false, wrong: "" };
 };
 
 func:starts = bool(string:t, string:with_what) never fails { pass t.len >= with_what.len && raw with_what.eq(string_slice(t, 0i64, with_what.len) ?| ""); };
@@ -100,7 +101,8 @@ pub func:read_machine = bool(Machine->:m, string:a) never fails {
     }
     else if (raw name.eq("-mpreferred-stack-boundary")) {
         int64:n = raw number(value);
-        if (n < 3i64 || n > 12i64) { m.wrong = `after -mpreferred-stack-boundary= there can be 3 to 12, and not "&{value}"`; pass true; }
+        if (n < 2i64 || n > 12i64) { m.wrong = `after -mpreferred-stack-boundary= there can be 3 to 12, and not "&{value}"`; pass true; }
+        m.by_four = n == 2i64;
         drop set_flag(m, "1", "override-stack-alignment", `i32 &{1i64 << n}`);
     }
     else if (raw name.eq("-mstack-protector-guard")) {

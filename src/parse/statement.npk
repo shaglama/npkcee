@@ -31,6 +31,8 @@ use "./expression.npk".*;
 use "./omp_meta.npk".stands_alone;
 use "./omp_nests.npk".*;
 use "./omp_words.npk".*;
+use "./acc.npk".*;
+use "./acc_rules.npk".is_alone;
 use "./openmp.npk".*;
 use "./scope.npk".*;
 use "./shapes.npk".*;
@@ -405,7 +407,7 @@ func:check_tail = bool(Session->:s, ExprId:e, ExprId:returned, Loc:loc) never fa
 func:return_statement = StmtId(Session->:s, Loc:loc) {
     if (s.decls[s.fun.i].deferred) { drop err(s, loc, SYN + 109i64, "what's deferred can't return: the function is on its way out already"); }
     int64:reach = s.reach;
-    while (reach != 0i64) decreases reach { if (s.reaches[reach].by_omp) { drop err(s, loc, SYN + 115i64, "this returns from the middle of what a directive of OpenMP is about"); break; } reach = s.reaches[reach].outer; }
+    while (reach != 0i64) decreases reach { if (s.reaches[reach].by_omp) { drop err(s, loc, SYN + 115i64, "this returns from the middle of what a directive is about"); break; } reach = s.reaches[reach].outer; }
     Stmt:st = raw new_stmt(SOp.Return, loc);
     QT:ret = raw elem_of(s, s.decls[s.fun.i].ty);
     bool:tail = s.tail_wanted;
@@ -753,6 +755,33 @@ func:is_worth = bool(Session->:s) never fails {
     pass raw at(s, Tok.Semi) && s.reach != 0i64 && s.reaches[s.reach].in_expression && s.reaches[s.reach].scope == s.scope && (raw peek(s)).kind == Tok.RBrace;
 };
 
+// A directive of OpenACC, and the statement that it's about if it's about one.
+func:acc_statement = StmtId(Session->:s, Token:t, bool:in_list) {
+    int64:there = s.acc_there.count;
+    int64:around = s.acc_around.count;
+    Loc:next = s.tok.loc;
+    s.omp_had = 0i64;
+    if (!in_list && raw is_alone(s, t)) { drop err(s, t.loc, SYN + 110i64, "this directive is about no statement, so it has to be in braces here"); pass raw add_stmt(s, raw new_stmt(SOp.Empty, t.loc)); }
+    Result<bool>:r = follow_acc(s, t);
+    if (r.is_error) {
+        drop list_clear(@s.omp_out);
+        drop list_truncate(@s.acc_around, around);
+        // An `atomic` has been taken whole, and some are about no statement.
+        if (raw reads(s, t.at, t.at + t.len, "atomic") || raw is_alone(s, t)) { pass raw add_stmt(s, raw new_stmt(SOp.Empty, t.loc)); }
+        if (s.tok.loc.v != next.v || raw at(s, Tok.Eof)) { fail Syntax; }
+        if (raw at(s, Tok.RBrace) || in_list && raw starts_declaration(s, s.tok)) { pass raw add_stmt(s, raw new_stmt(SOp.Empty, t.loc)); }
+        pass relay statement(s);
+    }
+    bool:alone = r.value;
+    drop read_made(s);
+    Result<StmtId>:st = statement(s);
+    // What a `data` says is so until the end of its statement, and what a `declare` says until the end of all.
+    if (!alone) { drop list_truncate(@s.acc_there, there); }
+    drop list_truncate(@s.acc_around, around);
+    if (st.is_error) { fail st.err; }
+    pass st.value;
+};
+
 // The program's own statement, in the middle of what npkcee has made of a directive before it: see openmp.npk.
 func:own_statement = StmtId(Session->:s, int64:id) {
     OmpBody:b = s.omp_bodies[id];
@@ -810,6 +839,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
     pick (t.kind) {
         (Tok.Omp) {
             drop advance(s);
+            if ((t.flags & FROM_ACC) != 0i64) { pass relay acc_statement(s, t, in_list); }
             if (!in_list && raw stands_alone(s, t.at, t.at + t.len) && !(raw reads(s, t.at, t.at + t.len, "scan"))) { drop err(s, loc, SYN + 110i64, "this directive is about no statement, so it has to be in braces here"); pass raw add_stmt(s, raw new_stmt(SOp.Empty, loc)); }
             if (raw is_declaring(s, t)) {
                 drop list_clear(@s.omp_out);
@@ -926,7 +956,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
             if ((is (leaves) : s.breaks : s.loops) == 0i64 && (raw peek(s)).kind != Tok.Ident) {
                 drop err(s, loc, SYN + 52i64, is (leaves) : `there's no loop or switch here for "break" to leave` : `there's no loop here for "continue" to go on with`);
             }
-            if (leaves && s.breaks == s.omp_loops) { drop err(s, loc, SYN + 115i64, "a loop that a directive of OpenMP is about can't be left before its end"); }
+            if (leaves && s.breaks == s.omp_loops) { drop err(s, loc, SYN + 115i64, "a loop that a directive is about can't be left before its end"); }
             drop advance(s);
             Stmt:st = raw new_stmt(is (leaves) : SOp.Break : SOp.Continue, loc);
             if (raw at(s, Tok.Ident)) {

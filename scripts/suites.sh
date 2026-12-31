@@ -29,12 +29,13 @@ if [ ! -d $S/gcc-tests/.git ]; then
 fi
 git -C $S/gcc-tests sparse-checkout set gcc/testsuite/gcc.c-torture gcc/testsuite/gcc.dg/torture gcc/testsuite/gcc.dg/dfp         # which has what is in gcc.dg itself too
 [ "$(git -C $S/gcc-tests rev-parse HEAD)" = b71f1de6e9cf7181a288c0f39f9b1ef6580cf5c8 ] || die "gcc-tests isn't at GCC 13.3"
-# And those for OpenMP, of the version that has the most of it.
+# And those for OpenMP and OpenACC, of the version that has the most of it.
 say gcc15-tests
 if [ ! -d $S/gcc15-tests/.git ]; then
     git clone -q --depth 1 --filter=blob:none --sparse --branch releases/gcc-15.2.0 https://github.com/gcc-mirror/gcc $S/gcc15-tests
 fi
-git -C $S/gcc15-tests sparse-checkout set libgomp/testsuite/libgomp.c libgomp/testsuite/libgomp.c-c++-common gcc/testsuite/gcc.dg/gomp gcc/testsuite/c-c++-common/gomp
+git -C $S/gcc15-tests sparse-checkout set libgomp/testsuite/libgomp.c libgomp/testsuite/libgomp.c-c++-common gcc/testsuite/gcc.dg/gomp gcc/testsuite/c-c++-common/gomp \
+    libgomp/testsuite/libgomp.oacc-c libgomp/testsuite/libgomp.oacc-c-c++-common gcc/testsuite/gcc.dg/goacc gcc/testsuite/c-c++-common/goacc gcc/testsuite/c-c++-common/goacc-gomp
 [ "$(git -C $S/gcc15-tests rev-parse HEAD)" = 5115c7e447fc07457443df874bf57840e8316d5f ] || die "gcc15-tests isn't at GCC 15.2"
 if [ "${1:-}" = --more ]; then
     git -C $S/gcc-tests sparse-checkout add gcc/testsuite/gcc.target/i386          # for tests/gcc_x86.py

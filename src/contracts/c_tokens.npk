@@ -83,6 +83,7 @@ pub fixed int64:PASTE_LEFT = 8i64;      // in a macro's body: `##` follows
 pub fixed int64:STRINGIFY  = 16i64;     // in a macro's body: `#` came before
 pub fixed int64:SPACING    = 3i64;      // the first two
 pub fixed int64:FROM_OMP   = 64i64;     // npkcee made it, for a #pragma omp
+pub fixed int64:FROM_ACC   = 256i64;    // the directive is one of OpenACC's
 pub fixed int64:NO_VARIANT = 128i64;    // it's this function itself that's called, and none of its variants
 pub fixed int64:OWN_WS     = 32i64;     // white space before it where it was written, and not before what a macro made it stand for
 

@@ -98,7 +98,7 @@ pub fixed string:MISSED = " jump-misses-init ";
 pub func:check_jump = NIL(Session->:s, int64:from, int64:to, Loc:loc) never fails {
     if (raw is_reached(s, from, to)) {
         int64:r = from;
-        while (r != to && r != 0i64) decreases r { if (s.reaches[r].by_omp) { pass raw err(s, loc, SYN + 115i64, "this jumps out of what a directive of OpenMP is about"); } r = s.reaches[r].outer; }
+        while (r != to && r != 0i64) decreases r { if (s.reaches[r].by_omp) { pass raw err(s, loc, SYN + 115i64, "this jumps out of what a directive is about"); } r = s.reaches[r].outer; }
         pass NIL;
     }
     int64:into = to;
@@ -107,7 +107,7 @@ pub func:check_jump = NIL(Session->:s, int64:from, int64:to, Loc:loc) never fail
         if (raw is_asked(s, loc, MISSED)) { drop warn_as(s, loc, MISSED, SYN + 118i64, "this jumps past the declaration of a variable that would get a value there"); }
         pass NIL;
     }
-    if (s.reaches[into].by_omp) { pass raw err(s, loc, SYN + 115i64, "this jumps into what a directive of OpenMP is about"); }
+    if (s.reaches[into].by_omp) { pass raw err(s, loc, SYN + 115i64, "this jumps into what a directive is about"); }
     if (s.reaches[into].in_expression) { pass raw err(s, loc, SYN + 55i64, "this jumps into a block that's in an expression"); }
     if (s.reaches[into].by_defer) { pass raw err(s, loc, SYN + 55i64, "this jumps past a `defer`, to where that would have to be done"); }
     pass raw err(s, loc, SYN + 55i64, "this jumps past the declaration of something whose length depends on a variable");
@@ -345,7 +345,9 @@ func:of_headers = bool(Session->:s, Loc:loc) never fails { pass s.files[(raw loc
 // A function, or a variable that has linkage: every declaration of it is about the same
 // thing, wherever it stands. `new.linkage` is what this one says, and None when it says
 // neither `static` nor anything that settles it.
-pub func:declare_shared = DeclId(Session->:s, Decl:new) never fails {
+pub func:declare_shared = DeclId(Session->:s, Decl:given) never fails {
+    Decl:new = given;
+    for (int64:i in 0i64...s.omp_pairs.count) { if (s.omp_pairs[i].what == 1i64) { new.hints = new.hints | HINT_DEVICE; } }
     if (s.omp_waiting > 0i64 && new.kind == DKind.Func) { drop has_variants(s, new.name); }
     if (s.omp_formed.v != 0i64) {
         if (new.kind != DKind.Func) { drop err(s, s.omp_formed, SYN + 110i64, "this is about the function that's declared next, and there's something else"); }

@@ -1,0 +1,367 @@
+// What an OpenACC directive has to be like: which clauses go together, which directives can be in which, and what a list can have in it. None of it changes what
+// a program does here, but another compiler wouldn't take such a program, or would do something else.
+
+mod:acc_rules;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "./omp_words.npk".*;
+use "./tokens.npk".*;
+
+pub func:not_this = NIL(Session->:s, Loc:loc, string:text) { drop err(s, loc, SYN + 120i64, text); fail Syntax; };
+
+pub func:holds = bool(string:list, string:word) never fails {
+    for (int64:i in 0i64..list.len - word.len) { if (raw word.eq(string_slice(list, i, i + word.len) ?| "")) { pass true; } }
+    pass false;
+};
+
+pub func:is_one_of = bool(string:list, string:word) never fails { pass raw holds(list, " " + word + " "); };
+
+// Which of `words` it is, from 0 on, or -1.
+func:place_in = int64(string[21]:words, string:word) never fails {
+    for (int64:i in 0i64...21i64) { if (raw word.eq(words[i])) { pass i; } }
+    pass -1i64;
+};
+
+// 1 for gang, 2 for worker and 4 for vector: who shares out the turns of a loop. A level has to be further in than all around it.
+pub func:level_of = int64(string:word) never fails {
+    pass is (raw word.eq("gang")) : 1i64 : (is (raw word.eq("worker")) : 2i64 : (is (raw word.eq("vector")) : 4i64 : 0i64));
+};
+
+// The program's function that this is in.
+func:whose = Decl(Session->:s) never fails {
+    int64:f = s.fun.i;
+    while (s.decls[f].region != 0i64) unbounded { f = s.decls[f].home; }             // each is in one more
+    pass s.decls[f];
+};
+
+// The compute region around, if there's one in this function, or -1.
+func:region_around = int64(Session->:s) never fails {
+    int64:i = s.acc_around.count;
+    while (i > 0i64) decreases i { i -= 1i64; if (s.acc_around[i].region) { pass i; } }
+    pass -1i64;
+};
+
+// Are these levels, of a loop or of a function that's called, further in than what's around? A `routine worker` can't use gangs either.
+pub func:check_levels = NIL(Session->:s, Loc:loc, int64:levels, DeclId:called) never fails {
+    int64:from = raw region_around(s);
+    if (levels == 0i64 || from < 0i64 && (raw whose(s)).acc == 0i64) { pass NIL; }
+    int64:taken = is (from < 0i64) : (1i64 << ((raw whose(s)).acc & 3i64)) - 1i64 : 0i64;
+    int64:loops = 0i64;
+    for (int64:i in from + 1i64...s.acc_around.count) { loops = loops | s.acc_around[i].levels; }
+    string:what = is (called.i == 0i64) : "this loop" : `"&{raw name_of(s, s.decls[called.i].name)}"`;
+    if ((levels & loops) != 0i64) {
+        drop err(s, loc, SYN + 121i64, `&{what} is shared out among the same ones as the loop around it`);
+        for (int64:i in from + 1i64...s.acc_around.count) { if ((s.acc_around[i].levels & levels) != 0i64) { drop note(s, s.acc_around[i].loc, "that's here"); break; } }
+        pass NIL;
+    }
+    if ((levels & taken) != 0i64) { pass raw err(s, loc, SYN + 121i64, `&{what} is shared out among more than a function with this "routine" can have`); }
+    int64:outermost = levels & -levels;
+    if (outermost <= (loops | taken)) { drop err(s, loc, SYN + 121i64, "gangs have workers, and those have vectors: this is the wrong way round"); }
+    pass NIL;
+};
+
+// A function is called that a `#pragma acc routine` was about.
+pub func:check_routine = NIL(Session->:s, DeclId:d, Loc:loc) never fails {
+    int64:a = s.decls[d.i].acc;
+    if (a == 0i64) { pass NIL; }
+    pass raw check_levels(s, loc, 7i64 & ~((1i64 << (a & 3i64)) - 1i64), d);
+};
+
+// One in a block can say `extern` of the same variable again.
+pub func:is_same = bool(Session->:s, DeclId:a, DeclId:b) never fails {
+    pass a.i == b.i || s.decls[a.i].linkage == Linkage.External && s.decls[b.i].linkage == Linkage.External && s.decls[a.i].name.i == s.decls[b.i].name.i;
+};
+
+// A variable that's there for the whole program is used in such a function: another device has it only if a `declare` says so.
+pub func:check_declared = NIL(Session->:s, DeclId:d, Loc:loc) never fails {
+    if (s.fun.i == 0i64 || s.decls[d.i].linkage != Linkage.External && s.decls[d.i].owner != 0i64 || (raw whose(s)).acc == 0i64) { pass NIL; }
+    for (int64:i in 0i64...s.acc_there.count) { if (raw is_same(s, s.acc_there[i].decl, d)) { pass NIL; } }
+    pass raw err(s, loc, SYN + 121i64, `"&{raw name_of(s, s.decls[d.i].name)}" is there for the whole program, and in a function with a "routine" that needs a "#pragma acc declare"`);
+};
+
+// One number, or `*`, or `word: number` for what the clause takes.
+func:check_argument = NIL(Session->:s, string:clause, int64:from, int64:to, bool:in_kernels, bool:routine) {
+    int64:colon = raw next_of(s, from, to, Tok.Colon);
+    string:word = is (colon < to && colon == from + 1i64) : raw spelling(s, s.omp_tokens[from]) : "";
+    Loc:loc = s.omp_tokens[is (from < to) : from : from - 1i64].loc;
+    bool:named = word.len > 0i64;
+    bool:right = is (raw clause.eq("gang")) : raw is_one_of(" num static dim ", word) : raw word.eq(is (raw clause.eq("worker")) : "num" : "length");
+    if (named && !right) { relay not_this(s, loc, `"&{clause}" has no "&{word}"`); }
+    if (from >= to || named && colon + 1i64 >= to) { relay not_this(s, loc, "there should be a number here"); }
+    bool:says_how_many = !(raw word.eq("static")) && !(raw word.eq("dim"));
+    if (says_how_many && !in_kernels) { relay not_this(s, loc, `only in a "kernels" region can "&{clause}" say how many there are`); }
+    if (routine && raw word.eq("static")) { relay not_this(s, loc, "that's for a loop"); }
+    int64:first = is (named) : colon + 1i64 : from;
+    if (raw word.eq("static") && raw is_kind(s, first, to, Tok.Star)) {
+        if (first + 1i64 < to) { relay not_this(s, s.omp_tokens[first + 1i64].loc, "there should be a comma or a bracket here"); }
+        pass NIL;
+    }
+    drop put(s, "(void) __builtin_omp_whole(");
+    drop put_own(s, first, to - first);
+    pass raw put(s, ");");
+};
+
+// The clauses from `first` to `stop`. `kernels`: that's the region that they're about, or that's around.
+pub func:check_clauses = NIL(Session->:s, string:directive, bool:turns, int64:first, int64:stop, bool:kernels) {
+    // Each of these is there once, or once for each `device_type`.
+    string[21]:once = [ "gang", "worker", "vector", "seq", "auto", "independent", "if", "self", "async", "num_gangs", "num_workers", "vector_length", "default", "collapse", "tile",
+        "bind", "nohost", "finalize", "if_present", "device_num", "default_async" ];
+    int64:seen = 0i64;
+    int64:levels = 0i64;
+    int64:i = first;
+    bool:routine = raw directive.eq("routine");
+    while (i < stop) unbounded {                                // each turn reads a clause
+        if (raw is_kind(s, i, stop, Tok.Comma)) { i += 1i64; continue; }
+        Token:t = s.omp_tokens[i];
+        string:word = raw spelling(s, t) + "";
+        i += 1i64;
+        bool:some = raw is_kind(s, i, stop, Tok.LParen);
+        int64:from = i + 1i64;
+        if (some) { i = raw past_brackets(s, i, stop); }
+        int64:to = is (s.omp_tokens[i - 1i64].kind == Tok.RParen) : i - 1i64 : i;
+        if (raw is_one_of(" device_type dtype ", word)) {
+            if (!some || from >= to) { relay not_this(s, t.loc, `there should be a device in brackets after "&{word}", or a star`); }
+            seen = 0i64;
+            levels = 0i64;
+            continue;
+        }
+        int64:n = is (raw directive.eq("update") && raw word.eq("self")) : -1i64 : raw place_in(once, word);
+        if (n < 0i64) { continue; }
+        if (((seen >> n) & 1i64) != 0i64) { relay not_this(s, t.loc, `there's another "&{word}" before this one`); }
+        seen = seen | 1i64 << n;
+        if (n < 4i64 && (routine || turns)) {
+            levels = levels | (raw level_of(word)) | (is (n == 3i64) : 8i64 : 0i64);
+            if (routine && (levels & (levels - 1i64)) != 0i64) { relay not_this(s, t.loc, "a function is for one of gang, worker, vector and seq"); }
+        }
+        if (n < 3i64 && some) {
+            if (routine && n > 0i64) { relay not_this(s, t.loc, `"&{word}" has nothing in brackets here`); }
+            int64:k = from;
+            int64:kinds = 0i64;
+            while (k <= to) unbounded {                         // the list ends
+                int64:comma = raw next_of(s, k, to, Tok.Comma);
+                relay check_argument(s, word, k, comma, kernels, routine);
+                bool:static = raw reads(s, k, comma, "static");
+                int64:kind = is (static) : 1i64 : (is (raw reads(s, k, comma, "dim")) : 2i64 : 4i64);
+                if ((kinds & kind) != 0i64 || n > 0i64 && k > from) { relay not_this(s, s.omp_tokens[k].loc, `"&{word}" says that already`); }
+                kinds = kinds | kind;
+                k = comma + 1i64;
+            }
+            continue;
+        }
+        if (n >= 3i64 && n <= 5i64 || n >= 16i64 && n <= 18i64) {
+            if (some) { relay not_this(s, t.loc, `"&{word}" has nothing in brackets`); }
+            continue;
+        }
+        if (n < 3i64) { continue; }
+        // `async` and `self` can be alone.
+        if (!some && n != 7i64 && n != 8i64) { relay not_this(s, t.loc, `there should be something in brackets after "&{word}"`); }
+        if (some && from >= to) { relay not_this(s, t.loc, `there's nothing in the brackets after "&{word}"`); }
+        // OpenACC 3 has `num_gangs(4, 2)`.
+        if (some && n != 14i64 && n != 9i64 && raw next_of(s, from, to, Tok.Comma) < to) { relay not_this(s, s.omp_tokens[raw next_of(s, from, to, Tok.Comma)].loc, `"&{word}" is about one thing`); }
+    }
+    if (!turns) { pass NIL; }
+    int64:ways = (is ((levels & 7i64) != 0i64) : 1i64 : 0i64) + ((seen >> 3i64) & 1i64) + ((seen >> 4i64) & 1i64);
+    if (ways > 1i64) {
+        relay not_this(s, s.omp_loc, is ((levels & 8i64) != 0i64) : "a loop with `seq` isn't shared out, so nothing else can be said about that"
+            : "`auto` leaves it to the compiler who shares out the loop, so nothing else can be said about that");
+    }
+    pass NIL;
+};
+
+// A number that's written out, with a minus before it or not. False for whatever else.
+func:plain_number = bool(Session->:s, int64:from, int64:to, int64->:value) never fails {
+    int64:i = from;
+    bool:minus = raw is_kind(s, i, to, Tok.Minus);
+    if (minus) { i += 1i64; }
+    if (i + 1i64 != to || s.omp_tokens[i].kind != Tok.Number) { pass false; }
+    string:text = raw spelling(s, s.omp_tokens[i]);
+    int64:n = 0i64;
+    for (int64:k in 0i64...text.len) {
+        uint8:c = text.ptr[k];
+        if (c < 48u8 || c > 57u8 || k > 15i64 || k == 0i64 && c == 48u8 && text.len > 1i64) { pass false; }
+        n = n * 10i64 + (c => int64) - 48i64;
+    }
+    <-value = is (minus) : -n : n;
+    pass true;
+};
+
+// `[1:10][:]` after the variable: does it have such parts?
+func:check_parts = NIL(Session->:s, SymId:name, int64:first, int64:stop) {
+    QT:ty = (raw decl_of(s, name)).ty;
+    int64:i = first;
+    while (raw is_kind(s, i, stop, Tok.LBracket)) unbounded {   // each turn goes past a bracket
+        int64:last = raw past_brackets(s, i, stop);
+        Loc:loc = s.omp_tokens[i].loc;
+        bool:points = raw is_pointer(s, ty);
+        if (!points && !(raw is_array(s, ty))) { relay not_this(s, loc, `"&{raw name_of(s, name)}" is a "&{raw type_text(s, ty)}" here, which has no such parts`); }
+        int64:many = is (points || !(raw is_complete(s, ty))) : -1i64 : raw size_of(s, ty);
+        ty = raw elem_of(s, ty);
+        if (many > 0i64) { int64:each = raw size_of(s, ty); many = is (each > 0i64) : many / each : -1i64; }
+        int64:colon = raw next_of(s, i + 1i64, last - 1i64, Tok.Colon);
+        int64:from = 0i64;
+        int64:count = 1i64;
+        bool:known = colon == i + 1i64 || raw plain_number(s, i + 1i64, colon, @from);
+        if (known && from < 0i64) { relay not_this(s, loc, `the first one that's meant is number &{from}`); }
+        bool:counted = colon >= last - 1i64 || raw plain_number(s, colon + 1i64, last - 1i64, @count);
+        if (counted && count < 0i64) { relay not_this(s, loc, `there can't be &{count} of them`); }
+        if (colon == last - 2i64 && many < 0i64) { relay not_this(s, loc, "how many there are has to be said, since a pointer doesn't know it"); }
+        if (many >= 0i64 && known && from > many) { relay not_this(s, loc, `it has only &{many}`); }
+        if (many >= 0i64 && counted && (is (known) : from : 0i64) + count > many) { relay not_this(s, loc, `it has only &{many}`); }
+        i = last;
+    }
+    // `x[0:n].member`
+    if (i < stop && s.omp_tokens[i].kind != Tok.Dot && s.omp_tokens[i].kind != Tok.Arrow) { relay not_this(s, s.omp_tokens[i].loc, "there should be a comma or a bracket here"); }
+    pass NIL;
+};
+
+// The variables of a clause: what's said of them has to make sense for their types.
+pub func:check_list = NIL(Session->:s, string:word, int64:from, int64:to) {
+    int64:i = from;
+    while (i < to) unbounded {                                  // the list ends
+        Listed:x = relay listed_at(s, i, to);
+        QT:ty = (raw decl_of(s, x.name)).ty;
+        bool:pointer = raw is_pointer(s, ty);
+        bool:member = x.count > 0i64 && (s.omp_tokens[x.first].kind == Tok.Dot || s.omp_tokens[x.first].kind == Tok.Arrow);
+        if (raw is_one_of(" deviceptr use_device ", word)) {
+            if (x.count > 0i64) { relay not_this(s, x.loc, `"&{word}" is about variables, and not about parts of them`); }
+            if (!pointer && !(raw word.eq("use_device") && raw is_array(s, ty))) { relay not_this(s, x.loc, `"&{raw name_of(s, x.name)}" is a "&{raw type_text(s, ty)}", and no pointer`); }
+        }
+        else if (raw is_one_of(" attach detach ", word)) {
+            if (x.count == 0i64 && !pointer) { relay not_this(s, x.loc, `"&{raw name_of(s, x.name)}" is a "&{raw type_text(s, ty)}", and no pointer`); }
+        }
+        else if (!member) { relay check_parts(s, x.name, x.first, x.first + x.count); }
+        i = is (x.next < 0i64) : to : x.next;
+    }
+    pass NIL;
+};
+
+// Is a variable in two clauses that say where it is, or whose it is?
+pub func:check_twice = NIL(Session->:s, Directive->:d) {
+    List<int64>:had = raw list_init::<int64>(8i64);
+    for (int64:round in 0i64...2i64) {
+        // First what's there for all, and then what the region has for itself.
+        drop list_clear(@had);
+        for (int64:k in 0i64...d.clauses.count) {
+            Clause:c = d.clauses[k];
+            // The `private` of a `parallel loop` is the loop's.
+            if (c.of == Of.Private && (d.parts & SIMD) != 0i64) { continue; }
+            bool:own = c.of == Of.Private || c.of == Of.First || c.of == Of.Reduction && (d.parts & TARGET) != 0i64;
+            if (own != (round == 1i64) || !own && c.of != Of.Map || c.chosen) { continue; }
+            int64:i = is (c.of == Of.Reduction) : (raw next_of(s, c.first, c.first + c.count, Tok.Colon)) + 1i64 : c.first;
+            while (i < c.first + c.count) unbounded {           // the list ends
+                int64:comma = raw next_of(s, i, c.first + c.count, Tok.Comma);
+                Token:t = s.omp_tokens[i];
+                bool:member = raw next_of(s, i, comma, Tok.Dot) < comma || raw next_of(s, i, comma, Tok.Arrow) < comma;
+                i = comma + 1i64;
+                if (t.kind != Tok.Ident || member) { continue; }
+                for (int64:j in 0i64...had.count) {
+                    if (had[j] == t.sym.i) { relay not_this(s, t.loc, `there's a clause about "&{raw name_of(s, t.sym)}" already`); }
+                }
+                drop list_push(@had, t.sym.i);
+            }
+        }
+    }
+    pass NIL;
+};
+
+// Can this directive be where it is?
+pub func:check_where = NIL(Session->:s, string:word, bool:region, bool:turns, bool:reduces, int64:levels) {
+    int64:from = raw region_around(s);
+    int64:routine = (raw whose(s)).acc;
+    if (from >= 0i64 && (region || !turns && !(raw is_one_of(" atomic cache wait routine ", word)))) {
+        drop err(s, s.omp_loc, SYN + 121i64, `"#pragma acc &{word}" can't be in a region that's for another device`);
+        drop note(s, s.acc_around[from].loc, "that's here");
+        fail Syntax;
+    }
+    if (region && routine != 0i64) { drop err(s, s.omp_loc, SYN + 121i64, "a function with a \"routine\" is part of a region already, so there can't be another one in it"); fail Syntax; }
+    if (!turns || region) { pass NIL; }
+    if (from < 0i64 && routine == 0i64) { drop err(s, s.omp_loc, SYN + 121i64, "a loop has to be in a region, or in a function that a \"routine\" is about"); fail Syntax; }
+    // The outermost loop is for the gangs if there's nothing else about it.
+    bool:gangs = (levels & 1i64) != 0i64 || levels == 0i64 && (routine & 3i64) == 0i64 && s.acc_around.count == 0i64;
+    if (from < 0i64 && reduces && gangs) { drop err(s, s.omp_loc, SYN + 121i64, "a `reduction` among gangs needs the region around the loop"); fail Syntax; }
+    pass NIL;
+};
+
+// `#pragma acc cache(x[0:n])`
+pub func:check_cache = NIL(Session->:s, int64:first, int64:stop) {
+    if (!(raw is_kind(s, first, stop, Tok.LParen))) { relay not_this(s, s.omp_loc, "there should be parts of arrays in brackets after \"cache\""); }
+    int64:last = raw past_brackets(s, first, stop);
+    if (s.omp_tokens[last - 1i64].kind != Tok.RParen) { relay not_this(s, s.omp_loc, "the brackets have no end"); }
+    if (last != stop) { relay not_this(s, s.omp_tokens[last].loc, "nothing comes after the list of a \"cache\""); }
+    int64:i = first + 1i64;
+    if (raw reads(s, i, last, "readonly") && raw is_kind(s, i + 1i64, last, Tok.Colon)) { i += 2i64; }
+    while (i >= 0i64) unbounded {                               // the list ends
+        Listed:x = relay listed_at(s, i, last - 1i64);
+        if (x.count == 0i64 || s.omp_tokens[x.first].kind != Tok.LBracket) { relay not_this(s, x.loc, "a \"cache\" is about parts of arrays"); }
+        relay check_parts(s, x.name, x.first, x.first + x.count);
+        i = x.next;
+    }
+    pass NIL;
+};
+
+// `#pragma acc atomic`, and one word after it.
+pub func:check_atomic = NIL(Session->:s, int64:first, int64:stop) {
+    if (first == stop) { pass NIL; }
+    if (!(raw is_one_of(" read write update capture ", raw spelling(s, s.omp_tokens[first])))) { relay not_this(s, s.omp_tokens[first].loc, "after \"atomic\" there's one of read, write, update and capture"); }
+    // GCC takes `atomic update capture` as OpenMP has it.
+    int64:rest = is (raw reads(s, first, stop, "update") && raw reads(s, first + 1i64, stop, "capture")) : first + 2i64 : first + 1i64;
+    if (rest < stop) { relay not_this(s, s.omp_tokens[rest].loc, "one word comes after \"atomic\", and nothing else"); }
+    pass NIL;
+};
+
+// Whose levels the clauses name, up to the first `device_type`.
+pub func:levels_in = int64(Session->:s, int64:first, int64:stop) never fails {
+    int64:levels = 0i64;
+    int64:i = first;
+    while (i < stop) unbounded {                                // each turn goes on
+        string:word = raw spelling(s, s.omp_tokens[i]);
+        if (raw word.eq("device_type") || raw word.eq("dtype")) { break; }
+        levels = levels | raw level_of(word);
+        i = is (raw is_kind(s, i + 1i64, stop, Tok.LParen)) : raw past_brackets(s, i + 1i64, stop) : i + 1i64;
+    }
+    pass levels;
+};
+
+pub func:has_word = bool(Session->:s, int64:first, int64:stop, string:word) never fails {
+    for (int64:i in first...stop) { if (raw reads(s, i, stop, word)) { pass true; } }
+    pass false;
+};
+
+pub func:in_kernels = bool(Session->:s) never fails {
+    int64:i = raw region_around(s);
+    pass i >= 0i64 && s.acc_around[i].kernels;
+};
+
+// Does a `data` around this have a `default(none)`? The innermost one that says something counts.
+pub func:has_to_name = bool(Session->:s) never fails {
+    int64:i = s.acc_around.count;
+    while (i > 0i64) decreases i { i -= 1i64; if (s.acc_around[i].rest != 0i64) { pass s.acc_around[i].rest == 1i64; } }
+    pass false;
+};
+
+// Directives that are nothing without a clause.
+pub func:check_some = NIL(Session->:s, Directive->:d, string:word, Loc:loc) {
+    if (raw is_one_of(" update enter exit declare host_data ", word) && !(raw has_clause(d, Of.Map))) { relay not_this(s, loc, `"#pragma acc &{word}" needs a clause that says about what`); }
+    pass NIL;
+};
+
+// A `routine` about `f`. There can be more of them, if they say the same.
+pub func:say_routine = NIL(Session->:s, DeclId:f, int64:acc, Loc:loc) never fails {
+    int64:was = s.decls[f.i].acc;
+    if (was != 0i64 && was != acc) { drop err(s, loc, SYN + 121i64, `another "routine" says something else of "&{raw name_of(s, s.decls[f.i].name)}"`); }
+    s.decls[f.i].acc = acc;
+    pass NIL;
+};
+
+// Is the directive one about no statement?
+pub func:is_alone = bool(Session->:s, Token:t) never fails {
+    pass t.len > 0i64 && raw is_one_of(" update enter exit wait declare init shutdown set ", raw spelling(s, s.omp_tokens[t.at]));
+};

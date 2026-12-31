@@ -11,7 +11,7 @@ A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp
 - **C89 to C23**, and what's known of C2y: `_Defer`, `if` with a declaration, `_Countof`, loops with names. `-pedantic` says what isn't in the one that's followed.
 - **GNU C** as real programs use it: statement expressions, inline assembly, vectors, functions inside others, labels as values, over a hundred attributes, and the builtins.
 - **MMX, SSE, AVX, AVX2 and AVX-512**, AES, SHA, FMA and the other sets of instructions with their functions in `<immintrin.h>` and by GCC's own names, `target(...)` and `ifunc`.
-- **OpenMP**, with what GCC 15 has of 5.1, 5.2 and 6.0, and GCC's `libgomp`.
+- **OpenMP**, with what GCC 15 has of 5.1, 5.2 and 6.0, and GCC's `libgomp`. **OpenACC** too, all of it done by the processor that the program runs on.
 - **Numbers**: `__int128`, `_BitInt` up to 65,535 bits, `_Float16`, `__bf16`, `__float128`, complex numbers, and decimal floating point.
 - **Checks** that go into a program: `-fsanitize=` for addresses, threads, leaks, memory without a value and C's own rules, `_FORTIFY_SOURCE`, stack protectors, and `--coverage`.
 - **Warnings** with GCC's names, over 150 of them, and messages in plain words.
@@ -43,7 +43,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 
 | | |
 |---|---|
-| [Linux](https://kernel.org) 6.12 | the kernel with its usual settings for x86-64 (`x86_64_defconfig`), 2,900 files and every warning an error, starts and runs programs |
+| [Linux](https://kernel.org) 6.12 | the kernel with its usual settings for x86-64 (`x86_64_defconfig`), 2,900 files and every warning an error, starts and runs programs. So does one with all of the kernel's own tests, 1,398 of which pass; the only one that doesn't fails with GCC as well |
 | Lua 5.4.7, LZ4, xxHash, QOI | pass their own tests |
 | SQLite 3.50.4 | gives the same answers as when Clang builds it, and passes its `fuzzcheck` |
 | [chibicc](https://github.com/rui314/chibicc), another C compiler | passes its tests, and builds itself: three generations of it are the same, byte for byte, and the same as when Clang builds the first |
@@ -88,7 +88,9 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 
 | | |
 |---|---|
-| OpenMP | All 633 of [GCC 15's own tests](tests/openmp.py) for it that are programs for this machine are right, and of 893 that are only compiled npkcee takes and refuses all but [76](tests/openmp_known.txt) as GCC does. In 13,000 random loops with every kind of schedule, tiles, and code between them, each turn is done once, with the right values |
+| OpenMP | All 633 of [GCC 15's own tests](tests/openmp.py) for it that are programs for this machine are right, and of 893 that are only compiled npkcee takes and refuses all but [76](tests/openmp_known.txt) as GCC does. In 13,000 random loops with every kind of schedule, tiles, and code between them, each turn is done once, with the right values. 1,500 random programs with tasks, threads and regions in each other do what GCC's do |
+| OpenACC | 1,000 [random programs](tests/openacc.py) do what GCC's do where there's no other device, and so do all but [three](tests/openacc_known.txt) of GCC 15's own 245. Of its 210 sources that are only compiled npkcee takes and refuses all but three as GCC does |
+| The i386, with `-m32` | 15,000 random functions called between npkcee's code and GCC's, and 13,000 random structs, are the same. Of GCC 13's 1,695 torture tests 1,676 go, and [the rest](tests/i386_known.txt) are mostly those that don't for x86-64 |
 | Decimal floating point | 4,800 [random sums](tests/decimals.py) and conversions give GCC's bytes, as constants and when the program runs, and so do GCC's own tests that are programs |
 | MMX, SSE to SSE4.2, AES, AVX, AVX2, FMA, F16C | [each of the 555 functions](tests/sse.py) up to AES and of the [410 others](tests/avx.py) gives what Clang's gives |
 | AVX-512 and what came after it | So does [each of 3,900 functions](tests/avx512.py) of its first five sets. The other 1,300 are for processors that the machine used doesn't have: they come to the same instructions as with Clang |
@@ -120,15 +122,16 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Debugging | gdb says the same of npkcee's programs as of Clang's, word for word, in [four talks](tests/debug) about lines, scopes, variables and types, one of them with a program in assembly |
 | [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads npkcee's code. Its own 436 tests in C have the right answers, but for two where [npkcee's code says more or less than Clang's](tests/nikos.py) |
 | Being stopped | INT, TERM and HUP at any moment, to npkcee alone or to all that it runs: [no folder, no program and no half of a file](tests/stopping.py) is left |
-| Broken C | 2,611 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
+| Broken C | 2,702 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 | Date and time | `__TIMESTAMP__` is right at [278,000 times](tests/clock.py) from 1901 to 2242, in 1,198 time zones, by as many random rules and with as many made-up files: it's what the C library says |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.
 
 ## What it doesn't do
 
-- What `-fopenacc` asks for. An option that would change what a program does is refused, and not left out without a word.
 - Anything but Linux on x86 processors.
+- What GPUs and other devices could do for OpenMP and OpenACC: it's done by the processor.
+- A few options of GCC, such as `-fsplit-stack` and `-fgnu-tm`. One that would change what a program does is refused, and not left out without a word.
 
 It says so when a program needs one of these: it doesn't guess.
 

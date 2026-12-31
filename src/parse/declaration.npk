@@ -37,6 +37,8 @@ use "./initializer.npk".*;
 use "./numbered.npk".*;
 use "./omp_rules.npk".check_pairs;
 use "./omp_words.npk".read_made;
+use "./acc.npk".*;
+use "./acc_rules.npk".say_routine;
 use "./openmp.npk".*;
 use "./scope.npk".*;
 use "./specifiers.npk".*;
@@ -289,7 +291,9 @@ func:declare_function = DeclId(Session->:s, Spec->:p, Decl:given) never fails {
         drop err(s, v.loc, TYP + 87i64, "a function can't return a type whose size depends on a variable");
         v.ty = raw function_of(s, raw plain(T_INT), Proto.Open, 0i64);
     }
-    pass raw declare_shared(s, v);
+    DeclId:d = raw declare_shared(s, v);
+    if (s.acc_next != 0i64) { drop say_routine(s, d, s.acc_next, s.acc_next_loc); s.acc_next = 0i64; }
+    pass d;
 };
 
 // Does the type of this variable make sense? What it can't have is reported, and an int is put in its place.
@@ -316,6 +320,7 @@ func:static_initializer = NIL(Session->:s, DeclId:d, bool:is_constexpr, ExprId:r
     s.rounds = rounds;
     s.decls[d.i].ty = ty;
     drop fill_static(s, d, first);
+    if ((s.decls[d.i].hints & HINT_DEVICE) != 0i64) { drop put_on_device(s, d.i); }
     if (is_constexpr) { drop settle(s, d, first, loc); }
     drop count_on(s, d, first);
     pass NIL;
@@ -873,7 +878,7 @@ func:check_labels = NIL(Session->:s) never fails {
         if (l.placed || l.name.i == 0i64 || l.fun != s.fun.i) { continue; }
         bool:wanted = l.own == 0i64 || l.taken || l.far;            // one that __label__ only names is nobody's loss
         for (int64:k in 0i64...s.jumps.count) { if (s.jumps[k].label.i == i) { wanted = true; break; } }
-        if (wanted && s.decls[s.fun.i].region != 0i64) { drop err(s, l.loc, SYN + 115i64, `there's no label "&{raw name_of(s, l.name)}" in what this directive of OpenMP is about, and there's no jumping out of that`); }
+        if (wanted && s.decls[s.fun.i].region != 0i64) { drop err(s, l.loc, SYN + 115i64, `there's no label "&{raw name_of(s, l.name)}" in what this directive is about, and there's no jumping out of that`); }
         else if (wanted) { drop err(s, l.loc, SYN + 64i64, `there's no label "&{raw name_of(s, l.name)}" in this function`); }
     }
     pass NIL;
@@ -1027,7 +1032,8 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
         drop check_labels(s);
         if (s.packs > 0i64 && s.errors == errors) { drop misplaced_pack(s, s.pack_loc); }
         drop check_inner(s, f, decls);
-        if ((raw is_sound(s)) && s.passes_on) { drop keep_tree(s, f, c.first); }
+        if ((raw is_sound(s)) && s.passes_on && (s.decls[f.i].acc & 8i64) == 0i64) { drop keep_tree(s, f, c.first); }
+        else if ((s.decls[f.i].acc & 8i64) != 0i64) { }                    // whoever calls it calls one in another file, if there is one
         else if (raw is_sound(s)) { drop lower_function(s, f, c.first); drop lower_copies(s); if (s.decls[f.i].clones.i != 0i64) { drop make_versions(s, f); } }
     }
     s.fun = NO_DECL;
@@ -1042,6 +1048,7 @@ func:external_declaration = NIL(Session->:s) {
     if (raw at(s, Tok.Omp)) {
         Token:t = s.tok;
         drop advance(s);
+        if ((t.flags & FROM_ACC) != 0i64) { Result<NIL>:r = acc_outside(s, t); if (r.is_error) { } pass NIL; }
         if (!(raw is_declaring(s, t))) {
             if (raw is_known(s, t)) { pass raw err(s, t.loc, SYN + 110i64, "this directive belongs in a function"); }
             pass raw warn_as(s, t.loc, " unknown-pragmas all ", SYN + 117i64, `OpenMP has no directive "&{raw spelling(s, s.omp_tokens[t.at])}", and nothing is done with it`);
@@ -1099,9 +1106,12 @@ pub func:translation_unit = NIL(Session->:s) never fails {
         s.lenient = 0i64;
         while (raw accept(s, Tok.KwExtension)) unbounded { s.lenient = 1i64; }
         int64:braces = s.braces;
+        int64:asked = s.acc_next;
         Result<NIL>:r = external_declaration(s);
+        if (asked != 0i64 && s.acc_next != 0i64) { drop err(s, s.acc_next_loc, SYN + 120i64, "after a \"routine\" without a name there should be a function"); s.acc_next = 0i64; }
         if (r.is_error) {
             s.nest = 0i64;
+            drop list_clear(@s.acc_around);
             s.aside = 0i64;
             drop back_to_scope(s, 0i64, 0i64);
             drop list_clear(@s.omp_open);

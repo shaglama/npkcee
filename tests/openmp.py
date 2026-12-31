@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""OpenMP. First random loops that threads share out, in programs that see by themselves whether each turn was done once and with the right values. Then the tests of
-GCC 15: those of libgomp, which are programs that stop when something is wrong, and those that are only compiled, which npkcee has to take or refuse as GCC does.
+"""OpenMP. First random loops that threads share out, in programs that see by themselves whether each turn was done once and with the right values, and random regions
+in each other, where it's about who has which variable, beside GCC. Then the tests of GCC 15: those of libgomp, which are programs that stop when something is wrong, and those that are only compiled, which npkcee has to take or refuse as GCC does.
 
     tests/openmp.py [--some] [NAME...]         --some is a quarter of GCC's
     tests/openmp.py --loops COUNT [SEED]
+    tests/openmp.py --shares COUNT [SEED]
 
 GCC's are fetched by scripts/suites.sh. A program counts if GCC compiles it and it ends well here. Then npkcee's has to end well too, or npkcee says that it doesn't have
 what the test needs: how many those are is printed, and there may not be more than MOST. Of the others, tests/openmp_known.txt has those where the two don't agree.
@@ -11,6 +12,9 @@ what the test needs: how many those are is printed, and there may not be more th
 import concurrent.futures, glob, os, random, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path[:0] = [ROOT + "/tests", ROOT + "/tests/tools"]
+import regions
+
 NPKCEE = ROOT + "/build/npkcee"
 TESTS = ROOT + "/build/suites/gcc15-tests"
 SUITE = TESTS + "/libgomp/testsuite"
@@ -223,11 +227,115 @@ def all_loops(count, seed):
     return bool(wrong)
 
 
+class Shares(regions.Statements):
+    """Some of the statements are in regions, and it's about who has which variable: everybody the same one, or each a copy, and what's left of that after it.
+    One thread does it all, so it comes out the same every time."""
+
+    def taken(self, chance, left, most=2):
+        """Some of the names that are left, which then aren't any more."""
+        some = [left.pop(self.r.randrange(len(left))) for _ in range(self.r.randint(1, most)) if left] if self.r.random() < chance else []
+        return some
+
+    def body(self, depth, own, read, write, shared, inside, target):
+        for v in own:
+            # On the line of the brace, so that a smaller program has it too.
+            self.lines[-1] += f" {v} = {self.sum([n for n in read if n not in own])};"
+        for _ in range(self.r.randint(1, 3)):
+            if self.r.random() < (0.55 if depth < 5 else 0.1): self.region(depth, read, write, shared, inside, target)
+            else: self.statement(depth, read, write, [])
+
+    def region(self, depth, read, write, shared, inside, target):
+        """`shared` are the ones that are everybody's here, `inside` says what this is in, and `target` whether that's for another device."""
+        r = self.r
+        kinds = ["simd", "task", "task", "parallel", "parallel", "parallel for", "critical"]
+        if inside == "parallel": kinds += ["for", "for", "single", "master", "sections", "taskloop", "taskloop"]
+        if not target: kinds += ["target", "target", "target parallel for", "target teams distribute parallel for", "target data", "target simd", "teams"]
+        if inside in ("simd", "teams"): kinds = ["simd"] if inside == "simd" else ["parallel", "parallel for", "distribute", "distribute parallel for"]
+        if inside in ("teams", "single", "critical", "for", "task"): kinds = [k for k in kinds if k != "teams"]
+        if inside: kinds = [k for k in kinds if k != "teams"]
+        kind = r.choice(kinds)
+        loops = kind.split()[-1] in ("for", "simd", "distribute", "taskloop")
+        words = kind.split()
+        left = [v for v in write if v in shared] if words[0] in ("for", "single", "sections", "distribute", "taskloop") else list(write)
+        clauses, copies, private, reduced, last = [], [], [], [], []
+        if kind not in ("critical", "master", "target data"):
+            private = self.taken(0.3, left)
+            clauses += [f"private({', '.join(private)})"] * bool(private)
+            if kind != "simd":
+                copies = self.taken(0.4, left)
+                clauses += [f"firstprivate({', '.join(copies)})"] * bool(copies)
+            if words[-1] in ("for", "simd", "sections", "taskloop") or words[-1] == "parallel" or kind == "teams":
+                reduced = self.taken(0.4, left, 1)
+                clauses += [f"reduction({r.choice('+^|')}: {', '.join(reduced)})"] * bool(reduced)
+            if words[-1] in ("for", "simd", "sections", "taskloop") and "distribute" not in kind:
+                last = self.taken(0.3, left, 1)
+                clauses += [f"lastprivate({', '.join(last)})"] * bool(last)
+            if kind in ("task", "parallel", "taskloop", "teams"):
+                more = self.taken(0.4, left)
+                clauses += [f"shared({', '.join(more)})"] * bool(more)
+        if words[0] == "target" and kind != "target data":
+            maps = self.taken(0.4, left)
+            clauses += [f"map({r.choice(['tofrom', 'to', 'always, tofrom'])}: {', '.join(maps)})"] * bool(maps)
+            clauses += [r.choice(["defaultmap(tofrom: scalar)", "defaultmap(firstprivate: scalar)", "defaultmap(default)"])] * (r.random() < 0.3)
+            clauses += ["map(x, y, z, s)"] * (r.random() < 0.3)
+        if kind == "target data": clauses += [f"map(tofrom: {r.choice(write)})"]
+        if kind == "teams": clauses += ["num_teams(1)"]
+        if kind == "critical": clauses = [f"({self.fresh('alone')})"]
+        r.shuffle(clauses)
+        self.add(depth, f"#pragma omp {' '.join([kind] + clauses)}")
+        # What's in here is as private as the innermost region says.
+        mine = private + copies + reduced + last
+        if words[0] in ("parallel", "teams") or "parallel" in words or "teams" in words: here = [v for v in write if v not in mine]
+        elif kind in ("task", "taskloop") or words[0] == "target": here = []
+        else: here = [v for v in shared if v not in mine]
+        within = {"parallel": "parallel", "teams": "teams", "simd": "simd", "target": "", "target data": "data"}.get(kind, "simd" if words[-1] == "simd" else kind if kind in ("task", "critical") else "for")
+        inner = target or words[0] == "target" and kind != "target data"
+        now = [v for v in write if v not in reduced]
+        see = [v for v in read if v not in reduced]
+        fresh = private + last
+        if loops:
+            i = self.fresh("i")
+            low, turns, step = r.randint(-3, 5), r.randint(1, 5), r.choice([1, 1, 2])
+            self.add(depth, r.choice([f"for (int {i} = {low}; {i} < {low + turns * step}; {i} += {step}) {{", f"for (int {i} = {low + turns * step}; {i} > {low}; {i} -= {step}) {{"]))
+            self.body(depth + 1, fresh, see + [i], now, here, within, inner)
+        elif kind == "sections":
+            self.add(depth, "{")
+            for _ in range(r.randint(1, 3)):
+                self.add(depth, "#pragma omp section")
+                self.add(depth, "{")
+                self.body(depth + 1, fresh, see, now, here, "for", inner)
+                for v in reduced: self.add(depth + 1, f"{v} {clauses[[c.startswith('reduction') for c in clauses].index(True)][10]}= {self.sum(see)};")
+                self.add(depth, "}")
+        else:
+            self.add(depth, "{")
+            self.body(depth + 1, fresh, see, now, here, within, inner)
+        if kind != "sections":
+            for v in reduced: self.add(depth + 1, f"{v} {clauses[[c.startswith('reduction') for c in clauses].index(True)][10]}= {self.sum(see)};")
+        self.add(depth, "}")
+        # A task may be done at once or later, and may only use what's still there then.
+        if kind == "task": self.add(depth, "#pragma omp taskwait")
+
+    def text(self):
+        for _ in range(self.r.randint(3, 6)):
+            self.region(1, self.NUMBERS, self.NUMBERS, [], "", False)
+            self.add(1, "show();")
+        return self.program()
+
+
+def all_shares(count, seed):
+    alone = lambda words, folder, seconds: run(["env", "OMP_NUM_THREADS=1", *words], folder, seconds)
+    with concurrent.futures.ThreadPoolExecutor(max(2, (os.cpu_count() or 4) // 4)) as pool:
+        return regions.count(pool.map(lambda n: regions.beside_gcc(Shares(n).text(), n, ["-fopenmp"], alone), range(seed, seed + count)), "regions of OpenMP")
+
+
 def main():
     names = [a for a in sys.argv[1:] if a and a != "--some"]
     if names[:1] == ["--loops"]:
         sys.exit(all_loops(int(names[1]), int(names[2]) if len(names) > 2 else 1))
+    if names[:1] == ["--shares"]:
+        sys.exit(all_shares(int(names[1]), int(names[2]) if len(names) > 2 else 1))
     bad = not names and all_loops(40, 1)
+    bad = not names and all_shares(100, 1) or bad
     paths = [p for folder in ("libgomp.c", "libgomp.c-c++-common") for p in sorted(glob.glob(f"{SUITE}/{folder}/*.c"))]
     if "--some" in sys.argv:
         paths = paths[::4]

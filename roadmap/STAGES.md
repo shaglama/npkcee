@@ -33,7 +33,9 @@ What's known to be missing, on 26 December 2026. npkcee gives an error for what 
 | `-Wpedantic` and `-pedantic-errors` | there. A few rare extensions are still taken without a word (*quiet*): among 1,217 lines of GCC's tests there are 171 |
 | Warnings | those of `-Wall`, `-Wextra` and many more are there. Pointers are followed from one statement to the next, and numbers aren't, so GCC finds some that depend on those. Not yet: `-Wtraditional` and `-Wtraditional-conversion`, `-Wvla-larger-than=` and `-Walloca-larger-than=`, and what `-fanalyzer` finds. A name that npkcee doesn't know adds none (*quiet*) |
 | OpenMP | there, with what GCC 15 has of 5.1, 5.2 and 6.0. Not yet, and not in GCC either: `interchange`, `begin declare variant`, and tiles of loops of which an inner one isn't as long every time |
-| What's refused with a message: `-fopenacc`, `-m32`, `-fsplit-stack` | not begun |
+| OpenACC | there, for the processor that the program runs on. Not yet: a vector of `long double`, which one of GCC's tests has |
+| `-m32` and `-m16` | there. A `__float128`, `_Decimal128` or vector on the stack of a `stdcall` function is refused, since LLVM miscounts there |
+| What's refused with a message: `-fsplit-stack`, `-fgnu-tm` | not begun |
 | GCC's `__builtin_apply`, `__builtin_apply_args` and `__builtin_return` | not there |
 | The tests in `tests/*_known.txt` | each has its reason beside it |
 

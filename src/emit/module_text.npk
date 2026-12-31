@@ -617,6 +617,8 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     string:flags = `!0 = !{i32 1, !"wchar_size", i32 &{is (s.opt.short_wchar) : 2i64 : 4i64}}` + "\n" + `!1 = !{i32 7, !"uwtable", i32 2}` + "\n";
     string:list = is (s.opt.no_tables) : "!0" : "!0, !1";
     if (s.opt.pic) { flags = flags + `!2 = !{i32 8, !"PIC Level", i32 2}` + "\n"; list = list + ", !2"; }
+    // What LLVM calls of its own accord, such as memcpy, is called like all the program's functions.
+    if (s.opt.calls >= CALLS_REGPARM) { flags = flags + `!12 = !{i32 1, !"NumRegisterParameters", i32 &{(s.opt.calls - CALLS_REGPARM) % 4i64}}` + "\n"; list = list + ", !12"; }
     if (s.opt.pie) { flags = flags + `!3 = !{i32 7, !"PIE Level", i32 2}` + "\n"; list = list + ", !3"; }
     if (s.opt.interposed) { flags = flags + `!11 = !{i32 1, !"SemanticInterposition", i32 1}` + "\n"; list = list + ", !11"; }
     if (s.opt.guards_jumps) { flags = flags + `!7 = !{i32 8, !"cf-protection-branch", i32 1}` + "\n"; list = list + ", !7"; }

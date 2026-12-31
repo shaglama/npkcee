@@ -51,7 +51,7 @@ pub func:part_called = int64(string:word) never fails {
 
 pub func:new_directive = Directive(Session->:s, int64:parts, Loc:loc) never fails {
     pass Directive{ parts: parts, whole: parts, k: raw fresh(s), loc: loc, clauses: raw list_init::<Clause>(4i64), loops: raw list_init::<Head>(2i64), together: 0i64, scans: false, varies: false, braces: 0i64, body: 0i64, body_count: 0i64,
-        nest: raw list_init::<Token>(1i64), before: raw list_init::<Token>(1i64), after: raw list_init::<Token>(1i64), declared: raw list_init::<SymId>(1i64), around: raw list_init::<SymId>(1i64), mine: raw list_init::<SymId>(1i64), strict: false, alone: false };
+        nest: raw list_init::<Token>(1i64), before: raw list_init::<Token>(1i64), after: raw list_init::<Token>(1i64), declared: raw list_init::<SymId>(1i64), around: raw list_init::<SymId>(1i64), mine: raw list_init::<SymId>(1i64), strict: false, alone: false, acc: false };
 };
 
 pub func:no_such = NIL(Session->:s, Loc:loc, string:what) {
@@ -472,6 +472,27 @@ func:put_elsewhere = NIL(Session->:s, SymId:name, OmpRoom:own) never fails {
     pass raw put(s, room + ";");
 };
 
+// A `declare target` is about the variable `d`, and about those whose addresses it begins with too.
+pub func:put_on_device = NIL(Session->:s, int64:d) never fails {
+    List<int64>:left = raw list_init::<int64>(4i64);
+    drop list_push(@left, d);
+    int64:k = 0i64;
+    while (k < left.count) unbounded {                          // each is in the list once
+        int64:n = left[k];
+        k += 1i64;
+        s.decls[n].hints = s.decls[n].hints | HINT_DEVICE;
+        if (s.decls[n].init == 0i64) { continue; }
+        Init:v = s.inits[s.decls[n].init];
+        for (int64:i in v.first...v.first + v.count) {
+            Reloc:r = s.relocs[i];
+            if (r.base != Base.Decl || s.decls[r.n].kind != DKind.Var || (s.decls[r.n].hints & HINT_DEVICE) != 0i64) { continue; }
+            s.decls[r.n].hints = s.decls[r.n].hints | HINT_DEVICE;
+            drop list_push(@left, r.n);
+        }
+    }
+    pass NIL;
+};
+
 pub func:declaring_directive = NIL(Session->:s, Token:t) {
     int64:first = t.at;
     int64:stop = t.at + t.len;
@@ -482,7 +503,14 @@ pub func:declaring_directive = NIL(Session->:s, Token:t) {
         if (raw reads(s, first + 1i64, stop, "reduction")) { pass relay declare_reduction(s, first + 2i64, stop, t.loc); }
         // What npkcee makes of the function does for vectors and other devices as well.
         if (raw reads(s, first + 1i64, stop, "simd")) { s.omp_formed = t.loc; pass relay check_vector_form(s, first + 2i64, stop); }
-        if (raw reads(s, first + 1i64, stop, "target")) { pass relay open_pair(s, first, stop, t.loc); }
+        if (raw reads(s, first + 1i64, stop, "target")) {
+            // `declare target to(x) enter(y)` and `declare target (z)`
+            for (int64:i in first + 2i64...stop) {
+                int64:d = s.syms[s.omp_tokens[i].sym.i].decl.i;
+                if (s.omp_tokens[i].kind == Tok.Ident && d != 0i64 && s.decls[d].lasting) { drop put_on_device(s, d); }
+            }
+            pass relay open_pair(s, first, stop, t.loc);
+        }
         if (raw reads(s, first + 1i64, stop, "mapper")) { pass NIL; }
         pass relay declare_variant(s, first + 2i64, stop, t.loc);
     }
@@ -725,14 +753,14 @@ pub func:check_named = NIL(Session->:s, DeclId:d, Token:t) never fails {
         if (d.i >= s.regions[r].first_decl) { pass NIL; }
         Unnamed:rest = is (s.regions[r].kind == RegionKind.Target) : raw rest_of(s, s.regions[r], s.decls[d.i].ty) : s.regions[r].rest;
         for (int64:i in 0i64...s.region_names.count) { if (s.region_names[i].region == r && s.region_names[i].decl == d.i) { pass NIL; } }
-        if ((rest == Unnamed.Copied || rest == Unnamed.Fresh) && s.decls[d.i].home == 0i64) {
+        if ((rest == Unnamed.Copied || rest == Unnamed.Fresh) && s.decls[d.i].home == 0i64 && s.regions[r].kind != RegionKind.Target) {
             if (s.regions[r].told != d.i) { drop err(s, t.loc, TYP + 392i64, `"&{raw name_of(s, t.sym)}" is there for the whole program, so a clause has to say whether this region has its own`); }
             s.regions[r].told = d.i;
             pass NIL;
         }
         if (rest == Unnamed.None) {
             if (s.regions[r].told != d.i) {
-                drop err(s, t.loc, TYP + 392i64, `"&{raw name_of(s, t.sym)}" is from outside of this region, whose directive has "&{is (s.regions[r].kind == RegionKind.Target) : "defaultmap(none)" : "default(none)"}" and doesn't name it`);
+                drop err(s, t.loc, TYP + 392i64, `"&{raw name_of(s, t.sym)}" is from outside of this region, whose directive has "&{is (s.regions[r].kind == RegionKind.Target && !s.regions[r].acc) : "defaultmap(none)" : "default(none)"}" and doesn't name it`);
                 drop note(s, s.regions[r].loc, "that's here");
             }
             s.regions[r].told = d.i;

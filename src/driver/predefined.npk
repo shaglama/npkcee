@@ -223,6 +223,7 @@ pub func:predefined = string(Session->:s) never fails {
     if (raw s.opt.protector.eq(" sspreq")) { t = t + raw def("__SSP_ALL__", "2"); }
     if (raw s.opt.protector.eq(" sspstrong")) { t = t + raw def("__SSP_STRONG__", "3"); }
     if (s.opt.openmp) { t = t + raw def("_OPENMP", "201511"); }
+    if (s.opt.openacc) { t = t + raw def("_OPENACC", "201711"); }
     if (s.opt.optimize) { t = t + raw def("__OPTIMIZE__", "1"); } else { t = t + raw def("__NO_INLINE__", "1"); }
     pass t;
 };

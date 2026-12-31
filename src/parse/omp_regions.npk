@@ -441,6 +441,11 @@ pub func:put_target = NIL(Session->:s, Directive->:d) {
     d.parts = d.parts & ~TARGET;
     if ((d.parts & (SHARES | MASTER)) == 0i64) { relay put_private(s, d, Of.Private, false); }
     relay put_parts(s, d, TARGET);
+    if (d.acc) {
+        // -2: not on another device, whatever there is.
+        drop put(s, "} { extern void GOACC_parallel_keyed(int, void (*)(void *), unsigned long, void **, unsigned long *, unsigned short *, ...);");
+        pass raw put(s, `GOACC_parallel_keyed(-2, (void (*)(void *)) __builtin_omp_code(&{region}), 0, __builtin_omp_data(&{region}), 0, 0, 0); } }`);
+    }
     drop put(s, "} { extern void GOMP_target_ext(int, void (*)(void *), unsigned long, void *, void *, void *, unsigned, void **, void **);");
     drop put(s, `void *__omp_with_&{d.k}[] = { (void *) -130816l, `);
     if (raw has_clause(d, Of.ThreadLimit)) {

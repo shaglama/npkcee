@@ -98,7 +98,7 @@ func:variable_place = Place(Session->:s, int64:n, QT:ty) never fails {
     int64:at = 0i64;
     if (d.kind == DKind.Func) { at = raw function_address(s, n); }
     else if (d.in_rsp) { at = raw top_of_stack(s); }
-    else if (d.lasting) { at = raw global_address(s, n); }
+    else if (d.lasting) { at = is (s.regions.count > 1i64) : raw variable_slot(s, n) : raw global_address(s, n); }
     else {
         at = raw variable_slot(s, n);
         if (raw is_variable(s, d.ty)) { at = raw load_m(s, M_PTR, at, 8i64, false); }

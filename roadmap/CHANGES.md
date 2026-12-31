@@ -576,3 +576,14 @@ The documents in [research/](../research) are the plan as it was written, and st
     - All of the Linux kernel is npkcee's now: what starts it in 16 bits, and what programs of 32 bits call.
     - `tests/i386.py`: npkcee's own programs and GCC's torture tests, of which 1,676 of 1,695 go. 15,000 random functions called between npkcee's code and GCC's, and 13,000 random structs, are the same.
     - Not there: `__int128`, as with GCC, and `-fsanitize=` but with `-fsanitize-trap=`. A `__float128`, `_Decimal128` or vector on the stack of a `stdcall` function is refused, since LLVM miscounts there. MMX's vectors are passed as Clang does it, and not in MMX's registers.
+
+194. **OpenACC, and who has which variable in a region.** `-fopenacc` works, with what GCC 15 has of OpenACC 2.6 and 2.7 (`src/parse/acc.npk`).
+    - It's for the processor that the program runs on, one thread, as GCC's programs do it where there's no other device. A region becomes one of OpenMP's `target` and a loop one of `simd`. `<openacc.h>` and `<acc_prof.h>` are npkcee's own, written from the specification, with the values of GCC's libgomp, which is what the program uses.
+    - `src/parse/acc_rules.npk` has the rules: which clauses go together, which directives can be in which, whose levels a loop or a function can use, and what a list can have in it. Of GCC's 210 sources that are only compiled npkcee takes and refuses all but three as GCC does, and of its programs all go that aren't about GCC's own insides ([the list](../tests/openacc_known.txt)).
+    - `tests/openacc.py` makes random programs with regions, loops, data and reductions in each other. The first sixty found a mistake that OpenMP had as well, so `tests/openmp.py --shares` makes the same of its regions. They found these, which were *quiet*:
+        - A number that's there for the whole program, and that no clause names, is a copy in a `target` region. npkcee changed the variable itself. What a `declare target` is about, and what that begins with the address of, is still the variable.
+        - In a task in another task, a variable of the whole team was a copy, and what was done to it was lost.
+        - A static variable that's declared in the region, and complex numbers, are treated as GCC does it now.
+    - They found a mistake in GCC 15.2 too: [findings/shared_task.c](../findings/shared_task.c).
+    - `num_threads(1.5)` and its like are refused, and `-dD` shows the macros that are there from the start, as GCC and Clang do.
+195. **The first instructions of Linux.** With its own 16-bit code the kernel stopped before it said a word: a struct was copied by a call of `memcpy`, which LLVM gave its arguments on the stack, and with `-mregparm=3` they belong in registers. LLVM is told now. `-mrtd` and `-mregparm=` together are both heeded. The kernel, all of it built by npkcee, starts, and its own tests do what they do when GCC builds it.

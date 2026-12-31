@@ -58,7 +58,7 @@ func:is_made_here = bool(Session->:s, int64:d) never fails {
 // What `defaultmap` says of a variable of this type.
 pub func:rest_of = Unnamed(Session->:s, Region:g, QT:ty) never fails {
     if (raw is_pointer(s, ty)) { pass g.pointers; }
-    pass is (raw is_scalar(s, ty)) : g.numbers : g.wholes;
+    pass is (raw is_scalar(s, ty) || raw is_complex(s, ty)) : g.numbers : g.wholes;
 };
 
 // Does the region of the function `f` have a copy of `d`, which is `there` in the function around it?
@@ -76,9 +76,16 @@ func:is_copied = bool(Session->:s, int64:f, int64:d, int64:there) never fails {
         if (g.rest == Unnamed.Copied || g.rest == Unnamed.Fresh) { pass true; }
         if (g.rest != Unnamed.Usual) { pass false; }
     }
-    if (g.kind == RegionKind.Target) { pass raw is_scalar(s, s.decls[d].ty) && !(raw is_made_here(s, d)); }
+    if (g.kind == RegionKind.Target) { pass (raw is_scalar(s, s.decls[d].ty) || raw is_complex(s, s.decls[d].ty)) && !(raw is_made_here(s, d)); }
     if (!(raw is_later(g.kind))) { pass false; }
-    pass !(raw is_shared_by_all(s, f, s.decls[there].home));
+    // In a task in another one, it's about the variable whose address that has.
+    int64:from = there;
+    int64:k = s.caught.count;
+    while (k > 0i64) decreases k {                      // what a region has comes after what the one around it has
+        k -= 1i64;
+        if (s.caught[k].inner == from && s.caught[k].by_address) { from = s.caught[k].outer; }
+    }
+    pass !(raw is_shared_by_all(s, f, s.decls[from].home));
 };
 
 // Which variable it is that's called `d` for the function `f`: that one, or the copy that a region between the two has. For a task what's everybody's comes as
@@ -86,19 +93,27 @@ func:is_copied = bool(Session->:s, int64:f, int64:d, int64:there) never fails {
 #[derive(Copy)]
 pub struct:Meant = { int64:decl; bool:by_address; };
 
+func:can_be_copied = bool(Session->:s, int64:d) never fails {
+    Decl:v = s.decls[d];
+    pass v.kind == DKind.Var && v.lasting && !v.tls && (v.hints & HINT_DEVICE) == 0i64 && !(raw has_q(v.ty, Q_CONST)) && !(raw is_made_here(s, d));
+};
+
 pub func:meant_by = Meant(Session->:s, int64:f, int64:d) never fails {
     int64:home = s.decls[d].home;
-    if (home == 0i64 || home == f || f == 0i64 || home == s.decls[f].copy_of) { pass Meant{ decl: d, by_address: false }; }
+    // Of one that's there for the whole program, what's for another device can have a copy as well.
+    bool:for_all = home == 0i64 && raw can_be_copied(s, d);
+    if (f == 0i64 || !for_all && (home == 0i64 || home == f || home == s.decls[f].copy_of)) { pass Meant{ decl: d, by_address: false }; }
     Meant:there = raw meant_by(s, s.decls[f].home, d);
     int64:r = s.decls[f].region;
     if (r == 0i64) { pass there; }
     for (int64:i in 0i64...s.caught.count) { if (s.caught[i].region == r && s.caught[i].outer == there.decl) { pass Meant{ decl: s.caught[i].inner, by_address: s.caught[i].by_address }; } }
+    if (for_all && there.decl == d && (s.regions[r].kind != RegionKind.Target || d >= s.regions[r].first_decl)) { pass there; }
     bool:copied = raw is_copied(s, f, d, there.decl);
     bool:later = raw is_later(s.regions[r].kind);
-    if (!copied && !later) { pass there; }
+    if (!copied && (!later || for_all && there.decl == d)) { pass there; }
     Decl:v = s.decls[d];
     if (!copied) { v = BLANK_DECL; v.kind = DKind.Var; v.defined = true; v.loc = s.decls[d].loc; v.ty = raw pointer_to(s, raw plain(T_VOID)); }
-    v.home = f;
+    v.home = f; v.lasting = false; v.owner = 0i64; v.linkage = Linkage.None; v.link_name = NO_SYM; v.init = 0i64; v.image = 0i64;
     v.slot = 0i64; v.slot_of = 0i64; v.framed = 0i64; v.param = false; v.cleanup = NO_DECL; v.ends = 0i64; v.is_register = false; v.placed_by = 0i64;
     drop list_push(@s.decls, v);
     int64:c = s.decls.count - 1i64;
