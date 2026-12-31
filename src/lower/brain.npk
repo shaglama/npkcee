@@ -32,10 +32,33 @@ pub func:up_to_float = int64(Session->:s, int64:v) never fails {
     pass raw same_bits(s, raw op2(s, IOp.Shl, whole, bits, raw const_m(s, whole, 16u128)), raw as_many(m, M_F32));
 };
 
+// The function of libgcc that makes one of a number of the machine type `e`. LLVM calls them too, but where the rounding matters, it looks for what they give in
+// a register where it isn't.
+func:brain_from = int64(Session->:s, int64:v, int64:e) never fails {
+    List<Given>:args = raw list_init::<Given>(1i64);
+    TypeId:t = is (e == M_F32) : T_FLOAT : (is (e == M_F64) : T_DOUBLE : (is (e == M_F80) : T_X87 : T_QUAD));
+    drop list_push(@args, Given{ v: v, ty: raw plain(t) });
+    string:name = is (e == M_F32) : "__truncsfbf2" : (is (e == M_F64) : "__truncdfbf2" : (is (e == M_F80) : "__truncxfbf2" : "__trunctfbf2"));
+    pass raw libgcc_call(s, name, raw plain(T_BRAIN), @args);
+};
+
 // The nearest there is to `v`, from any other floating type. _Float16 goes by way of a float, which has all that it has.
 pub func:down_to_brain = int64(Session->:s, int64:v) never fails {
     int64:m = raw type_m(s, v);
     int64:from = is (raw elem_m(m) == M_F16) : raw op2(s, IOp.FExt, raw as_many(m, M_F32), v, 0i64) : v;
+    if (s.rounds_somewhere) {
+        int64:e = is (raw elem_m(m) == M_F16) : M_F32 : raw elem_m(m);
+        int64:lanes = raw lanes_m(m);
+        if (lanes == 0i64) { pass raw brain_from(s, from, e); }
+        int64:each = raw m_bytes(e);
+        int64:to = raw slot_address(s, raw new_slot(s, lanes * 2i64, lanes * 2i64, 0i64, 0i64));
+        int64:parts = raw in_memory(s, from);
+        for (int64:i in 0i64...lanes) {
+            int64:one = raw load_m(s, e, raw offset_m(s, parts, i * each), each, false);
+            drop store_m(s, raw offset_m(s, to, i * 2i64), raw brain_from(s, one, e), 2i64, false);
+        }
+        pass raw load_m(s, raw as_many(m, M_F16), to, lanes * 2i64, false);
+    }
     pass raw same_bits(s, raw op2(s, IOp.FTrunc, raw as_many(m, M_BF16), from, 0i64), raw as_many(m, M_F16));
 };
 

@@ -19,7 +19,7 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 
 ## Open
 
-What's known to be missing, on 26 December 2026. npkcee gives an error for what it doesn't have, but for the ones marked *quiet*.
+What's known to be missing, on 31 December 2026. npkcee gives an error for what it doesn't have, but for the ones marked *quiet*.
 
 | What | State |
 |---|---|

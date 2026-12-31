@@ -1124,7 +1124,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
         drop check_inner(s, f, decls);
         if ((raw is_sound(s)) && s.passes_on && (s.decls[f.i].acc & 8i64) == 0i64) { drop keep_tree(s, f, c.first); }
         else if ((s.decls[f.i].acc & 8i64) != 0i64) { }                    // whoever calls it calls one in another file, if there is one
-        else if (raw is_sound(s)) { drop lower_function(s, f, c.first); drop lower_copies(s); if (s.decls[f.i].clones.i != 0i64) { drop make_versions(s, f); } }
+        else if (raw is_sound(s)) { int64:from = s.copy_calls.count; drop lower_function(s, f, c.first); drop lower_copies(s, from, s.decls[f.i].home != 0i64); if (s.decls[f.i].clones.i != 0i64) { drop make_versions(s, f); } }
     }
     s.fun = NO_DECL;
     s.nest = nest;

@@ -4,7 +4,7 @@
 
 A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick). It reads C, writes LLVM IR, and LLVM 20 makes the program from that. It's for Linux on x86-64, and with `-m32` on the i386.
 
-**Experimental:** it compiles real programs and passes their tests, but it's a week old. [An audit](roadmap/AUDIT-ANSWERS.md) of its second day found seven mistakes, which are corrected. There's [a brief](roadmap/AUDIT.md) for whoever wants to look for more.
+**Experimental:** it compiles real programs and passes their tests, but it's new: its first commit is from 24 December 2026. [An audit](roadmap/AUDIT-ANSWERS.md) of its second day found seven mistakes, which are corrected. There's [a brief](roadmap/AUDIT.md) for whoever wants to look for more.
 
 ## What it has
 
@@ -29,7 +29,7 @@ build/npkcee -O2 hello.c -o hello
 ./hello
 ```
 
-The first build fetches and builds the pinned Nitpick compiler, about a minute. After that the compiler takes two to three minutes, and the command a few seconds.
+The first build fetches and builds the pinned Nitpick compiler, about two minutes. After that the compiler takes two, and the command a few seconds.
 
 `npkcee` takes the options that `gcc` and `clang` have for the same things: `-c -S -E -o -O0 … -O3 -g -I -D -U -L -l -MMD -std= -shared -static -fPIC -pthread -fopenmp` and more. So `make CC=/path/to/build/npkcee` works for many programs. With `--target=x86_64-linux-musl` it uses musl's headers and library in place of glibc's.
 
@@ -125,7 +125,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Debugging | gdb says the same of npkcee's programs as of Clang's, word for word, in [four talks](tests/debug) about lines, scopes, variables and types, one of them with a program in assembly |
 | [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads npkcee's code. Its own 436 tests in C have the right answers, but for two where [npkcee's code says more or less than Clang's](tests/nikos.py) |
 | Being stopped | INT, TERM and HUP at any moment, to npkcee alone or to all that it runs: [no folder, no program and no half of a file](tests/stopping.py) is left |
-| Broken C | 2,806 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
+| Broken C | 2,845 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 | Date and time | `__TIMESTAMP__` is right at [278,000 times](tests/clock.py) from 1901 to 2242, in 1,198 time zones, by as many random rules and with as many made-up files: it's what the C library says |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.

@@ -18,7 +18,7 @@ ROOM = 8            # what's counted in one call
 # These take the process apart, or need a place that was made ready.
 NOT_THESE = re.compile(r"longjmp|eh_return|unwind|va_arg_pack|va_start|va_end|va_copy|init_trampoline|adjust_tramp|nonlocal|update_setjmp|setjmp_|init_descr|adjust_descr|apply|"
                        r"profile_func|asan|tsan|ubsan|hwasan|memtag|GOMP|goacc|acc_|omp_|__builtin_ia32|__builtin___emutls|coro|gcov|cilk|chkp|_fork$|execv|execl|HARDEN|hardcfr|heap_|"
-                       r"eh_|next_arg|saveregs|args_info|dwarf|init_heap|stack_restore|nested_ptr|gcc_nested|_sync_synch|cxa|Unwind|strub|tm_|_ITM|return$|preserve_access|isqrt|cexpi|_eq$|f16b$")
+                       r"eh_|next_arg|saveregs|args_info|dwarf|init_heap|stack_restore|nested_ptr|gcc_nested|_sync_synch|cxa|Unwind|strub|tm_|_ITM|return$|preserve_access|isqrt|cexpi|_eq$")
 # npkcee says that a constant has to be there where GCC only finds out if the result is used. And neither has functions that the library hasn't.
 WANTED = re.compile("has to be|not in the library|goes from 0 to 1")
 # What's expected is only there for the optimizer, and GCC and Clang forget it when the value is a constant. npkcee does what it says, as for any argument.

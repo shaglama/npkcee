@@ -77,13 +77,14 @@ if ! unshare -Urm mount -t tmpfs none /mnt 2> /dev/null && [[ "$SKIP_APT" != 1 ]
 fi
 unshare -Urm mount -t tmpfs none /mnt || die "there's no mounting in a user namespace, and tests/command.py would skip its full disks"
 
-# 3. The Nitpick compiler, by the repository's own script: from the cache, or built from source in about a minute
+# 3. The Nitpick compiler, by the repository's own script: from the cache, or built from source in about two minutes
 pin() { sed -n "s/^$1=//p" scripts/common.sh; }
 scripts/toolchain.sh
 [[ "$(git -C .nitpick rev-parse HEAD)" == "$(pin NITPICK_COMMIT)" ]] || die ".nitpick isn't at $(pin NITPICK_COMMIT)"
 unchanged .nitpick
 check_sha .nitpick/build/npkc.ll "$(pin NITPICK_IR_SHA256)"
 check_sha .nitpick/build/npkc "$NPKC_SHA256"
+check_sha .nitpick/build/npkc.fast "$NPKC_FAST_SHA256"
 check_sha .nitpick/build/npkrt.o "$NPKRT_O_SHA256"
 # The cache can do without what only the build of the compiler needed. (A link leads to somebody's own checkout.)
 [[ -L .nitpick ]] || rm -f .nitpick/build/builder .nitpick/build/builder.o .nitpick/build/npkc.o
