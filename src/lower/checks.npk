@@ -248,7 +248,8 @@ func:length_at = int64(Session->:s, ExprId:e, QT->:whole) never fails {
         pass raw load_m(s, M_I64, raw variable_slot(s, keeper), 8i64, false);
     }
     if (len < 0i64) { pass 0i64; }
-    if (!inner && raw may_be_longer(s, <-whole, s.opt.strict_ends) && raw may_go_on(s, v)) { pass 0i64; }
+    int64:own = is (s.exprs[v.i].op == EOp.Member) : s.members[s.exprs[v.i].n].ends : 0i64;
+    if (!inner && raw may_be_longer(s, <-whole, is (own > 0i64) : own - 1i64 : s.opt.strict_ends) && raw may_go_on(s, v)) { pass 0i64; }
     pass raw number_m(s, M_I64, len);
 };
 

@@ -29,6 +29,7 @@ use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "../source/source_map.npk".*;
 use "./bit_builtins.npk".*;
+use "./clang_builtins.npk".*;
 use "./declarator.npk".*;
 use "./expression.npk".*;
 use "./scope.npk".*;
@@ -48,7 +49,7 @@ func:name_full = NIL(Session->:s, string:name, Builtin:b) never fails {
 };
 
 // H _Float16, Q __float128, h _Float16 *, q __float128 *, W long long, v nothing, i int, l long, z size_t, u unsigned, U unsigned long, p void *, P const void *,
-// V va_list, s char *, S const char *, d double, f float, L long double, I int *, D double *, F float *, M long double *, C G X k K _Complex double, float, long double, _Float16 and __float128, `.` the rest
+// V va_list, s char *, S const char *, w wchar_t, Y wchar_t *, N const wchar_t *, d double, f float, L long double, I int *, D double *, F float *, M long double *, C G X k K _Complex double, float, long double, _Float16 and __float128, `.` the rest
 func:library = NIL(Session->:s, string:name, string:kinds) never fails { pass raw library_as(s, name, name, kinds); };
 
 // The builtin `name`, which the library calls something else.
@@ -103,6 +104,7 @@ func:more_library = NIL(Session->:s) never fails {
     drop library(s, "__clear_cache", "vpp");
     drop library(s, "__memcpy_chk", "ppPzz"); drop library(s, "__memmove_chk", "ppPzz"); drop library(s, "__mempcpy_chk", "ppPzz"); drop library(s, "__memset_chk", "ppizz");
     drop library(s, "__strcpy_chk", "ssSz"); drop library(s, "__stpcpy_chk", "ssSz"); drop library(s, "__strcat_chk", "ssSz");
+    drop library(s, "__strlcpy_chk", "zsSzz"); drop library(s, "__strlcat_chk", "zsSzz"); drop library(s, "sincosf128", "vQqq");
     drop library(s, "__strncpy_chk", "ssSzz"); drop library(s, "__stpncpy_chk", "ssSzz"); drop library(s, "__strncat_chk", "ssSzz");
     drop library(s, "__sprintf_chk", "isizS."); drop library(s, "__snprintf_chk", "iszizS."); drop library(s, "__vsprintf_chk", "isizSV"); drop library(s, "__vsnprintf_chk", "iszizSV");
     drop library(s, "__printf_chk", "iiS."); drop library(s, "__fprintf_chk", "ipiS."); drop library(s, "__vprintf_chk", "iiSV"); drop library(s, "__vfprintf_chk", "ipiSV");
@@ -368,6 +370,7 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop more_library(s);
     drop sized_atomics(s);
     drop rest_of_them(s);
+    drop fill_clangs(s);
     drop library(s, "remquo", "dddI"); drop library(s, "remquof", "fffI"); drop library(s, "remquol", "LLLI"); drop library(s, "imaxabs", "ll"); drop library(s, "_Exit", "vi");
     drop library_as(s, "iseqsig", "__iseqsig", "idd");
     string[2]:bessel = [ "jn", "yn" ];
@@ -377,6 +380,10 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     drop library(s, "nexttoward", "ddL"); drop library(s, "nexttowardf", "ffL"); drop library(s, "nexttowardl", "LLL");
     drop library(s, "scalb", "ddd"); drop library(s, "scalbf", "fff"); drop library(s, "scalbl", "LLL");
     drop library(s, "towlower", "uu"); drop library(s, "towupper", "uu");
+    drop library(s, "wcschr", "YNw"); drop library(s, "wcscmp", "iNN"); drop library(s, "wcslen", "zN"); drop library(s, "wcsncmp", "iNNz"); drop library(s, "wmemchr", "YNwz");
+    drop library(s, "wmemcmp", "iNNz"); drop library(s, "wmemcpy", "YYNz"); drop library(s, "wmemmove", "YYNz");
+    string[2]:ends_of = [ "fmaximum_num", "fminimum_num" ];
+    for (int64:i in 0i64...2i64) { drop library(s, ends_of[i] + "", "ddd"); drop library(s, ends_of[i] + "f", "fff"); drop library(s, ends_of[i] + "l", "LLL"); drop library(s, ends_of[i] + "f128", "QQQ"); }
     drop library(s, "scanf", "iS."); drop library(s, "sscanf", "iSS."); drop library(s, "fscanf", "ipS."); drop library(s, "vscanf", "iSV"); drop library(s, "vsscanf", "iSSV");
     drop library(s, "vfscanf", "ipSV"); drop library(s, "strftime", "zszSP");
     pass NIL;
@@ -390,10 +397,10 @@ pub func:fill_named_types = NIL(Session->:s) never fails {
     RecordId:r = raw new_record(s, raw intern(s, "__va_list_tag"), false, false, NO_LOC);
     int64:first = s.members.count;
     QT:p = raw pointer_to(s, raw plain(T_VOID));
-    drop list_push(@s.members, Member{ name: raw intern(s, "gp_offset"), ty: raw plain(T_UINT), offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
-    drop list_push(@s.members, Member{ name: raw intern(s, "fp_offset"), ty: raw plain(T_UINT), offset: 4i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
-    drop list_push(@s.members, Member{ name: raw intern(s, "overflow_arg_area"), ty: p, offset: 8i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
-    drop list_push(@s.members, Member{ name: raw intern(s, "reg_save_area"), ty: p, offset: 16i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
+    drop list_push(@s.members, Member{ name: raw intern(s, "gp_offset"), ty: raw plain(T_UINT), offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL, ends: 0i64 });
+    drop list_push(@s.members, Member{ name: raw intern(s, "fp_offset"), ty: raw plain(T_UINT), offset: 4i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL, ends: 0i64 });
+    drop list_push(@s.members, Member{ name: raw intern(s, "overflow_arg_area"), ty: p, offset: 8i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL, ends: 0i64 });
+    drop list_push(@s.members, Member{ name: raw intern(s, "reg_save_area"), ty: p, offset: 16i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL, ends: 0i64 });
     s.records[r.i].first = first;
     s.records[r.i].count = 4i64;
     s.records[r.i].complete = true;
@@ -429,6 +436,7 @@ func:type_for = QT(Session->:s, uint8:c) never fails {
         (112u8) { pass raw pointer_to(s, raw plain(T_VOID)); }, (80u8) { pass raw pointer_to(s, QT{ t: T_VOID, q: Q_CONST }); },
         (86u8) { pass raw pointer_to(s, raw plain(is (raw list_is_pointer(s)) : T_CHAR : s.va_tag)); },
         (67u8) { pass raw complex_of(s, raw plain(T_DOUBLE)); }, (71u8) { pass raw complex_of(s, raw plain(T_FLOAT)); }, (88u8) { pass raw complex_of(s, raw plain(T_LDOUBLE)); },
+        (119u8) { pass raw plain(raw t_wchar(s)); }, (89u8) { pass raw pointer_to(s, raw plain(raw t_wchar(s))); }, (78u8) { pass raw pointer_to(s, QT{ t: raw t_wchar(s), q: Q_CONST }); },
         (107u8) { pass raw complex_of(s, raw plain(T_HALF)); }, (75u8) { pass raw complex_of(s, raw plain(T_QUAD)); },
         (115u8) { pass raw pointer_to(s, raw plain(T_CHAR)); }, (83u8) { pass raw pointer_to(s, QT{ t: T_CHAR, q: Q_CONST }); },
         (104u8) { pass raw pointer_to(s, raw plain(T_HALF)); }, (113u8) { pass raw pointer_to(s, raw plain(T_QUAD)); },
@@ -582,7 +590,7 @@ pub func:library_function = DeclId(Session->:s, SymId:builtin, Loc:loc) never fa
 };
 
 // __builtin_strcpy is the library's own, and not what this file may have under the name `strcpy`.
-func:library_node = ExprId(Session->:s, SymId:builtin, Loc:loc) never fails {
+pub func:library_node = ExprId(Session->:s, SymId:builtin, Loc:loc) never fails {
     ExprId:e = raw function_node(s, raw library_function(s, builtin, loc), loc);
     s.exprs[e.i].count = 1i64;
     pass e;
@@ -646,7 +654,7 @@ pub func:va_list_argument = ExprId(Session->:s) {
     pass raw check_va_list(s, raw value_of(s, e));
 };
 
-func:converted = NIL(Session->:s, List<ExprId>->:args, int64:i, QT:to) never fails {
+pub func:converted = NIL(Session->:s, List<ExprId>->:args, int64:i, QT:to) never fails {
     ExprId:e = raw assign_to(s, (<-args)[i], to, "an argument");
     (<-args)[i] = e;
     pass NIL;
@@ -968,7 +976,12 @@ func:atomic_call = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:cou
     drop list_truncate(args, count);
     QT:to = raw type_of(s, (<-args)[0i64]);
     // Steps that change it can be on a _BitInt of any size. The others need one of the processor's.
-    bool:wide = changes && raw is_pointer(s, to) && raw kind_of(s, raw elem_of(s, to)) == TKind.BitInt;
+    bool:larger = b == Builtin.AtomicFetchMax || b == Builtin.AtomicFetchMin || b == Builtin.AtomicMaxFetch || b == Builtin.AtomicMinFetch;
+    if (larger && raw is_pointer(s, to) && !(raw is_integer(s, raw elem_of(s, to)))) {
+        drop err(s, loc, TYP + 165i64, `this is for whole numbers, and not for a "&{raw type_text(s, raw elem_of(s, to))}"`);
+        fail BadArguments;
+    }
+    bool:wide = changes && !larger && raw is_pointer(s, to) && raw kind_of(s, raw elem_of(s, to)) == TKind.BitInt;
     QT:ty = relay atomic_target(s, args, wide, loc);
     drop doubt_written(s, b, (<-args)[0i64], loc);
     if (changes && raw number_kind(s, ty) == TKind.Bool) {
@@ -1301,7 +1314,7 @@ func:with_effects = ExprId(Session->:s, ExprId:aside, ExprId:e, Loc:loc) never f
     pass is (raw is_quiet(s, aside)) : e : raw add_expr(s, raw node(EOp.Comma, raw type_of(s, e), aside, e, loc));
 };
 
-func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args, Loc:loc) {
+pub func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args, Loc:loc) {
     Builtin:b = raw meant(s, asked);
     QT:none = raw plain(T_VOID);
     QT:p = raw pointer_to(s, none);
@@ -1767,7 +1780,8 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         (Builtin.AtomicLoadN) { drop doubt_orders(s, b, args, loc); pass relay atomic_call(s, b, args, 2i64, 0i64, NO_QT, loc); },
         (Builtin.AtomicStoreN) { drop doubt_orders(s, b, args, loc); pass relay atomic_call(s, b, args, 3i64, 1i64, none, loc); },
         (Builtin.AtomicExchangeN, Builtin.AtomicFetchAdd, Builtin.AtomicFetchSub, Builtin.AtomicFetchAnd, Builtin.AtomicFetchOr, Builtin.AtomicFetchXor,
-         Builtin.AtomicAddFetch, Builtin.AtomicSubFetch, Builtin.AtomicAndFetch, Builtin.AtomicOrFetch, Builtin.AtomicXorFetch, Builtin.AtomicFetchNand, Builtin.AtomicNandFetch) {
+         Builtin.AtomicAddFetch, Builtin.AtomicSubFetch, Builtin.AtomicAndFetch, Builtin.AtomicOrFetch, Builtin.AtomicXorFetch, Builtin.AtomicFetchNand, Builtin.AtomicNandFetch,
+         Builtin.AtomicFetchMax, Builtin.AtomicFetchMin, Builtin.AtomicMaxFetch, Builtin.AtomicMinFetch) {
             drop doubt_orders(s, b, args, loc);
             pass relay atomic_call(s, b, args, 3i64, 1i64, NO_QT, loc);
         },
@@ -1828,7 +1842,8 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             if (e.i != 0i64) { pass e; }
             pass raw library_value(s, raw call_with(s, raw library_node(s, name, loc), args, loc));
         },
-        (Builtin.None, Builtin.ConvertVector) { fail Syntax; }
+        (Builtin.Clangs) { pass relay clang_call(s, name, args, loc); },
+        (Builtin.None, Builtin.ConvertVector, Builtin.Named, Builtin.FpClass, Builtin.CopyHere, Builtin.FillHere, Builtin.PastCache) { fail Syntax; }
     }
     fail Syntax;
 };
@@ -1926,6 +1941,12 @@ pub func:builtin_name = ExprId(Session->:s, Token:t) {
         TKind:k = raw kind_of(s, ty);
         int64:n = is (k == TKind.Enum) : 3i64 : (is (k == TKind.Bool) : 4i64 : (is (raw is_function(s, ty)) : 10i64 : (is (raw is_array(s, ty)) : 14i64 : raw classify(s, ty))));
         pass raw int_of(s, n, T_INT, t.loc);
+    }
+    if (b == Builtin.Clangs) {
+        Result<ExprId>:e = clang_word(s, t.sym, t.loc);
+        if (e.is_error) { fail Syntax; }
+        ExprId:one = e ?! Syntax;
+        if (one.i != 0i64) { pass one; }
     }
     List<ExprId>:args = raw list_init::<ExprId>(4i64);
     relay arguments(s, @args);

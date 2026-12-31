@@ -286,7 +286,8 @@ pub func:two_name = string(IOp:op) never fails {
 func:rmw_name = string(Intrin:i) never fails {
     pick (i) {
         (Intrin.FetchAdd) { pass "add"; }, (Intrin.FetchSub) { pass "sub"; }, (Intrin.FetchAnd) { pass "and"; }, (Intrin.FetchOr) { pass "or"; },
-        (Intrin.FetchXor) { pass "xor"; }, (Intrin.FetchNand) { pass "nand"; }, (*) { pass "xchg"; }
+        (Intrin.FetchXor) { pass "xor"; }, (Intrin.FetchNand) { pass "nand"; },
+        (Intrin.FetchMax) { pass "max"; }, (Intrin.FetchMin) { pass "min"; }, (Intrin.FetchUMax) { pass "umax"; }, (Intrin.FetchUMin) { pass "umin"; }, (*) { pass "xchg"; }
     }
 };
 
@@ -314,12 +315,34 @@ func:clear_directly = string(Session->:s, int64:n, Ins:x) never fails {
     pass t;
 };
 
+// The end of such a function's name: i32, f64 or v4f32.
+func:ending = string(int64:m) never fails {
+    int64:elem = raw elem_m(m);
+    string:one = is (raw is_float_m(elem)) : raw float_suffix(elem) + "" : raw machine_name(elem) + "";
+    pass is (raw lanes_m(m) > 0i64) : `v&{raw lanes_m(m)}` + one : one + "";
+};
+
+func:named_call = string(Session->:s, Ins:x) never fails {
+    string:name = raw name_of(s, SymId{ i: x.m }) + "";
+    string:t = raw machine_name(x.ty);
+    if (raw name.eq("frem")) { pass `frem &{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; }
+    string:last = is (x.a == 0i64 || raw name.eq("set.rounding")) : "" : "." + raw ending(s.cir.ins[x.a].ty);
+    string:all = is (x.a == 0i64) : "" : raw typed(s, x.a);
+    if (x.b != 0i64) { all = all + ", " + raw typed(s, x.b); }
+    if (x.c != 0i64) { all = all + ", " + raw typed(s, x.c); }
+    if (raw name.eq("abs")) { all = all + ", i1 false"; }           // of the lowest number there is, that's itself
+    pass `call &{t} @llvm.&{name}&{last}(&{all})`;
+};
+
 func:intrinsic_text = string(Session->:s, Ins:x) never fails {
     string:t = raw machine_name(x.ty);
     string:a = is (x.a != 0i64) : raw typed(s, x.a) : "";
     string:f = is (raw is_float_m(x.ty)) : raw float_suffix(x.ty) : "";
     pick (x.which) {
         (Intrin.VaStart) { pass `call void @llvm.va_start.p0(&{a})`; },
+        (Intrin.Named) { pass raw named_call(s, x); },
+        (Intrin.CopyHere) { pass `call void @llvm.memcpy.inline.p0.p0.i64(&{a}, &{raw typed(s, x.b)}, i64 &{x.n}, i1 false)`; },
+        (Intrin.FillHere) { pass `call void @llvm.memset.inline.p0.i64(&{a}, &{raw typed(s, x.b)}, i64 &{x.n}, i1 false)`; },
         (Intrin.LifeStart) { pass `call void @llvm.lifetime.start.p0(i64 &{x.n}, &{a})`; },
         (Intrin.LifeEnd) { pass `call void @llvm.lifetime.end.p0(i64 &{x.n}, &{a})`; },
         (Intrin.VaEnd) { pass `call void @llvm.va_end.p0(&{a})`; },
@@ -489,11 +512,11 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         (IOp.None, IOp.Const, IOp.BigConst, IOp.Null, IOp.Global, IOp.StrAddr, IOp.SlotAddr, IOp.Param, IOp.LabelAddr) { pass NIL; },
         (IOp.Load) {
             bool:shared = x.order != Order.None;
-            t = "load " + (is (shared) : "atomic " : "") + vol + `&{raw machine_name(x.ty)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}`;
+            t = "load " + (is (shared) : "atomic " : "") + vol + `&{raw machine_name(x.ty)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}` + (is (x.wraps) : ", !nontemporal !{i32 1}" : "");
         },
         (IOp.Store) {
             bool:shared = x.order != Order.None;
-            t = "store " + (is (shared) : "atomic " : "") + vol + `&{raw typed(s, x.b)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}`;
+            t = "store " + (is (shared) : "atomic " : "") + vol + `&{raw typed(s, x.b)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}` + (is (x.wraps) : ", !nontemporal !{i32 1}" : "");
         },
         (IOp.Copy) { t = `call void @llvm.memcpy.&{raw space_name(s, x.a)}.&{raw space_name(s, x.b)}.i64(&{raw kind_word(s, x.a)} align &{x.m} &{raw operand(s, x.a)}, &{raw kind_word(s, x.b)} align &{x.m} &{raw operand(s, x.b)}, i64 &{x.n}, i1 &{x.is_volatile})`; },
         (IOp.Clear) { t = `call void @llvm.memset.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, i8 &{raw constant_text(M_I8, x.v)}, i64 &{is (x.b != 0i64) : raw operand(s, x.b) : `&{x.n}`}, i1 &{x.is_volatile})`;
@@ -660,6 +683,7 @@ pub func:hint_words = string(Session->:s, Decl:d, bool:here) never fails {
     if ((d.hints & HINT_NO_CF) != 0i64) { t = t + " nocf_check"; }
     if ((d.hints & HINT_REALIGN) != 0i64 && here) { t = t + ` "stackrealign"`; }
     if ((d.hints & HINT_SAVES) != 0i64) { t = t + ` "no_caller_saved_registers"`; }
+    if ((d.hints & HINT_SAVES_NONE) != 0i64) { t = t + ` "no_callee_saved_registers"`; }
     if ((d.hints & HINT_NO_OPT) != 0i64 && here && !d.inline_always) { t = t + " optnone"; }
     pass t;
 };

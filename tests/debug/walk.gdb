@@ -22,6 +22,8 @@ ptype struct Node
 ptype f
 ptype word
 whatis word
+whatis many::never
+print sizeof(many::never)
 print word
 print head
 print &head.u

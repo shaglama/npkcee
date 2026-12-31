@@ -16,6 +16,7 @@ static int total(struct Node *n, int depth) {
     return sum;
 }
 static double many(int n, ...) {
+    static short never[3][5];               /* it isn't there, but what it is can be asked */
     va_list ap;
     double s = 0;
     va_start(ap, n);

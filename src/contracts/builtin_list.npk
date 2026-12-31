@@ -29,5 +29,9 @@ pub enum:Builtin = {
     WithChain; ThreadPointer; FrameEnd; UnwindInit; EhReturn; EhRegister; StackColumn; RegisterSizes; ExtendPointer;         // what an unwinder is written with
     InfOf; NanOf; NansOf; FabsOf; CopysignOf;           // of the type that the end of the name says: f128, f16, q
     OmpCode; OmpData; OmpSize; OmpAlign; OmpPart; OmpWhole;                // of a region: lower/regions.npk
+    // Clang's: parse/clang_builtins.npk
+    Clangs;             // one that's made of others, or of the next two
+    Named;              // LLVM's function whose name is the symbol `v`
+    FpClass; CopyHere; FillHere; PastCache; AtomicFetchMax; AtomicFetchMin; AtomicMaxFetch; AtomicMinFetch;
     Library;            // __builtin_memcpy and its like: the library's function without the prefix
 };

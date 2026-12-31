@@ -53,11 +53,12 @@ pub struct:Attrs = {
     bool:old_way;       // only __attribute__ is read now: after a struct's `}` the others are about this use of it
     SymId:counted;      // counted_by(NAME)
     Loc:counted_at;
+    int64:ends;         // strict_flex_array(N): N + 1, or 0
     Loc:loc;
 };
 
 pub func:no_attrs = Attrs() never fails {
-    pass Attrs{ functions_only: false, standard: NO_SYM, of_type: 0i64, old_way: false, mode_floats: false, mode_complex: false, d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, anywhere: false, order: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
+    pass Attrs{ functions_only: false, standard: NO_SYM, of_type: 0i64, old_way: false, mode_floats: false, mode_complex: false, d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, anywhere: false, order: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, ends: 0i64, loc: NO_LOC };
 };
 
 // The sorts of things that attributes are given to, in the order of the bits in the table.
@@ -564,6 +565,13 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
             a.counted = relay expect_name(s, "the name of a member");
             pass relay expect(s, Tok.RParen, `")"`);
         },
+        (Word.StrictEnd) {
+            int64:n = relay number_argument(s, 0i64);
+            if (n < 0i64 || n > 3i64) { drop err(s, name.loc, TYP + 52i64, `"strict_flex_array" goes from 0 to 3, and this is &{n}`); pass NIL; }
+            a.ends = n + 1i64;
+            pass NIL;
+        },
+        (Word.NotNullIf) { pass relay unless_none(s, a, name.loc); },
         (Word.Deprecated) {
             a.d.deprecated = true;
             if (raw at(s, Tok.LParen)) { a.d.advice = relay string_argument(s); }
@@ -633,7 +641,8 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
         (Word.Const, Word.Artificial, Word.KnownAttribute) { if (w == Word.Const) { a.d.hints = a.d.hints | HINT_CONST; } },
         (*) {
             if (name.kind == Tok.KwConst) { a.d.hints = a.d.hints | HINT_CONST; }
-            if (name.kind != Tok.KwConst && name.kind != Tok.KwInline && (standard || !(raw is_unheard(s, vendor, name.sym)))) {
+            if (name.kind == Tok.KwVolatile) { a.d.noreturn = true; }               // which GCC had before it had `noreturn`
+            if (name.kind != Tok.KwConst && name.kind != Tok.KwVolatile && name.kind != Tok.KwInline && (standard || !(raw is_unheard(s, vendor, name.sym)))) {
                 string:whose = is (vendor.i == 0i64) : "" : raw name_of(s, vendor) + "::";
                 drop warn(s, name.loc, TYP + 52i64, `npkcee doesn't know the attribute "&{whose}&{raw name_of(s, name.sym)}", and does nothing with it`);
             }
@@ -807,6 +816,7 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     if (from.vector != 0i64) { to.vector = from.vector; to.loc = from.loc; }
     if (from.cleanup.i != 0i64) { to.cleanup = from.cleanup; }
     if (from.counted.i != 0i64) { to.counted = from.counted; to.counted_at = from.counted_at; }
+    if (from.ends != 0i64) { to.ends = from.ends; }
     pass NIL;
 };
 

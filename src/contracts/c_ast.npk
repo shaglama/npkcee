@@ -291,7 +291,7 @@ pub enum:Visibility = { Unsaid; Default; Hidden; Protected; Internal; };
 // Decl.hints
 // What an attribute promises of a function's parameters: see parse/numbered.npk.
 #[derive(Copy)]
-pub enum:Promise = { Reads; Writes; Changes; Ignores; NotNull; Aligns; Ends; Descriptor; Passes; Prints; Stops; Room; FullRoom; RoomBy; FreedBy; };
+pub enum:Promise = { Reads; Writes; Changes; Ignores; NotNull; NotNullIf; Aligns; Ends; Descriptor; Passes; Prints; Stops; Room; FullRoom; RoomBy; FreedBy; };
 #[derive(Copy)]
 pub struct:Promised = { Promise:says; int64:n; int64:m; Loc:loc; int64:next; };         // `next` is another one of the same declaration, or -1
 
@@ -318,6 +318,7 @@ pub fixed int64:HINT_FLAGS = 16384i64;          // of an enum, `flag_enum`: its 
 pub fixed int64:HINT_INTERRUPT = 32768i64;
 pub fixed int64:HINT_NO_INIT = 65536i64;        // of a variable, `noinit` and `persistent`: a section of their own
 pub fixed int64:HINT_PERSISTENT = 131072i64;
+pub fixed int64:HINT_SAVES_NONE = 524288i64;    // `no_callee_saved_registers`: whoever calls it keeps what it needs
 pub fixed int64:HINT_DEVICE = 262144i64;        // OpenMP's `declare target`: another device has it as well, and a region doesn't get a copy
 
 #[derive(Copy)]

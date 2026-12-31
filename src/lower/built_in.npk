@@ -18,6 +18,7 @@ use "../sema/room.npk".*;
 use "../sema/softfloat.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
+use "../source/intern.npk".*;
 use "./bit_work.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
@@ -324,6 +325,8 @@ func:step_for = Intrin(Builtin:b) pure never fails {
         (Builtin.SyncFetchOr, Builtin.SyncOrFetch, Builtin.AtomicFetchOr, Builtin.AtomicOrFetch) { pass Intrin.FetchOr; },
         (Builtin.SyncFetchXor, Builtin.SyncXorFetch, Builtin.AtomicFetchXor, Builtin.AtomicXorFetch) { pass Intrin.FetchXor; },
         (Builtin.SyncFetchNand, Builtin.SyncNandFetch, Builtin.AtomicFetchNand, Builtin.AtomicNandFetch) { pass Intrin.FetchNand; },
+        (Builtin.AtomicFetchMax, Builtin.AtomicMaxFetch) { pass Intrin.FetchMax; },
+        (Builtin.AtomicFetchMin, Builtin.AtomicMinFetch) { pass Intrin.FetchMin; },
         (*) { pass Intrin.Xchg; }
     }
 };
@@ -332,7 +335,7 @@ func:gives_new = bool(Builtin:b) pure never fails {
     pick (b) {
         (Builtin.SyncAddFetch, Builtin.SyncSubFetch, Builtin.SyncAndFetch, Builtin.SyncOrFetch, Builtin.SyncXorFetch,
          Builtin.AtomicAddFetch, Builtin.AtomicSubFetch, Builtin.AtomicAndFetch, Builtin.AtomicOrFetch, Builtin.AtomicXorFetch,
-         Builtin.SyncNandFetch, Builtin.AtomicNandFetch) { pass true; },
+         Builtin.SyncNandFetch, Builtin.AtomicNandFetch, Builtin.AtomicMaxFetch, Builtin.AtomicMinFetch) { pass true; },
         (*) { pass false; }
     }
 };
@@ -460,6 +463,15 @@ func:at_once = int64(Session->:s, Expr:x) never fails {
     if (raw type_m(s, v) != m) { v = raw resized(s, v, m, false); }
     if (x.bi == Builtin.SyncLockTest) { o = Order.Acquire; }
     Intrin:which = raw step_for(x.bi);
+    bool:uns = raw is_unsigned(s, ty);
+    if (which == Intrin.FetchMax || which == Intrin.FetchMin) {
+        bool:most = which == Intrin.FetchMax;
+        if (uns) { which = is (most) : Intrin.FetchUMax : Intrin.FetchUMin; }
+        int64:before = raw exchange(s, which, at, v, o);
+        if (!(raw gives_new(x.bi))) { pass raw from_whole(s, before, t); }
+        int64:larger = raw compare_m(s, is (uns) : Test.Ugt : Test.Sgt, before, v);
+        pass raw from_whole(s, is (most) : raw select_m(s, larger, before, v) : raw select_m(s, larger, v, before), t);
+    }
     int64:was = raw exchange(s, which, at, v, o);
     if (raw gives_new(x.bi)) {
         Ins:i = raw step(raw step_op(which), m, was, v);
@@ -585,6 +597,39 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
             if (raw wants(s, SAN_LENGTH)) { drop check_length(s, n, raw type_of(s, s.elist[x.n]), x.loc); }
             pass n;
         },
+        (Builtin.Named) {
+            int64:a = is (x.count > 0i64) : raw arg(s, x, 0i64) : 0i64;
+            int64:b = is (x.count > 1i64) : raw arg(s, x, 1i64) : 0i64;
+            Ins:i = raw step(IOp.Intrinsic, is (raw is_void(s, x.ty)) : M_NONE : raw machine(s, x.ty), a, b);
+            i.c = is (x.count > 2i64) : raw arg(s, x, 2i64) : 0i64;
+            i.which = Intrin.Named;
+            i.m = x.v =>! int64;
+            pass raw add(s, i);
+        },
+        (Builtin.FpClass) {
+            Ins:i = raw step(IOp.Intrinsic, M_I1, raw arg(s, x, 0i64), raw arg(s, x, 1i64));
+            i.which = Intrin.Named;
+            i.m = (raw intern(s, "is.fpclass")).i;
+            pass raw as_int(s, raw add(s, i), M_I32);
+        },
+        (Builtin.CopyHere, Builtin.FillHere) {
+            Ins:i = raw step(IOp.Intrinsic, M_NONE, raw arg(s, x, 0i64), raw arg(s, x, 1i64));
+            i.which = is (x.bi == Builtin.CopyHere) : Intrin.CopyHere : Intrin.FillHere;
+            if (x.bi == Builtin.FillHere) { i.b = raw resized(s, i.b, M_I8, true); }
+            i.n = raw small_value(s, s.elist[x.n + 2i64]);
+            discard(raw add(s, i));
+        },
+        (Builtin.PastCache) {
+            QT:ty = raw plain(x.ty2);
+            int64:m = raw machine(s, ty);
+            int64:v = is (x.count == 2i64) : raw arg(s, x, 0i64) : 0i64;
+            int64:at = raw arg(s, x, x.count - 1i64);
+            Ins:i = raw step(is (x.count == 2i64) : IOp.Store : IOp.Load, is (x.count == 2i64) : M_NONE : m, at, v);
+            i.n = raw align_of(s, ty);
+            i.wraps = true;
+            int64:got = raw add(s, i);
+            pass is (x.count == 2i64) : 0i64 : got;
+        },
         (Builtin.TimeStamp) { pass raw intrinsic(s, Intrin.TimeStamp, M_I64, 0i64, 0i64, 0i64); },
         (Builtin.DebugTrap) { discard(raw intrinsic(s, Intrin.DebugTrap, M_NONE, 0i64, 0i64, 0i64)); },
         (Builtin.Pause) { discard(raw intrinsic(s, Intrin.Pause, M_NONE, 0i64, 0i64, 0i64)); },
@@ -693,12 +738,12 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
         (Builtin.Alloca) {
             Ins:i = raw step(IOp.Alloca, M_PTR, raw arg(s, x, 0i64), 0i64);
             i.n = 16i64;
-            pass raw filled_room(s, i);
+            pass is (x.v == 1u128) : raw add(s, i) : raw filled_room(s, i);
         },
         (Builtin.AllocaAligned) {
             Ins:i = raw step(IOp.Alloca, M_PTR, raw arg(s, x, 0i64), 0i64);
             i.n = (s.exprs[s.elist[x.n + 1i64].i].v / 8u128) =>! int64;
-            pass raw filled_room(s, i);
+            pass is (x.v == 1u128) : raw add(s, i) : raw filled_room(s, i);
         },
         (Builtin.OmpCode, Builtin.OmpData, Builtin.OmpSize, Builtin.OmpAlign, Builtin.OmpPart) { pass raw region_value(s, x); },
         (Builtin.StackSave) { pass raw op2(s, IOp.StackSave, M_PTR, 0i64, 0i64); },

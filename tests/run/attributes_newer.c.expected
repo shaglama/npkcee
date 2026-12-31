@@ -1,0 +1,17 @@
+const 1
+volatile 1
+access 1
+ms_abi 1
+strict_flex_array 1
+nonnull_if_nonzero 1
+no_callee_saved_registers 1
+no_caller_saved_registers 1
+counted_by 1
+__packed__ 1
+transaction_safe 1
+nothing_of_the_kind 0
+gnu::packed 1
+-1 4 -1 -1 16 -1
+366
+6 0
+leaves 0

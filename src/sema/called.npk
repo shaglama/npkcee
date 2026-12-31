@@ -21,7 +21,22 @@ use "./types.npk".*;
 
 fixed string:NOT_NULL = " nonnull format all ";
 
+// nonnull_if_nonzero(P, N): no null pointer where the other argument is known not to be 0.
+func:nulls_with_some = NIL(Session->:s, Decl:d, Expr:call) never fails {
+    int64:i = d.promises;
+    while (i >= 0i64) unbounded {                       // the chain ends
+        Promised:p = s.promises[i];
+        i = p.next;
+        if (p.says != Promise.NotNullIf || p.n < 1i64 || p.m < 1i64 || p.n > call.count || p.m > call.count) { continue; }
+        ExprId:many = s.elist[call.n + p.m - 1i64];
+        if (!(raw is_int(s, many)) || s.exprs[many.i].v == 0u128 || !(raw is_null_here(s, s.elist[call.n + p.n - 1i64]))) { continue; }
+        drop warn_as(s, call.loc, NOT_NULL, TYP + 267i64, `argument &{p.n} is a null pointer, and "&{raw name_of(s, d.name)}" says that it can't have one there unless argument &{p.m} is 0`);
+    }
+    pass NIL;
+};
+
 func:nulls = NIL(Session->:s, Decl:d, Expr:call) never fails {
+    drop nulls_with_some(s, d, call);
     if (d.nonnull == 0i64) { pass NIL; }
     int64:many = is (call.count > 62i64) : 62i64 : call.count;
     for (int64:i in 0i64...many) {

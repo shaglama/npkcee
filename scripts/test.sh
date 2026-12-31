@@ -1,7 +1,7 @@
 #!/bin/bash
 # All of npkcee's tests, or a shorter round of them.
 #
-#     scripts/test.sh            what every commit passes: a few minutes
+#     scripts/test.sh            what every commit passes: about 12 minutes
 #     scripts/test.sh --long     the real programs, more random ones and the whole of the torture tests too
 #
 # scripts/suites.sh fetches what isn't npkcee's own, once.
@@ -65,6 +65,7 @@ step "types in messages, against Clang" tests/type_texts.py $(pick 1000 10000)
 step "what GCC only compiles" tests/compiles.py $(pick 1/12 1/1)
 step "what came with which C, against GCC" tests/pedantic.py
 step "is what an argument does done, and once, against GCC and Clang" tests/effects.py
+step "what the built-in functions give, against GCC and Clang" tests/values.py $(pick 4 100)
 step "what's C and what isn't, against GCC and Clang" tests/takes.py $(pick 1/40 1/1)
 step "what GCC takes and refuses" tests/diagnoses.py $(pick 1/25 1/1)
 step "long programs that programs write" tests/long.py $(pick 3000 20000)

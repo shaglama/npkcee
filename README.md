@@ -9,7 +9,7 @@ A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp
 ## What it has
 
 - **C89 to C23**, by default C17 with GNU's additions, and what's known of C2y: `_Defer`, `if` with a declaration, `_Countof`, loops with names. `-pedantic` says what isn't in the one that's followed.
-- **GNU C** as real programs use it: statement expressions, inline assembly, vectors, functions inside others, labels as values, over a hundred attributes, and the builtins.
+- **GNU C** as real programs use it: statement expressions, inline assembly, vectors, functions inside others, labels as values, over a hundred attributes, and the built-in functions of GCC and of Clang.
 - **MMX, SSE, AVX, AVX2 and AVX-512**, AES, SHA, FMA and the other sets of instructions with their functions in `<immintrin.h>` and by GCC's own names, `target(...)` and `ifunc`.
 - **OpenMP**, with what GCC 15 has of 5.1, 5.2 and 6.0, and GCC's `libgomp`. **OpenACC** too, all of it done by the processor that the program runs on.
 - **Numbers**: `__int128`, `_BitInt` up to 65,535 bits, `_Float16`, `__bf16`, `__float128`, complex numbers, and decimal floating point.
@@ -29,7 +29,7 @@ build/npkcee -O2 hello.c -o hello
 ./hello
 ```
 
-The first build fetches and builds the pinned Nitpick compiler, about a minute. After that both take a few seconds.
+The first build fetches and builds the pinned Nitpick compiler, about a minute. After that the compiler takes two to three minutes, and the command a few seconds.
 
 `npkcee` takes the options that `gcc` and `clang` have for the same things: `-c -S -E -o -O0 … -O3 -g -I -D -U -L -l -MMD -std= -shared -static -fPIC -pthread -fopenmp` and more. So `make CC=/path/to/build/npkcee` works for many programs. With `--target=x86_64-linux-musl` it uses musl's headers and library in place of glibc's.
 
@@ -83,7 +83,8 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Random programs | 10,000 of npkcee's own and 1,400 by Csmith, each run as npkcee and Clang build it. They found one mistake in npkcee, now corrected |
 | What variables hold | 72,000 with random types and values: the same bytes in the object file as Clang's, after three mistakes were corrected |
 | Names in the object file | [4,092 mixes](tests/linkage.py) of `static`, `extern`, `inline`, attributes, aliases, `#pragma weak` and `redefine_extname`: the same names, bound in the same way, as in Clang's or GCC's file |
-| What an argument does | is done, and once, whether a function needs it or not: [1,966 calls](tests/effects.py) of every function that GCC has built in, of macros and of what can be worked out early, count what GCC's or Clang's do |
+| What an argument does | is done, and once, whether a function needs it or not: [2,000 calls](tests/effects.py) of every function that GCC or Clang has built in, of macros and of what can be worked out early, count what GCC's or Clang's do |
+| What the built-in functions give | [60,000 calls](tests/values.py) of 595 of them, with constants and with variables, give what GCC's or Clang's give |
 | Programs of one line | [93,000 of them](tests/takes.py) are made from lists: every operator with every two kinds of types, every two words of a declaration, every form of a first value, and constants where one is needed. Where GCC and Clang agree on whether that's C, so does npkcee, but for 900 where it's more lenient, mostly about what can be a constant. And [611 others](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for one that says why. Of [1,771 more](tests/lines/told.txt), each with its options, it refuses, warns of or says nothing about the same ones as GCC 15, but for 148 that say why |
 
 ### What goes beyond it
@@ -148,7 +149,7 @@ That compiles the program and has NIKOS look for reads past the end, null pointe
 
 ## The tests
 
-`scripts/suites.sh` fetches the programs and test suites that aren't npkcee's own (once, about 420 MB), and `scripts/test.sh` runs everything that a commit has to pass, in 5 to 10 minutes. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
+`scripts/suites.sh` fetches the programs and test suites that aren't npkcee's own (once, about 420 MB), and `scripts/test.sh` runs everything that a commit has to pass, in about 12 minutes. With `--long` it runs the rest too. Clang 20 and GCC are needed for those that compare.
 
 GitHub runs `scripts/test.sh` for each push to `main` and each pull request ([ci.yml](.github/workflows/ci.yml)). `--long` and NIKOS are run by hand.
 
@@ -160,9 +161,7 @@ GitHub runs `scripts/test.sh` for each push to `main` and each pull request ([ci
 - [TOOLS.md](TOOLS.md): the programs that npkcee runs, and with what words.
 - [WORKSPACE.md](WORKSPACE.md): the versions of everything.
 
-It's written from the C standard, the x86-64 ABI and public documentation. No code comes from another C compiler. Clang and GCC are used to compare with.
-
-Apache-2.0. See [LICENSE](LICENSE).
+It's written from the C standard, the x86-64 ABI and public documentation. No code comes from another C compiler.
 
 ## License
 
