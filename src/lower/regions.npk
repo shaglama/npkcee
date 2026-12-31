@@ -145,9 +145,10 @@ func:caught_from = int64(Session->:s, Caught:c) never fails {
 // What libgomp gives the function: the frame, or the bytes with that and more.
 pub func:begin_region = NIL(Session->:s, int64:p) never fails {
     Region:r = s.regions[s.decls[s.fun.i].region];
-    s.cir.given = p;
+    s.cir.given = raw seen_whole(s, p, r.kind == RegionKind.Taskloop);
     drop tell_begun(s, r);
-    if (raw is_later(r.kind)) { s.cir.chain = raw load_m(s, M_PTR, raw offset_m(s, p, raw frame_at(r)), 8i64, false); }
+    if (raw is_later(r.kind)) { s.cir.chain = raw load_m(s, M_PTR, raw offset_m(s, s.cir.given, raw frame_at(r)), 8i64, false); }
+    else { s.cir.chain = s.cir.given; }
     pass NIL;
 };
 

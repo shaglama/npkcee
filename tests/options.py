@@ -4,7 +4,7 @@
     tests/options.py [COUNT] [SEED] [--keep DIR]
 
 Processors: for each one that GCC knows after -march=, and COUNT mixes of that with -msse4.2, -mno-aes and their like, the same
-macros tell a program what it can use, and the same names are refused, there and after -mtune=.
+macros tell a program what it can use, and the same names are refused, there and after -mtune=. The same with -m32, which has more of them.
 
 Macros: each of the options in ABOUT_MACROS changes the same ones, as far as npkcee has them.
 
@@ -36,6 +36,7 @@ def run(cc, options, folder, **more):
 def beside(what, folder, options, ask):
     """What `ask` finds out about both compilers has to be the same."""
     gcc, npkcee = ask("gcc", options, folder), ask(NPKCEE, options, folder)
+    if ask is with_m32 and "refused" not in (gcc, npkcee): gcc, npkcee = sorted(set(gcc) - set(npkcee)), sorted(set(npkcee) - set(gcc))
     if gcc != npkcee: wrong.append(f"{what} with {' '.join(options) or 'no option'}: GCC has {gcc}\n    and npkcee {npkcee}")
 
 
@@ -67,6 +68,12 @@ def macros(cc, options, folder):
 def instructions(cc, options, folder):
     m = macros(cc, options, folder)
     return m if m == "refused" else " ".join(sorted(INSTRUCTIONS & m.keys()))
+
+
+def with_m32(cc, options, folder):
+    """What says which processor it is, and what that can do, but not how it counts: npkcee takes SSE for that as soon as it's there."""
+    m = macros(cc, ["-m32", "-std=gnu17", *options], folder)
+    return m if m == "refused" else sorted(f"{k}={v}" for k, v in m.items() if k in INSTRUCTIONS - {"__FLT_EVAL_METHOD__"} or re.match(r"__[a-z0-9_]+$|__GCC_(ATOMIC|HAVE)_|_SOFT_FLOAT", k))
 
 
 def here(options, folder):
@@ -583,6 +590,7 @@ def main():
             os.makedirs(os.path.dirname(f"{folder}/{name}"), exist_ok=True)
             open(f"{folder}/{name}", "w").write(text)
         jobs = [(here, m, folder) if "-march=native" in m else (beside, "instructions", folder, m, instructions) for m in mixes] + [(changed_macros, o.split(), folder) for o in ABOUT_MACROS]
+        jobs += [(beside, "-m32", folder, [f"-m{o}={n}"], with_m32) for o, all_of_them in (("arch", names), ("tune", tuned)) for n in all_of_them if n != "native"]
         jobs += [(beside, "sizes.c", folder, o.split(), numbers) for o in ABOUT_NUMBERS]
         jobs += [(beside, NAMES[i], folder, [f"-std={s}", *o.split(), "-c", f"name{i}.c", "-o", "/dev/null"], taken) for i in range(len(NAMES)) for s in ("c89", "gnu89", "c99", "gnu99", "c17", "gnu17", "c23") for o in ("", "-fno-asm", "-fno-asm -fasm")]
         jobs += [(beside, "functions.c", folder, o.split(), functions) for o in ABOUT_FUNCTIONS] + [(beside, "functions.c", folder, o.split(), tables) for o in ABOUT_TABLES]

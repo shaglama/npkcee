@@ -1,10 +1,13 @@
-// What ThreadSanitizer is told of OpenMP.
+// What the checks for threads and for memory are told of OpenMP.
 //
-// It watches what the program's own code does, and libgomp isn't made with it. So it doesn't see that threads wait for each other in there, and takes every variable
+// ThreadSanitizer watches what the program's own code does, and libgomp isn't made with it. So it doesn't see that threads wait for each other in there, and takes every variable
 // that two of them ever use for a race: GCC's documentation says so of GCC, too. Here it's told at each call who waits for whom, by the two functions that it has for
 // that: __tsan_release(p) is said by whoever gets there first, and __tsan_acquire(p) by those who go on from there. `p` can be any address that all agree on.
 // It does see where libgomp calls malloc, free and memcpy, which comes after that has been said. `trust_libgomp` in the driver has it overlook those.
 // What it's told is never less than what libgomp does. It can be more: every critical region without a name is the same one, and so are all barriers.
+//
+// MemorySanitizer doesn't see what libgomp writes either. That's the two limits of a loop's next part, where a thread's copies are of what tasks add up, and what it gives a
+// region's function.
 
 mod:thread_orders;
 
@@ -119,4 +122,43 @@ pub func:tell_done = NIL(Session->:s, Region:r) never fails {
     if (r.kind == RegionKind.Parallel || r.kind == RegionKind.Teams) { pass raw tell_all(s, "__tsan_release", TEAM_DONE); }
     if (r.kind == RegionKind.Task || r.kind == RegionKind.Taskloop) { pass raw tell_all(s, "__tsan_release", TASK_DONE); }
     pass NIL;
+};
+
+// --- memory -------------------------------------------------------------------------------------------------------------------------------
+
+pub func:is_unseen = bool(Session->:s) never fails { pass (s.opt.sanitize & SAN_MEMORY) != 0i64 && s.opt.openmp; };
+
+// Which of a function's `count` arguments is the first of the two pointers to a loop's limits, or -1.
+pub func:limits_at = int64(Session->:s, int64:n, int64:count) never fails {
+    if (n == 0i64 || s.decls[n].defined) { pass -1i64; }
+    string:t = raw name_of(s, s.decls[n].name);
+    if (!(raw starts(t, "GOMP_loop_"))) { pass -1i64; }
+    if (raw stops(t, "_next")) { pass 0i64; }
+    if (!(raw stops(t, "_start")) || count < 5i64) { pass -1i64; }
+    // Those that can have a reduction too say where that is, behind the limits.
+    bool:more = false;
+    string[6]:names = [ "GOMP_loop_start", "GOMP_loop_ordered_start", "GOMP_loop_doacross_start", "GOMP_loop_ull_start", "GOMP_loop_ull_ordered_start", "GOMP_loop_ull_doacross_start" ];
+    for (int64:i in 0i64...6i64) { if (raw t.eq(names[i])) { more = true; } }
+    pass count - (is (more) : 4i64 : 2i64);
+};
+
+pub func:tell_written = NIL(Session->:s, int64:p, int64:bytes) never fails {
+    if (s.cir.now == 0i64) { pass NIL; }
+    List<Given>:args = raw list_init::<Given>(2i64);
+    drop list_push(@args, Given{ v: p, ty: raw pointer_to(s, raw plain(T_VOID)) });
+    drop list_push(@args, Given{ v: bytes, ty: raw plain(T_ULONG) });
+    discard(raw libgcc_call(s, "__msan_unpoison", raw plain(T_VOID), @args));
+    pass NIL;
+};
+
+// The pointer that a region's function is given: whether it has a value is said beside it by who calls, and libgomp doesn't. Nor does who calls one inside another function by
+// a pointer. The first thing in the bytes of a `taskloop`'s part are its limits, which libgomp puts there.
+pub func:seen_whole = int64(Session->:s, int64:p, bool:limits) never fails {
+    if ((s.opt.sanitize & SAN_MEMORY) == 0i64) { pass p; }
+    int64:slot = raw scratch(s, M_PTR);
+    drop store_m(s, slot, p, 8i64, false);
+    drop tell_written(s, slot, raw number_m(s, M_I64, 8i64));
+    int64:seen = raw load_m(s, M_PTR, slot, 8i64, false);
+    if (limits) { drop tell_written(s, seen, raw number_m(s, M_I64, 16i64)); }
+    pass seen;
 };

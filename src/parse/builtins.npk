@@ -1834,7 +1834,7 @@ pub func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:a
             bool:always = raw sym_reads(s, name, "__atomic_always_lock_free");
             if (!(raw is_int(s, size))) {
                 if (always || !(raw is_integer(s, raw type_of(s, size)))) { drop err(s, loc, CEV + 1i64, "how large it is has to be an integer that's known now"); fail BadArguments; }
-                // A bit of 278 is set for each of 1, 2, 4 and 8.
+                // A bit of 278 is set for each of 1, 2, 4 and 8. An i486 isn't asked whether it has the last one: the library is, and any newer one has.
                 QT:ty = raw plain(raw t_size(s));
                 DeclId:keeper = raw hidden_variable(s, ty, loc);
                 ExprId:set = raw assign(s, raw variable(s, keeper, loc), size, loc);
@@ -1844,7 +1844,7 @@ pub func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:a
                 pass raw with_effects(s, (<-args)[1i64], raw comma(s, set, raw cast_to(s, both, raw plain(T_BOOL)), loc), loc);
             }
             int64:n = raw small_value(s, size);
-            ExprId:answer = raw int_of(s, is (n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64) : 1i64 : 0i64, T_BOOL, loc);
+            ExprId:answer = raw int_of(s, is ((n <= s.opt.swaps || !always) && (n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64)) : 1i64 : 0i64, T_BOOL, loc);
             pass is (always) : answer : raw with_effects(s, (<-args)[1i64], answer, loc);
         },
         // __builtin_strlen("abc") is 3 before the program starts, and an array can have as many elements.

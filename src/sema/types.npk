@@ -264,7 +264,7 @@ pub func:new_record = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_en
     drop list_push(@s.types, d);
     drop list_push(@s.records, Record{
         tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false, squeezed: false, swapped: false, anywhere: false, inside: false,
-        flexible: false, transparent: false, as_number: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, attrs: 0i64, attrs_too: 0i64, varies: false, modified: false, stated: false, size_in: NO_DECL });
+        flexible: false, transparent: false, held_as: HeldAs.Memory, asks: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, attrs: 0i64, attrs_too: 0i64, varies: false, modified: false, stated: false, size_in: NO_DECL });
     pass RecordId{ i: r };
 };
 
@@ -343,13 +343,26 @@ pub func:align_of = int64(Session->:s, QT:t) never fails {
     pass d.align;
 };
 
+// What GCC has a vector in. Without a register for it, one of up to 8 bytes that is made of whole numbers goes in one of those.
+pub func:vector_held_as = HeldAs(Session->:s, QT:t) never fails {
+    int64:n = raw size_of(s, t);
+    bool:whole = raw is_integer(s, raw elem_of(s, t));
+    if (n > 8i64 || s.opt.bits == 64i64) { pass HeldAs.Other; }
+    if (n == 8i64 && (s.opt.rarer & (is (whole) : 1i64 : 4i64)) != 0i64) { pass HeldAs.Other; }         // mmx, and 3dnow for two of `float`
+    pass is (whole) : HeldAs.Number : HeldAs.Memory;
+};
+
 // How a member of this type is aligned, which is what `_Alignof` says.
 pub func:own_align = int64(Session->:s, QT:ty) never fails {
     int64:n = raw align_of(s, ty);
     if (s.opt.bits == 64i64 || n != 8i64 || (ty.q & Q_ALIGN) > Q_ANYWHERE) { pass n; }
     QT:e = ty;
     while (raw is_array(s, e)) unbounded { e = raw elem_of(s, e); }             // a type has only so many levels
-    pass is (raw is_record(s, e) && s.records[(raw desc(s, e)).rec.i].as_number) : 4i64 : n;
+    if (s.opt.double_eight) { pass n; }
+    if (raw is_vector(s, e)) { pass is (raw vector_held_as(s, e) == HeldAs.Number) : 4i64 : n; }
+    if (!(raw is_record(s, e))) { pass n; }
+    Record:r = s.records[(raw desc(s, e)).rec.i];
+    pass is (r.held_as == HeldAs.Number && !r.asks) : 4i64 : n;
 };
 
 // What GNU's __alignof__ says, which is how it's best aligned: a `double` alone has 8 bytes for that with -m32 too, and in a struct only 4.
@@ -389,7 +402,7 @@ pub func:bit_int = QT(Session->:s, int64:bits, bool:uns) never fails {
     d.proto = is (uns) : Proto.Open : Proto.Fixed;      // only to tell the two apart
     int64:word = s.opt.bits;
     d.size = is (bits <= 8i64) : 1i64 : (is (bits <= 16i64) : 2i64 : (is (bits <= 32i64) : 4i64 : (is (bits <= 64i64) : 8i64 : (bits + word - 1i64) / word * (word / 8i64))));
-    d.align = is (d.size > word / 8i64) : word / 8i64 : d.size;
+    d.align = is (d.size > word / 8i64 && !(s.opt.double_eight && bits <= 64i64)) : word / 8i64 : d.size;
     pass raw plain(raw find_type(s, d));
 };
 

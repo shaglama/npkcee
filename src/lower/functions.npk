@@ -23,6 +23,7 @@ use "./calls.npk".*;
 use "./followed.npk".*;
 use "./nested.npk".*;
 use "./regions.npk".*;
+use "./thread_orders.npk".*;
 use "./overflows.npk".*;
 use "./statements.npk".*;
 use "./values.npk".*;
@@ -154,6 +155,7 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         int64:p = raw new_param(s, M_PTR);
         s.cir.chain = p;
         if (s.decls[f.i].region != 0i64) { drop begin_region(s, p); } else { s.cir.params[s.cir.params.count - 1i64].chain = true; }
+        if (s.decls[f.i].region == 0i64 && (s.opt.sanitize & SAN_MEMORY) != 0i64) { drop needs_chain(s, f.i); s.cir.chain = raw seen_whole(s, p, false); }
     }
     drop begin_frame(s);
     s.cir.ret = is (back.way == Way.Memory || back.way == Way.Nothing) : M_NONE : back.t1;

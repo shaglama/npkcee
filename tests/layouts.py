@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Random structs and unions whose members are where someone wants them, against GCC, with Clang's answer beside it.
 
-    tests/layouts.py [HOW MANY] [SEED] [ms] [low]
+    tests/layouts.py [HOW MANY] [SEED] [ms] [low] [inside]
 
 Bit-fields of every type with and without a name, `packed` and `aligned` on the whole and on a
 member, and `#pragma pack`: how large each is, how it's aligned, and which bits each member has.
 Where the two don't agree it's GCC's that counts, since that's what a system's libraries are compiled with, and it says how many those are.
 With `ms` they have Windows' bit-fields, by the attribute `ms_struct`, and with `low` it's all for -m32.
+With `inside` each has some of the others as members, vectors, atomics and numbers that a typedef aligns, and only GCC is asked: how large each is, how it's aligned, and where
+one is after a `char`. That depends on what GCC has the inner one in, with -m32.
 """
 import concurrent.futures, os, random, subprocess, sys, tempfile
 
@@ -25,6 +27,7 @@ OTHERS = ["char", "short", "int", "long", "double", "void *", "long double", "ch
 
 
 if LOW: OTHERS = [t for t in OTHERS if t != "__int128"] + ["long long", "_Complex double", "_Complex long long", "double [2]"]
+if LOW and "ms" in sys.argv: OTHERS.remove("long double")          # Clang doesn't take one of 12 bytes there
 
 
 def member(r, k, deep):
@@ -71,12 +74,41 @@ def program(r, count, ms):
     return "\n".join(out) + "\nint main(void) {\n" + "\n".join(body) + "\nreturn 0; }\n"
 
 
+BASE = """long long|double|_Complex double|_Complex float|_Complex long long|_Complex int|v8|v16|vs8|vl8|vf8|vf4|vs4|_Atomic long long|_Atomic double|ll4|ll8|ll16|d8|char|int|short|__float128|_Decimal64
+long double|void *|_Atomic int|_BitInt(40)|char3|enum big|aligned""".replace("\n", "|").split("|")
+NAMED = """typedef int v8 __attribute__((vector_size(8))); typedef int v16 __attribute__((vector_size(16))); typedef short vs8 __attribute__((vector_size(8))); typedef long long vl8 __attribute__((vector_size(8)));
+typedef float vf8 __attribute__((vector_size(8))); typedef float vf4 __attribute__((vector_size(4))); typedef short vs4 __attribute__((vector_size(4))); typedef char char3[3]; enum big { B = 1LL << 40 };
+typedef long long ll4 __attribute__((aligned(4))); typedef long long ll8 __attribute__((aligned(8))); typedef long long ll16 __attribute__((aligned(16))); typedef double d8 __attribute__((aligned(8)));
+typedef struct { long long x; } __attribute__((aligned(8))) aligned;"""
+
+
+def inside(r, count, ms):
+    types, out, body = list(BASE), [NAMED], []
+    for n in range(count):
+        members = []
+        for k in range(r.choice([1, 1, 1, 2, 2, 3])):
+            t = r.choice(BASE if r.random() < 0.5 else types[-60:])
+            dim = "" if t == "ll16" else r.choice(["", "", "", "", "[1]", "[2]", "[3]"])
+            most = {"long long": 64, "int": 32, "short": 16, "enum big": 40}.get(t)
+            if most and r.random() < 0.3: dim = f" : {r.randint(1, most)}"
+            members.append(f"{t} m{k}{dim}{r.choice([''] * 6 + [f' __attribute__(({a}))' for a in ('packed', 'aligned(4)', 'aligned(8)', 'aligned(1)', 'packed, aligned(4)')])};")
+        open_end = r.random() < 0.05
+        whole = r.choice([""] * 6 + [f" __attribute__(({a}))" for a in ("packed", "aligned(4)", "aligned(8)", "packed, aligned(8)")])
+        if r.random() < (0.7 if ms else 0.15): whole = " __attribute__((ms_struct))" + whole
+        out.append(f"typedef {r.choice(['struct', 'struct', 'union'])}{whole} {{ {' '.join(members)}{' int more[];' if open_end else ''} }} S{n} ;")
+        if not open_end: types.append(f"S{n}")
+        body.append(f'{{ struct o {{ char a; S{n} b; }}; printf("{n}: %d %d %d %d\\n", (int)sizeof(S{n}), (int)_Alignof(S{n}), (int)__alignof__(S{n}), (int)__builtin_offsetof(struct o, b)); }}')
+    return "\n".join(out) + "\nint printf(const char *, ...);\nint main(void) {\n" + "\n".join(body) + "\n}\n"
+
+
 def one(seed, count, folder, ms):
-    text = program(random.Random(seed), count, ms)
+    others = "inside" in sys.argv
+    text = (inside if others else program)(random.Random(seed), count, ms)
     f = f"{folder}/{seed}"
     open(f + ".c", "w").write(text)
     said = []
     for i, way in enumerate(WAYS):
+        if others and way[0].startswith("clang"): way = WAYS[-1]
         p = subprocess.run([*way, "-w", f + ".c", "-o", f"{f}.{i}"], capture_output=True, text=True)
         if p.returncode:
             return seed, None, f"{way} refuses it: {p.stderr[:600]}"

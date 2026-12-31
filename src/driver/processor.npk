@@ -245,6 +245,9 @@ pub func:ask_cpu = bool(Cpu->:c, string:a) never fails {
 // last one counts, as if the other weren't there: nothing comes of the SSE that AVX needs.
 pub func:cpu_has = int64(Cpu->:c) never fails { pass raw cpu_with(raw of_model(c.model), c); };
 
+// The same for one that only -m32 is for: sse3 is all that it can have of these.
+pub func:older_has = int64(Cpu->:c, bool:sse3) never fails { pass raw cpu_with(is (sse3) : raw with_needed("sse3") : 0i64, c); };
+
 func:cpu_with = int64(int64:base, Cpu->:c) never fails {
     int64:wanted = 0i64;
     int64:said = 0i64;
@@ -336,9 +339,13 @@ func:needs_of = int64(int64:n) never fails {
     pass r;
 };
 
+// Those that aren't there with -m32, whatever the processor.
+pub func:only_wide = int64() never fails { pass 1i64 << (raw rarer_called("uintr")) | 1i64 << (raw rarer_called("apxf")); };
+
 // What the options come to of these, without what needs SSE if there's none.
-pub func:cpu_rarer = int64(Cpu->:c, bool:no_sse) never fails {
-    int64:r = 3i64;                                                                     // mmx and fxsr
+// It begins with `has`: 3 is mmx and fxsr.
+pub func:cpu_rarer = int64(Cpu->:c, int64:has, bool:no_sse) never fails {
+    int64:r = has;
     string:model = " " + c.model + " ";
     for (int64:i in 0i64...24i64) { if ((raw find(RARER_MODELS[2i64 * i], model)) >= 0i64) { r = r | raw rarer_in(RARER_MODELS[2i64 * i + 1i64] + "", 8i64); } }
     if (raw c.model.eq("native")) { r = r | raw rarer_in(raw flags_here("-"), 8i64); }
@@ -403,7 +410,12 @@ func:as_macro = string(string:name) never fails {
 func:has_fma4 = bool(int64:rarer) never fails { pass (rarer >> (raw rarer_called("fma4")) & 1i64) != 0i64; };
 
 // Is it there on a processor that has these, and of the rarer ones those? Both FMA and FMA4 have a * b + c in one step.
-pub func:has_macro = bool(int64:has, int64:rarer, int64:i) never fails {
+pub func:has_macro = bool(int64:has, int64:rarer, int64:i, bool:low) never fails {
+    // With -m32 sahf is always there, and there's no number of 16 bytes.
+    if (low && i < SET_COUNT) {
+        if (raw SETS[2i64 * i].eq("sahf")) { pass true; }
+        if (raw SETS[2i64 * i].eq("cx16")) { pass false; }
+    }
     if (i < SET_COUNT) { pass (has >> i & 1i64) != 0i64; }
     if (i == SET_COUNT) { pass (has & CPU_AVX512) != 0i64; }
     if (i == SET_COUNT + 1i64) { pass (has & VL) != 0i64; }

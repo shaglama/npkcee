@@ -49,7 +49,8 @@ func:ms_bits = NIL(Member->:m, Unit->:u, int64:own, int64:align, int64:asked, bo
         pass NIL;
     }
     if (m.width == 0i64) {
-        if (u.box != 0i64) { <-bits = raw up_to(<-bits, align * 8i64); }
+        // GCC takes the end of one whose type is as large for aligned, though it isn't if that was packed.
+        if (u.box != 0i64 && u.box != box) { <-bits = raw up_to(<-bits, align * 8i64); }
         u.box = 0i64;
         m.offset = <-bits / 8i64;
         pass NIL;
@@ -68,6 +69,45 @@ func:ms_bits = NIL(Member->:m, Unit->:u, int64:own, int64:align, int64:asked, bo
     pass NIL;
 };
 
+func:type_asks = bool(Session->:s, QT:ty) never fails {
+    if ((ty.q & Q_ALIGN) > Q_ANYWHERE) { pass true; }
+    if (raw is_array(s, ty)) { pass raw type_asks(s, raw elem_of(s, ty)); }
+    pass raw is_record(s, ty) && s.records[(raw desc(s, ty)).rec.i].asks;
+};
+
+func:one_register = bool(int64:size) pure never fails { pass size == 1i64 || size == 2i64 || size == 4i64 || size == 8i64; };
+
+func:held_as = HeldAs(Session->:s, QT:ty) never fails {
+    TypeDesc:d = raw desc(s, ty);
+    if (d.kind == TKind.Record) { pass s.records[d.rec.i].held_as; }
+    if (d.kind == TKind.Complex) { pass is (raw kind_of(s, d.elem) == TKind.Float) : HeldAs.Other : raw held_as(s, d.elem); }
+    if (d.kind == TKind.Array) {
+        HeldAs:one = raw held_as(s, d.elem);
+        int64:size = raw size_of(s, ty);
+        if (one == HeldAs.Memory || size == raw size_of(s, d.elem)) { pass one; }
+        pass is (raw one_register(size)) : HeldAs.Number : HeldAs.Memory;
+    }
+    if (d.kind == TKind.Vector) { pass raw vector_held_as(s, ty); }
+    if (d.kind == TKind.BitInt && d.size > 8i64) { pass HeldAs.Memory; }
+    pass is (d.kind == TKind.Double || d.kind == TKind.Pointer || raw is_integer_kind(d.kind)) : HeldAs.Number : HeldAs.Other;
+};
+
+// A record is held as the member that is as large as it is, or in a whole number if there's none and one is as large.
+func:all_held_as = HeldAs(Session->:s, RecordId:r, int64:size) never fails {
+    Record:x = s.records[r.i];
+    HeldAs:whole = HeldAs.Memory;
+    for (int64:i in 0i64...x.count) {
+        Member:m = s.members[x.first + i];
+        if (x.flexible && raw is_array(s, m.ty) && !(raw is_complete(s, m.ty))) { pass HeldAs.Memory; }
+        int64:n = raw size_of(s, m.ty);
+        HeldAs:h = raw held_as(s, m.ty);
+        if (h == HeldAs.Memory && n > 0i64) { pass h; }
+        if (n == size && !m.is_bits && !(x.is_union && size <= 8i64)) { whole = h; }
+    }
+    if (whole != HeldAs.Memory && !(x.is_union && size > 8i64)) { pass whole; }
+    pass is (raw one_register(size)) : HeldAs.Number : HeldAs.Memory;
+};
+
 // Gives each of `fields` its place, and the record its size. `bits` is how far it has come.
 pub func:lay_out = NIL(Session->:s, RecordId:r, List<Field>->:fields, bool:packed, int64:asked, int64:pack, bool:ms) never fails {
     bool:is_union = s.records[r.i].is_union;
@@ -81,9 +121,11 @@ pub func:lay_out = NIL(Session->:s, RecordId:r, List<Field>->:fields, bool:packe
         Field:f = (<-fields)[i];
         Member:m = f.m;
         if (is_union) { bits = 0i64; }
-        int64:own = raw own_align(s, m.ty);
+        // With -m32 a member of 8 bytes is aligned to 4 otherwise, but not for Windows' compiler.
+        int64:own = is (ms) : raw best_align(s, m.ty) : raw own_align(s, m.ty);
         bool:tight = packed || f.packed;
-        if (f.asked > 0i64 || (m.ty.q & Q_ALIGN) > Q_ANYWHERE) { asks = true; }
+        // Less than what the type has already is nothing, unless `packed` took that away.
+        if (f.asked > 0i64 && (m.is_bits || tight || f.asked >= raw best_align(s, m.ty)) || raw type_asks(s, m.ty)) { asks = true; }
         if (m.is_bits && ms) {
             m.offset = raw size_of(s, m.ty) * 8i64;
             int64:a = is (tight) : 1i64 : own;
@@ -94,6 +136,8 @@ pub func:lay_out = NIL(Session->:s, RecordId:r, List<Field>->:fields, bool:packe
             int64:box = raw size_of(s, m.ty) * 8i64;
             int64:a = is (tight && m.width > 0i64) : 1i64 : own * 8i64;
             if (f.asked * 8i64 > a) { a = f.asked * 8i64; }
+            // All of a `long long` with -m32, which is a whole number that's aligned to 8 for GCC once somebody asks for anything.
+            if (f.asked > 0i64 && !tight && m.width == 64i64 && bits % 64i64 == 0i64 && a < 64i64) { a = 64i64; }
             if (pack > 0i64 && m.width > 0i64 && a > pack * 8i64) { a = pack * 8i64; }
             if (m.width == 0i64) { bits = raw up_to(bits, a); }
             else {
@@ -135,12 +179,9 @@ pub func:lay_out = NIL(Session->:s, RecordId:r, List<Field>->:fields, bool:packe
     s.records[r.i].packed = packed;
     int64:t = s.records[r.i].ty.i;
     s.types[t].size = size;
-    // GCC has a union of 8 bytes in one whole number, whatever is in it, and a struct as its only member is.
-    if (s.opt.bits == 32i64 && !s.opt.double_eight && size == 8i64 && align == 8i64 && !asks) {
-        QT:only = is (fields.count == 1i64) : s.members[first].ty : NO_QT;
-        bool:as_number = is_union || fields.count > 1i64 || raw is_record(s, only) && raw own_align(s, only) == 4i64;
-        s.records[r.i].as_number = as_number;
-    }
+    s.records[r.i].asks = asks;
+    HeldAs:h = raw all_held_as(s, r, size);
+    s.records[r.i].held_as = h;
     s.types[t].align = align;
     s.types[t].complete = true;
     pass NIL;

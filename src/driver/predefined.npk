@@ -108,13 +108,17 @@ pub func:predefined = string(Session->:s) never fails {
     for (int64:i in 0i64..model.len) {
         if (i < model.len && model.ptr[i] != 32u8) { continue; }
         string:name = "__" + (string_slice(model, begun, i) ?| "");
-        t = t + raw ones(name + " " + name + "__");
+        bool:one_name = raw name.eq("__pentium_mmx") || raw name.eq("__k6_2") || raw name.eq("__k6_3");
+        if (i > begun) { t = t + raw ones(is (one_name) : name + "__" : name + " " + name + "__"); }
+        if (raw name.eq("__athlon") && !s.opt.no_sse) { t = t + raw ones("__athlon_sse__"); }
         begun = i + 1i64;
     }
     begun = 0i64;
     for (int64:i in 0i64..s.opt.tuned.len) {
         if (i < s.opt.tuned.len && s.opt.tuned.ptr[i] != 32u8) { continue; }
-        if (i > begun) { t = t + raw ones("__tune_" + (string_slice(s.opt.tuned, begun, i) ?| "") + "__"); }
+        string:name = "__tune_" + (string_slice(s.opt.tuned, begun, i) ?| "");
+        if (i > begun) { t = t + raw ones(name + "__"); }
+        if (raw name.eq("__tune_athlon") && !s.opt.no_sse) { t = t + raw ones(name + "_sse__"); }
         begun = i + 1i64;
     }
     t = t + raw rarer_macros(s.opt.rarer);
@@ -136,9 +140,9 @@ pub func:predefined = string(Session->:s) never fails {
     t = t + raw def("__ATOMIC_RELAXED", "0") + raw def("__ATOMIC_CONSUME", "1") + raw def("__ATOMIC_ACQUIRE", "2") + raw def("__ATOMIC_RELEASE", "3");
     t = t + raw def("__ATOMIC_ACQ_REL", "4") + raw def("__ATOMIC_SEQ_CST", "5") + raw def("__ATOMIC_HLE_ACQUIRE", "65536") + raw def("__ATOMIC_HLE_RELEASE", "131072") + raw def("__GCC_ATOMIC_TEST_AND_SET_TRUEVAL", "1");
     string[10]:free = [ "BOOL", "CHAR", "CHAR16_T", "CHAR32_T", "WCHAR_T", "SHORT", "INT", "LONG", "LLONG", "POINTER" ];
-    for (int64:i in 0i64...10i64) { t = t + raw def(`__GCC_ATOMIC_&{free[i]}_LOCK_FREE`, "2"); }
+    for (int64:i in 0i64...10i64) { t = t + raw def(`__GCC_ATOMIC_&{free[i]}_LOCK_FREE`, is (s.opt.swaps == 0i64 || s.opt.swaps == 4i64 && i == 8i64) : "1" : "2"); }
     string[4]:swap = [ "1", "2", "4", "8" ];
-    for (int64:i in 0i64...4i64) { t = t + raw def(`__GCC_HAVE_SYNC_COMPARE_AND_SWAP_&{swap[i]}`, "1"); }
+    for (int64:i in 0i64...(is (s.opt.swaps == 8i64) : 4i64 : (is (s.opt.swaps == 4i64) : 3i64 : 0i64))) { t = t + raw def(`__GCC_HAVE_SYNC_COMPARE_AND_SWAP_&{swap[i]}`, "1"); }
     // sizes
     string:word = is (low) : "4" + "" : "8";
     string:x87 = is (low) : "12" + "" : "16";
@@ -163,7 +167,7 @@ pub func:predefined = string(Session->:s) never fails {
     t = t + raw def("__INTMAX_C(c)", is (low) : "c##LL" : "c##L") + raw def("__UINTMAX_C(c)", is (low) : "c##ULL" : "c##UL") + raw def("__WCHAR_MIN__", is (s.opt.short_wchar) : "0" : "(-__WCHAR_MAX__ - 1)") + raw def("__WINT_MIN__", "0U");
     t = t + raw integer("SIG_ATOMIC", "int", "2147483647", "32") + raw def("__SIG_ATOMIC_MIN__", "(-__SIG_ATOMIC_MAX__ - 1)");
     t = t + raw def("__CHAR16_TYPE__", "short unsigned int") + raw def("__CHAR32_TYPE__", "unsigned int") + raw def("__GXX_ABI_VERSION", "1020") + raw def("__HAVE_SPECULATION_SAFE_VALUE", "1");
-    if (s.opt.std >= 23i64) { t = t + raw def("__CHAR8_TYPE__", "unsigned char") + raw def("__GCC_ATOMIC_CHAR8_T_LOCK_FREE", "2"); }
+    if (s.opt.std >= 23i64) { t = t + raw def("__CHAR8_TYPE__", "unsigned char") + raw def("__GCC_ATOMIC_CHAR8_T_LOCK_FREE", is (s.opt.swaps == 0i64) : "1" : "2"); }
     t = t + raw sized("8", "signed char", "unsigned char", "127", "255", "", "") + raw sized("16", "short", "unsigned short", "32767", "65535", "", "");
     t = t + raw sized("32", "int", "unsigned int", "2147483647", "4294967295U", "", "U") + raw sized("64", wide, u_wide, big, huge, is (low) : "LL" : "L", is (low) : "ULL" : "UL");
     t = t + raw integer("INT_FAST8", "signed char", "127", "8") + raw integer("UINT_FAST8", "unsigned char", "255", "");

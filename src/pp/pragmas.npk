@@ -426,7 +426,7 @@ pub func:show_cpu = NIL(Session->:s) never fails {
     while ((raw cpu_macro(i)).len > 0i64) unbounded {           // the list ends
         SymId:name = raw intern(s, raw cpu_macro(i));
         if (s.cpu_ids.count <= i) { drop list_push(@s.cpu_ids, s.syms[name.i].macro_id.i); }
-        s.syms[name.i].macro_id = MacroId{ i: is (raw has_macro(s.opt.cpu, s.opt.rarer, i)) : s.cpu_ids[i] : 0i64 };
+        s.syms[name.i].macro_id = MacroId{ i: is (raw has_macro(s.opt.cpu, s.opt.rarer, i, s.opt.bits == 32i64)) : s.cpu_ids[i] : 0i64 };
         i += 1i64;
     }
     pass NIL;

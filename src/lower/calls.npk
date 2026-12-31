@@ -282,6 +282,17 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     }
     int64:r = raw add_call(s, c);
     drop tell_after(s, waits, steps[0i64]);
+    if (raw is_unseen(s)) {
+        int64:at = raw limits_at(s, n, args.count);
+        if (at >= 0i64 && at < 7i64) { drop tell_written(s, steps[at], raw number_m(s, M_I64, 8i64)); drop tell_written(s, steps[at + 1i64], raw number_m(s, M_I64, 8i64)); }
+        // Where the room for the copies of all threads begins and ends, in which there are zeros.
+        if (n != 0i64 && raw sym_reads(s, s.decls[n].name, "GOMP_taskgroup_reduction_register")) {
+            int64:room = raw load_m(s, M_I64, raw offset_m(s, steps[0i64], 16i64), 8i64, false);
+            int64:size = raw op2(s, IOp.Sub, M_I64, raw load_m(s, M_I64, raw offset_m(s, steps[0i64], 48i64), 8i64, false), room);
+            drop tell_written(s, raw load_m(s, M_PTR, raw offset_m(s, steps[0i64], 16i64), 8i64, false), size);
+        }
+        if (n != 0i64 && raw sym_reads(s, s.decls[n].name, "GOMP_task_reduction_remap")) { drop tell_written(s, steps[2i64], raw op2(s, IOp.Mul, M_I64, raw op2(s, IOp.Add, M_I64, steps[0i64], steps[1i64]), raw number_m(s, M_I64, 8i64))); }
+    }
     if (copy >= 0i64) { drop calls_copy(s, copy, x.loc); }
     if (c.sig.noreturn && raw wants(s, SAN_UNREACHABLE)) { drop tell_unreachable(s, x.loc); }
     else if (c.sig.noreturn) { drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64)); }
