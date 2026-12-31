@@ -636,7 +636,9 @@ func:text_around = string(Session->:s, QT:t, string:inner, int64:deep) never fai
     }
 };
 
-func:calls_text = string(int64:calls) never fails {
+func:calls_text = string(int64:given) never fails {
+    int64:calls = given % CALLS_SSE;
+    if (given >= CALLS_SSE) { pass " __attribute__((sseregparm))" + (is (calls > 0i64) : raw calls_text(calls) : ""); }
     if (calls < CALLS_REGPARM) { pass is (calls == CALLS_FAST) : " __attribute__((fastcall))" + "" : (is (calls == CALLS_THIS) : " __attribute__((thiscall))" + "" : (is (calls == CALLS_STD) : " __attribute__((stdcall))" : " __attribute__((cdecl))")); }
     pass ` __attribute__((&{is (calls >= CALLS_REGPARM + 4i64) : "stdcall, " : ""}regparm(&{calls % 4i64})))`;
 };

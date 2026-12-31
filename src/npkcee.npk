@@ -707,7 +707,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             if (raw w.level.eq("fast")) { w.level = "3"; }
             drop list_push(@w.core, move(a));
         }
-        else if (raw a.eq("-I") || raw a.eq("-D") || raw a.eq("-U") || raw a.eq("-include") || raw a.eq("-imacros") || raw a.eq("-isystem") || raw a.eq("-iquote") || raw a.eq("-idirafter")) {
+        else if (raw a.eq("-I") || raw a.eq("-D") || raw a.eq("-U") || raw a.eq("-A") || raw a.eq("-include") || raw a.eq("-imacros") || raw a.eq("-isystem") || raw a.eq("-iquote") || raw a.eq("-idirafter")) {
             string:value = relay next_word(argv, @i, a);
             if (raw a.eq("-I")) { drop list_push(@w.folders, value + ""); }
             drop list_push(@w.core, move(a));

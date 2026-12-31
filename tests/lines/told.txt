@@ -204,7 +204,11 @@ warned  -std=c17 -pedantic | int x; ;
 warned  -std=c17 -pedantic | #warning hello⏎int a;
 warned  -std=c17 -pedantic | #include_next <stdio.h>⏎
 warned  -std=c17 -pedantic | #ident "x"⏎int a;
-warned  -std=c17 -pedantic | #assert a(b)⏎int a;  //! npkcee has no #assert
+warned  -std=c17 -pedantic | #assert a(b)⏎int a;
+warned  | #assert a(b)⏎int a;
+warned  | #assert a(b)⏎#if #a(b)⏎#endif⏎int a;
+silent  -Wno-deprecated | #assert a(b)⏎#if #a(b)⏎#endif⏎int a;
+silent  -Aa=b | int a;
 warned  -std=c17 -pedantic | #define F(x...) x⏎int a = F(1);
 warned  -std=c17 -pedantic | #define F(x, ...) x⏎int a = F(1);
 warned  -std=c17 -pedantic | #define F(...) __VA_OPT__(1)⏎int a = F(1);

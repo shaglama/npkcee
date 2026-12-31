@@ -231,8 +231,9 @@ func:space_name = string(Session->:s, int64:v) never fails { pass is (s.cir.ins[
 
 // --- arguments and parameters ----------------------------------------------------------------------
 
-func:ext_name = string(int64:ext) never fails {
+pub func:ext_name = string(int64:ext) never fails {
     if (ext == 1i64) { pass "zeroext "; }
+    if (ext == 3i64) { pass "inreg "; }
     if (ext == 2i64) { pass "signext "; }
     pass "";
 };

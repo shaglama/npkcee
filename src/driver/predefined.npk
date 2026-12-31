@@ -91,6 +91,16 @@ func:claimed = string(string:version) never fails {
     pass t;
 };
 
+// What's asserted from the start, for `#if #machine(x86_64)`. It isn't among the macros that `-dD` writes.
+pub func:asserted_first = string(Session->:s) never fails {
+    if (s.opt.nameless) { pass ""; }
+    string:t = "";
+    string:machine = is (s.opt.bits == 32i64) : "(i386)" : "(x86_64)";
+    string[5]:said = [ "system(linux)", "system(unix)", "system(posix)", "cpu", "machine" ];
+    for (int64:i in 0i64...5i64) { t = t + "#assert " + said[i] + (is (i > 2i64) : machine + "" : "") + "\n"; }
+    pass t;
+};
+
 pub func:predefined = string(Session->:s) never fails {
     string:t = is (s.opt.traditional) : "" : raw ones("__STDC__");                  // -traditional-cpp is for C from before the standard
     if (!s.opt.c89 && (s.opt.gnu || s.opt.std >= 11i64)) { t = t + raw ones("__STDC_UTF_16__ __STDC_UTF_32__"); }

@@ -834,10 +834,40 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     pass NIL;
 };
 
-// The type of what's declared, called as the attributes say.
+// How a function is called with -m32, taken apart. It's in one number for a type, as CALLS_* in c_types.npk have it, and in the attributes that's 1 more.
+enum:Called = { Unsaid; C; Std; Fast; This; };
+
+struct:Ways = { Called:called; int64:registers; bool:sse; };         // -1 if `regparm` isn't there
+
+// `cdecl` is only in what the attributes say, where it's 16 more.
+fixed int64:CALLS_C = 16i64;
+
+func:ways_in = Ways(int64:calls) never fails {
+    int64:n = calls % CALLS_C;
+    Called:called = is (calls % CALLS_SSE >= CALLS_C) : Called.C : (is (n == CALLS_FAST) : Called.Fast : (is (n == CALLS_THIS) : Called.This : (is (n == CALLS_STD || n >= CALLS_REGPARM + 4i64) : Called.Std : Called.Unsaid)));
+    pass Ways{ called: called, registers: is (n >= CALLS_REGPARM) : n % 4i64 : -1i64, sse: calls >= CALLS_SSE };
+};
+
+func:number_of_ways = int64(Ways:w) never fails {
+    int64:n = is (w.called == Called.Fast) : CALLS_FAST : (is (w.called == Called.This) : CALLS_THIS : (is (w.called == Called.Std) : CALLS_STD : 0i64));
+    if (w.registers >= 0i64) { n = CALLS_REGPARM + w.registers + (is (w.called == Called.Std) : 4i64 : 0i64); }
+    pass n + (is (w.called == Called.C) : CALLS_C : 0i64) + (is (w.sse) : CALLS_SSE : 0i64);
+};
+
+// The type of what's declared, called as the attributes say. What they don't say is as the options have it: a `cdecl` has its arguments in registers too with
+// -mregparm=.
 pub func:with_calls = QT(Session->:s, QT:ty, int64:calls) never fails {
     if (calls == 0i64 || raw is_bad(ty)) { pass ty; }
-    pass raw called_as(s, ty, calls - 1i64);
+    if (s.opt.bits == 64i64) { pass raw called_as(s, ty, calls - 1i64); }
+    Ways:w = raw ways_in(calls - 1i64);
+    Ways:usual = raw ways_in(s.opt.calls);
+    if (usual.sse) { w.sse = true; }
+    if (w.called == Called.Unsaid) { w.called = usual.called; }
+    if (w.called == Called.C) { w.called = Called.Unsaid; }
+    if (w.called == Called.Fast || w.called == Called.This) { w.registers = -1i64; }
+    else if (w.registers < 0i64) { w.registers = usual.registers; }
+    if (w.registers == 0i64) { w.registers = -1i64; }
+    pass raw called_as(s, ty, raw number_of_ways(w));
 };
 
 // With -m32 a function can take its arguments off the stack itself, or have some in registers: `stdcall`, `fastcall`, `thiscall`, `cdecl` and `regparm(N)`. They say nothing
@@ -847,25 +877,36 @@ func:calls_attribute = NIL(Session->:s, Attrs->:a, Token:name) {
     bool:some = raw sym_reads(s, name.sym, "regparm") || raw sym_reads(s, name.sym, "__regparm__");
     if (some) {
         n = relay number_argument(s, 0i64);
-        if (n < 0i64 || n > 3i64) { drop warn(s, name.loc, TYP + 52i64, `there are three registers for arguments, and not &{n}`); n = 0i64; some = false; }
+        if (n < 0i64 || n > 3i64) { drop warn(s, name.loc, TYP + 52i64, `there are three registers for arguments, and not &{n}`); pass NIL; }
     }
     if (s.opt.bits == 64i64 && some) { pass NIL; }              // as with GCC and Clang: headers for both say it
     if (s.opt.bits == 64i64) { pass raw warn(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" says nothing without -m32: there's one way to call a function`); }
     string:word = raw name_of(s, name.sym);
     uint8:c = word.ptr[is (raw starts_low_name(word)) : 2i64 : 0i64];
-    int64:calls = is (c == 115u8) : CALLS_STD : (is (c == 102u8) : CALLS_FAST : (is (c == 116u8) : CALLS_THIS : (is (some && n > 0i64) : CALLS_REGPARM + n : 0i64)));
+    if (raw word.eq("sseregparm") || raw word.eq("__sseregparm__")) {
+        if (s.opt.no_sse2) { drop err(s, name.loc, TYP + 352i64, "`sseregparm` needs SSE2"); }
+        pass raw add_calls(s, a, CALLS_SSE + 1i64, name.loc);
+    }
+    int64:calls = is (c == 115u8) : CALLS_STD : (is (c == 102u8) : CALLS_FAST : (is (c == 116u8) : CALLS_THIS : (is (some) : CALLS_REGPARM + n : CALLS_C)));
     pass raw add_calls(s, a, calls + 1i64, name.loc);
 };
 
 func:starts_low_name = bool(string:t) never fails { pass t.len > 2i64 && t.ptr[0i64] == 95u8 && t.ptr[1i64] == 95u8; };
 
-// One more way to call it. Only `stdcall` and `regparm` go together.
+// One more way to call it. `regparm` goes with `stdcall` and `cdecl`, and `sseregparm` with all.
 func:add_calls = NIL(Session->:s, Attrs->:a, int64:calls, Loc:loc) never fails {
     if (calls == 0i64 || calls == a.calls) { pass NIL; }
     if (a.calls == 0i64) { a.calls = calls; pass NIL; }
-    int64:low = is (a.calls < calls) : a.calls : calls;
-    int64:high = is (a.calls < calls) : calls : a.calls;
-    if (low == CALLS_STD + 1i64 && high > CALLS_REGPARM && high <= CALLS_REGPARM + 4i64) { a.calls = high + 4i64; pass NIL; }
     if (s.opt.bits == 64i64) { pass raw err(s, loc, TYP + 352i64, "a function can't be called in both ways, that of Windows and that of the others"); }
-    pass raw err(s, loc, TYP + 352i64, "a function can only be called in one of these ways: `stdcall`, `fastcall`, `thiscall`, `cdecl` and `regparm`");
+    Ways:was = raw ways_in(a.calls - 1i64);
+    Ways:now = raw ways_in(calls - 1i64);
+    if (was.called == Called.Unsaid) { was.called = now.called; }
+    bool:both = was.registers >= 0i64 && now.registers >= 0i64 && was.registers != now.registers;
+    if (was.registers < 0i64) { was.registers = now.registers; }
+    if (both || now.called != Called.Unsaid && was.called != now.called || was.registers >= 0i64 && (was.called == Called.Fast || was.called == Called.This)) {
+        pass raw err(s, loc, TYP + 352i64, "a function can only be called in one of these ways: `stdcall`, `fastcall`, `thiscall`, `cdecl` and `regparm`");
+    }
+    was.sse = was.sse || now.sse;
+    a.calls = 1i64 + raw number_of_ways(was);
+    pass NIL;
 };

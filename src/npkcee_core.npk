@@ -73,6 +73,7 @@ struct:Job = {
     bool:deps_added;            // after what's in that file already
     bool:deps_rest;             // without the file itself
     string:setup;               // -D and -U, as directives
+    string:asserted;            // and -A
     List<string>:before;        // -include
     List<string>:macros_of;     // -imacros
 };
@@ -87,6 +88,16 @@ func:starts = bool(string:t, string:with_what) never fails {
 func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
 
 func:complain = NIL(Session->:s, string:what) never fails { pass raw fatal(s, NO_LOC, 1i64, what); };
+
+// -A NAME=WHAT or NAME(WHAT), and with a - before it that this isn't so, or that nothing of the NAME is.
+func:asserting = string(string:t) never fails {
+    bool:off = t.len > 0i64 && t.ptr[0i64] == 45u8;
+    int64:from = is (off) : 1i64 : 0i64;
+    int64:cut = from;
+    while (cut < t.len && t.ptr[cut] != 61u8) decreases t.len - cut { cut += 1i64; }
+    if (off && t.len == 1i64) { pass ""; }
+    pass (is (off) : "#unassert " : "#assert ") + raw part(t, from, cut) + (is (cut < t.len) : "(" + raw part(t, cut + 1i64, t.len) + ")" : "") + "\n";
+};
 
 // -D NAME, NAME=VALUE or NAME(x)=VALUE
 func:definition = string(string:t) never fails {
@@ -344,6 +355,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     bool:counted = false;                                           // -pg
     bool:shows_folders = false;                                     // -v
     bool:only_directives = false;
+    bool:sse_parameters = false;                                // -msseregparm
     bool:keeps = false;                                             // -C, which is only for -E
     Sanitize:checks = raw no_sanitizers();
     Machine:machine = raw any_machine();
@@ -359,10 +371,10 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
         i += 1i64;
         // Options with a value, which can be part of the word or the next one.
-        string[11]:valued = [ "-imacros", "-iquote", "-isystem", "-include", "-I", "-D", "-U", "-o", "-idirafter", "-isysroot", "-x" ];
+        string[12]:valued = [ "-imacros", "-iquote", "-isystem", "-include", "-I", "-D", "-U", "-o", "-idirafter", "-isysroot", "-x", "-A" ];
         int64:which = -2i64;
         string:value = "";
-        for (int64:k in 0i64...11i64) {
+        for (int64:k in 0i64...12i64) {
             if (which < -1i64 && raw starts(a, valued[k])) {
                 which = k - 1i64;
                 value = raw part(a, valued[k].len, a.len);
@@ -385,6 +397,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
                 (6i64) { job.output = move(value); },
                 (7i64) { drop list_push(@roots, Root{ path: move(value), kind: RootKind.After }); },
                 (8i64) { sysroot = move(value); },
+                (10i64) { job.asserted = job.asserted + raw asserting(value); },
                 (*) { s.opt.assembly = raw value.eq("assembler-with-cpp"); s.opt.preprocessed = raw value.eq("cpp-output"); }
             }
             continue;
@@ -569,7 +582,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-m64")) { s.opt.bits = 64i64; s.opt.code16 = false; }
         else if (raw a.eq("-m32") || raw a.eq("-m16")) { s.opt.bits = 32i64; s.opt.code16 = raw a.eq("-m16"); }
         else if (s.opt.bits == 32i64 && (raw a.eq("-mrtd") || raw a.eq("-mno-rtd"))) {
-            int64:n = is (s.opt.calls >= CALLS_REGPARM) : (s.opt.calls - CALLS_REGPARM) % 4i64 : 0i64;
+            int64:n = is (s.opt.calls >= CALLS_REGPARM) : s.opt.calls % 4i64 : 0i64;
             s.opt.calls = is (raw a.eq("-mrtd")) : (is (n > 0i64) : CALLS_REGPARM + 4i64 + n : CALLS_STD) : (is (n > 0i64) : CALLS_REGPARM + n : 0i64);
         }
         else if (s.opt.bits == 32i64 && raw starts(a, "-mregparm=")) {
@@ -578,6 +591,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             bool:std = s.opt.calls == CALLS_STD || s.opt.calls >= CALLS_REGPARM + 4i64;
             s.opt.calls = is (n > 0i64) : CALLS_REGPARM + (is (std) : 4i64 : 0i64) + n : (is (std) : CALLS_STD : 0i64);
         }
+        else if (raw a.eq("-msseregparm") || raw a.eq("-mno-sseregparm")) { sse_parameters = raw a.eq("-msseregparm"); }
         // They're about how a 32-bit program calls a function. GCC says so too.
         else if (raw a.eq("-mrtd") || raw starts(a, "-mregparm=")) { drop warn(s, NO_LOC, 2i64, `"&{a}" changes nothing, since this is for x86-64`); }
         else if (raw starts(a, "-mcmodel=")) {
@@ -715,6 +729,10 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     bool:tuned_for_older = s.opt.bits == 32i64 && (raw older_one(cpu.tuned)).known;
     s.opt.no_sse = machine.no_sse;
     s.opt.no_sse2 = machine.no_sse2;
+    if (sse_parameters && s.opt.bits == 32i64) {
+        if (s.opt.no_sse2) { drop complain(s, "-msseregparm needs SSE2"); }
+        s.opt.calls += CALLS_SSE;
+    }
     s.opt.no_x87 = machine.no_x87;
     s.opt.features = raw machine_features(@machine);
     s.opt.more_words = (is (machine.guards_loads) : " speculative_load_hardening" : "") + asked + raw floating_words(@s.opt);
@@ -803,6 +821,10 @@ func:start = NIL(Session->:s, Job->:job) never fails {
     if (!s.opt.preprocessed && !s.opt.freestanding && !s.opt.no_headers) { drop read_setup(s, "<built-in>", "#if __has_include(<stdc-predef.h>)\n#include <stdc-predef.h>\n#endif\n"); }
     s.steps = 0i64;
     drop read_setup(s, COMMAND_LINE, is (s.opt.preprocessed) : "" : job.setup + "");
+    if (!s.opt.preprocessed) {                                                      // apart, since -dD doesn't write them
+        drop read_setup(s, "<built-in>", raw asserted_first(s));
+        drop read_setup(s, COMMAND_LINE, job.asserted + "");
+    }
     drop fill_keywords(s);
     drop fill_named_types(s);
     pass NIL;
@@ -881,7 +903,7 @@ func:make_files = NIL(Session->:s, Job->:job) {
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", frames: "", careful: "", graph: "", prototypes: "", inlines: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, deps_added: false, deps_rest: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", frames: "", careful: "", graph: "", prototypes: "", inlines: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, deps_added: false, deps_rest: false, setup: "", asserted: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
     if (!s.stopped && job.only_options) { nio_end(@s.err) ?! CannotWrite; exit EXIT_OK; }
     if (!s.stopped && job.input.len == 0i64) {

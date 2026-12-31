@@ -219,7 +219,7 @@ pub fixed Ins:BLANK_INS = Ins{
 pub struct:Pass = {
     int64:val;          // for a call
     int64:ty;
-    int64:ext;          // 1 zeroext, 2 signext
+    int64:ext;          // 1 zeroext, 2 signext, and of what's returned 3 for one of SSE's registers
     int64:byval;        // a copy of so many bytes on the stack, or 0
     int64:sret;         // where so many bytes are returned, or 0
     int64:align;        // for either

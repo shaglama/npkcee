@@ -51,7 +51,7 @@ pub func:how_for = How(Session->:s, QT:fty, QT:ty, bool:returned) never fails {
 // How a function of type `fty` is called: 0, or what c_types.npk has for it. One that takes any number of arguments has them all on the stack.
 pub func:calls_of = int64(Session->:s, QT:fty) never fails {
     TypeDesc:d = raw desc(s, fty);
-    pass is (s.opt.bits == 32i64 && d.proto == Proto.Variadic) : 0i64 : d.len;
+    pass is (s.opt.bits == 32i64 && d.proto == Proto.Variadic) : d.len - d.len % CALLS_SSE : d.len;
 };
 
 // The registers for its arguments. Where a struct is returned, the address for it is an argument as well.
@@ -67,7 +67,8 @@ pub func:take = How(Session->:s, Left->:left, How:wanted) never fails { pass is 
 pub func:pointer_given = bool(Session->:s, QT:fty) never fails { pass s.opt.bits == 32i64 && raw registers_of(raw calls_of(s, fty)) > 0i64; };
 
 // LLVM's word for that, and a space.
-pub func:calls_word = string(Session->:s, int64:n) never fails {
+pub func:calls_word = string(Session->:s, int64:calls) never fails {
+    int64:n = calls % CALLS_SSE;
     if (s.opt.bits == 64i64) { pass is (n == MS_CALLS) : "win64cc " + "" : ""; }
     // LLVM's own `thiscall` has the first argument in ecx even where that's the address of a struct to copy.
     if (n == CALLS_FAST || n == CALLS_THIS) { pass "x86_fastcallcc "; }

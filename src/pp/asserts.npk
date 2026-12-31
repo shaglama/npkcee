@@ -1,0 +1,84 @@
+// GNU's assertions, which came before `#if defined` was usual and which GCC calls outdated: `#assert machine(vax)`, `#unassert machine`, `#if #machine(vax)`, and
+// `-A machine=vax` for all of a program. They have nothing to do with `assert()`.
+
+mod:asserts;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/words.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+use "./macro_expand.npk".*;
+
+fixed int64:CODE = 87i64;
+
+// The rest of `machine(vax)` after the name, up to its `)`. No macro is expanded there, and blanks count, but only whether there are any. "" if it's wrong.
+func:answer = string(Session->:s, string:name, Loc:open) never fails {
+    string:t = name + "(";
+    int64:tokens = 0i64;
+    while (true) unbounded {                    // each turn reads a token of the line
+        Token:one = raw next_plain(s);
+        if (one.kind == Tok.RParen) { break; }
+        if (one.kind == Tok.Newline || one.kind == Tok.Eof) { drop err(s, one.loc, PP + CODE, `a ) belongs after what "&{name}" is asserted to be`); pass ""; }
+        t = t + (is (tokens > 0i64 && (one.flags & AFTER_WS) != 0i64) : " " : "") + raw spelling(s, one);
+        tokens += 1i64;
+    }
+    if (tokens == 0i64) { drop err(s, open, PP + CODE, `what "&{name}" is asserted to be belongs between ( and )`); pass ""; }
+    pass t + ")";
+};
+
+// Where `what` is among those that are asserted, or with a name alone the first of that name. -1 if it's nowhere.
+func:asserted_at = int64(Session->:s, string:what) never fails {
+    for (int64:i in 0i64...s.asserted.count) {
+        string:one = s.asserted[i] + "";
+        if (raw one.eq(what) || one.len > what.len && raw (string_slice(one, 0i64, what.len + 1i64) ?| "").eq(what + "(")) { pass i; }
+    }
+    pass -1i64;
+};
+
+func:begins = bool(string:path) pure never fails { pass path.len > 0i64 && path.ptr[0i64] == 60u8; };          // "<built-in>"
+
+// `#assert` and `#unassert`, after the word. False if the line is wrong, which has been said then.
+pub func:assertion = bool(Session->:s, Token:hash, bool:takes_back) never fails {
+    // Not of those that are there from the start, or that an option asks for.
+    if (!(raw begins(raw name_of(s, s.files[s.now.file.i].path)))) { drop warn_as(s, hash.loc, " deprecated pedantic ", PP + 67i64, `only GNU C has #&{is (takes_back) : "unassert" : "assert"}, and GCC calls it outdated`); }
+    Token:t = raw next_plain(s);
+    if (t.kind != Tok.Ident) { drop err(s, t.loc, PP + CODE, "a name belongs here, and after it in ( ) what it's asserted to be"); pass false; }
+    string:name = raw spelling(s, t);
+    Token:open = raw next_plain(s);
+    if (open.kind != Tok.LParen) {
+        if (!takes_back || open.kind != Tok.Newline) { drop err(s, open.loc, PP + CODE, `what "&{name}" is asserted to be belongs after it, in ( )`); pass false; }
+        while ((raw asserted_at(s, name)) >= 0i64) decreases s.asserted.count { drop take_back(s, raw asserted_at(s, name)); }
+        pass true;
+    }
+    string:what = raw answer(s, name, open.loc);
+    if (what.len == 0i64) { pass false; }
+    int64:at = raw asserted_at(s, what);
+    if (takes_back) { if (at >= 0i64) { drop take_back(s, at); } }
+    else if (at >= 0i64) { drop warn(s, t.loc, PP + 8i64, `"&{what}" is asserted already`); }
+    else { drop list_push(@s.asserted, move(what)); }
+    pass true;
+};
+
+func:take_back = NIL(Session->:s, int64:at) never fails {
+    for (int64:i in at + 1i64...s.asserted.count) { s.asserted[i - 1i64] = s.asserted[i] + ""; }
+    discard(raw list_pop(@s.asserted));
+    pass NIL;
+};
+
+// `#machine(vax)` in a condition, after the `#`. `next` is what comes after it. Nothing if it's wrong.
+pub func:is_asserted = bool?(Session->:s, Token:hash, Token->:next) never fails {
+    drop warn_as(s, hash.loc, " deprecated pedantic ", PP + 67i64, "only GNU C has assertions, and GCC calls them outdated");
+    Token:t = raw next_plain(s);
+    if (t.kind != Tok.Ident) { drop err(s, t.loc, PP + CODE, "a name belongs after the # of an assertion"); pass NIL; }
+    string:name = raw spelling(s, t);
+    <-next = raw next_plain(s);
+    if (next.kind != Tok.LParen) { pass (raw asserted_at(s, name)) >= 0i64; }
+    string:what = raw answer(s, name, t.loc);
+    if (what.len == 0i64) { pass NIL; }
+    <-next = raw pp_next(s);
+    pass (raw asserted_at(s, what)) >= 0i64;
+};

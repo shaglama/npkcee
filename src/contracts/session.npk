@@ -307,6 +307,7 @@ pub struct:Session = {
     int64:extent;               // where the values of the last initializer end
     bool:defect;                // the mistake is in npkcee
     bool:big_atomics;           // something needs libatomic's functions for any size
+    List<string>:asserted;      // `machine(vax)` for `#assert machine(vax)`
     List<string>:idents;        // what each `#ident "..."` has
     bool:uses_heap;             // libgcc's functions for -ftrampoline-impl=heap are called
     bool:runs_stack;            // instructions on the stack are run: see lower/nested.npk
@@ -603,7 +604,7 @@ pub func:blank_tree = Tree(int64:of, StmtId:body) never fails {
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
-        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, has_names: false, own_names: raw list_init::<int64>(1i64), alone: -1i64, endless: false, broken_output: false, defect: false, inlines: false, careful: false, big_atomics: false, unwinds: false, runs_stack: false, idents: raw list_init::<string>(1i64), uses_heap: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, has_names: false, own_names: raw list_init::<int64>(1i64), alone: -1i64, endless: false, broken_output: false, defect: false, inlines: false, careful: false, big_atomics: false, unwinds: false, runs_stack: false, asserted: raw list_init::<string>(8i64), idents: raw list_init::<string>(1i64), uses_heap: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64), embedded: raw list_init::<Embedded>(4i64),
         lines: raw list_init::<int64>(16384i64), trigraphs: raw list_init::<Trigraph>(4i64), roots: raw list_init::<Root>(8i64),

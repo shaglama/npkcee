@@ -15,6 +15,7 @@ use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
 use "../source/warnings.npk".*;
+use "./asserts.npk".*;
 use "./embed.npk".*;
 use "./if_eval.npk".*;
 use "./macro_expand.npk".*;
@@ -875,6 +876,10 @@ func:directive = Token(Session->:s, Token:hash) never fails {
         (*) {
             if (s.opt.assembly) { drop finish_line(s); }
             else if (t.kind == Tok.Number) { drop line(s, t, true); }
+            else if (t.kind == Tok.Ident && (raw (raw spelling(s, t)).eq("assert") || raw (raw spelling(s, t)).eq("unassert"))) {
+                bool:fine = raw assertion(s, hash, raw (raw spelling(s, t)).eq("unassert"));
+                if (fine) { drop nothing_after(s, "#" + raw spelling(s, t)); } else { drop finish_line(s); }
+            }
             else if (t.kind != Tok.Newline) {
                 drop err(s, t.loc, PP + 29i64, `there's no directive "#&{raw spelling(s, t)}"`);
                 drop finish_line(s);

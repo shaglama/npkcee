@@ -438,7 +438,7 @@ func:signature = string(Session->:s, int64:n, string:name, bool:named, string:mo
         }
     }
     if (d.proto != Proto.Fixed) { t = t + (is (count > 0i64) : ", ..." : "..."); }
-    pass raw return_words(s, s.decls[n]) + (is (back.ext == 1i64) : "zeroext " : (is (back.ext == 2i64) : "signext " : "")) + raw returned(back) + " " + name + t + more + ")";
+    pass raw return_words(s, s.decls[n]) + raw ext_name(back.ext) + raw returned(back) + " " + name + t + more + ")";
 };
 
 // The body called `own` wants to know how large some members are, as in lower/calls.npk, and calls from other files don't say. This is
@@ -744,7 +744,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     string:list = is (s.opt.no_tables) : "!0" : "!0, !1";
     if (s.opt.pic) { flags = flags + `!2 = !{i32 8, !"PIC Level", i32 2}` + "\n"; list = list + ", !2"; }
     // What LLVM calls of its own accord, such as memcpy, is called like all the program's functions.
-    if (s.opt.calls >= CALLS_REGPARM) { flags = flags + `!12 = !{i32 1, !"NumRegisterParameters", i32 &{(s.opt.calls - CALLS_REGPARM) % 4i64}}` + "\n"; list = list + ", !12"; }
+    if (s.opt.calls % CALLS_SSE >= CALLS_REGPARM) { flags = flags + `!12 = !{i32 1, !"NumRegisterParameters", i32 &{s.opt.calls % 4i64}}` + "\n"; list = list + ", !12"; }
     if (s.opt.pie) { flags = flags + `!3 = !{i32 7, !"PIE Level", i32 2}` + "\n"; list = list + ", !3"; }
     if (s.opt.interposed) { flags = flags + `!11 = !{i32 1, !"SemanticInterposition", i32 1}` + "\n"; list = list + ", !11"; }
     if (s.opt.guards_jumps) { flags = flags + `!7 = !{i32 8, !"cf-protection-branch", i32 1}` + "\n"; list = list + ", !7"; }
