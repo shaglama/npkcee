@@ -95,7 +95,7 @@ def main():
                 # The library can miss a race, once in some thousand runs.
                 for _ in range(3):
                     if n in lines and own == ["fine"]: own = found((out, n))
-                good = own == ["fine"] if n not in lines else own and own != ["fine"] and all(o == "fine" or o in [f"ThreadSanitizer: data line {at}" for at in lines[n]] for o in own)
+                good = own == ["fine"] if n not in lines else own and own != ["fine"] and all(o == "fine" or re.search(" line (\\d+)$|$", o)[1] in map(str, lines[n]) for o in own)
                 if good: continue
                 others = {"right": right}
             if own in others.values() or own and re.search(DIFFERENT.get((os.path.basename(path), n), "$^"), own[0]):

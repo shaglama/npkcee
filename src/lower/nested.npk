@@ -41,7 +41,7 @@ func:new_place = int64(Session->:s, int64:home, Link:what) never fails {
 };
 
 // The function `f` has to be told of the frame of the one it's in, so that one needs a frame.
-func:needs_chain = NIL(Session->:s, int64:f) never fails {
+pub func:needs_chain = NIL(Session->:s, int64:f) never fails {
     int64:home = s.decls[f].home;
     s.decls[f].chained = 1i64;
     if (s.decls[home].frame == 0i64) { s.decls[home].frame = 1i64; }

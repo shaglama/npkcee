@@ -249,16 +249,23 @@ pub func:pass_text = string(Pass:p) never fails {
 // Is this the frame of the function around the one that's called, which has no use for it?
 func:is_spare = bool(Session->:s, Ins:x, Pass:p) never fails { pass p.chain && s.cir.ins[x.a].op == IOp.Global && s.decls[s.cir.ins[x.a].n].chained == 2i64; };
 
+// MemorySanitizer notes for each argument whether it has a value, by where it stands in the list. Who calls by a pointer doesn't know of the outer function's frame, so
+// that one is the last then. It's in the same register wherever it stands.
+func:frame_last = bool(Session->:s, bool:variadic) never fails { pass (s.opt.sanitize & SAN_MEMORY) != 0i64 && !variadic; };
+
 func:put_arguments = NIL(Session->:s, Ins:x) never fails {
     bool:some = false;
-    for (int64:i in 0i64...x.count) {
-        Pass:p = s.cir.args[x.n + i];
-        if (raw is_spare(s, x, p)) { continue; }
-        drop put_code(s, is (some) : ", " : "(");
-        drop put_code(s, raw pass_text(p));
-        drop put_code(s, " ");
-        drop put_operand(s, p.val);
-        some = true;
+    bool:late = raw frame_last(s, x.sig.variadic);
+    for (int64:turn in 0i64...(is (late) : 2i64 : 1i64)) {
+        for (int64:i in 0i64...x.count) {
+            Pass:p = s.cir.args[x.n + i];
+            if (raw is_spare(s, x, p) || late && p.chain != (turn == 1i64)) { continue; }
+            drop put_code(s, is (some) : ", " : "(");
+            drop put_code(s, raw pass_text(p));
+            drop put_code(s, " ");
+            drop put_operand(s, p.val);
+            some = true;
+        }
     }
     pass raw put_code(s, is (some) : ")" : "()");
 };
@@ -822,10 +829,13 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     s.traces_here = s.opt.watched_once && !d.unwatched && !d.naked && !(raw is_left_out(s, d));
     drop put_code(s, `&{raw return_words(s, d)}&{raw ext_name(s.cir.ret_ext)}&{raw pair_name(s.cir.ret, s.cir.ret2)} &{raw body_name(s, f.i)}(`);
     bool:some = false;
-    for (int64:i in 0i64...s.cir.params.count) {
-        if (s.cir.params[i].chain && d.chained == 2i64) { continue; }
-        drop put_code(s, `&{is (some) : ", " : ""}&{raw pass_text(s.cir.params[i])} %p&{i}`);
-        some = true;
+    bool:late = raw frame_last(s, (raw desc(s, d.ty)).proto == Proto.Variadic);
+    for (int64:turn in 0i64...(is (late) : 2i64 : 1i64)) {
+        for (int64:i in 0i64...s.cir.params.count) {
+            if (s.cir.params[i].chain && d.chained == 2i64 || late && s.cir.params[i].chain != (turn == 1i64)) { continue; }
+            drop put_code(s, `&{is (some) : ", " : ""}&{raw pass_text(s.cir.params[i])} %p&{i}`);
+            some = true;
+        }
     }
     if ((raw desc(s, d.ty)).proto == Proto.Variadic) { drop put_code(s, is (some) : ", ..." : "..."); }
     drop put_code(s, ")");

@@ -711,7 +711,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     // With -m32 there are processors without SSE, which count in floating point as the x87 does. If none is named, it's any that has 64 bits as well.
     Older:older = raw older_one(cpu.model);
     bool:is_older = s.opt.bits == 32i64 && older.known;
-    if (is_older) { drop make_older(@machine, older.sets); s.opt.llvm_cpu = older.llvm + ""; }
+    if (is_older) { drop make_older(@machine, older.sets, raw older.llvm.eq("lakemont")); s.opt.llvm_cpu = older.llvm + ""; }
     bool:tuned_for_older = s.opt.bits == 32i64 && (raw older_one(cpu.tuned)).known;
     s.opt.no_sse = machine.no_sse;
     s.opt.no_sse2 = machine.no_sse2;
@@ -728,11 +728,14 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.returns_by = machine.returns_by;
     s.opt.padded = machine.padded;
     s.opt.padded_before = machine.padded_before;
-    s.opt.cpu = is (machine.no_sse2) : 0i64 : raw cpu_has(@cpu);
-    s.opt.model = is (is_older) : older.names + "" : raw macro_names(cpu.model);
-    s.opt.rarer = (raw cpu_rarer(@cpu, machine.no_sse2)) & (is (machine.no_mmx) : ~13i64 : -1i64);       // mmx, 3dnow and 3dnowa
+    s.opt.cpu = is (machine.no_sse2) : 0i64 : (is (is_older) : raw older_has(@cpu, older.sets > 3i64) : raw cpu_has(@cpu));
+    s.opt.model = is (is_older) : older.names + " " : raw macro_names(cpu.model);
+    s.opt.rarer = (raw cpu_rarer(@cpu, is (is_older) : older.rarer : 3i64, machine.no_sse2)) & (is (machine.no_mmx) : ~13i64 : -1i64);       // mmx, 3dnow and 3dnowa
+    if (s.opt.bits == 32i64) { s.opt.rarer = s.opt.rarer & ~(raw only_wide()); }
     s.opt.features = s.opt.features + raw rarer_features(s.opt.rarer);
-    s.opt.tuned = raw macro_names(is (cpu.tuned.len > 0i64) : cpu.tuned + "" : cpu.model + "");
+    string:tuned = is (cpu.tuned.len > 0i64) : cpu.tuned + "" : cpu.model + "";
+    s.opt.tuned = is (s.opt.bits == 32i64 && (raw older_one(tuned)).known) : (raw older_one(tuned)).tuned + "" : raw macro_names(tuned);
+    s.opt.swaps = is (is_older) : older.swaps : 8i64;
     if (counted) { s.opt.counts = is (at_entry) : ` "fentry-call"="true"` : ` "instrument-function-entry-inlined"="mcount"`; }
     if (s.opt.frames.len == 0i64) { s.opt.frames = is (s.opt.optimize) : "none" : "all"; }
     if (without_leaves && raw s.opt.frames.eq("all")) { s.opt.frames = "non-leaf"; }

@@ -136,6 +136,13 @@ pub struct:Member = {
     int64:ends;         // `strict_flex_array`: 1 more than what -fstrict-flex-arrays would have, for this one, or 0
 };
 
+// What GCC has a value of some type in, which counts for how it's aligned with -m32: 8 bytes in a whole number or a `double` are aligned to 4 in a struct.
+pub enum:HeldAs = {
+    Number;             // that, or two of them for a complex number
+    Other;              // something else that a register has
+    Memory;             // only in memory, as 3 bytes are, and whatever has them in it
+};
+
 pub struct:Record = {
     SymId:tag;
     TypeId:ty;
@@ -149,7 +156,8 @@ pub struct:Record = {
     bool:inside;        // it was written among another one's members
     bool:flexible;      // its last member is an array of no stated length
     bool:transparent;   // a transparent_union: passed as its first member is
-    bool:as_number;     // with -m32: its 8 bytes are aligned to 4 in another struct, as a number's are, though it's aligned to 8 itself
+    HeldAs:held_as;
+    bool:asks;          // somebody wants it aligned, or one of its members
     int64:first;        // in the session's `members`
     int64:count;
     int64:depth;        // of the scope it's in

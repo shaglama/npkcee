@@ -90,6 +90,9 @@ step "structs that are packed and aligned, against Clang and GCC" tests/layouts.
 step "structs with Windows' bit-fields, against GCC" tests/layouts.py $(pick 400 10000) 1 ms
 step "structs whose size varies, against GCC" tests/varying.py $(pick 200 5000)
 step "where the members of a struct are with -m32, against GCC" tests/layouts.py $(pick 400 10000) 1 low
+step "the same with Windows' bit-fields" tests/layouts.py $(pick 400 10000) 1 ms low
+step "structs inside others, against GCC" tests/layouts.py $(pick 400 10000) 1 inside
+step "the same with -m32" tests/layouts.py $(pick 400 10000) 1 inside low
 step "structs whose highest bytes come first, against GCC" tests/storage.py $(pick 100 3000)
 step "MMX, SSE and AES, against Clang" tests/sse.py $(pick 4 30)
 step "AVX, AVX2, FMA and F16C, against Clang" tests/avx.py $(pick 4 30)
