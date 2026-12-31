@@ -117,6 +117,7 @@ func:bit_width = NIL(Session->:s, Field->:f, bool:says_signed) {
     int64:width = raw small_value(s, relay constant_like(s, "a bit-field's width", true));
     f.m.is_bits = true;
     f.m.width = width;
+    if (raw has_q(f.m.ty, Q_ATOMIC)) { drop err(s, loc, TYP + 63i64, "a bit-field can't be _Atomic"); }
     if (raw is_bad(f.m.ty)) { f.m.width = 1i64; pass NIL; }
     if (!(raw is_integer(s, f.m.ty))) {
         drop err(s, loc, TYP + 63i64, `a bit-field is an integer, and this is a "&{raw type_text(s, f.m.ty)}"`);
@@ -168,6 +169,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
     if (raw at(s, Tok.Semi)) { drop tell_extension(s, s.tok.loc, SYN + 103i64, "this `;` belongs to no member"); drop advance(s); pass NIL; }
     if (raw at(s, Tok.KwStaticAssert)) { pass relay static_assertion(s); }
     Spec:p = relay specifiers(s, false);
+    if (p.is_constexpr) { drop err(s, p.loc, SYN + 10i64, "a member can't be a constexpr"); }
     if (raw at(s, Tok.Semi) || raw at(s, Tok.RBrace)) {
         // A struct or union with no name: its members are this one's.
         if (raw is_record(s, p.ty) && (p.unnamed || s.opt.ms)) {
@@ -193,7 +195,10 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         Field:f = Field{
             m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL },
             asked: 0i64, packed: false, loc: d.loc };
-        if (raw accept(s, Tok.Colon)) { relay bit_width(s, @f, p.at.d.says_signed); }
+        if (raw accept(s, Tok.Colon)) {
+            relay bit_width(s, @f, p.at.d.says_signed);
+            if (p.stated > 0i64) { drop err(s, d.loc, TYP + 55i64, "_Alignas is for variables and members, and not for a bit-field"); }
+        }
         relay attributes(s, @a);
         int64:lanes = a.vector;
         drop merge_attrs(s, @a, @p.at, d.loc);
@@ -635,9 +640,15 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
     bool:worded = false;                // a word that's part of a type has come
     int64:records = s.records.count;
     int64:q = 0i64;
+    Loc:start = s.tok.loc;
+    bool:ended = false;                 // `[[ ]]` comes before all of the words, or after them
     words: while (true) unbounded {             // each turn reads a word
         Token:t = s.tok;
         TypeId:base = NO_TYPE;
+        if (ended && t.kind != Tok.KwAttribute && !(t.kind == Tok.LBracket) && !(t.kind == Tok.Ident && (worded || p.ty.t.i != 0i64)) && raw starts_declaration(s, t)) {
+            drop err(s, t.loc, SYN + 10i64, "attributes in `[[ ]]` come before all the words of a declaration, or after them");
+            ended = false;
+        }
         pick (t.kind) {
             (Tok.KwTypedef, Tok.KwExtern, Tok.KwStatic, Tok.KwAuto, Tok.KwRegister) {
                 if ((worded || q != 0i64 || p.ty.t.i != 0i64) && raw is_asked(s, t.loc, LATE_WORD)) { drop warn_as(s, t.loc, LATE_WORD, TYP + 282i64, `"&{raw spelling(s, t)}" comes first in a declaration, by custom`); }
@@ -651,7 +662,13 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
             (Tok.KwInline) { p.is_inline = true; },
             (Tok.KwNoreturn) { p.at.d.noreturn = true; p.is_noreturn = true; drop tell_newer(s, 11i64, t.loc, SYN + 102i64, "_Noreturn"); },
             (Tok.KwConstexpr) { drop again(s, p.is_constexpr); p.is_constexpr = true; },
-            (Tok.KwExtension) { s.lenient += 1i64; },
+            (Tok.KwExtension) {
+                if (t.loc.v != start.v) { drop err(s, t.loc, SYN + 10i64, "`__extension__` comes before a declaration, and not in it"); }
+                s.lenient += 1i64;
+                drop advance(s);
+                start = s.tok.loc;
+                continue;
+            },
             (Tok.KwConst) { drop doubt_twice(s, q, Q_CONST, t); q = q | Q_CONST; },
             (Tok.KwVolatile) { drop doubt_twice(s, q, Q_VOLATILE, t); q = q | Q_VOLATILE; },
             (Tok.KwRestrict) { drop doubt_twice(s, q, Q_RESTRICT, t); q = q | Q_RESTRICT; },
@@ -664,6 +681,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 int64:promises = p.at.d.promises;
                 relay attributes(s, @p.at);
                 if (worded || p.ty.t.i != 0i64) { p.at.d.promises = promises; }
+                if (t.loc.v != start.v) { ended = true; }
                 continue;
             },
             (Tok.KwAlignas) {
@@ -858,6 +876,7 @@ pub func:no_function = NIL(Session->:s, Spec->:p, Loc:loc) never fails {
 pub func:nameless = NIL(Session->:s, Spec->:p) never fails {
     if (p.is_inline || p.is_noreturn) { pass raw err(s, p.loc, SYN + 63i64, `only a function can be "&{is (p.is_inline) : "inline" : "_Noreturn"}", and there's none here`); }
     if (p.is_constexpr) { pass raw err(s, p.loc, CEV + 4i64, "a constexpr has to have a value, and there's nothing here that has one"); }
+    if (s.scope == 0i64 && (p.storage == Storage.Auto || p.storage == Storage.Register)) { pass raw err(s, p.loc, SYN + 62i64, "only a function has variables like this"); }
     if (!p.whole) { pass raw warn(s, p.loc, SYN + 66i64, "this declares nothing"); }
     if (p.storage != Storage.None || p.tls || p.ty.q != 0i64 || p.stated > 0i64) {
         // With `const` it isn't even another declaration of a struct that's there already.

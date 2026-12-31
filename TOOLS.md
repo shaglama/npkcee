@@ -27,7 +27,7 @@ A program is made in these steps, and stops at the first that doesn't give 0:
 | | From | To |
 |---|---|---|
 | `npkcee_core` | C | LLVM IR |
-| `opt` | LLVM IR | better LLVM IR |
+| `opt` | LLVM IR | better LLVM IR. At `-O0` it's left out, unless a function has `always_inline` or a check like `-fsanitize=` goes in |
 | `llc` | that | an object file, or assembly |
 | the assembler | `.s`, and `.S` after `npkcee_core -E`. What `llc` writes too, with `-fno-integrated-as` or when `-Wa,` or `-gz` asks for what only an assembler can do | an object file |
 | the linker | object files and libraries | a program or a library |

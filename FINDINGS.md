@@ -52,6 +52,8 @@ What fitted well: `pick` over an enum that has to name every case, when a new ki
 
 **What nested threads do to a copy is lost.** [findings/shared_task.c](findings/shared_task.c). When a task has shared a variable, and a later `parallel` has a `firstprivate` copy of it, GCC 15.2 gives the threads in there a copy of that again, though it's shared: what they add to it is gone. Without the task before it all is well. `tests/openmp.py` asks Clang where npkcee and GCC differ.
 
+**A `simd` reduction of an array of variable length does nothing.** [findings/simd_length.c](findings/simd_length.c). GCC 15.2 leaves such an array as it was, with no word about it. In a `for`, and with a length that's constant, it's right.
+
 ## About programs
 
 npkcee's warnings on the programs that it's tested with were compared with GCC's and Clang's. These two are only npkcee's, and right:

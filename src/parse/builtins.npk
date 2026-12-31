@@ -17,10 +17,12 @@ use "../sema/counted.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/room.npk".*;
 use "../sema/settled.npk".*;
+use "../sema/seldom.npk".check_stack_room;
 use "../sema/softfloat.npk".*;
 use "../sema/slips.npk".*;
 use "../sema/types.npk".*;
 use "../sema/vector_ops.npk".*;
+use "../sema/wide.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
@@ -790,8 +792,30 @@ func:float_function = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:
     pass raw call_builtin(s, b, args, raw plain(of), of, loc);
 };
 
-// Is `a` + `b`, or the like, a number that `ty` doesn't have? Both have 64 bits at most.
+// The same for numbers of any width.
+func:goes_far_over = bool(Session->:s, Builtin:b, ExprId:a, ExprId:c, QT:ty) never fails {
+    Wide:x = raw wide_value(s, a);
+    Wide:y = raw wide_value(s, c);
+    bool:x_below = raw is_below_zero(@x);
+    bool:y_below = raw is_below_zero(@y);
+    Wide:r = raw blank();
+    if (b == Builtin.MulOverflows) {
+        if (raw is_nothing(x) || raw is_nothing(y)) { pass false; }
+        if (x_below) { x = raw wide_negated(x); }
+        if (y_below) { y = raw wide_negated(y); }
+        if (raw highest_bit(@x) + raw highest_bit(@y) >= LIMBS * 64i64 - 2i64) { pass true; }             // no type has as many
+        r = raw wide_product(x, y);
+        if (x_below != y_below) { r = raw wide_negated(r); }
+    }
+    else if (b == Builtin.AddOverflows) { r = raw wide_sum(x, y, false); if (!x_below && !y_below && raw is_below_zero(@r)) { pass true; } }
+    else { r = raw wide_less(x, y); }
+    bool:truth = raw kind_of(s, ty) == TKind.Bool;
+    pass raw wide_order(raw wide_fitted(r, is (truth) : 1i64 : raw bits_of(s, ty), truth || (raw desc(s, ty)).uns), r, false) != 0i64;
+};
+
+// Is `a` + `b`, or the like, a number that `ty` doesn't have?
 func:goes_over = bool(Session->:s, Builtin:b, ExprId:a, ExprId:c, QT:ty) never fails {
+    if (raw size_of(s, raw type_of(s, a)) > 8i64 || raw size_of(s, raw type_of(s, c)) > 8i64 || raw size_of(s, ty) > 16i64) { pass raw goes_far_over(s, b, a, c, ty); }
     int128:x = raw number_of(s, a);
     int128:y = raw number_of(s, c);
     bool:minus = false;
@@ -1376,7 +1400,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             relay count_args(s, args, 3i64, 3i64, loc);
             for (int64:i in 0i64...3i64) { if (!(raw is_integer(s, raw type_of(s, (<-args)[i])))) { drop err(s, loc, TYP + 163i64, "this takes three integers"); fail BadArguments; } }
             // The third says only what the type is.
-            if (raw is_int(s, (<-args)[0i64]) && raw is_int(s, (<-args)[1i64]) && raw size_of(s, raw type_of(s, (<-args)[0i64])) <= 8i64 && raw size_of(s, raw type_of(s, (<-args)[1i64])) <= 8i64
+            if ((raw is_int(s, (<-args)[0i64]) || raw is_big(s, (<-args)[0i64])) && (raw is_int(s, (<-args)[1i64]) || raw is_big(s, (<-args)[1i64]))
                 && raw is_quiet(s, (<-args)[2i64]) && !(raw is_bit_field(s, (<-args)[2i64]))) {
                 pass raw int_of(s, is (raw goes_over(s, b, (<-args)[0i64], (<-args)[1i64], raw type_of(s, (<-args)[2i64]))) : 1i64 : 0i64, T_BOOL, loc);
             }
@@ -1395,6 +1419,10 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         },
         (Builtin.Alloca) {
             relay count_args(s, args, 1i64, 1i64, loc);
+            // <alloca.h> has a macro for it, and what counts is who uses that.
+            Loc:user = raw in_file(s, loc);
+            if (raw is_asked(s, user, " alloca ")) { drop warn_as(s, user, " alloca ", TYP + 419i64, "this takes room on the stack that's only given back when the function ends"); }
+            drop check_stack_room(s, (<-args)[0i64], false, user);
             drop converted(s, args, 0i64, raw plain(raw t_size(s)));
             pass raw call_builtin(s, b, args, p, T_VOID, loc);
         },

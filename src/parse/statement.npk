@@ -123,8 +123,8 @@ func:labeled = StmtId(Session->:s, LabelId:l, bool:in_list, Loc:loc) {
     s.labels[l.i].spared = a.d.unused || s.spares;
     s.spares = false;
     // Between braces, what comes after a hundred cases needn't be a hundred levels deep.
-    if (raw at(s, Tok.RBrace)) { drop tell_newer(s, 23i64, s.tok.loc, SYN + 102i64, "a label with nothing after it"); }
-    else if (raw starts_declaration(s, s.tok) && !(raw at(s, Tok.KwStaticAssert)) && !(raw at(s, Tok.KwAttribute))) { drop tell_newer(s, 23i64, s.tok.loc, SYN + 102i64, "a label before a declaration"); }
+    if (raw at(s, Tok.RBrace)) { drop tell_newer_as(s, 23i64, s.tok.loc, SYN + 102i64, "a label with nothing after it", "free-labels"); }
+    else if (raw starts_declaration(s, s.tok) && !(raw at(s, Tok.KwStaticAssert)) && !(raw at(s, Tok.KwAttribute))) { drop tell_newer_as(s, 23i64, s.tok.loc, SYN + 102i64, "a label before a declaration", "free-labels"); }
     if (in_list && (raw at(s, Tok.KwCase) || raw at(s, Tok.KwDefault) || raw at(s, Tok.LBracket))) { pass raw add_stmt(s, st); }
     // C23 lets a label stand before a declaration, or at the end of a block.
     // A `defer` there is one of the block's, and not of the label.
@@ -931,7 +931,10 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
             if (raw accept(s, Tok.Star)) {
                 drop tell_extension(s, loc, SYN + 103i64, "only GNU C can go to where a pointer says");
                 st.op = SOp.GotoValue;
-                ExprId:e = raw value_of(s, relay expression(s));
+                ExprId:place = relay expression(s);
+                TKind:what = raw kind_of(s, raw type_of(s, place));
+                if (what == TKind.Array || what == TKind.Function || what == TKind.Nullptr) { drop err(s, s.exprs[place.i].loc, TYP + 136i64, `this has to be a label's address, and it's a "&{raw type_text(s, raw type_of(s, place))}"`); }
+                ExprId:e = raw value_of(s, place);
                 if (raw is_null(s, e)) { e = raw written_cast(s, raw pointer_to(s, raw plain(T_VOID)), e, loc); }
                 if (!(raw is_pointer(s, raw type_of(s, e))) && !(raw is_bad_expr(s, e))) {
                     drop err(s, s.exprs[e.i].loc, TYP + 136i64, `this has to be a label's address, and it's a "&{raw type_text(s, raw type_of(s, e))}"`);

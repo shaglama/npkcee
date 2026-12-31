@@ -55,6 +55,7 @@ struct:Job = {
     string:output;
     string:deps;                // the file that says what this one is made from, or nothing
     string:frames;              // the file that says which functions there are, for -fstack-usage
+    string:inlines;             // the file to make when a function has to become a part of others
     string:careful;             // the file to make when registers have to be given out with care
     string:outside;             // and the one when there's `asm` outside of functions
     string:deps_for;            // and what it says that of
@@ -224,6 +225,10 @@ func:read_wish = NIL(Session->:s, string:a) never fails {
     if (raw starts(a, "-Walloc-size-larger-than=")) { s.opt.most_room = raw bytes_in(raw part(a, 25i64, a.len)); }
     if (raw starts(a, "-Wtrailing-whitespace")) { s.opt.at_end = is (raw ends_so(a, "=any")) : 2i64 : (is (raw ends_so(a, "=none")) : 0i64 : 1i64); }
     if (raw starts(a, "-Wleading-whitespace=")) { s.opt.at_start = is (raw ends_so(a, "=blanks")) : 1i64 : (is (raw ends_so(a, "=spaces")) : 2i64 : (is (raw ends_so(a, "=tabs")) : 3i64 : 0i64)); }
+    if (raw starts(a, "-Walloca-larger-than=")) { s.opt.most_alloca = raw bytes_in(raw part(a, 21i64, a.len)); }
+    if (raw starts(a, "-Wvla-larger-than=")) { s.opt.most_vla = raw bytes_in(raw part(a, 18i64, a.len)); }
+    if (raw a.eq("-Wno-alloca-larger-than")) { s.opt.most_alloca = -1i64; }
+    if (raw a.eq("-Wno-vla-larger-than")) { s.opt.most_vla = -1i64; }
     if (raw starts(a, "-Wlarger-than=")) { s.opt.most_size = raw bytes_in(raw part(a, 14i64, a.len)); }
     if (raw starts(a, "-Wbidi-chars")) {
         string:list = is (a.len > 13i64) : raw part(a, 13i64, a.len) + "," : "any,";
@@ -381,6 +386,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("--direct")) { s.opt.direct = true; }
         else if (raw starts(a, "--called=")) { job.called = raw part(a, 9i64, a.len); }
         else if (raw starts(a, "--frames=")) { job.frames = raw part(a, 9i64, a.len); }
+        else if (raw starts(a, "--inlines=")) { job.inlines = raw part(a, 10i64, a.len); }
         else if (raw starts(a, "--careful-registers=")) { job.careful = raw part(a, 20i64, a.len); }
         else if (raw starts(a, "--asm-outside=")) { job.outside = raw part(a, 14i64, a.len); }
         else if (raw starts(a, "--deps=")) { job.deps = raw part(a, 7i64, a.len); }
@@ -788,7 +794,8 @@ func:make_files = NIL(Session->:s, Job->:job) {
         relay put_in(s, s.opt.notes_to, notes, false);
     }
     if (job.frames.len > 0i64 && s.errors == 0i64) { relay put_in(s, job.frames, raw frames_text(s), false); }
-    // These two are empty: that they're there says it.
+    // These are empty: that they're there says it.
+    if (job.inlines.len > 0i64 && s.inlines && s.errors == 0i64) { relay put_in(s, job.inlines, "", false); }
     if (job.careful.len > 0i64 && s.careful_registers && s.errors == 0i64) { relay put_in(s, job.careful, "", false); }
     if (job.outside.len > 0i64 && s.file_asm.count > 0i64 && s.errors == 0i64) { relay put_in(s, job.outside, "", false); }
     if (job.deps.len == 0i64) { pass NIL; }
@@ -806,7 +813,7 @@ func:make_files = NIL(Session->:s, Job->:job) {
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", frames: "", careful: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, deps_added: false, deps_rest: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", frames: "", careful: "", inlines: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, deps_added: false, deps_rest: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
     if (!s.stopped && job.only_options) { nio_end(@s.err) ?! CannotWrite; exit EXIT_OK; }
     if (!s.stopped && job.input.len == 0i64) {

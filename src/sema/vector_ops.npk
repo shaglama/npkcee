@@ -102,11 +102,15 @@ pub func:vector_side = ExprId(Session->:s, EOp:op, ExprId:e, QT:ty, Loc:loc) nev
     QT:from = raw type_of(s, e);
     if (raw is_vector(s, from)) {
         bool:counts = op == EOp.Shl || op == EOp.Shr;
-        ExprId:v = is (counts && !(raw go_together(s, from, ty))) : NO_EXPR : raw vector_as(s, e, ty, loc);
+        ExprId:v = is (counts && !(raw go_together(s, from, ty)) || !(raw takes_vector(s, op, from))) : NO_EXPR : raw vector_as(s, e, ty, loc);
         if (v.i == 0i64) { drop err(s, loc, TYP + 171i64, `these vectors don't go together: "&{raw type_text(s, ty)}" and "&{raw type_text(s, from)}"`); }
         pass v;
     }
     bool:shift = (op == EOp.Shl || op == EOp.Shr) && raw is_integer(s, from);       // by a number of any size
+    if (raw kind_of(s, from) == TKind.Enum || raw kind_of(s, from) == TKind.BitInt && raw is_float(s, raw elem_of(s, ty))) {
+        drop err(s, loc, TYP + 172i64, `a "&{raw type_text(s, from)}" can't be spread over a "&{raw type_text(s, ty)}"`);
+        pass NO_EXPR;
+    }
     if (!(raw is_number(s, from)) || !shift && !(raw fits_element(s, e, raw elem_of(s, ty)))) {
         drop err(s, loc, TYP + 172i64, `not every "&{raw type_text(s, from)}" is a "&{raw type_text(s, raw elem_of(s, ty))}", so this can't be spread over a "&{raw type_text(s, ty)}"`);
         pass NO_EXPR;

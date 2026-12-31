@@ -1,5 +1,5 @@
 """Random programs whose statements are in regions of OpenMP or OpenACC, and what npkcee's print beside what GCC's do: tests/openmp.py and tests/openacc.py."""
-import os, random, shutil, tempfile
+import os, random, re, shutil, tempfile
 
 import programs
 
@@ -52,19 +52,32 @@ class Statements:
     # The program's own variables: five of the function's, and one that's there for the whole program.
     NUMBERS = ["n0", "n1", "n2", "n3", "n4", "g0"]
 
-    def program(self):
-        """What `body` has put into the lines, with what it's about."""
+    # What a name can be besides an int: how it's declared, and what the number is then. No array of variable length, since GCC 15.2 forgets a reduction
+    # of one in a `simd` loop.
+    SHAPES = [("long long {n} = {v};", "{n}"), ("unsigned char {n} = {v} & 255;", "{n}"), ("int {n}[3] = {{ 1, {v}, 9 }};", "{n}[1]"),
+              ("struct with {n} = {{ 1.5, {v} }};", "{n}.m"), ("struct with {n}[2][2]; {n}[1][1].m = {v};", "{n}[1][1].m")]
+    REDUCERS = "".join(f"#pragma omp declare reduction({op}: struct with: omp_out.m {op}= omp_in.m) initializer(omp_priv = {{ 0, 0 }})\n" for op in "+^|")
+
+    def program(self, shapes=False):
+        """What `body` has put into the lines, with what it's about. With `shapes` some numbers are part of something else, and a directive names all of that."""
         body = "\n".join(self.lines).replace("show();", f"show((int[]){{ {', '.join(self.NUMBERS[:-1])} }});")
+        start = dict(zip(self.NUMBERS, (10, -3, 77, 4, 1000)))
+        declared = []
+        for n, v in start.items():
+            how, use = self.r.choice(self.SHAPES) if shapes and self.r.random() < 0.4 else ("int {n} = {v};", "{n}")
+            declared.append(how.format(n=n, v=v))
+            body = "\n".join(line if line.lstrip().startswith("#pragma") else re.sub(rf"\b{n}\b", use.format(n=n), line) for line in body.split("\n"))
+        extra = f"struct with {{ double d; int m; }};\n{self.REDUCERS}" if shapes else ""
         return f"""#include <stdio.h>
 static int x[8] = {{ 3, 1, 4, 1, 5, 9, 2, 6 }}, y[8], z[2][8], g0 = 7;
 static struct {{ int a, b[8]; }} s = {{ 5, {{ 1, 2, 3 }} }};
-static void show(const int *n) {{
+{extra}static void show(const int *n) {{
   unsigned h = 0;
   for (int i = 0; i < 8; i++) h = h * 31 + x[i] * 3 + y[i] * 5 + z[0][i] * 7 + z[1][i] * 11 + s.b[i];
   printf("%d %d %d %d %d, %d, %d %u\\n", n[0], n[1], n[2], n[3], n[4], g0, s.a, h);
 }}
 int main(void) {{
-  int n0 = 10, n1 = -3, n2 = 77, n3 = 4, n4 = 1000;
+  {' '.join(declared)}
 {body}
   return 0;
 }}
@@ -72,7 +85,8 @@ int main(void) {{
 
 
 def beside_gcc(text, seed, options, run):
-    """The program with that seed: the seed, "" or "wrong" or "GCC" if that doesn't take it, and why. Where GCC loses what a region has changed, Clang is asked too."""
+    """The program with that seed: the seed, "" or "wrong" or "GCC" if that doesn't take it, and why. Where the two differ,
+    Clang is asked too, if there's LLVM's libomp for it, for which $LIBOMP can have options: GCC loses what some regions do (findings/shared_task.c)."""
     folder = tempfile.mkdtemp(prefix="npkcee-regions-")
 
     def told(*compiler):
@@ -87,8 +101,7 @@ def beside_gcc(text, seed, options, run):
         for level in "-O0", "-O2":
             mine = told(programs.NPKCEE, level)
             if mine != gcc:
-                libgomp = os.path.dirname(run(["gcc", "-print-file-name=libgomp.so"], folder, 60)[1].strip())
-                if "-fopenmp" in options and mine[0] == 0 and mine == told("clang-20", "-O1", "-fopenmp=libgomp", "-L" + libgomp):
+                if "-fopenmp" in options and mine[0] == 0 and mine == told("clang-20", "-O1", *os.environ.get("LIBOMP", "").split()):
                     continue
                 return seed, "wrong", f"seed {seed}: npkcee {level}\n{mine[1]}\nand GCC\n{gcc[1]}"
         return seed, "", ""

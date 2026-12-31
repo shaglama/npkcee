@@ -19,3 +19,8 @@ struct { int a : 3; } b1 = { 9 }; //~ warning TYP-122
 struct later l1 = { 1 };        //~ error TYP-142
 int fine;
 int beyond = 1e30;              //~ warning TYP-177
+short s1[] = u"ab";             //~ error TYP-125
+int s2[] = U"ab";               //~ error TYP-125
+unsigned s3[] = L"ab";          //~ error TYP-125
+_Bool s4[] = "ab";              //~ error TYP-125
+unsigned short s5[] = u"ab"; unsigned s6[] = U"ab"; int s7[] = L"ab"; signed char s8[] = u8"ab"; enum few { ONE = -1 } s9[] = L"ab";

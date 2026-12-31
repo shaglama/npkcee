@@ -241,7 +241,7 @@ func:call_text = string(Session->:s, Ins:x) never fails {
     t = "";
     if (x.sig.noreturn) { t = t + " noreturn"; }
     if (x.sig.returns_twice) { t = t + " returns_twice"; }
-    if (x.sig.merged) { t = t + " alwaysinline"; }
+    if (x.sig.merged) { t = t + " alwaysinline"; s.inlines = true; }
     if (x.sig.math) { t = t + " memory(none) nounwind willreturn"; }
     if (s.rounds_somewhere) { t = t + " strictfp"; }
     if (x.op == IOp.Invoke) { t = t + ` to label %b&{x.m} unwind label %b&{x.v =>! int64}`; }
@@ -740,7 +740,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     }
     if ((raw desc(s, d.ty)).proto == Proto.Variadic) { drop put_code(s, is (some) : ", ..." : "..."); }
     drop put_code(s, ")");
-    if (d.inline_always && !d.naked) { drop put_code(s, " alwaysinline"); }
+    if (d.inline_always && !d.naked) { drop put_code(s, " alwaysinline"); s.inlines = true; }
     if ((d.inline_never || s.opt.never_inline || (d.hints & (HINT_ALONE | HINT_NO_OPT)) != 0i64) && !d.inline_always || d.naked) { drop put_code(s, " noinline"); }
     if (d.naked) { drop put_code(s, " naked"); }
     if (!d.naked && d.is_inline && !d.inline_always && !d.inline_never) { drop put_code(s, " inlinehint"); }

@@ -461,7 +461,7 @@ for umask in "000", "002", "022", "027", "077":
     check(f"who can use what's made, with umask {umask}", told[0] == told[1] and told[0][0] == {"0"} and len(told[0][1]) > len(MADE), f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
 # What --keep leaves too, of which npkcee writes a part and LLVM's programs the rest.
 folder = fresh()
-code = run(folder, "sh", "-c", 'umask 002; mkdir kept; "$0" --keep kept -o prog a.c start.S && "$0" --keep kept -c -x assembler -o s.o - < start.S && "$0" --keep kept -c -x c -o c.o - < o.c', NPKCEE)[0]
+code = run(folder, "sh", "-c", 'umask 002; mkdir kept; "$0" --keep kept -O1 -o prog a.c start.S && "$0" --keep kept -c -x assembler -o s.o - < start.S && "$0" --keep kept -O1 -c -x c -o c.o - < o.c', NPKCEE)[0]
 modes = {f: oct(os.stat(folder + "/kept/" + f).st_mode & 0o777) for f in os.listdir(folder + "/kept")}
 check("who can use what --keep leaves", code == 0 and len(modes) == 9 and set(modes.values()) == {"0o664"}, f"{code} {modes}")
 shutil.rmtree(folder)
@@ -2329,8 +2329,9 @@ for words, ld, assembler in (([], LLD, MC), (["-fuse-ld=lld"], LLD, MC), (["-fus
     listed = dict(line.split(": ", 1) for line in run(folder, NPKCEE, *words, "-print-programs")[1].splitlines())
     check("-print-programs, " + what, list(listed) == ["npkcee_core", "opt", "llc", "assembler", "linker"] and (listed["linker"], listed["assembler"]) == (ld, assembler) and all(os.access(p, os.X_OK) and p[0] == "/" for p in listed.values()), str(listed))
     check("-print-prog-name, " + what, [run(folder, NPKCEE, f"-print-prog-name={n}", *words)[1].strip() for n in ("ld", "as", "npkcee_core", "opt", "llc")] == [listed.get(n) for n in ("linker", "assembler", "npkcee_core", "opt", "llc")])
-    code, out, err = run(folder, NPKCEE, "-v", *words, "both.c", "other.s", "-o", "both")
+    code, out, err = run(folder, NPKCEE, "-O1", "-v", *words, "both.c", "other.s", "-o", "both")
     ran = [line.split(" ")[0] for line in err.splitlines() if line.startswith("/")]
+    # At -O0 opt runs only if something has to become a part of something else.
     check("with " + what, code == 0 and run(folder, "./both")[1] == "42\n" and set(ran) == set(listed.values()), f"{ran} {listed} {err[-300:]}")
     if code == 0:
         os.remove(folder + "/both")
@@ -2366,6 +2367,10 @@ check("what a linker is told", told[:4] == ["--hash-style=gnu", "--eh-frame-hdr"
 put("start/crt1.o", "")
 shutil.copy(run(folder, NPKCEE, "-print-file-name=Scrt1.o")[1].strip(), folder + "/start/Scrt1.o")
 check("-B and where a program starts", run(folder, NPKCEE, "-B", "start", "-print-file-name=Scrt1.o")[1].strip() == folder + "/start/Scrt1.o" and folder + "/start/Scrt1.o" in run(folder, NPKCEE, "-B", "start", "-v", "both.c", "other.s", "-o", "both")[2])
+# At -O0 opt runs only if something has to become a part of something else.
+for text, runs in ("int main(void) { return 0; }", False), ("static inline __attribute__((always_inline)) int f(void) { return 0; }\nint main(void) { return f(); }", True):
+    code, out, err = typed(text, NPKCEE, "-v", "-x", "c", "-c", "-", "-o", "with_opt.o")
+    check(f"opt at -O0 for {text!r}", code == 0 and any("opt" in os.path.basename(line.split(" ")[0]) for line in err.splitlines() if line.startswith("/")) == runs, err)
 # -### shows the commands, as a shell reads them, and does nothing.
 put("odd $name.c", "int main(void) { return 0; }\n")
 before = files_in(folder)

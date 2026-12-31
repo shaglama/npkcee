@@ -381,6 +381,8 @@ func:pointers_compared = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc
     ExprId:b = y;
     QT:p = raw type_of(s, a);
     QT:q = raw type_of(s, b);
+    // `nullptr` is only the same as something or not.
+    if (op != EOp.Eq && op != EOp.Ne && (raw kind_of(s, p) == TKind.Nullptr || raw kind_of(s, q) == TKind.Nullptr)) { pass raw wrong_pair(s, op, a, b, loc); }
     bool:pa = raw is_pointer(s, p);
     bool:pb = raw is_pointer(s, q);
     if (pa && pb) {
@@ -434,6 +436,19 @@ pub func:is_compare = bool(EOp:op) pure never fails {
 };
 
 // Any operator but && and ||, whose operands can have places the others can't.
+// Which variable's value it is, whatever type that has become: 0 if it's not one's alone.
+pub func:only_variable = int64(Session->:s, ExprId:e) never fails {
+    int64:i = e.i;
+    while (s.exprs[i].op == EOp.Cast || s.exprs[i].op == EOp.Load) unbounded { i = s.exprs[i].a.i; }               // each has another in it
+    pass is (s.exprs[i].op == EOp.Var) : s.exprs[i].n : 0i64;
+};
+
+func:note_compared = NIL(Session->:s, ExprId:e) never fails {
+    int64:d = raw only_variable(s, e);
+    if (d != 0i64) { s.decls[d].compared = true; }
+    pass NIL;
+};
+
 pub func:binary = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
     ExprId:b = raw value_of(s, y);
@@ -452,6 +467,7 @@ pub func:binary = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never
     if (raw is_vector(s, p) || raw is_vector(s, q)) { pass raw vector_binary(s, op, a, b, loc); }
     if (raw is_complex(s, p) || raw is_complex(s, q)) { pass raw complex_binary(s, op, a, b, false, loc); }
     bool:compares = raw is_compare(op);
+    if (compares && (s.opt.most_alloca >= 0i64 || s.opt.most_vla >= 0i64)) { drop note_compared(s, a); drop note_compared(s, b); }
     if (compares && !(raw is_number(s, p) && raw is_number(s, q))) {
         if (raw is_scalar(s, p) && raw is_scalar(s, q)) { pass raw pointers_compared(s, op, a, b, loc); }
         pass raw wrong_pair(s, op, a, b, loc);
@@ -591,7 +607,7 @@ pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) nev
     QT:q = raw type_of(s, b);
     QT:ty = NO_QT;
     if (raw is_number(s, p) && raw is_number(s, q)) { ty = raw common_type(s, is (y.i == 0i64) : c : a, b); }      // a Held one doesn't know what it was
-    else if (raw is_arithmetic(s, p) && raw is_arithmetic(s, q)) { ty = raw complex_common(s, a, b); }
+    else if (raw is_arithmetic(s, p) && raw is_arithmetic(s, q)) { if (raw goes_with_complex(s, p, q)) { ty = raw complex_common(s, a, b); } }
     else if (raw is_void(s, p) || raw is_void(s, q)) { ty = raw plain(T_VOID); }
     else if (raw is_record(s, p) && p.t.i == q.t.i) { ty = raw unqual(p); }
     else if (raw is_record(s, p) && raw is_record(s, q) && raw compatible(s, raw unqual(p), raw unqual(q))) { ty = raw unqual(p); b = raw as_twin(s, b, ty); }
@@ -699,7 +715,7 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
         pass raw add_expr(s, e);
     }
     if (raw is_complex(s, ty) || raw is_complex(s, raw type_of(s, b))) {
-        if (!(raw takes_complex(s, op, was, b))) { pass raw wrong_pair(s, op, was, b, loc); }
+        if (!(raw takes_complex(s, op, was, b)) || !(raw goes_with_complex(s, raw type_of(s, was), raw type_of(s, b)))) { pass raw wrong_pair(s, op, was, b, loc); }
         QT:both = raw complex_common(s, was, b);
         e.ty2 = both.t;
         e.b = raw complex_side(s, b, both);
@@ -847,7 +863,10 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
         pass raw bad_expr(s, loc);
     }
     bool:numbers = raw is_arithmetic(s, ty) && raw is_arithmetic(s, from);
-    if (!numbers && (!(raw is_scalar(s, ty)) || !(raw is_scalar(s, from))) || raw is_pointer(s, ty) && raw is_float(s, from) || raw is_pointer(s, from) && raw is_float(s, ty)) {
+    // C23 6.5.5p4: `nullptr` becomes a pointer or a _Bool, and nothing but a null pointer becomes a nullptr_t.
+    bool:of_nullptr = raw kind_of(s, from) == TKind.Nullptr && raw kind_of(s, ty) != TKind.Nullptr && !(raw is_pointer(s, ty)) && raw number_kind(s, ty) != TKind.Bool;
+    bool:to_nullptr = raw kind_of(s, ty) == TKind.Nullptr && raw kind_of(s, from) != TKind.Nullptr && !(raw is_null(s, a));
+    if (of_nullptr || to_nullptr || !numbers && (!(raw is_scalar(s, ty)) || !(raw is_scalar(s, from))) || raw is_pointer(s, ty) && raw is_float(s, from) || raw is_pointer(s, from) && raw is_float(s, ty)) {
         drop err(s, loc, TYP + 31i64, `there's no cast &{raw both(s, from, ty)}`);
         pass raw bad_expr(s, loc);
     }
