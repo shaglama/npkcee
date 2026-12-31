@@ -37,15 +37,14 @@ pub func:put_code = NIL(Session->:s, string:t) never fails {
 fixed string:DIGITS = "0123456789ABCDEF";
 
 pub func:hex = string(uint128:v, int64:digits) never fails {
-    string:t = "";
-    for (int64:i in 0i64...digits) {
-        int64:d = ((v >> (((digits - 1i64 - i) * 4i64) =>! uint128)) & 15u128) =>! int64;
-        t = t + (string_slice(DIGITS, d, d + 1i64) ?| "");
-    }
-    pass t;
+    List<uint8>:t = raw list_init::<uint8>(digits);
+    for (int64:i in 0i64...digits) { drop list_push(@t, raw hex_digit(((v >> (((digits - 1i64 - i) * 4i64) =>! uint128)) & 15u128) =>! uint8)); }
+    uint8[]:view = t[0i64...digits];
+    string:lent = string_from_bytes(view.ptr, view.len);
+    pass lent + "";
 };
 
-func:hex_digit = uint8(uint8:d) pure never fails { pass is (d < 10u8) : 48u8 + d : 55u8 + d; };
+pub func:hex_digit = uint8(uint8:d) pure never fails { pass is (d < 10u8) : 48u8 + d : 55u8 + d; };
 
 // What goes between the quotes of `c"..."` or a name: what isn't plain ASCII is two digits.
 pub func:quote_byte = NIL(List<uint8>->:to, uint8:c) never fails {
@@ -138,6 +137,38 @@ func:names = NIL(Session->:s, bool:is_str, int64:n) never fails {
     pass NIL;
 };
 
+fixed int64:POOL_SLOTS = 16384i64;
+
+// The first string with the same characters as `n`: one of them is enough, as with GCC and Clang, and LLVM has less to do.
+pub func:pooled = int64(Session->:s, int64:n) never fails {
+    while (s.str_same.count <= n) decreases n + 1i64 - s.str_same.count { drop list_push(@s.str_same, 0i64); }
+    if (s.str_same[n] == 0i64) { int64:first = raw first_like(s, n); s.str_same[n] = first + 1i64; }
+    pass s.str_same[n] - 1i64;
+};
+
+func:first_like = int64(Session->:s, int64:n) never fails {
+    StrLit:x = s.strs[n];
+    if (s.str_pool.count == 0i64) {
+        drop list_push(@s.str_pool, Pooled{ n: 0i64, next: 0i64 });
+        for (int64:i in 0i64...POOL_SLOTS) { drop list_push(@s.str_slots, 0i64); }
+    }
+    uint64:h = 1469598103934665603u64 ^ (x.width =>! uint64);
+    for (int64:i in 0i64...x.len) { h = (h ^ (s.bytes[x.at + i] => uint64)) *% 1099511628211u64; }
+    int64:slot = ((h ^ (h >> 29u64)) & ((POOL_SLOTS - 1i64) =>! uint64)) =>! int64;
+    int64:k = s.str_slots[slot];
+    while (k != 0i64) unbounded {                   // each leads to an older one
+        StrLit:y = s.strs[s.str_pool[k].n];
+        bool:same_here = y.len == x.len && y.width == x.width;
+        if (same_here && y.at != x.at) { for (int64:i in 0i64...x.len) { if (s.bytes[x.at + i] != s.bytes[y.at + i]) { same_here = false; break; } } }
+        if (same_here) { pass s.str_pool[k].n; }
+        k = s.str_pool[k].next;
+    }
+    int64:first = s.str_slots[slot];
+    drop list_push(@s.str_pool, Pooled{ n: n, next: first });
+    s.str_slots[slot] = s.str_pool.count - 1i64;
+    pass n;
+};
+
 pub func:constant_text = string(int64:m, uint128:v) never fails {
     if (m > M_LANE) { pass is (v == 0u128) : "zeroinitializer" : `splat (&{raw machine_name(raw elem_m(m))} &{raw constant_text(raw elem_m(m), v)})`; }
     if (m == M_F32) { pass "0x" + raw hex(raw pack(raw unpack(v, FKind.Single), FKind.Double), 16i64); }
@@ -172,7 +203,7 @@ pub func:operand = string(Session->:s, int64:v) never fails {
             for (int64:i in 0i64...x.count) { t = t + raw hex(s.limbs[x.n + x.count - 1i64 - i] => uint128, 16i64); }
             pass t;
         },
-        (IOp.StrAddr) { drop names(s, true, x.n); pass `@.str.&{x.n}`; },
+        (IOp.StrAddr) { int64:n = raw pooled(s, x.n); drop names(s, true, n); pass `@.str.&{n}`; },
         (IOp.SlotAddr) { pass `%s&{x.n}`; },
         (IOp.Param) { pass `%p&{x.n}`; },
         (IOp.LabelAddr) { pass `blockaddress(&{raw body_name(s, s.fun.i)}, %b&{x.n})`; },

@@ -190,6 +190,10 @@ pub struct:Item = {
 #[derive(Copy)]
 pub struct:Sized = { ExprId:e; QT:ty; };
 
+// A string that goes into the file, and an older one with the same hash.
+#[derive(Copy)]
+pub struct:Pooled = { int64:n; int64:next; };
+
 // A string literal, or `__func__`.
 #[derive(Copy)]
 pub struct:StrLit = {

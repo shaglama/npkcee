@@ -5,8 +5,9 @@
 
 Each program has six types, and for each a variable of the whole program and one on the stack, whose
 bytes it shows. C17 6.7.9 says which value counts when there are two for a place, and that a union has
-only the member that was named last. Programs with a value that there's no place for are left out, and
-so is a difference that GCC and Clang have between them: padding, mostly.
+only the member that was named last. Some designators are for a range of elements, as GNU C has them.
+Programs with a value that there's no place for are left out, and so is a difference that GCC and Clang
+have between them: padding, mostly.
 """
 import concurrent.futures, os, random, shutil, subprocess, sys, tempfile
 
@@ -24,7 +25,7 @@ def program(seed):
         if depth == 0 or k < .35:
             return ["leaf", r.choice(["int", "char", "short", "long long", "unsigned char"])]
         if k < .5:
-            return ["array", made(depth - 1), r.randint(1, 3)]
+            return ["array", made(depth - 1), r.randint(1, 4)]
         members = []
         for _ in range(r.randint(1, 3)):
             m = made(depth - 1)
@@ -43,7 +44,8 @@ def program(seed):
         way = ""
         while t[0] != "leaf" and not (way and r.random() < .12):
             if t[0] == "array":
-                way, t = way + f"[{r.randrange(t[2])}]", t[1]
+                low, high = sorted(r.randrange(t[2]) for _ in "ab")
+                way, t = way + (f"[{low} ... {high}]" if r.random() < .4 else f"[{low}]"), t[1]
                 continue
             name, t = r.choice(t[1])
             while name is None:

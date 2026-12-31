@@ -24,6 +24,23 @@ func:put_text = NIL(List<uint8>->:to, string:t) never fails {
     pass NIL;
 };
 
+// Numbers go straight to where they're written: a table can have millions.
+func:put_number = NIL(List<uint8>->:to, uint64:v) never fails {
+    uint64:tens = 1u64;
+    while (v / tens >= 10u64) decreases (v / tens) => int128 { tens *= 10u64; }
+    while (tens > 0u64) decreases tens => int128 {
+        drop list_push(to, 48u8 + ((v / tens % 10u64) =>! uint8));
+        tens /= 10u64;
+    }
+    pass NIL;
+};
+
+func:put_hex = NIL(List<uint8>->:to, uint64:v) never fails {
+    drop put_text(to, "0x");
+    for (int64:i in 1i64..16i64) { drop list_push(to, raw hex_digit(((v >> ((64i64 - i * 4i64) =>! uint64)) & 15u64) =>! uint8)); }
+    pass NIL;
+};
+
 // How LLVM has one value of a type, or M_NONE when it's bytes.
 func:plain_machine = int64(Session->:s, QT:t) never fails {
     TypeDesc:d = raw desc(s, t);
@@ -40,7 +57,7 @@ func:plain_machine = int64(Session->:s, QT:t) never fails {
 
 // The parts of a struct in order: its members, but for bit-fields, and the bytes between them.
 #[derive(Copy)]
-struct:Part = { int64:from; int64:len; bool:is_bytes; QT:ty; };
+struct:Part = { int64:from; int64:len; bool:is_bytes; QT:ty; int64:machine; };
 
 func:parts_of = List<Part>(Session->:s, TypeDesc:d) never fails {
     List<Part>:p = raw list_init::<Part>(8i64);
@@ -51,16 +68,18 @@ func:parts_of = List<Part>(Session->:s, TypeDesc:d) never fails {
         if (m.is_bits || !(raw is_complete(s, m.ty))) { continue; }
         int64:size = raw size_of(s, m.ty);
         if (size == 0i64 || m.offset < at) { continue; }
-        if (m.offset > at) { drop list_push(@p, Part{ from: at, len: m.offset - at, is_bytes: true, ty: NO_QT }); }
-        drop list_push(@p, Part{ from: m.offset, len: size, is_bytes: false, ty: m.ty });
+        if (m.offset > at) { drop list_push(@p, Part{ from: at, len: m.offset - at, is_bytes: true, ty: NO_QT, machine: M_NONE }); }
+        drop list_push(@p, Part{ from: m.offset, len: size, is_bytes: false, ty: m.ty, machine: raw plain_machine(s, m.ty) });
         at = m.offset + size;
     }
-    if (d.size > at) { drop list_push(@p, Part{ from: at, len: d.size - at, is_bytes: true, ty: NO_QT }); }
+    if (d.size > at) { drop list_push(@p, Part{ from: at, len: d.size - at, is_bytes: true, ty: NO_QT, machine: M_NONE }); }
     pass p;
 };
 
 // Things of one type, one after the other.
 func:is_row = bool(TKind:k) pure never fails { pass k == TKind.Array || k == TKind.Complex || k == TKind.Vector; };
+
+func:is_struct = bool(Session->:s, TypeDesc:d) never fails { pass d.kind == TKind.Record && !s.records[d.rec.i].is_union; };
 
 func:put_type = NIL(Session->:s, List<uint8>->:to, QT:t) never fails {
     TypeDesc:d = raw desc(s, t);
@@ -71,7 +90,7 @@ func:put_type = NIL(Session->:s, List<uint8>->:to, QT:t) never fails {
         drop put_type(s, to, d.elem);
         pass raw put_text(to, "]");
     }
-    if (d.kind == TKind.Record && !s.records[d.rec.i].is_union) {
+    if (raw is_struct(s, d)) {
         List<Part>:p = raw parts_of(s, d);
         drop put_text(to, "<{");
         for (int64:i in 0i64...p.count) {
@@ -164,9 +183,10 @@ func:put_scalar = NIL(Session->:s, List<uint8>->:to, Init:v, int64->:next, int64
     if ((<-next) < v.count && s.relocs[v.first + (<-next)].offset == from) {
         Reloc:r = s.relocs[v.first + (<-next)];
         <-next = (<-next) + 1i64;
-        string:a = raw address_text(s, r);
-        if (m == M_PTR || r.minus != 0i64) { pass raw put_text(to, a); }
-        pass raw put_text(to, `ptrtoint (ptr &{a} to i&{m})`);
+        if (m == M_PTR || r.minus != 0i64) { pass raw put_address(s, to, r); }
+        drop put_text(to, "ptrtoint (ptr ");
+        drop put_address(s, to, r);
+        pass raw put_text(to, ` to i&{m})`);
     }
     uint128:bits = 0u128;
     int64:i = raw machine_size(s, m);
@@ -174,12 +194,18 @@ func:put_scalar = NIL(Session->:s, List<uint8>->:to, Init:v, int64->:next, int64
         i -= 1i64;
         bits = (bits << 8u128) | ((raw byte_at(s, v, from + i)) => uint128);
     }
-    if (m == M_PTR && bits != 0u128) { pass raw put_text(to, `inttoptr (i64 &{raw constant_text(64i64, bits)} to ptr)`); }
+    uint64:low = bits =>! uint64;
+    if (m == M_PTR && low != 0u64) {
+        drop put_text(to, "inttoptr (i64 ");
+        drop put_number(to, low);
+        pass raw put_text(to, " to ptr)");
+    }
     if (m == M_F32 && (bits & 2139095040u128) == 2139095040u128) {
         // An infinity or NaN: LLVM wants it as a double with the same bits.
-        uint128:wide = ((bits >> 31u128) << 63u128) | (2047u128 << 52u128) | ((bits & 8388607u128) << 29u128);
-        pass raw put_text(to, "0x" + raw hex(wide, 16i64));
+        pass raw put_hex(to, ((low >> 31u64) << 63u64) | (2047u64 << 52u64) | ((low & 8388607u64) << 29u64));
     }
+    if (m == M_F64) { pass raw put_hex(to, low); }
+    if (m >= 8i64 && m <= 64i64) { pass raw put_number(to, low); }
     pass raw put_text(to, raw constant_text(m, bits));
 };
 
@@ -190,6 +216,29 @@ func:machine_size = int64(Session->:s, int64:m) never fails {
     pass m / 8i64;
 };
 
+func:put_parts = NIL(Session->:s, List<uint8>->:to, Init:v, int64->:next, int64:from, List<Part>->:p) never fails {
+    drop put_text(to, "<{ ");
+    for (int64:i in 0i64...p.count) {
+        Part:one = (<-p)[i];
+        if (i > 0i64) { drop put_text(to, ", "); }
+        if (one.is_bytes) {
+            drop put_text(to, "[");
+            drop put_number(to, one.len =>! uint64);
+            drop put_text(to, " x i8] ");
+            if (raw all_zeros(s, v, <-next, from + one.from, one.len)) { drop put_text(to, "zeroinitializer"); }
+            else { drop put_bytes(s, to, v, from + one.from, one.len); }
+            continue;
+        }
+        if (one.machine == M_PTR) { drop put_text(to, "ptr"); }
+        else if (one.machine >= 8i64 && one.machine <= 64i64) { drop list_push(to, 105u8); drop put_number(to, one.machine =>! uint64); }
+        else { drop put_type(s, to, one.ty); }
+        drop put_text(to, " ");
+        if (one.machine != M_NONE) { drop put_scalar(s, to, v, next, from + one.from, one.machine); }
+        else { drop put_value(s, to, v, next, from + one.from, one.ty); }
+    }
+    pass raw put_text(to, " }>");
+};
+
 // The value at `from`, of type `t`, without the type. `next` is the next address that hasn't been written.
 func:put_value = NIL(Session->:s, List<uint8>->:to, Init:v, int64->:next, int64:from, QT:t) never fails {
     int64:m = raw plain_machine(s, t);
@@ -198,32 +247,21 @@ func:put_value = NIL(Session->:s, List<uint8>->:to, Init:v, int64->:next, int64:
     int64:size = raw size_of(s, t);
     if (raw all_zeros(s, v, <-next, from, size)) { pass raw put_text(to, "zeroinitializer"); }
     if (raw is_row(d.kind) && raw plain_machine(s, d.elem) != 8i64) {
-        string:each = raw type_words(s, d.elem);
+        string:each = ", " + raw type_words(s, d.elem) + " ";
         int64:step = raw size_of(s, d.elem);
-        drop put_text(to, "[");
+        TypeDesc:its = raw desc(s, d.elem);
+        List<Part>:p = is (raw is_struct(s, its)) : raw parts_of(s, its) : raw list_init::<Part>(0i64);
+        drop list_push(to, 91u8);
         for (int64:i in 0i64...d.len) {
-            drop put_text(to, (is (i > 0i64) : ", " : "") + each + " ");
-            drop put_value(s, to, v, next, from + i * step, d.elem);
+            for (int64:k in (is (i == 0i64) : 2i64 : 0i64)...each.len) { drop list_push(to, each.ptr[k]); }
+            if (p.count == 0i64 || raw all_zeros(s, v, <-next, from + i * step, step)) { drop put_value(s, to, v, next, from + i * step, d.elem); }
+            else { drop put_parts(s, to, v, next, from + i * step, @p); }
         }
-        pass raw put_text(to, "]");
+        pass raw list_push(to, 93u8);
     }
-    if (d.kind == TKind.Record && !s.records[d.rec.i].is_union) {
+    if (raw is_struct(s, d)) {
         List<Part>:p = raw parts_of(s, d);
-        drop put_text(to, "<{ ");
-        for (int64:i in 0i64...p.count) {
-            if (i > 0i64) { drop put_text(to, ", "); }
-            if (p[i].is_bytes) {
-                drop put_text(to, `[&{p[i].len} x i8] `);
-                if (raw all_zeros(s, v, <-next, from + p[i].from, p[i].len)) { drop put_text(to, "zeroinitializer"); }
-                else { drop put_bytes(s, to, v, from + p[i].from, p[i].len); }
-            }
-            else {
-                drop put_type(s, to, p[i].ty);
-                drop put_text(to, " ");
-                drop put_value(s, to, v, next, from + p[i].from, p[i].ty);
-            }
-        }
-        pass raw put_text(to, " }>");
+        pass raw put_parts(s, to, v, next, from, @p);
     }
     pass raw put_bytes(s, to, v, from, size);
 };
@@ -287,7 +325,7 @@ func:piece_type = string(Session->:s, Piece:p) never fails {
 };
 
 pub func:write_bytes = NIL(Session->:s, NioW->:out, int64:at, int64:len) {
-    List<uint8>:t = raw list_init::<uint8>(4096i64);
+    List<uint8>:t = raw list_init::<uint8>(is (len < 1000i64) : len + 8i64 : 4096i64);         // most are short
     for (int64:i in 0i64...len) {
         drop quote_byte(@t, s.bytes[at + i]);
         if (t.count > 4000i64 || i == len - 1i64) { relay put_list(out, @t); drop list_clear(@t); }
@@ -314,11 +352,17 @@ func:write_piece = NIL(Session->:s, NioW->:out, Init:v, Piece:p) {
 
 func:block_name = string(Session->:s, Reloc:r, int64:block) never fails { pass `blockaddress(&{raw body_name(s, r.fun.i)}, %b&{block})`; };
 
+func:put_address = NIL(Session->:s, List<uint8>->:to, Reloc:r) never fails {
+    if (r.base != Base.Str || r.minus != 0i64 || r.add != 0i64) { pass raw put_text(to, raw address_text(s, r)); }
+    drop put_text(to, "@.str.");
+    pass raw put_number(to, (raw pooled(s, r.n)) =>! uint64);
+};
+
 func:address_text = string(Session->:s, Reloc:r) never fails {
     string:base = "null";
     pick (r.base) {
         (Base.Decl) { base = raw global_name(s, r.n); },
-        (Base.Str) { base = `@.str.&{r.n}`; },
+        (Base.Str) { base = `@.str.&{raw pooled(s, r.n)}`; },
         (Base.Label) { base = raw block_name(s, r, r.n); },
         (Base.Nothing) { }
     }

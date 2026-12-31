@@ -5,7 +5,7 @@ the square of their length. That's so with -g and warnings too, for as long as i
 
     long.py [how many [seconds each]]
 """
-import os, subprocess, sys, tempfile, time
+import os, random, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -34,6 +34,15 @@ def programs(n):
     out["strings"] = 'char *a[]={'+',\n'.join(f'"s{i}"' for i in range(n))+'}; int main(void){return a[7][1]-55;}'
     out["structs"] = 'struct p{int a;char*b;short c[2];} a[]={'+',\n'.join('{%d,"x%d",{%d,%d}}'%(i,i,i%7,i%9) for i in range(n))+'}; int main(void){return a[8].c[0]-1;}'
     out["desig"] = 'int a[]={'+',\n'.join(f'[{n-1-i}]={i}' for i in range(n))+'}; int main(void){return a[%d];}'%(n-1)
+    order = random.Random(n).sample(range(n), n)
+    out["shuffled"] = 'int a[]={'+',\n'.join(f'[{i}]={i}' for i in order+order[:n//2])+'}; int main(void){return a[%d]-%d;}'%(n//3,n//3)
+    out["unions"] = 'struct{union{int i;double d;}u;int k;} a[]={'+',\n'.join(f'[{i}].u.d=1,[{i}].k={i},[{i}].u.i={i}' for i in order)+'}; int main(void){return a[%d].u.i-%d;}'%(n//3,n//3)
+    out["ranges"] = 'int a[]={[0 ... %d]=-1,'%(n-1)+',\n'.join(f'[{i}]={i}' for i in order[:n//2])+'}; int main(void){return a[%d]-%d;}'%(order[0],order[0])
+    out["bytes"] = 'unsigned char a[]={'+',\n'.join(', '.join(str((i+k)%256) for k in range(40)) for i in range(n))+'}; int main(void){return a[%d]!=%d;}'%(40*n-1,(n+38)%256)
+    out["same"] = 'int f(const char*p){'+'\n'.join(f'if(p=="same") return {i%9};' for i in range(n//4))+' return 0;} int main(void){return f(0);}'
+    out["pointers"] = 'int e[%d]; int *a[]={'%n+',\n'.join(f'[{i}]=&e[{i}]' for i in order)+'}; int main(void){return a[7]!=e+7;}'
+    out["far"] = 'int a[]={[%d]=1}; int main(void){return a[%d]-1;}'%(n*1000,n*1000)
+    out["prototypes"] = '\n'.join(f'struct t{i%99}; extern int f{i}(int,const char*,struct t{i%99}*);' for i in range(n))+'int main(void){return 0;}'
     out["funcs"] = '\n'.join(f'int f{i}(int x){{return x+{i};}}' for i in range(n))+'int main(void){return f3(1)-4;}'
     out["statics"] = '\n'.join(f'static int f{i}(int x){{return x+{i};}}' for i in range(n))+'int main(void){return f3(1)-4;}'
     out["locals"] = 'int main(void){'+'\n'.join(f'int v{i}={i%5};' for i in range(n))+'return v5;}'

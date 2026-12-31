@@ -14,7 +14,7 @@ use "../source/intern.npk".*;
 // Types are written out, and compared, from the outside in.
 fixed int64:MAX_TYPE_DEPTH = 1000i64;
 
-fixed int64:HASH_SLOTS = 1024i64;
+fixed int64:HASH_SLOTS = 16384i64;
 
 // With -m32 nothing but SSE's numbers is aligned to more than 4 bytes, as the ABI for the i386 has it.
 func:basic = NIL(Session->:s, TKind:k, int64:size, bool:uns) never fails {
@@ -117,7 +117,7 @@ pub func:without = QT(Session->:s, QT:t) never fails {
     pass raw make_array(s, elem, d.len, d.vla);
 };
 
-func:hash_of = int64(TypeDesc:d) pure never fails {
+func:hash_of = int64(Session->:s, TypeDesc:d) never fails {
     uint64:h = HASH_START;
     pick (d.kind) {
         (TKind.Pointer) { h = 11u64; },
@@ -129,6 +129,7 @@ func:hash_of = int64(TypeDesc:d) pure never fails {
     h = (h ^ (d.len =>! uint64)) *% HASH_STEP;
     h = (h ^ (d.vla.i =>! uint64)) *% HASH_STEP;
     h = (h ^ (d.count =>! uint64)) *% HASH_STEP;
+    for (int64:i in 0i64...d.count) { h = (h ^ (s.params[d.first + i].t.i =>! uint64)) *% HASH_STEP; }
     h = h ^ (h >> 29u64);
     pass (h & ((HASH_SLOTS - 1i64) =>! uint64)) =>! int64;
 };
@@ -140,7 +141,7 @@ func:same_params = bool(Session->:s, int64:a, int64:b, int64:count) never fails 
 
 // The type that's like `d`, which is made if there's none yet.
 func:find_type = TypeId(Session->:s, TypeDesc:d) never fails {
-    int64:slot = raw hash_of(d);
+    int64:slot = raw hash_of(s, d);
     int64:i = s.type_slots[slot];
     while (i != 0i64) unbounded {               // each one leads to an older one
         TypeDesc:o = s.types[i];
