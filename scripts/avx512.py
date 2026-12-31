@@ -1044,14 +1044,16 @@ def write_fp16():
 
 
 def complex_products():
-    """The result can't go where one of the two factors is. For the scalar ones, what's above comes from the first."""
+    """The result can't go where one of the two factors is. For the scalar ones, what's above comes from the first. X3K keeps what's in the first or the
+    third where the mask has a 0: it needs that and the mask twice, and so has them in variables."""
     raw('''#define __NPKCEE_X2(__t, __i, __a, __b, __n) (__extension__({ __t __r; __asm__(__i " %R3%2, %1, %0" : "=&v"(__r) : "v"(__a), "v"(__b), "i"(__n)); __r; }))
 #define __NPKCEE_X2M(__t, __i, __w, __u, __a, __b, __n) (__extension__({ __t __r = __w; __asm__(__i " %R4%3, %2, %0%{%1%}" : "+&v"(__r) : "Yk"(__u), "v"(__a), "v"(__b), "i"(__n)); __r; }))
 #define __NPKCEE_X2Z(__t, __i, __u, __a, __b, __n) (__extension__({ __t __r; __asm__(__i " %R4%3, %2, %0%{%1%}%{z%}" : "=&v"(__r) : "Yk"(__u), "v"(__a), "v"(__b), "i"(__n)); __r; }))
 #define __NPKCEE_X3(__t, __i, __a, __b, __c, __n) (__extension__({ __t __r = __c; __asm__(__i " %R3%2, %1, %0" : "+&v"(__r) : "v"(__a), "v"(__b), "i"(__n)); __r; }))
 #define __NPKCEE_X3M(__t, __i, __a, __u, __b, __c, __n) (__extension__({ __t __r = __c; __asm__(__i " %R4%3, %2, %0%{%1%}" : "+&v"(__r) : "Yk"(__u), "v"(__a), "v"(__b), "i"(__n)); __r; }))
 #define __NPKCEE_X3Z(__t, __i, __u, __a, __b, __c, __n) (__extension__({ __t __r = __c; __asm__(__i " %R4%3, %2, %0%{%1%}%{z%}" : "+&v"(__r) : "Yk"(__u), "v"(__a), "v"(__b), "i"(__n)); __r; }))
-#define __NPKCEE_KEEP(__t, __i, __w, __u, __a) (__extension__({ __t __r = __w; __asm__(__i : "+v"(__r) : "Yk"(__u), "v"(__a)); __r; }))''')
+#define __NPKCEE_X3K(__t, __i, __keep, __k, __a, __u, __b, __c, __w, __n) (__extension__({ __t __v1 = __a, __v2 = __b, __v3 = __c, __r = __v3, __s = __w; __k __m = __u; \\
+    __asm__(__i " %R4%3, %2, %0%{%1%}" : "+&v"(__r) : "Yk"(__m), "v"(__v1), "v"(__v2), "i"(__n)); __asm__(__keep : "+v"(__s) : "Yk"(__m), "v"(__r)); __s; }))''')
     for kind, sizes in ("pch", SIZES), ("sch", (128,)):
         for n in sizes:
             s, t, k = by_size("FP16", n) if kind == "pch" else "FP16", vec("ph", n), mask(n // 32 if kind == "pch" else 1)
@@ -1073,9 +1075,9 @@ def complex_products():
                     base = f"f{word}madd{more}_{kind}"
                     a, b, c, u = f"({t})(__a)", f"({t})(__b)", f"({t})(__c)", f"({k})(__u)"
                     macro(f"{px(n)}_{base}", ["__a", "__b", "__c"] + extra, f"__NPKCEE_X3({t}, {i}, {a}, {b}, {c}, {const})")
-                    macro(f"{px(n)}_mask_{base}", ["__a", "__u", "__b", "__c"] + extra, f"__NPKCEE_KEEP({t}, {keep}, {a}, {u}, __NPKCEE_X3M({t}, {i}, {a}, {u}, {b}, {c}, {const}))")
+                    macro(f"{px(n)}_mask_{base}", ["__a", "__u", "__b", "__c"] + extra, f"__NPKCEE_X3K({t}, {i}, {keep}, {k}, {a}, {u}, {b}, {c}, __v1, {const})")
                     third = f"__NPKCEE_X3M({t}, {i}, {a}, {u}, {b}, {c}, {const})"
-                    macro(f"{px(n)}_mask3_{base}", ["__a", "__b", "__c", "__u"] + extra, third if kind == "pch" else f"__NPKCEE_KEEP({t}, {keep}, {c}, {u}, {third})")
+                    macro(f"{px(n)}_mask3_{base}", ["__a", "__b", "__c", "__u"] + extra, third if kind == "pch" else f"__NPKCEE_X3K({t}, {i}, {keep}, {k}, {a}, {u}, {b}, {c}, __v3, {const})")
                     macro(f"{px(n)}_maskz_{base}", ["__u", "__a", "__b", "__c"] + extra, f"__NPKCEE_X3Z({t}, {i}, {u}, {a}, {b}, {c}, {const})")
 
 

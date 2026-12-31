@@ -13,9 +13,11 @@ long=no
 out=$(mktemp -d)
 bad=0
 steps=0
-# Three at a time, and what each says is shown when it ends.
+# Several at a time, and what each says is shown when it ends. Most of them keep a few processors busy: three on a small machine, and one for every three.
+most=$(($(nproc) / 3))
+[ $most -ge 3 ] || most=3
 step() {
-    while [ "$(jobs -rp | wc -l)" -ge 3 ]; do wait -n; done
+    while [ "$(jobs -rp | wc -l)" -ge $most ]; do wait -n; done
     steps=$((steps + 1))
     alone "$@" &
 }
@@ -27,9 +29,11 @@ alone() {
 }
 pick() { [ $long = yes ] && echo $2 || echo $1; }
 
-alone "build" scripts/build.sh src/npkcee_core.npk
-alone "build the command" scripts/build.sh src/npkcee.npk
-alone "build the number tests" scripts/build.sh tests/tools/softfloat_bits.npk
+alone "the compiler that builds it" scripts/toolchain.sh
+step "build" scripts/build.sh src/npkcee_core.npk
+step "build the command" scripts/build.sh src/npkcee.npk
+step "build the number tests" scripts/build.sh tests/tools/softfloat_bits.npk
+wait
 [ -e "$out/bad" ] && { rm -r "$out"; exit 1; }
 step "npkcee's own programs" tests/programs.py tests/run/*.c
 step "programs for the i386, with -m32" tests/i386.py $(pick 1/20 1/1)
@@ -60,6 +64,7 @@ step "warnings that few ask for, against GCC" tests/seldom.py $(pick 300 6000)
 step "types in messages, against Clang" tests/type_texts.py $(pick 1000 10000)
 step "what GCC only compiles" tests/compiles.py $(pick 1/12 1/1)
 step "what came with which C, against GCC" tests/pedantic.py
+step "is what an argument does done, and once, against GCC and Clang" tests/effects.py
 step "what's C and what isn't, against GCC and Clang" tests/takes.py $(pick 1/40 1/1)
 step "what GCC takes and refuses" tests/diagnoses.py $(pick 1/25 1/1)
 step "long programs that programs write" tests/long.py $(pick 3000 20000)
