@@ -114,6 +114,7 @@ func:labeled = StmtId(Session->:s, LabelId:l, bool:in_list, Loc:loc) {
     st.label = l;
     s.labels[l.i].placed = true;
     if (s.labels[l.i].name.i != 0i64) { drop list_push(@s.named, s.labels[l.i].name); s.tags_here += 1i64; }
+    if (s.labels[l.i].name.i != 0i64 && s.syms[s.labels[l.i].name.i].decl.i != 0i64) { drop tell_older(s, loc, TYP + 447i64, `in traditional C a label can't have the name of something else, as "&{raw name_of(s, s.labels[l.i].name)}" is`); }
     s.labels[l.i].reach = s.reach;
     Attrs:a = raw no_attrs();
     if (raw at(s, Tok.KwAttribute)) { relay attributes(s, @a); }            // GNU's are the label's. `[[ ]]` belongs to what follows
@@ -238,6 +239,7 @@ func:switch_statement = StmtId(Session->:s, Loc:loc) {
         drop err(s, loc, TYP + 133i64, `a switch is about an integer, and this is a "&{raw type_text(s, raw type_of(s, e))}"`);
         e = raw int_of(s, 0i64, T_INT, loc);
     }
+    if (raw is_integer(s, raw type_of(s, e)) && raw bits_of(s, raw type_of(s, e)) > 32i64) { drop tell_older(s, loc, TYP + 447i64, `traditional C makes an "int" of this "&{raw type_text(s, raw type_of(s, e))}"`); }
     Stmt:st = raw new_stmt(SOp.Switch, loc);
     st.a = raw promoted(s, e);
     StmtId:id = raw add_stmt(s, st);
@@ -578,7 +580,15 @@ func:block_item = NIL(Session->:s, Chain->:c) {
     if (raw at(s, Tok.KwLabel)) { pass relay local_labels(s); }
     Spec:before = raw no_spec(s.tok.loc);       // what comes first can belong to a declaration, and to a statement too
     while (true) unbounded {
-        if (raw accept(s, Tok.KwExtension)) { s.lenient += 1i64; continue; }
+        if (raw at(s, Tok.KwExtension)) {
+            // To C90 the declaration is too late all the same.
+            if (s.opt.c89 && c.last.i != 0i64 && raw starts_declaration(s, raw peek(s)) && raw after_code(s, c) && !(raw is_asked(s, s.tok.loc, LATE))) {
+                drop tell_newer_as(s, 9i64, s.tok.loc, TYP + 281i64, "a declaration after a statement", "declaration-after-statement");
+            }
+            drop advance(s);
+            s.lenient += 1i64;
+            continue;
+        }
         if (!(raw at(s, Tok.KwAttribute)) && (!(raw at(s, Tok.LBracket)) || (raw peek(s)).kind != Tok.LBracket)) { break; }
         relay attributes(s, @before.at);
     }
@@ -588,6 +598,10 @@ func:block_item = NIL(Session->:s, Chain->:c) {
     if (late && !(raw is_asked(s, s.tok.loc, LATE))) { drop tell_newer_as(s, 9i64, s.tok.loc, TYP + 281i64, "a declaration after a statement", "declaration-after-statement"); }
     else if (late) {
         drop warn_as(s, s.tok.loc, LATE, TYP + 281i64, "this is declared after a statement, where C89 has no room for it");
+    }
+    if (s.falling.v != 0i64 && !is_label && !(raw at(s, Tok.KwCase)) && !(raw at(s, Tok.KwDefault)) && !(raw at(s, Tok.Semi)) && !(raw at(s, Tok.PragmaLine)) && !(raw at(s, Tok.Omp))) {
+        drop warn(s, s.falling, TYP + 52i64, "after \"fallthrough\" the next case should come, and here's something else");
+        s.falling = NO_LOC;
     }
     if (!is_label && (raw starts_declaration(s, s.tok) || raw is_unknown_type(s))) { s.tags_here = 0i64; pass relay local_declaration(s, c, 0i64, before); }
     s.spares = is_label && before.at.d.unused;

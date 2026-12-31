@@ -15,6 +15,7 @@ use "../driver/processor.npk".*;
 use "../lex/literals.npk".*;
 use "../sema/linker_names.npk".*;
 use "../source/clock.npk".*;
+use "../driver/warning_names.npk".is_warning;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
@@ -282,6 +283,7 @@ func:diagnostic = NIL(Session->:s, Loc:loc) never fails {
     if (!(raw start.eq("-W")) || raw next.eq("no-") || raw next.eq("err")) {
         pass raw warn(s, loc, PP + 31i64, `#pragma GCC diagnostic &{how} needs an option such as "-Wcpp", and not "&{name}", and is ignored`);
     }
+    if (!(raw is_warning(string_slice(name, 2i64, name.len) ?| ""))) { drop warn(s, loc, PP + 31i64, `nobody has a warning called "&{name}", so this does nothing`); }
     new.wish = raw wish_of(s, new.wish.what, string_slice(name, 2i64, name.len) ?| "");
     drop list_push(@s.changes, new);
     pass NIL;
@@ -359,6 +361,7 @@ func:one_of_gnus = bool(string:t) never fails {
 func:pragma = NIL(Session->:s) never fails {
     s.has_pragma = true;
     Token:t = raw lex(s);
+    if ((t.kind == Tok.Newline || t.kind == Tok.Eof) && s.now.file.i == NO_FILE.i) { drop unknown(s, "", s.outer_end); pass NIL; }          // _Pragma("")
     pick (raw word_of(s, t)) {
         (Word.Once) {
             s.files[s.now.file.i].once = true;
@@ -494,20 +497,34 @@ func:options_pragma = NIL(Session->:s, Word:which, Loc:loc) never fails {
     pass raw show_cpu(s);
 };
 
+// C17 6.10.6: after its name there's ON, OFF or DEFAULT, and nothing else.
+func:on_or_off = NIL(Session->:s, string:name, Token:how) never fails {
+    bool:fine = how.kind == Tok.Ident && (raw sym_reads(s, how.sym, "ON") || raw sym_reads(s, how.sym, "OFF") || raw sym_reads(s, how.sym, "DEFAULT"));
+    // What comes after it is only looked at: the end of the line is for whoever reads that.
+    Input:was = s.now;
+    Token:after = is (fine) : raw lex(s) : how;
+    s.now = was;
+    if (fine && (after.kind == Tok.Newline || after.kind == Tok.Eof) || !(raw is_asked(s, how.loc, STRANGE))) { pass NIL; }
+    pass raw warn_as(s, how.loc, STRANGE, PP + 63i64, `after "#pragma STDC &{name}" there should be ON, OFF or DEFAULT, and nothing else`);
+};
+
 func:standard_pragma = NIL(Session->:s) never fails {
     Token:what = raw lex(s);
     if (what.kind != Tok.Ident || !(raw sym_reads(s, what.sym, "FENV_ACCESS"))) {
         string:name = raw spelling(s, what);
         if (raw name.eq("FP_CONTRACT")) {
             Token:how = raw lex(s);
+            drop on_or_off(s, name, how);
             s.no_fusing = how.kind == Tok.Ident && raw sym_reads(s, how.sym, "OFF");
             if (s.no_fusing) { s.no_fusing_here = true; }
         }
         else if (raw name.eq("FLOAT_CONST_DECIMAL64")) { Token:how = raw lex(s); s.tens = how.kind == Tok.Ident && raw sym_reads(s, how.sym, "ON"); }
-        else if (!(raw name.eq("CX_LIMITED_RANGE"))) { drop unknown(s, `STDC &{name}`, what.loc); }
+        else if (raw name.eq("CX_LIMITED_RANGE")) { drop on_or_off(s, name, raw lex(s)); }
+        else { drop unknown(s, `STDC &{name}`, what.loc); }
         pass NIL;
     }
     Token:how = raw lex(s);
+    drop on_or_off(s, "FENV_ACCESS", how);
     s.rounds = how.kind == Tok.Ident && (raw sym_reads(s, how.sym, "ON") || raw sym_reads(s, how.sym, "DEFAULT") && s.opt.rounding);
     if (s.rounds) { s.rounds_somewhere = true; }
     pass NIL;

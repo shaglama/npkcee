@@ -27,7 +27,7 @@ void in_a_function(int n) {
     register _Alignas(8) auto b8 = 5;                   //~ error TYP-055
     __attribute__((cleanup(number))) auto b9 = 5;       //~ error TYP-146
     auto b10 = 5; auto b10 = 6;                         //~ error TYP-041
-    auto b11 = b11;                                     //~ error TYP-101
+    auto b11 = b11;                                     //~ error SYN-105
     goto x;                                             //~ error SYN-055
     auto b12 = (int (*)[n])0;
 x:  ;

@@ -12,8 +12,9 @@ use "../source/source_map.npk".*;
 use "./later.npk".is_unseen;
 use "./macro_expand.npk".*;
 use "./pp_lexer.npk".*;
+use "./traditional.npk".shown_body;
 
-func:mark_line = NIL(Session->:s, NioW->:out, Place:p, string:which) {
+pub func:mark_line = NIL(Session->:s, NioW->:out, Place:p, string:which) {
     string:system = is (p.system) : " 3" : "";
     // LLVM's assembler misses one that comes right after a line with a mistake in it, and an empty line is no such line.
     if (s.opt.assembly) { relay nio_put(out, "\n"); }
@@ -54,6 +55,7 @@ pub func:emit_macros = NIL(Session->:s, NioW->:out) {
             relay nio_put(out, ")");
         }
         relay nio_put(out, " ");
+        if (s.opt.traditional) { relay nio_put(out, raw shown_body(s, m) + "\n"); continue; }
         for (int64:k in 0i64...m.count) {
             Token:t = s.macro_body[m.first + k];
             bool:pasted = k > 0i64 && (s.macro_body[m.first + k - 1i64].flags & PASTE_LEFT) != 0i64;

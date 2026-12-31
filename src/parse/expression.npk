@@ -11,6 +11,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../lex/literals.npk".*;
 use "../lower/copies.npk".*;
+use "../sema/changes.npk".doubt_prototype;
 use "../sema/complex_ops.npk".*;
 use "../sema/beside_cpp.npk".*;
 use "../sema/convert.npk".*;
@@ -170,6 +171,7 @@ func:number = ExprId(Session->:s, Token:t) never fails {
     else if (named.i != 0i64) { ty = named; left = 0i64; }
     else if (left == 1i64 && c == 100u8) { left = 0i64; }              // GNU's 1.0d, which says what it is anyway
     else if (left != 0i64) { r.fine = false; }
+    if (left == 1i64 && (c == 102u8 || c == 108u8)) { drop tell_older(s, t.loc, LEX + 83i64, "traditional C has no `F` and no `L` at the end of a number with a fraction"); }
     if (!r.fine) { drop err(s, t.loc, LEX + 40i64, `"&{raw spelling(s, t)}" isn't a number that C knows`); }
     if (ty.i == T_DOUBLE.i && t.len == r.used && raw is_asked(s, t.loc, " unsuffixed-float-constants ")) { drop warn_as(s, t.loc, " unsuffixed-float-constants ", TYP + 318i64, "nothing says of which type this number is, so it's a double"); }
     if (ty.i == T_DOUBLE.i && s.opt.single) { ty = T_FLOAT; }
@@ -225,7 +227,24 @@ pub func:implicit_function = DeclId(Session->:s, SymId:name, Loc:loc) never fail
     d.loc = loc;
     d.implied = true;
     DeclId:was = s.syms[name.i].shared;
-    if (was.i != 0i64) { drop bind(s, name, was); pass was; }
+    if (was.i != 0i64) {
+        // It was declared in a block that has ended, and what that said of it is over too.
+        Decl:o = s.decls[was.i];
+        QT:all = is (o.whole.t.i != 0i64) : o.whole : o.ty;
+        if (o.kind == DKind.Func && !o.implied && (s.opt.c89 || s.opt.permissive)) {
+            if (raw compatible(s, all, d.ty)) {
+                drop list_push(@s.narrowed, Narrowed{ decl: was, ty: o.ty, scope: s.scope });
+                s.decls[was.i].ty = d.ty;
+                s.decls[was.i].whole = all;
+            }
+            else if (!(raw is_of_library(s, name))) {
+                drop err(s, loc, TYP + 43i64, `"&{raw name_of(s, name)}" isn't declared here, so it's a "int ()", and elsewhere it's a "&{raw type_text(s, all)}"`);
+                drop note_first(s, was);
+            }
+        }
+        drop bind(s, name, was);
+        pass was;
+    }
     if (!s.opt.no_builtin) {
         // One of the library's is what it is, whether that has been said or not.
         DeclId:known = raw library_named(s, name, loc);
@@ -248,6 +267,10 @@ func:is_signbit = Builtin(Session->:s, SymId:name) never fails {
 func:named = ExprId(Session->:s, Token:t) {
     if (s.syms[t.sym.i].later != 0i64 && s.syms[t.sym.i].decl.i == 0i64) { drop read_later(s, t.sym); }
     DeclId:d = s.syms[t.sym.i].decl;
+    if (t.sym.i == s.naming.i && (d.i == 0i64 || s.decls[d.i].depth <= s.naming_in)) {
+        drop err(s, t.loc, SYN + 105i64, `"&{raw name_of(s, t.sym)}" has its type from this value, so it can't be in it`);
+        pass raw bad_expr(s, t.loc);
+    }
     if (d.i == 0i64) {
         if (s.syms[t.sym.i].builtin != Builtin.None) { pass relay builtin_name(s, t); }
         if (raw at(s, Tok.LParen) && s.scope > 0i64) {
@@ -353,6 +376,7 @@ func:generic = ExprId(Session->:s, Loc:loc) {
     }
     ExprId:taken = NO_EXPR;
     ExprId:otherwise = NO_EXPR;
+    List<QT>:others = raw list_init::<QT>(4i64);
     relay expect(s, Tok.Comma, `","`);
     while (true) unbounded {                    // each turn reads one of them
         if (raw accept(s, Tok.KwDefault)) {
@@ -373,6 +397,10 @@ func:generic = ExprId(Session->:s, Loc:loc) {
             if (raw compatible(s, ty, asked)) {
                 if (taken.i != 0i64) { drop err(s, s.exprs[e.i].loc, TYP + 104i64, `"&{raw type_text(s, asked)}" is here twice`); }
                 taken = e;
+            }
+            else {
+                for (int64:i in 0i64...others.count) { if (raw compatible(s, ty, others[i]) && !(raw is_bad(ty))) { drop err(s, its, TYP + 104i64, `"&{raw type_text(s, ty)}" is here twice`); break; } }
+                drop list_push(@others, ty);
             }
         }
         if (!(raw accept(s, Tok.Comma))) { break; }
@@ -437,6 +465,7 @@ func:offset_of = ExprId(Session->:s, Loc:loc) {
             ExprId:i = relay expression(s);
             tight = tight && !(raw is_loose(s, i));
             relay expect(s, Tok.RBracket, `"]"`);
+            if (raw is_pointer(s, raw type_of(s, e))) { drop err(s, loc, TYP + 434i64, "this goes through a pointer, and what that points at is no part of the struct"); pass raw bad_expr(s, loc); }
             e = raw target(s, raw binary(s, EOp.Add, e, i, loc), loc);
         }
     }
@@ -512,6 +541,10 @@ func:primary = ExprId(Session->:s) {
             if (!(raw is_complete(s, ty)) || raw is_array(s, ty)) {
                 drop err(s, t.loc, TYP + 106i64, `no argument can be a "&{raw type_text(s, ty)}"`);
                 pass raw bad_expr(s, t.loc);
+            }
+            QT:promoted = raw default_promoted(s, raw unqual(ty));
+            if (promoted.t.i != ty.t.i && !(raw compatible(s, promoted, raw unqual(ty))) && s.aside == 0i64) {
+                drop warn(s, t.loc, TYP + 433i64, `there's never a "&{raw type_text(s, raw unqual(ty))}" among those: it's passed as a "&{raw type_text(s, promoted)}", and so it has to be asked for as that`);
             }
             if (raw is_variable(s, ty)) { drop err(s, t.loc, TYP + 349i64, "npkcee only passes a struct whose size isn't constant to a parameter that has its type"); pass raw bad_expr(s, t.loc); }
             pass raw with_sizes(s, sizes, raw add_expr(s, raw node(EOp.VaArg, raw unqual(ty), list, NO_EXPR, t.loc)), t.loc);
@@ -638,6 +671,12 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
         pass raw bad_expr(s, loc);
     }
     bool:implied = whom.op == EOp.AddrOf && s.exprs[whom.a.i].op == EOp.Fun && s.decls[s.exprs[whom.a.i].n].implied;
+    ExprId:real = whom.a;
+    while (whom.op == EOp.Cast && s.exprs[real.i].op == EOp.Cast) unbounded { real = s.exprs[real.i].a; }               // the tree ends
+    if (whom.op == EOp.Cast && s.exprs[real.i].op == EOp.AddrOf && s.exprs[s.exprs[real.i].a.i].op == EOp.Fun && s.aside == 0i64) {
+        Decl:its = s.decls[s.exprs[s.exprs[real.i].a.i].n];
+        if (!(raw compatible(s, raw unqual(its.ty), raw unqual(raw elem_of(s, whom.ty))))) { drop warn(s, loc, TYP + 436i64, `"&{raw name_of(s, its.name)}" is a "&{raw type_text(s, its.ty)}", and it's called here as if it were a "&{raw type_text(s, raw elem_of(s, whom.ty))}"`); }
+    }
     if (d.proto == Proto.Open && args.count > 0i64 && !implied && raw is_asked(s, loc, OLD_WAY)) {
         drop warn_as(s, loc, OLD_WAY, TYP + 415i64, "this function's declaration doesn't say what it takes, and to C23 that means that it takes nothing");
     }
@@ -653,6 +692,7 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
             if (raw is_record(s, to) && s.records[(raw desc(s, to)).rec.i].transparent && (raw type_of(s, a)).t.i != to.t.i) { a = raw to_transparent(s, a, to, !(raw is_the_library(s, whom)), loc); }
             else {
                 if (raw orders_differ(s, raw type_of(s, a), to) && !(raw is_null(s, a)) && !(raw is_the_library(s, whom))) { drop doubt_order(s, a, to, "an argument"); }
+                if (raw is_asked(s, s.exprs[a.i].loc, " traditional-conversion ")) { drop doubt_prototype(s, a, to, i + 1i64); }
                 a = raw assign_to(s, a, to, "an argument");
             }
         }
@@ -893,7 +933,7 @@ pub func:unary = ExprId(Session->:s) {
             ExprId:e = r ?! Syntax;
             s.nest -= 1i64;
             pick (t.kind) {
-                (Tok.Plus) { pass raw plus(s, e, t.loc); },
+                (Tok.Plus) { drop tell_older(s, t.loc, TYP + 447i64, "traditional C has no `+` with nothing on its left"); pass raw plus(s, e, t.loc); },
                 (Tok.Minus) { ExprId:o = raw minus(s, e, t.loc); s.exprs[o.i].written = EOp.Neg; pass o; },
                 (Tok.Tilde) { ExprId:o = raw inverted(s, e, t.loc); s.exprs[o.i].written = EOp.BitNot; pass o; },
                 (Tok.Bang) {
@@ -1007,9 +1047,13 @@ pub func:conditional = ExprId(Session->:s) {
     if (!(raw at(s, Tok.Question))) { pass e; }
     List<Asked>:before = raw list_init::<Asked>(4i64);
     int64:outer = s.aside;
+    bool:asked = false;
+    int64:liberties = s.liberties;
     relay deeper(s);
     while (raw at(s, Tok.Question)) unbounded {         // each turn reads one
         Asked:q = Asked{ c: e, a: NO_EXPR, loc: s.tok.loc };
+        // `__builtin_constant_p(x) ? x : -1`: whoever asks that takes for a constant what npkcee does.
+        if (s.exprs[e.i].op == EOp.Int && s.exprs[e.i].written == EOp.BuiltinCall) { asked = true; }
         drop advance(s);
         Truth:known = raw truth_of(s, raw value_of(s, e));
         int64:aside = s.aside;
@@ -1025,6 +1069,7 @@ pub func:conditional = ExprId(Session->:s) {
     s.nest -= 1i64;
     int64:i = before.count;
     while (i > 0i64) decreases i { i -= 1i64; e = raw choice(s, before[i].c, before[i].a, e, before[i].loc); s.exprs[e.i].written = EOp.Cond; }
+    if (asked) { s.exprs[e.i].loose = false; s.liberties = liberties; }
     pass e;
 };
 

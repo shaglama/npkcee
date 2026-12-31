@@ -5,6 +5,13 @@
 
 #include <emmintrin.h>
 
+// Numbers too small for all their digits count as 0 when they're read, by bit 6 of the control register.
+#define _MM_DENORMALS_ZERO_MASK 0x0040
+#define _MM_DENORMALS_ZERO_ON 0x0040
+#define _MM_DENORMALS_ZERO_OFF 0x0000
+#define _MM_GET_DENORMALS_ZERO_MODE() (_mm_getcsr() & _MM_DENORMALS_ZERO_MASK)
+#define _MM_SET_DENORMALS_ZERO_MODE(__mode) _mm_setcsr((_mm_getcsr() & ~_MM_DENORMALS_ZERO_MASK) | (__mode))
+
 __NPKCEE_SSE __m128 _mm_addsub_ps(__m128 __a, __m128 __b) { __asm__("%vaddsubps %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
 __NPKCEE_SSE __m128 _mm_hadd_ps(__m128 __a, __m128 __b) { __asm__("%vhaddps %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }
 __NPKCEE_SSE __m128 _mm_hsub_ps(__m128 __a, __m128 __b) { __asm__("%vhsubps %1, %d0" : "+x"(__a) : "x"(__b)); return __a; }

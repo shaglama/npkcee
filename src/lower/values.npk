@@ -609,14 +609,16 @@ func:difference = int64(Session->:s, Expr:x) never fails {
 };
 
 // Goes to `yes` or `no` by what `e` is.
-pub func:branch = NIL(Session->:s, ExprId:e, int64:yes, int64:no) never fails {
+pub func:branch = NIL(Session->:s, ExprId:e, int64:yes, int64:no) never fails { if (s.opt.conditions) { pass raw judge(s, e, yes, no); } pass raw plain_branch(s, e, yes, no); };
+
+func:plain_branch = NIL(Session->:s, ExprId:e, int64:yes, int64:no) never fails {
     Expr:x = s.exprs[e.i];
-    if (x.op == EOp.LogNot) { pass raw branch(s, x.a, no, yes); }
+    if (x.op == EOp.LogNot) { pass raw plain_branch(s, x.a, no, yes); }
     if (x.op == EOp.LogAnd || x.op == EOp.LogOr) {
         int64:more = raw new_block(s);
-        if (x.op == EOp.LogAnd) { drop branch(s, x.a, more, no); } else { drop branch(s, x.a, yes, more); }
+        if (x.op == EOp.LogAnd) { drop plain_branch(s, x.a, more, no); } else { drop plain_branch(s, x.a, yes, more); }
         drop start_block(s, more);
-        pass raw branch(s, x.b, yes, no);
+        pass raw plain_branch(s, x.b, yes, no);
     }
     // In a copy of a function some of it is known, and that decides which calls there are: see copies.npk.
     Truth:t = is (s.copying >= 0i64) : raw truth_of(s, raw settled(s, e, true)) : Truth.Unknown;
@@ -625,12 +627,81 @@ pub func:branch = NIL(Session->:s, ExprId:e, int64:yes, int64:no) never fails {
     pass raw go_if(s, v, yes, no);
 };
 
+// For -fcondition-coverage. A decision's conditions are numbered as they stand. In each way out of one it's put down that it was so or that it wasn't,
+// and which of those before it made no difference: once b is false in `a && b`, a is of no matter. See emit/conditions.npk.
+#[derive(Copy)]
+struct:WayOut = { int64:to; uint128:masks; bool:decides; };
+
+func:way_out = NIL(Session->:s, int64:d, int64:which, int64:how, WayOut:w) never fails {
+    Ins:i = raw step(IOp.Judge, M_NONE, 0i64, 0i64);
+    i.n = d; i.m = how; i.count = which; i.v = w.masks; i.wraps = w.decides;
+    discard(raw add(s, i));
+    pass raw go_to(s, w.to);
+};
+
+// With `turned` there's an odd number of `!` around it, and then the condition is that `c` isn't so, as GCC has it.
+func:judge_if = NIL(Session->:s, int64:c, int64:d, bool:turned, WayOut:yes, WayOut:no) never fails {
+    int64:which = s.cir.decisions[d].count;
+    if (s.cir.now == 0i64 || s.cir.ins[c].op == IOp.Const) { pass raw go_if(s, c, yes.to, no.to); }
+    s.cir.decisions[d].count = which + 1i64;
+    if (which == 0i64) { int64:at = s.cir.ins.count; s.cir.decisions[d].at = at; }
+    int64:so = raw new_block(s);
+    int64:not_so = raw new_block(s);
+    drop go_if(s, c, so, not_so);
+    drop start_block(s, so);
+    drop way_out(s, d, which, is (turned) : 2i64 : 1i64, yes);
+    drop start_block(s, not_so);
+    pass raw way_out(s, d, which, is (turned) : 1i64 : 2i64, no);
+};
+
+func:judge_in = NIL(Session->:s, ExprId:e, int64:d, bool:turned, WayOut:yes, WayOut:no) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.LogNot) { pass raw judge_in(s, x.a, d, !turned, no, yes); }
+    if (x.op == EOp.LogAnd || x.op == EOp.LogOr) {
+        int64:first = s.cir.decisions[d].count;
+        WayOut:more = WayOut{ to: raw new_block(s), masks: 0u128, decides: false };
+        if (x.op == EOp.LogAnd) { drop judge_in(s, x.a, d, turned, more, no); } else { drop judge_in(s, x.a, d, turned, yes, more); }
+        int64:after = s.cir.decisions[d].count;
+        uint128:left = 0u128;
+        for (int64:i in first...after) { if (i < 64i64) { left = left | 1u128 << (i =>! uint128); } }
+        drop start_block(s, more.to);
+        if (x.op == EOp.LogAnd) { no.masks = no.masks | left; } else { yes.masks = yes.masks | left; }
+        pass raw judge_in(s, x.b, d, turned, yes, no);
+    }
+    Truth:t = is (s.copying >= 0i64) : raw truth_of(s, raw settled(s, e, true)) : Truth.Unknown;
+    if (t != Truth.Unknown) { pass raw go_to(s, is (t == Truth.Yes) : yes.to : no.to); }
+    int64:v = raw truth_as(s, raw value(s, e), x.ty);
+    pass raw judge_if(s, v, d, turned, yes, no);
+};
+
+func:new_decision = int64(Session->:s) never fails {
+    int64:slot = raw new_slot(s, 24i64, 8i64, M_NONE, 0i64);
+    drop list_push(@s.cir.decisions, Decision{ slot: slot, count: 0i64, at: 0i64, counter: -1i64 });
+    int64:d = s.cir.decisions.count - 1i64;
+    Ins:i = raw step(IOp.Judge, M_NONE, 0i64, 0i64);
+    i.n = d;
+    discard(raw add(s, i));
+    pass d;
+};
+
+func:judge = NIL(Session->:s, ExprId:e, int64:yes, int64:no) never fails {
+    int64:d = raw new_decision(s);
+    pass raw judge_in(s, e, d, false, WayOut{ to: yes, masks: 0u128, decides: true }, WayOut{ to: no, masks: 0u128, decides: true });
+};
+
+// `!a` decides nothing.
+func:has_choice = bool(Session->:s, ExprId:e) never fails {
+    ExprId:at = e;
+    while (s.exprs[at.i].op == EOp.LogNot) unbounded { at = s.exprs[at.i].a; }          // the tree ends
+    pass s.exprs[at.i].op == EOp.LogAnd || s.exprs[at.i].op == EOp.LogOr;
+};
+
 func:logic = int64(Session->:s, ExprId:e) never fails {
     int64:slot = raw scratch(s, M_I32);
     int64:yes = raw new_block(s);
     int64:no = raw new_block(s);
     int64:done = raw new_block(s);
-    drop branch(s, e, yes, no);
+    if (raw has_choice(s, e)) { drop branch(s, e, yes, no); } else { drop plain_branch(s, e, yes, no); }
     drop start_block(s, yes);
     drop store_m(s, slot, raw number_m(s, M_I32, 1i64), 4i64, false);
     drop go_to(s, done);
@@ -653,7 +724,9 @@ func:chosen = int64(Session->:s, Expr:x) never fails {
     if (raw uses_held(s, x.b)) {
         int64:c = raw value(s, x.a);
         s.cir.held = c;
-        drop go_if(s, raw truth_as(s, c, s.exprs[x.a.i].ty), yes, no);
+        int64:truth = raw truth_as(s, c, s.exprs[x.a.i].ty);
+        if (s.opt.conditions) { drop judge_if(s, truth, raw new_decision(s), false, WayOut{ to: yes, masks: 0u128, decides: true }, WayOut{ to: no, masks: 0u128, decides: true }); }
+        else { drop go_if(s, truth, yes, no); }
         drop start_block(s, yes);
         s.cir.held = c;
     }

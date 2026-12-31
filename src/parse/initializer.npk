@@ -271,7 +271,9 @@ func:put_value = NIL(Session->:s, Fill->:f, List<Step>->:steps, Spot:first, Expr
     v = raw assign_to(s, raw exactly(s, raw value_of(s, e), at.ty, at.width), at.ty, "a value");
     if (at.width > 0i64 && raw is_int(s, v)) {
         bool:uns = raw is_unsigned(s, at.ty);
-        if (raw number_kind(s, at.ty) != TKind.Bool && raw extended(s.exprs[v.i].v, at.width, uns) != s.exprs[v.i].v) {
+        uint128:n = s.exprs[v.i].v;
+        bool:below = uns && raw extended(raw extended(n, at.width, false), raw bits_of(s, at.ty), true) == n;           // a -1 for all the bits
+        if (raw number_kind(s, at.ty) != TKind.Bool && raw extended(n, at.width, uns) != n && !below) {
             drop warn(s, s.exprs[v.i].loc, TYP + 122i64, `this value doesn't fit in &{at.width} bits`);
         }
     }
@@ -433,6 +435,9 @@ func:tell_braces = NIL(Session->:s) never fails { pass raw warn_as(s, s.tok.loc,
 func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
     relay deeper(s);
     Loc:loc = s.tok.loc;
+    if (raw is_record(s, ty) && s.records[(raw desc(s, ty)).rec.i].is_union && !((raw peek(s)).kind == Tok.Number && (raw peek(s)).len == 1i64 && s.text[(raw peek(s)).at] == 48u8)) {
+        drop tell_older(s, loc, TYP + 447i64, "traditional C has no first value for a union");
+    }
     relay expect(s, Tok.LBrace, `"{"`);
     int64:largest = 0i64;
     if (!(raw is_aggregate(s, ty))) {

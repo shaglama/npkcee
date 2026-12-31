@@ -10,6 +10,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../source/diag.npk".*;
+use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "./beside_cpp.npk".*;
 use "./called.npk".*;
@@ -196,6 +197,7 @@ pub func:truth_of = Truth(Session->:s, ExprId:e) never fails {
         Truth:b = raw truth_of(s, x.b);
         if (a != Truth.Unknown && b != Truth.Unknown) { pass is (a == Truth.Yes) : a : b; }
     }
+    while (x.op == EOp.Cast && raw is_pointer(s, x.ty) && raw is_pointer(s, s.exprs[x.a.i].ty)) unbounded { x = s.exprs[x.a.i]; }          // the tree ends
     // Nothing is at 0, but for what's weak and may not be there at all.
     if (x.op == EOp.PtrAdd && x.c.i == 0i64) { x = s.exprs[x.a.i]; }
     if (x.op == EOp.AddrOf && raw stands_somewhere(s, x.a) && raw is_quiet(s, e)) { pass Truth.Yes; }
@@ -393,6 +395,18 @@ pub func:first_element = ExprId(Session->:s, ExprId:e, QT:to) never fails {
     pass first;
 };
 
+// The variable that `e`, a thing, is in or is all of: `v.m`, `v[2]`, `v`. 0 is for what a pointer leads to, and for a call's.
+pub func:whole_of = int64(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    while (x.op == EOp.Member || x.op == EOp.Part || x.op == EOp.Deref || x.op == EOp.PtrAdd || x.op == EOp.AddrOf || x.op == EOp.Cast) unbounded { x = s.exprs[x.a.i]; }          // the tree ends
+    pass is (x.op == EOp.Var || x.op == EOp.Compound) : x.n : 0i64;
+};
+
+pub func:in_register = NIL(Session->:s, int64:d, Loc:loc) never fails {
+    string:what = is (s.decls[d].name.i != 0i64) : `"&{raw name_of(s, s.decls[d].name)}"` : "this literal" + "";
+    pass raw err(s, loc, TYP + 19i64, `&{what} was declared "register", so it has no address`);
+};
+
 // What an expression is worth where a value is wanted.
 pub func:value_of = ExprId(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
@@ -400,6 +414,8 @@ pub func:value_of = ExprId(Session->:s, ExprId:e) never fails {
     pick (raw kind_of(s, x.ty)) {
         (TKind.Array) {
             if (s.opt.c89 && !x.lval) { drop err(s, x.loc, TYP + 430i64, "to C90 an array that's only a value, such as one in what a function returns, is no pointer to its first element"); }
+            int64:d = raw whole_of(s, e);
+            if (s.decls[d].is_register && !s.decls[d].in_rsp) { drop in_register(s, d, x.loc); }
             pass raw first_element(s, e, raw first_of(s, x.ty, x.loc));
         },
         (TKind.Function) { pass raw address_as(s, e, raw pointer_to(s, x.ty), x.loc); },

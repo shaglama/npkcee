@@ -53,6 +53,7 @@ fixed int64:ABM    = 256i64;
 fixed int64:FMA    = 1048576i64;
 fixed int64:VL     = 1073741824i64;
 pub fixed int64:CPU_AVX = 16i64;
+pub fixed int64:CPU_PLAIN = 1152921504606846976i64;          // target("general-regs-only"): what takes no register of the others
 pub fixed int64:CPU_AVX2 = 524288i64;
 pub fixed int64:CPU_AVX512 = 67108864i64;
 pub fixed int64:CPU_FP16 = 274877906944i64;
@@ -279,6 +280,7 @@ func:cpu_with = int64(int64:base, Cpu->:c) never fails {
 pub func:cpu_after = int64(int64:base, string:t, string->:unknown) never fails {
     Cpu:c = raw any_cpu();
     int64:now = base;
+    bool:plain_one = (base & CPU_PLAIN) != 0i64;
     int64:from = 0i64;
     for (int64:i in 0i64..t.len) {
         if (i < t.len && t.ptr[i] != 44u8) { continue; }
@@ -287,6 +289,7 @@ pub func:cpu_after = int64(int64:base, string:t, string->:unknown) never fails {
         while (stop > from && t.ptr[stop - 1i64] == 32u8) decreases stop - from { stop -= 1i64; }
         string:name = raw part(t, from, stop);
         from = i + 1i64;
+        if (raw name.eq("general-regs-only")) { plain_one = true; continue; }
         if (name.len == 0i64 || raw name.eq("default") || raw starts(name, "tune=") || raw starts(name, "fpmath=")) { continue; }
         if (raw starts(name, "arch=")) {
             int64:of = raw of_model(raw part(name, 5i64, name.len));
@@ -297,7 +300,8 @@ pub func:cpu_after = int64(int64:base, string:t, string->:unknown) never fails {
         string:option = is (raw starts(name, "no-")) : "-mno-" + raw part(name, 3i64, name.len) : "-m" + name;
         if (!(raw ask_cpu(@c, option)) && !(raw is_harmless(option)) && !(raw name.eq("sse")) && !(raw name.eq("sse2")) && !(raw name.eq("mmx")) && unknown.len == 0i64) { <-unknown = name + ""; }
     }
-    pass raw cpu_with(now, @c);
+    int64:has = raw cpu_with(now, @c);
+    pass is (plain_one) : has & (CRC32 | LZCNT | ABM | POPCNT) | CPU_PLAIN : has;
 };
 
 func:rarer_called = int64(string:name) never fails {
@@ -416,6 +420,7 @@ pub func:cpu_words = string(int64:has, string:more) never fails {
         if ((has & bit) != 0i64 && bit != ABM) { t = t + (is (t.len > 0i64) : "," : "") + "+" + SETS[2i64 * i]; }
     }
     if ((has & CPU_AVX512) != 0i64) { t = t + ",+evex512"; }
+    if ((has & CPU_PLAIN) != 0i64) { t = t + (is (t.len > 0i64) : "," : "") + "-x87,-mmx,-sse"; }
     if (more.len > 0i64) { t = t + (is (t.len > 0i64) : "," : "") + (string_slice(more, 0i64, more.len - 1i64) ?| ""); }
     pass is (t.len > 0i64) : ` "target-features"="&{t}"` : "";
 };

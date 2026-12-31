@@ -1,0 +1,69 @@
+// -fcondition-coverage: has each condition of each decision shown that it matters by itself, both when it's so and when it isn't (MC/DC)? With
+// --coverage GCC's gcov says that, by `gcov --conditions`.
+//
+// A decision is what an `if` or a loop goes by, or an `&&` or `||` whose value is wanted. While it's worked out, a place on the stack has three words with a
+// bit for each condition: those that were so, those that weren't, and those that a later one has made of no matter. When it's decided, what's in the first
+// two and not in the third goes to two counters. As in Whalen and others, "Efficient test coverage measurement for MC/DC" (2013), and in GCC.
+
+mod:conditions;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/diag.npk".*;
+use "./function_text.npk".global_name;
+
+fixed string:TOO_MANY = " coverage-too-many-conditions ";
+
+// Which decisions of the function that has just been made are counted, and where. The answer is how many counters that takes: two for each.
+pub func:number_decisions = int64(Session->:s) never fails {
+    int64:n = 0i64;
+    for (int64:i in 0i64...s.cir.decisions.count) {
+        Decision:d = s.cir.decisions[i];
+        if (d.count == 0i64) { continue; }
+        bool:there = false;
+        for (int64:b in 0i64...s.cir.blocks.count) { if (s.cir.blocks[b].reached && s.cir.blocks[b].first <= d.at && d.at < s.cir.blocks[b].stop) { there = true; } }
+        if (!there) { continue; }
+        if (d.count > 64i64) {
+            drop warn_as(s, s.cir.ins[d.at].loc, TOO_MANY, TYP + 449i64, `this has &{d.count} conditions, and more than 64 can't be counted`);
+            continue;
+        }
+        s.cir.decisions[i].counter = n;
+        n += 2i64;
+    }
+    pass n;
+};
+
+pub func:judges_name = string(Session->:s, int64:d) never fails {
+    string:t = raw global_name(s, d);
+    pass `@"__gcov8.` + (string_slice(t, 2i64, t.len) ?| "");
+};
+
+// What the step `n` of the function comes to: the start of a decision, or one way out of a condition.
+pub func:judge_text = string(Session->:s, int64:n, Ins:x, int64:counters) never fails {
+    Decision:d = s.cir.decisions[x.n];
+    if (d.counter < 0i64) { pass ""; }
+    string:slot = `%s&{d.slot}`;
+    if (x.m == 0i64) { pass `  call void @llvm.memset.p0.i64(ptr align 8 &{slot}, i8 0, i64 24, i1 false)` + "\n"; }
+    string:t = `  %j&{n}.p = getelementptr inbounds i8, ptr &{slot}, i64 &{8i64 * (x.m - 1i64)}` + "\n";
+    t = t + `  %j&{n}.a = load i64, ptr %j&{n}.p, align 8` + "\n" + `  %j&{n}.b = or i64 %j&{n}.a, &{(1u64 << (x.count =>! uint64)) =>! int64}` + "\n";
+    t = t + `  store i64 %j&{n}.b, ptr %j&{n}.p, align 8` + "\n";
+    if (x.v != 0u128) {
+        t = t + `  %j&{n}.q = getelementptr inbounds i8, ptr &{slot}, i64 16` + "\n" + `  %j&{n}.c = load i64, ptr %j&{n}.q, align 8` + "\n";
+        t = t + `  %j&{n}.d = or i64 %j&{n}.c, &{x.v =>! int64}` + "\n" + `  store i64 %j&{n}.d, ptr %j&{n}.q, align 8` + "\n";
+    }
+    if (!x.wraps) { pass t; }
+    // It's decided.
+    string:name = raw judges_name(s, s.fun.i);
+    t = t + `  %j&{n}.m = getelementptr inbounds i8, ptr &{slot}, i64 16` + "\n" + `  %j&{n}.n = load i64, ptr %j&{n}.m, align 8` + "\n" + `  %j&{n}.o = xor i64 %j&{n}.n, -1` + "\n";
+    for (int64:k in 0i64...2i64) {
+        string:p = `%j&{n}.&{k}`;
+        t = t + `  &{p}.f = getelementptr inbounds i8, ptr &{slot}, i64 &{8i64 * k}` + "\n" + `  &{p}.w = load i64, ptr &{p}.f, align 8` + "\n" + `  &{p}.x = and i64 &{p}.w, %j&{n}.o` + "\n";
+        string:place = `getelementptr inbounds ([&{counters} x i64], ptr &{name}, i64 0, i64 &{d.counter + k})`;
+        if (s.opt.gcov_atomic) { t = t + `  &{p}.y = atomicrmw or ptr &{place}, i64 &{p}.x monotonic` + "\n"; continue; }
+        t = t + `  &{p}.y = load i64, ptr &{place}, align 8` + "\n" + `  &{p}.z = or i64 &{p}.y, &{p}.x` + "\n" + `  store i64 &{p}.z, ptr &{place}, align 8` + "\n";
+    }
+    pass t;
+};

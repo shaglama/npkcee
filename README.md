@@ -61,7 +61,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | [c-testsuite](https://github.com/c-testsuite/c-testsuite) | 220 of 220, at `-O0` and `-O2` |
 | GCC 13's torture tests (the ones that run) | 1,673 of 1,695. [The rest, with the reason for each](tests/torture_known.txt): Clang 20 refuses or fails most of those as well |
 | The programs that GCC's tests only compile | 1,898 of 1,927 at `-O0 -g` and `-O2`. [The rest](tests/compiles_known.txt) are mostly mistakes that Clang refuses too |
-| GCC's tests of what a compiler takes, refuses and says (`gcc.dg`) | 5,501 of 5,876 are taken or refused as they should be, and give what they should. Most of [the others](tests/diagnoses_known.txt) want something that Clang doesn't have either |
+| GCC's tests of what a compiler takes, refuses and says (`gcc.dg`) | 5,509 of 5,876 are taken or refused as they should be, and give what they should. Most of [the others](tests/diagnoses_known.txt) want something that Clang doesn't have either |
 | The tests of other C compilers | none of LLVM's 172 larger programs gives a wrong result, and those of Clang, TinyCC, lacc, cproc, 8cc, cake and slimcc (some 10,000 files) show no wrong result any more. What's refused is under "What it doesn't do" |
 
 ### The language, beside GCC and Clang
@@ -83,7 +83,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Random programs | 10,000 of npkcee's own and 1,400 by Csmith, each run as npkcee and Clang build it. They found one mistake in npkcee, now corrected |
 | What variables hold | 72,000 with random types and values: the same bytes in the object file as Clang's, after three mistakes were corrected |
 | Names in the object file | [4,092 mixes](tests/linkage.py) of `static`, `extern`, `inline`, attributes, aliases, `#pragma weak` and `redefine_extname`: the same names, bound in the same way, as in Clang's or GCC's file |
-| Programs of one line | [93,000 of them](tests/takes.py) are made from lists: every operator with every two kinds of types, every two words of a declaration, every form of a first value, and constants where one is needed. Where GCC and Clang agree on whether that's C, so does npkcee, but for 900 where it's more lenient, mostly about what can be a constant. And [611 others](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for one that says why. Of [609 more](tests/lines/told.txt), each with its options, it refuses, warns of or says nothing about the same ones as GCC 15, but for 47 |
+| Programs of one line | [93,000 of them](tests/takes.py) are made from lists: every operator with every two kinds of types, every two words of a declaration, every form of a first value, and constants where one is needed. Where GCC and Clang agree on whether that's C, so does npkcee, but for 900 where it's more lenient, mostly about what can be a constant. And [611 others](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for one that says why. Of [1,771 more](tests/lines/told.txt), each with its options, it refuses, warns of or says nothing about the same ones as GCC 15, but for 148 that say why |
 
 ### What goes beyond it
 
@@ -99,7 +99,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Functions inside others | 1,500 random programs with GNU's functions inside functions, up to four deep, that use each other's variables, call each other, are passed on as pointers and jump out to labels, give the same as with GCC |
 | Vectors | 40,000 random statements give what Clang's do, and vectors go in and out of 8,000 random functions as Clang's and GCC's do |
 | `-fsanitize=` | In [139 cases](tests/checks.py), each compiled in two to four ways, the checks for addresses, threads, leaks, memory without a value and C's own rules say what Clang's or GCC's say, in the same words and on the same line. In 1,627 of GCC's torture tests they complain where GCC's and Clang's do, but for 2 |
-| `--coverage` | gcov gives [the same numbers](tests/coverage.py) as for GCC's programs, line for line, and lcov and gcovr read it as well |
+| `--coverage` | gcov gives [the same numbers](tests/coverage.py) as for GCC's programs, line for line, and with `-fcondition-coverage` for each condition of a decision (MC/DC). lcov and gcovr read it as well |
 | Options that make a program safer | [80,000 random sums](tests/safer.py) with `-ftrapv` end the program when the result doesn't fit, and only then. In 344,000 looks at variables in random functions, with jumps past their declarations, `-ftrivial-auto-var-init` had given them the right bytes. After a call, the registers that `-fzero-call-used-regs` is asked to clear hold nothing but the result, with each of its 13 kinds |
 | Processors, macros, sizes and profiles | In [6,000 random mixes](tests/options.py) of `-march=`, `-msse4.2` and their like, npkcee refuses the same names as GCC and tells a program of the same instructions, 105 sets of them. Other options change the same macros, sizes, stack frames and tables, programs with 6 GB of arrays run, and gprof counts the same calls |
 | Checks of lengths | [1,000 random programs](tests/fortified.py) with `_FORTIFY_SOURCE` at levels 1 to 3 write up to the end of 30 places each and past it. npkcee's never stop where neither GCC's nor Clang's do, and they stop where both do, but for one rare kind of pointer |
@@ -123,7 +123,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Debugging | gdb says the same of npkcee's programs as of Clang's, word for word, in [four talks](tests/debug) about lines, scopes, variables and types, one of them with a program in assembly |
 | [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads npkcee's code. Its own 436 tests in C have the right answers, but for two where [npkcee's code says more or less than Clang's](tests/nikos.py) |
 | Being stopped | INT, TERM and HUP at any moment, to npkcee alone or to all that it runs: [no folder, no program and no half of a file](tests/stopping.py) is left |
-| Broken C | 2,759 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
+| Broken C | 2,806 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 | Date and time | `__TIMESTAMP__` is right at [278,000 times](tests/clock.py) from 1901 to 2242, in 1,198 time zones, by as many random rules and with as many made-up files: it's what the C library says |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.

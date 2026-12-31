@@ -94,6 +94,12 @@ pub func:tell_unused_of_file = NIL(Session->:s) never fails {
         drop warn_as(s, d.loc, " undefined-internal ", TYP + 363i64, `"&{raw name_of(s, d.name)}" is used, and it's only this file's, which doesn't have it`);
     }
     drop tell_odd_uses(s);
+    // C17 6.7.4p7: an inline function has to be defined where it's declared. GNU's older way asks for no such thing.
+    for (int64:i in 0i64...s.globals.count) {
+        Decl:d = s.decls[s.globals[i].i];
+        if (d.kind != DKind.Func || !d.is_inline || d.defined || d.linkage != Linkage.External || d.by_gnu || d.gnu_inline || s.opt.gnu_inline || d.alias.i != 0i64 || d.weakref || d.depth != 0i64) { continue; }
+        drop warn(s, d.loc, TYP + 437i64, `"&{raw name_of(s, d.name)}" is "inline", and this file doesn't have it`);
+    }
     if (raw nobody_asks(s)) { pass NIL; }
     for (int64:i in 0i64...s.globals.count) {               // another name for one uses it
         SymId:other = s.decls[s.globals[i].i].alias;

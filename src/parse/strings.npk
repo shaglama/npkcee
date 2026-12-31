@@ -49,6 +49,7 @@ func:read_strings = StrLit(Session->:s, Prefix->:which) never fails {
         drop list_push(@parts, s.tok);
         drop advance(s);
     }
+    if (parts.count > 1i64) { drop tell_older(s, parts[1i64].loc, LEX + 84i64, "traditional C doesn't join two strings"); }
     int64:width = raw prefix_width(prefix);
     while (s.bytes.count % width != 0i64) unbounded { drop list_push(@s.bytes, 0u8); }         // three times at most
     int64:at = s.bytes.count;
@@ -117,7 +118,16 @@ pub func:string_literal = ExprId(Session->:s) never fails {
 };
 
 // A string that's an argument of an attribute, as a name. An `_Static_assert`'s message too.
-pub func:string_name = SymId(Session->:s) { pass relay read_name(s, false); };
+pub func:string_name = SymId(Session->:s) {
+    if (!(raw at(s, Tok.LParen))) { pass relay read_name(s, false); }
+    // `section(("x"))`, as a macro makes it
+    drop advance(s);
+    relay deeper(s);
+    SymId:name = relay string_name(s);
+    s.nest -= 1i64;
+    relay expect(s, Tok.RParen, `")"`);
+    pass name;
+};
 
 // The message of a _Static_assert can have wide letters, and then it's shown as well as it can be.
 pub func:read_name = SymId(Session->:s, bool:any_width) {

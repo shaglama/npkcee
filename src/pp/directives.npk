@@ -92,7 +92,7 @@ pub func:enter_file = NIL(Session->:s, FileId:f) never fails {
 };
 
 // The file being read has come to its end.
-func:leave_file = NIL(Session->:s) never fails {
+pub func:leave_file = NIL(Session->:s) never fails {
     while (s.conds.count > s.now.conds) decreases s.conds.count - s.now.conds {
         Cond:c = raw list_pop(@s.conds);
         drop err(s, c.loc, PP + 2i64, "there's no #endif for this");
@@ -160,6 +160,20 @@ pub func:find_header = FoundFile(Session->:s, string:name, bool:quoted, bool:aft
         if (kind == RootKind.Quote && !quoted) { continue; }
         FoundFile:f = raw look_at(s.roots[i].path + "/" + name, i, system || kind == RootKind.System || kind == RootKind.After);
         if (f.found && !(raw is_nothing_alone(s, name, i))) { pass f; }
+    }
+    pass raw not_found();
+};
+
+// What #embed asks for. As with GCC and Clang the folders for headers aren't looked in, but those of --embed-dir=.
+pub func:find_embed = FoundFile(Session->:s, string:name, bool:quoted) never fails {
+    if (name.len > 0i64 && name.ptr[0i64] == 47u8) { pass raw look_at(name, -1i64, false); }
+    if (quoted) {
+        FoundFile:f = raw look_at(raw name_of(s, s.files[s.now.file.i].folder) + name, s.files[s.now.file.i].root, false);
+        if (f.found) { pass f; }
+    }
+    for (int64:i in 0i64...s.embed_roots.count) {
+        FoundFile:f = raw look_at(s.embed_roots[i] + "/" + name, -1i64, false);
+        if (f.found) { pass f; }
     }
     pass raw not_found();
 };
@@ -241,6 +255,39 @@ func:with_names = NIL(Session->:s, FileId:f) never fails {
     pass NIL;
 };
 
+// The file `name` is read from here on.
+pub func:include_named = NIL(Session->:s, string:name, bool:quoted, bool:next, bool:once, Loc:loc) never fails {
+    if (s.outer.count >= MAX_INCLUDES && !s.endless) {
+        drop fatal(s, loc, PP + 4i64, `files include each other more than &{MAX_INCLUDES} deep`);
+        if (raw reads_no_more(s)) { pass NIL; }
+        // The rule for make has the files that are still new. The others aren't gone into again, so this ends.
+        s.endless = true;
+    }
+    FoundFile:f = raw find_header(s, name, quoted, next);
+    if (!f.found && raw can_miss(s, HeaderName{ fine: true, quoted: quoted, name: name + "" })) { pass NIL; }
+    if (!f.found) { pass raw unreadable(s, loc, PP + 5i64, `there's no file "&{name}" in the folders for headers`); }
+    SymId:path = raw intern(s, f.path);
+    bool:unseen = s.files[s.now.file.i].unseen;
+    FileId:id = raw file_at(s, path, f.system, unseen);
+    FileId:twin = raw file_at(s, path, !f.system, unseen);
+    bool:known = id.i != 0i64 || twin.i != 0i64;
+    if (id.i == 0i64) {
+        if (s.text.count + f.content.len > MAX_TEXT) { pass raw unreadable(s, loc, SRC + 1i64, "this is more source text than npkcee can hold: 1 GiB"); }
+        id = raw add_file(s, path, path, f.content, f.root, f.system, loc);
+        drop doubt_text(s, id, f.content);
+        s.files[id.i].guard = s.files[twin.i].guard;
+        s.files[id.i].unseen = unseen;
+    }
+    if (known && (once || s.endless) || s.files[id.i].once || raw same_as_once(s, id)) { s.files[id.i].once = true; pass NIL; }
+    SymId:guard = s.files[id.i].guard;
+    if (guard.i != 0i64 && s.syms[guard.i].macro_id.i != 0i64) { pass NIL; }
+    s.files[id.i].included_at = loc;
+    if (once) { s.files[id.i].once = true; }
+    s.files[id.i].times += 1i64;
+    drop show_include(s, path);
+    pass raw enter_file(s, id);
+};
+
 func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
     HeaderName:h = raw header_name(s, raw lex_header(s));
     if (!h.fine) {
@@ -255,35 +302,7 @@ func:include = NIL(Session->:s, Token:hash, bool:next, bool:once) never fails {
         while (more.kind != Tok.Newline && more.kind != Tok.Eof) unbounded { more = raw pp_next(s); }
     }
     s.in_directive = false;
-    if (s.outer.count >= MAX_INCLUDES && !s.endless) {
-        drop fatal(s, hash.loc, PP + 4i64, `files include each other more than &{MAX_INCLUDES} deep`);
-        if (raw reads_no_more(s)) { pass NIL; }
-        // The rule for make has the files that are still new. The others aren't gone into again, so this ends.
-        s.endless = true;
-    }
-    FoundFile:f = raw find_header(s, h.name, h.quoted, next);
-    if (!f.found && raw can_miss(s, h)) { pass NIL; }
-    if (!f.found) { pass raw unreadable(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" in the folders for headers`); }
-    SymId:path = raw intern(s, f.path);
-    bool:unseen = s.files[s.now.file.i].unseen;
-    FileId:id = raw file_at(s, path, f.system, unseen);
-    FileId:twin = raw file_at(s, path, !f.system, unseen);
-    bool:known = id.i != 0i64 || twin.i != 0i64;
-    if (id.i == 0i64) {
-        if (s.text.count + f.content.len > MAX_TEXT) { pass raw unreadable(s, hash.loc, SRC + 1i64, "this is more source text than npkcee can hold: 1 GiB"); }
-        id = raw add_file(s, path, path, f.content, f.root, f.system, hash.loc);
-        drop doubt_text(s, id, f.content);
-        s.files[id.i].guard = s.files[twin.i].guard;
-        s.files[id.i].unseen = unseen;
-    }
-    if (known && (once || s.endless) || s.files[id.i].once || raw same_as_once(s, id)) { s.files[id.i].once = true; pass NIL; }
-    SymId:guard = s.files[id.i].guard;
-    if (guard.i != 0i64 && s.syms[guard.i].macro_id.i != 0i64) { pass NIL; }
-    s.files[id.i].included_at = hash.loc;
-    if (once) { s.files[id.i].once = true; }
-    s.files[id.i].times += 1i64;
-    drop show_include(s, path);
-    pass raw enter_file(s, id);
+    pass raw include_named(s, h.name, h.quoted, next, once, hash.loc);
 };
 
 // -H: the files that are gone into, each with a dot for every file that's open. As with GCC, what -include and its like name
@@ -471,6 +490,11 @@ func:macro_name = SymId(Session->:s, string:directive) never fails {
         drop err(s, t.loc, PP + 7i64, `"&{raw name_of(s, t.sym)}" can't be a macro`);
         pass NO_SYM;
     }
+    // __has_include and its like, which #ifdef may ask for: C23 6.10.2p11.
+    bool:asks = w == Word.HasInclude || w == Word.HasEmbed || w == Word.HasCAttribute || w == Word.HasIncludeNext || w == Word.HasAttribute || w == Word.HasBuiltin;
+    if (raw directive.eq("#define") && !s.opt.preprocessed && !(raw in_system(s)) && (asks || raw sym_reads(s, t.sym, "__STDC__"))) {
+        drop warn_as(s, t.loc, " builtin-macro-redefined ", PP + 74i64, `"&{raw name_of(s, t.sym)}" is the standard's, and not for a program to define`);
+    }
     pass t.sym;
 };
 
@@ -494,6 +518,13 @@ pub func:tell_unused_macros = NIL(Session->:s) never fails {
     pass NIL;
 };
 
+// Is there something other than a blank right after a macro's name?
+func:goes_on = bool(Session->:s) never fails {
+    uint8:c = s.text[s.now.pos];
+    if (c == 47u8) { pass s.text[s.now.pos + 1i64] != 42u8 && s.text[s.now.pos + 1i64] != 47u8; }         // a comment is a blank
+    pass c > 32u8 && c != 92u8;
+};
+
 func:define = NIL(Session->:s) never fails {
     SymId:name = raw macro_name(s, "#define");
     if (name.i == 0i64) { pass raw finish_line(s); }
@@ -506,7 +537,9 @@ func:define = NIL(Session->:s) never fails {
         m.is_function = true;
         if (!(raw read_params(s, @m))) { pass raw finish_line(s); }
     }
+    else if (raw goes_on(s)) { drop warn(s, loc, PP + 79i64, `there should be a blank after "&{raw name_of(s, name)}": what follows isn't of its name, but what it stands for`); }
     if (!(raw read_body(s, @m))) { pass raw finish_line(s); }
+    if (m.params > 0i64) { drop tell_quoted(s, m); }
     MacroId:was = s.syms[name.i].macro_id;
     if (was.i != 0i64) {
         if (raw same_macro(s, s.macros[was.i], m)) {
@@ -566,10 +599,12 @@ func:line = NIL(Session->:s, Token:first, bool:marker) never fails {
         drop err(s, t.loc, PP + 9i64, `#line needs a line number, not "&{raw spelling(s, t)}"`);
         pass raw finish_line(s);
     }
-    if (n.value > 2147483647u64 && !marker) { drop tell_extension(s, t.loc, PP + 9i64, "a line's number goes up to 2147483647"); }
+    uint64:most = is (s.opt.c89) : 32767u64 : 2147483647u64;
+    if ((n.value > most || n.value == 0u64) && !marker) { drop tell_extension(s, t.loc, PP + 9i64, `a line's number goes from 1 to &{most}`); }
+    if (marker && !s.opt.preprocessed) { drop tell_extension(s, first.loc, PP + 9i64, "C writes `#line`, and `# 1 \"file\"` is what preprocessors leave behind"); }
     Token:name = raw pp_next(s);
     SymId:file = NO_SYM;
-    if (name.kind == Tok.Str) { file = raw name_in_quotes(s, name); }
+    if (name.kind == Tok.Str && s.text[name.at] == 34u8) { file = raw name_in_quotes(s, name); }
     else if (name.kind != Tok.Newline) {
         drop err(s, name.loc, PP + 9i64, `a file's name in quotes belongs here, not "&{raw spelling(s, name)}"`);
     }
@@ -578,8 +613,20 @@ func:line = NIL(Session->:s, Token:first, bool:marker) never fails {
     bool:system = false;
     if (says) {
         name = raw lex(s);
-        while (name.kind == Tok.Number) unbounded { if (raw (raw spelling(s, name)).eq("3")) { system = true; } name = raw lex(s); }       // the line has an end
+        int64:before = 0i64;
+        while (name.kind != Tok.Newline) unbounded {                // the line has an end
+            uint8:c = is (name.kind == Tok.Number && name.len == 1i64) : s.text[name.at] : 48u8;
+            int64:flag = (c => int64) - 48i64;
+            if (flag <= before || flag > 4i64 || flag == 2i64 && before == 1i64 || flag == 4i64 && before != 3i64) {
+                drop err(s, name.loc, PP + 9i64, `after the file's name there can be a 1 or a 2, then a 3, and then a 4, but no "&{raw spelling(s, name)}" here`);
+                break;
+            }
+            if (flag == 3i64) { system = true; }
+            before = flag;
+            name = raw lex(s);
+        }
     }
+    else if (file.i != 0i64) { drop nothing_after(s, "the name"); name.kind = Tok.Newline; }
     if (name.kind != Tok.Newline) { drop finish_line(s); }
     // From the next line on.
     int64:next = s.now.pos + 1i64 - s.files[s.now.file.i].at;
@@ -704,6 +751,37 @@ func:open_cond = NIL(Session->:s, bool:value, Loc:loc) never fails {
 
 // --- all of them ----------------------------------------------------------------------------------------------------------
 
+// The first compilers knew only a # that begins its line, and not all of these directives. An indented one was left alone there.
+func:tell_old_directive = NIL(Session->:s, Word:w, Token:hash, Token:name) never fails {
+    if (name.kind != Tok.Ident || !(raw is_asked(s, hash.loc, " traditional "))) { pass NIL; }
+    bool:first = hash.at == s.files[s.now.file.i].at || s.text[hash.at - 1i64] == 10u8;
+    bool:known = w == Word.Define || w == Word.Undef || w == Word.Include || w == Word.If || w == Word.Ifdef || w == Word.Ifndef || w == Word.Else || w == Word.Endif || w == Word.Line;
+    if (w == Word.Elif) { pass raw tell_older(s, hash.loc, PP + 84i64, "there was no \"#elif\" in traditional C"); }
+    if (!known && first) { pass raw tell_older(s, hash.loc, PP + 84i64, `there was no "#&{raw spelling(s, name)}" in traditional C, which leaves it alone if there's a blank before the #`); }
+    if (known && !first) { drop tell_older(s, hash.loc, PP + 84i64, `traditional C leaves "#&{raw spelling(s, name)}" alone when there's a blank before the #`); }
+    pass NIL;
+};
+
+// `#define S(x) "x"`: the first compilers put the argument in the string.
+func:tell_quoted = NIL(Session->:s, Macro:m) never fails {
+    if (!(raw is_asked(s, m.loc, " traditional "))) { pass NIL; }
+    for (int64:k in 0i64...m.count) {
+        Token:t = s.macro_body[m.first + k];
+        if (t.kind != Tok.Str && t.kind != Tok.Char) { continue; }
+        int64:i = t.at;
+        while (i < t.at + t.len) unbounded {            // each turn goes on by a character or a name
+            int64:from = i;
+            while (i < t.at + t.len && raw in_name(s.text[i])) decreases t.at + t.len - i { i += 1i64; }
+            if (i == from) { i += 1i64; continue; }
+            string:name = raw text_of(s, from, i - from);
+            for (int64:p in 0i64...m.params) {
+                if (raw (raw name_of(s, s.macro_params[m.first_param + p])).eq(name)) { drop tell_older(s, t.loc, PP + 85i64, `traditional C puts what's given for "&{name}" in here`); }
+            }
+        }
+    }
+    pass NIL;
+};
+
 // The line after a `#`. Gives a token back only for a #pragma that -E passes on.
 func:directive = Token(Session->:s, Token:hash) never fails {
     s.in_directive = true;
@@ -713,6 +791,7 @@ func:directive = Token(Session->:s, Token:hash) never fails {
     Fence:guard = s.now.guard;
     if (guard == Fence.Start || guard == Fence.Closed) { s.now.guard = Fence.No; }
     int64:begins = t.at;
+    if (s.now.file.i != 0i64) { drop tell_old_directive(s, w, hash, t); }
     pick (w) {
         (Word.Define)  { drop define(s); },
         (Word.Undef)   {
@@ -751,6 +830,7 @@ func:directive = Token(Session->:s, Token:hash) never fails {
                 if (s.conds[top].had_else) { drop err(s, hash.loc, PP + 10i64, "this comes after the #else of the same #if"); }
                 drop unguard(s);
                 if (w == Word.Else) { s.conds[top].had_else = true; drop nothing_after(s, "#else"); }
+                else if (w != Word.Elif) { drop tell_newer(s, 23i64, hash.loc, PP + 80i64, `"#&{raw spelling(s, t)}"`); drop finish_line(s); }
                 else { drop finish_line(s); }
                 s.in_directive = false;
                 s.now.bol = true;

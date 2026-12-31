@@ -1,0 +1,14 @@
+      PROGRAM MAIN
+C     it's a comment
+#define ADD(x,y) (x+y)
+      A = ADD(1, 2)  ! don't
+      PRINT *, 'ADD(1,2)', "ADD(3,4)"
+      B = ADD(ADD(1,2),ADD(3,
+     &  4))
+#ifndef NOTHING
+      C = 1
+#elif defined(X)
+      C = 2
+#endif
+      D = 1.0D0 // 'x'
+      END

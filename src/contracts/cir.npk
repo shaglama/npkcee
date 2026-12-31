@@ -85,6 +85,7 @@ pub enum:IOp = {
     LibFill;            // and memset: `c` bytes at `a`, each `b`
     Alloca;             // `a` bytes; `n` is the alignment
     StackSave; StackRestore;        // `a`
+    Judge;              // of the decision `n`: see emit/conditions.npk. `m` is 0 at its start, 1 and 2 for a condition that's so or isn't, and `count` which; `v` is those it masks
     // arithmetic
     Add; Sub; Mul; SDiv; UDiv; SRem; URem; And; Or; Xor; Shl; LShr; AShr;
     FAdd; FSub; FMul; FDiv; FNeg;
@@ -266,6 +267,15 @@ pub struct:Undo = {
 #[derive(Copy)] pub struct:Stray = { int64:block; Loc:loc; int64:index; int64:type; };
 #[derive(Copy)] pub struct:Fall = { int64:block; Loc:loc; Loc:next; };
 
+// For -fcondition-coverage: what decides which way an `if` or a loop goes, or what an `&&` gives.
+#[derive(Copy)]
+pub struct:Decision = {
+    int64:slot;         // where it keeps what has been so and what hasn't, and which of that didn't matter
+    int64:count;        // its conditions
+    int64:at;           // the jump of the first one
+    int64:counter;      // the first of its two, or -1 if it has none
+};
+
 // For --coverage: a counter that's counted up right before or after a step, and the next one there, from 1 on, or 0 (emit/coverage.npk).
 #[derive(Copy)] pub struct:Bump = { bool:after; int64:counter; int64:next; };
 
@@ -295,6 +305,7 @@ pub struct:Cir = {
     List<Birth>:births;
     List<Fall>:falls;
     List<Stray>:strays;
+    List<Decision>:decisions;
     List<Bump>:bumps;
     List<int64>:bump_of;        // of each step: its first place in `bumps`, from 1 on, or 0
     Loc:did;            // the last statement since the innermost switch's last case, or NO_LOC
@@ -329,6 +340,7 @@ pub struct:Covered = {
     int64:decl;
     int64:at;           // in the session's `notes`
     int64:len;
+    int64:judged;       // the counters of its decisions: two for each
     int64:counters;
     int64:ident;        // three numbers of 32 bits by which gcov knows it: any that no other has,
     int64:lines;        // one that changes with where it is,
@@ -357,6 +369,6 @@ pub func:new_cir = Cir() never fails {
         args: raw list_init::<Pass>(64i64), params: raw list_init::<Pass>(16i64), arms: raw list_init::<Arm>(16i64),
         texts: raw list_init::<string>(4i64), order: raw list_init::<int64>(128i64), now: 0i64,
         ret: 0i64, ret2: 0i64, ret_ext: 0i64, leaves: raw list_init::<int64>(16i64), undo: raw list_init::<Undo>(4i64), undo_now: 0i64, gotos: raw list_init::<Goto>(4i64), flight: 0i64,
-        open: raw list_init::<int64>(16i64), open_before: 0i64, given: 0i64, passed: raw list_init::<int64>(4i64), reads: raw list_init::<ReadStep>(16i64), births: raw list_init::<Birth>(8i64), falls: raw list_init::<Fall>(4i64), strays: raw list_init::<Stray>(4i64), bumps: raw list_init::<Bump>(4i64), bump_of: raw list_init::<int64>(4i64), did: NO_LOC, held: 0i64, tail: false, doing: NO_LOC, by: NO_QT, unseen: false, touch: 0i64, reaches: false, clears: false, here: NO_LOC, scope: 0i64, function: 0i64, back: 0i64, back_as: 0i64, chain: 0i64, frame: 0i64, lands: false, top: 0i64, heap_ways: 0i64
+        open: raw list_init::<int64>(16i64), open_before: 0i64, given: 0i64, passed: raw list_init::<int64>(4i64), reads: raw list_init::<ReadStep>(16i64), births: raw list_init::<Birth>(8i64), falls: raw list_init::<Fall>(4i64), strays: raw list_init::<Stray>(4i64), decisions: raw list_init::<Decision>(1i64), bumps: raw list_init::<Bump>(4i64), bump_of: raw list_init::<int64>(4i64), did: NO_LOC, held: 0i64, tail: false, doing: NO_LOC, by: NO_QT, unseen: false, touch: 0i64, reaches: false, clears: false, here: NO_LOC, scope: 0i64, function: 0i64, back: 0i64, back_as: 0i64, chain: 0i64, frame: 0i64, lands: false, top: 0i64, heap_ways: 0i64
     };
 };

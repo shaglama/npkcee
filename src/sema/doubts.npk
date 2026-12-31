@@ -303,6 +303,13 @@ func:whose_address = string(Session->:s, ExprId:e) never fails {
     pass "this address is never null" + "";
 };
 
+// `(char)0`
+func:is_null_letter = bool(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    TKind:k = raw kind_of(s, x.ty);
+    pass x.op == EOp.Int && x.v == 0u128 && x.written == EOp.Cast && (k == TKind.Char || k == TKind.SChar || k == TKind.UChar);
+};
+
 // Both sides as they were written, `x` and `y`, and their values, `a` and `b`.
 pub func:doubt_pair = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, ExprId:b, Loc:loc) never fails {
     drop in_brackets(s, op, x, y, loc);
@@ -312,7 +319,7 @@ pub func:doubt_pair = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, Exp
     QT:p = raw type_of(s, a);
     QT:q = raw type_of(s, b);
     bool:equality = op == EOp.Eq || op == EOp.Ne;
-    if (raw bare_op(s, x) == EOp.LogNot && raw bare_op(s, y) != EOp.LogNot && raw is_number(s, q) && !(equality && raw is_int(s, b) && s.exprs[b.i].v == 0u128) && !(raw looks_true(s, b)) && raw number_kind(s, raw type_of(s, s.exprs[a.i].a)) != TKind.Bool && raw is_asked(s, loc, NOT_WHOLE)) {
+    if (raw bare_op(s, x) == EOp.LogNot && raw bare_op(s, y) != EOp.LogNot && raw is_number(s, q) && !(equality && raw is_int(s, b) && s.exprs[b.i].v == 0u128) && (raw is_int(s, b) || !(raw looks_true(s, b))) && raw number_kind(s, raw type_of(s, s.exprs[a.i].a)) != TKind.Bool && raw is_asked(s, loc, NOT_WHOLE)) {
         drop warn_as(s, loc, NOT_WHOLE, TYP + 212i64, `"!" is for what's left of this "&{raw op_text(op)}" alone, and not for all of it`);
     }
     if (raw is_integer(s, p) && raw is_integer(s, q)) {
@@ -331,8 +338,11 @@ pub func:doubt_pair = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, Exp
         drop warn_as(s, loc, SAME, TYP + 213i64, `both sides of this are the same, so it's &{raw always(raw comes_out(op, 0i64))}`);
     }
     ExprId:letter = is (raw is_pointer(s, p)) : y : (is (raw is_pointer(s, q)) : x : NO_EXPR);
-    if (letter.i != 0i64 && letter.i == s.letter.i && raw is_int(s, letter) && s.exprs[letter.i].v == 0u128 && !(raw is_expansion(s.exprs[letter.i].loc))) {
+    if (equality && letter.i != 0i64 && letter.i == s.letter.i && raw is_int(s, letter) && s.exprs[letter.i].v == 0u128 && !(raw is_expansion(s.exprs[letter.i].loc))) {
         drop warn_as(s, loc, " pointer-compare ", TYP + 381i64, "this compares a pointer with '\\0', a character: what it points at may be meant");
+    }
+    else if (equality && (raw is_pointer(s, p) && raw is_null_letter(s, y) || raw is_pointer(s, q) && raw is_null_letter(s, x))) {
+        drop warn_as(s, loc, " pointer-compare ", TYP + 381i64, "this compares a pointer with a character that's 0: what it points at may be meant");
     }
     if (raw is_pointer(s, p) || raw is_pointer(s, q)) { drop places_compared(s, op, x, y, a, b, loc); }
     QT:m = raw enum_of(s, a);
@@ -367,6 +377,11 @@ func:doubt_logic = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never f
     if (raw is_constant(s, a) || !(raw is_asked(s, loc, LOGIC))) { pass NIL; }
     if (raw is_int(s, b) && s.exprs[b.i].v > 1u128 && !(raw is_truth(s, b))) { pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `what's right of this "&{raw op_text(op)}" is always true, so "&{is (op == EOp.LogAnd) : "&" : "|"}" may be meant`); }
     if (!(raw is_expansion(loc)) && raw same_expression(s, a, b)) { pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `both sides of this "&{raw op_text(op)}" are the same`); }
+    // a || !a, and a == 0 && !(a != 0), which is that turned round.
+    bool:turned = (s.exprs[a.i].op == EOp.LogNot) != (s.exprs[b.i].op == EOp.LogNot);
+    ExprId:one = is (s.exprs[a.i].op == EOp.LogNot) : s.exprs[a.i].a : a;
+    ExprId:other = is (s.exprs[b.i].op == EOp.LogNot) : s.exprs[b.i].a : b;
+    if (turned && !(raw is_expansion(loc)) && raw is_quiet(s, one) && raw same_expression(s, one, other)) { pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `one side of this "&{raw op_text(op)}" is the other one's opposite, so it's &{raw always(op == EOp.LogOr)}`); }
     drop doubt_reaches(s, op, a, b, loc);
     // x == 1 && x == 2, or x != 1 || x != 2.
     Expr:x = s.exprs[a.i];
@@ -539,13 +554,21 @@ pub func:use_of = Use(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (raw is_void(s, x.ty) || raw is_bad(x.ty)) { pass Use.Fine; }
     pick (x.op) {
-        (EOp.Assign, EOp.AssignOp, EOp.PostOp, EOp.Call, EOp.BuiltinCall, EOp.VaArg, EOp.StmtExpr, EOp.Bad) { pass Use.Fine; },
+        (EOp.Call) {
+            // `const`, `pure` and the library's fabs only give something back.
+            DeclId:f = raw called_by(s, e);
+            Decl:d = s.decls[f.i];
+            bool:only_gives = (d.hints & (HINT_CONST | HINT_PURE)) != 0i64 || f.i != 0i64 && !s.opt.no_builtin && d.linkage == Linkage.External && (s.syms[d.name.i].math == 2i64 || raw sym_reads(s, d.name, "abs") || raw sym_reads(s, d.name, "labs") || raw sym_reads(s, d.name, "llabs"));
+            for (int64:i in 0i64...x.count) { if (raw does_something(s, s.elist[x.n + i])) { only_gives = false; } }
+            pass is (only_gives) : Use.Idle : Use.Fine;
+        },
+        (EOp.Assign, EOp.AssignOp, EOp.PostOp, EOp.BuiltinCall, EOp.VaArg, EOp.StmtExpr, EOp.Bad) { pass Use.Fine; },
         (EOp.Comma) {
             // The left side has had its turn.
             Use:u = raw use_of(s, x.b);
             pass is (u == Use.Idle && raw does_something(s, x.a)) : Use.Lost : u;
         },
-        (EOp.Cond) { pass is (raw does_something(s, e)) : Use.Fine : Use.Idle; },
+        (EOp.Cond) { pass is (raw does_something(s, e) && (raw use_of(s, x.b) != Use.Idle || raw use_of(s, x.c) != Use.Idle)) : Use.Fine : Use.Idle; },
         (EOp.Cast) {
             // `(void *)(p = q)` is there for what it does, in macros, and GCC has nothing to say of it.
             ExprId:of = x.a;
@@ -574,13 +597,24 @@ pub func:called_by = DeclId(Session->:s, ExprId:e) never fails {
     pass DeclId{ i: s.exprs[s.exprs[x.a.i].a.i].n };
 };
 
+// What says something of the function that `e` calls: its own declaration, or that of the pointer. Or none.
+pub func:told_by = DeclId(Session->:s, ExprId:e) never fails {
+    DeclId:f = raw called_by(s, e);
+    if (f.i != 0i64 || s.exprs[e.i].op != EOp.Call) { pass f; }
+    Expr:p = s.exprs[s.exprs[e.i].a.i];
+    if (p.op != EOp.Load) { pass NO_DECL; }
+    Expr:from = s.exprs[p.a.i];
+    if (from.op == EOp.Var) { pass DeclId{ i: from.n }; }
+    pass is (from.op == EOp.Member) : s.members[from.n].said : NO_DECL;
+};
+
 // What some functions return isn't to be left lying, such as whether they worked.
 func:doubt_left = NIL(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (x.op == EOp.Comma) { pass raw doubt_left(s, x.b); }
     if (x.op == EOp.Cond) { drop doubt_left(s, x.b); pass raw doubt_left(s, x.c); }
     if (x.op == EOp.StmtExpr && x.a.i != 0i64) { pass raw doubt_left(s, x.a); }
-    DeclId:d = raw called_by(s, e);
+    DeclId:d = raw told_by(s, e);
     if (x.op == EOp.Call && (raw is_record(s, x.ty) || raw kind_of(s, x.ty) == TKind.Enum)) {
         // The type can say it, for all functions that return one.
         Record:r = s.records[(raw desc(s, x.ty)).rec.i];
@@ -652,6 +686,14 @@ pub func:doubt_cast = NIL(Session->:s, ExprId:a, QT:ty, Loc:loc) never fails {
     if (raw is_function(s, p) && raw is_function(s, q)) { pass raw doubt_functions(s, p, q, loc); }
     if (raw is_function(s, p) != raw is_function(s, q) && !(raw is_null(s, a))) { drop tell_extension(s, loc, TYP + 359i64, "C doesn't let a function's address be another pointer"); }
     int64:lost = raw qualifiers_of(s, p) & ~(raw qualifiers_of(s, q)) & (Q_CONST | Q_VOLATILE);
+    // `(char **)p` of a `const char **p`
+    QT:u = p;
+    QT:v = q;
+    while (lost == 0i64 && raw is_pointer(s, u) && raw is_pointer(s, v)) unbounded {               // a type has only so many levels
+        u = raw elem_of(s, u); v = raw elem_of(s, v);
+        lost = raw qualifiers_of(s, u) & ~(raw qualifiers_of(s, v)) & (Q_CONST | Q_VOLATILE);
+        if (raw is_function(s, u) || raw is_array(s, u)) { lost = 0i64; }
+    }
     if (lost != 0i64 && !(raw is_function(s, p)) && raw is_asked(s, loc, " cast-qual ")) {
         drop warn_as(s, loc, " cast-qual ", TYP + 295i64, `this cast takes away the "&{is ((lost & Q_CONST) != 0i64) : "const" : "volatile"}" of what's pointed at`);
     }
@@ -717,7 +759,7 @@ fixed string:TOO_LARGE = " overflow constant-conversion ";
 pub func:doubt_number = NIL(Session->:s, ExprId:e, QT:to, int64:width) never fails {
     Expr:x = s.exprs[e.i];
     if (x.op == EOp.Comma) { pass raw doubt_number(s, x.b, to, width); }
-    if (s.aside > 0i64 || x.op != EOp.Int || !(raw is_integer(s, to)) || !(raw is_integer(s, x.ty)) || raw number_kind(s, to) == TKind.Bool) { pass NIL; }
+    if (s.aside > 0i64 || x.op != EOp.Int || x.written == EOp.BuiltinCall || !(raw is_integer(s, to)) || !(raw is_integer(s, x.ty)) || raw number_kind(s, to) == TKind.Bool) { pass NIL; }
     int64:bits = is (width > 0i64) : width : raw bits_of(s, to);
     bool:uns = raw is_unsigned(s, to);
     uint128:v = raw extended(x.v, bits, uns);

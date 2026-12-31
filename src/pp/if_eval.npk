@@ -57,7 +57,9 @@ func:rank = int64(Tok:k) pure never fails {
 fixed string:FROM_MACRO = " expansion-to-defined pedantic extra ";
 
 func:defined = Num(Session->:s, Reading->:r) {
-    if (raw is_expansion(r.t.loc) && raw is_asked(s, r.t.loc, FROM_MACRO)) {
+    bool:from_macro = raw is_expansion(r.t.loc);
+    for (int64:i in 0i64...s.contexts.count) { if (s.contexts[i].pos < s.contexts[i].stop) { from_macro = true; } }
+    if (from_macro && raw is_asked(s, r.t.loc, FROM_MACRO)) {
         drop warn_as(s, r.t.loc, FROM_MACRO, PP + 70i64, `this "defined" is from a macro, and by the standard a compiler can take that for what it likes`);
     }
     Token:t = raw next_plain(s);
@@ -74,7 +76,7 @@ func:defined = Num(Session->:s, Reading->:r) {
 };
 
 func:has_header = Num(Session->:s, Reading->:r, bool:next, bool:is_embed) {
-    Token:t = raw next_plain(s);
+    Token:t = raw pp_next(s);
     if (t.kind != Tok.LParen) { relay wrong(s, t.loc, PP + 42i64, "this needs a ( after it"); }
     // `#define HAS(x) __has_include(x)`: then it's in tokens already, and not in the file's text.
     bool:in_macro = s.has_unread;
@@ -124,7 +126,7 @@ pub func:there_token = Token(Session->:s, Token:name) never fails {
 };
 
 func:what_is_there = int64(Session->:s, Word:which) {
-    Token:t = raw next_plain(s);
+    Token:t = raw pp_next(s);
     if (t.kind != Tok.LParen) { relay wrong(s, t.loc, PP + 42i64, "this needs a ( after it"); }
     // What a macro stands for, as GCC has it.
     t = raw pp_next(s);
@@ -202,7 +204,13 @@ func:unary_here = Num(Session->:s, Reading->:r, bool:live) {
     Token:t = r.t;
     pick (t.kind) {
         (Tok.Plus)  { drop step(s, r); pass relay unary(s, r, live); },
-        (Tok.Minus) { drop step(s, r); Num:v = relay unary(s, r, live); v.bits = 0u64 -% v.bits; pass v; },
+        (Tok.Minus) {
+            drop step(s, r);
+            Num:v = relay unary(s, r, live);
+            if (live && !v.uns && v.bits == 1u64 << 63u64) { drop tell_overflow(s, t.loc); }
+            v.bits = 0u64 -% v.bits;
+            pass v;
+        },
         (Tok.Tilde) { drop step(s, r); Num:v = relay unary(s, r, live); v.bits = ~v.bits; pass v; },
         (Tok.Bang)  { drop step(s, r); Num:v = relay unary(s, r, live); pass raw truth(v.bits == 0u64); },
         (Tok.LParen) {
@@ -235,10 +243,34 @@ func:less = bool(Num:a, Num:b) pure never fails {
     pass (a.bits =>! int64) < (b.bits =>! int64);
 };
 
+func:tell_overflow = NIL(Session->:s, Loc:loc) never fails { pass raw warn(s, loc, PP + 77i64, "this doesn't fit in 64 bits, one of them the sign"); };
+
+// A number below 0 that turns into a very large one, as there's one beside it without a sign.
+fixed string:TURNS = " sign-compare all ";
+
+func:tell_turned = NIL(Session->:s, Num:a, Num:b, Loc:loc) never fails {
+    if (a.uns == b.uns || (is (a.uns) : b.bits : a.bits) >> 63u64 == 0u64 || !(raw is_asked(s, loc, TURNS))) { pass NIL; }
+    drop warn_as(s, loc, TURNS, PP + 78i64, `the &{is (a.uns) : "right" : "left"} side is below 0, and counts as a large number here, since the other one has no sign`);
+    pass NIL;
+};
+
+// Does it fit in 64 bits with a sign?
+func:fits = bool(Tok:op, int64:x, int64:y) never fails {
+    int128:v = (x => int128) + (y => int128);
+    if (op == Tok.Minus) { v = (x => int128) - (y => int128); }
+    if (op == Tok.Star) { v = (x => int128) * (y => int128); }
+    pass v == ((v =>! int64) => int128);
+};
+
 func:two = Num(Session->:s, Tok:op, Num:a, Num:b, Loc:loc, bool:live) {
     bool:uns = a.uns || b.uns;
     int64:x = a.bits =>! int64;
     int64:y = b.bits =>! int64;
+    pick (op) {
+        (Tok.Plus, Tok.Minus, Tok.Star) { drop tell_turned(s, a, b, loc); if (live && !uns && !(raw fits(op, x, y))) { drop tell_overflow(s, loc); } },
+        (Tok.Slash, Tok.Percent, Tok.Lt, Tok.Gt, Tok.Le, Tok.Ge) { drop tell_turned(s, a, b, loc); },
+        (*) { }                     // to these a sign is one more bit
+    }
     pick (op) {
         (Tok.Pipe)  { pass Num{ bits: a.bits | b.bits, uns: uns }; },
         (Tok.Caret) { pass Num{ bits: a.bits ^ b.bits, uns: uns }; },
@@ -258,7 +290,11 @@ func:two = Num(Session->:s, Tok:op, Num:a, Num:b, Loc:loc, bool:live) {
             uint64:by = b.bits;
             if (!b.uns && y < 0i64) { left = !left; by = 0u64 -% b.bits; }
             bool:sign = !a.uns && x < 0i64;
-            if (left) { pass Num{ bits: is (by > 63u64) : 0u64 : a.bits << by, uns: a.uns }; }
+            if (left) {
+                uint64:v = is (by > 63u64) : 0u64 : a.bits << by;
+                if (live && !a.uns && a.bits != 0u64 && (by > 63u64 || ((v =>! int64) >> (by =>! int64)) != x)) { drop tell_overflow(s, loc); }
+                pass Num{ bits: v, uns: a.uns };
+            }
             if (by > 63u64) { pass Num{ bits: is (sign) : ~0u64 : 0u64, uns: a.uns }; }
             pass Num{ bits: is (sign) : (x >> (by =>! int64)) =>! uint64 : a.bits >> by, uns: a.uns };
         },
@@ -269,7 +305,10 @@ func:two = Num(Session->:s, Tok:op, Num:a, Num:b, Loc:loc, bool:live) {
             }
             bool:div = op == Tok.Slash;
             if (uns) { pass Num{ bits: is (div) : a.bits / b.bits : a.bits % b.bits, uns: true }; }
-            if (y == -1i64) { pass Num{ bits: is (div) : 0u64 -% a.bits : 0u64, uns: false }; }
+            if (y == -1i64) {
+                if (live && div && a.bits == 1u64 << 63u64) { drop tell_overflow(s, loc); }
+                pass Num{ bits: is (div) : 0u64 -% a.bits : 0u64, uns: false };
+            }
             pass Num{ bits: is (div) : (x / y) =>! uint64 : (x % y) =>! uint64, uns: false };
         },
         (*) { pass a; }             // `rank` knows no others
@@ -308,9 +347,11 @@ func:choice = Num(Session->:s, Reading->:r, bool:live) {
     bool:first = c.bits != 0u64;
     Num:a = relay listed(s, r, live && first);
     if (r.t.kind != Tok.Colon) { relay wrong(s, r.t.loc, PP + 49i64, `a : belongs here, not "&{raw spelling(s, r.t)}"`); }
+    Loc:colon = r.t.loc;
     drop step(s, r);
     Num:b = relay choice(s, r, live && !first);
     r.depth -= 1i64;
+    drop tell_turned(s, a, b, colon);
     pass Num{ bits: is (first) : a.bits : b.bits, uns: a.uns || b.uns };
 };
 

@@ -427,10 +427,10 @@ def left_alone(cc, options, folder):
 
 
 # What npkcee refuses of all that GCC's own list has: it's for another machine, or would change what a program does.
-REFUSED = re.compile(r"""--(embed-dir|include-prefix|include-with-prefix|include-barrier|target-help|traditional-cpp|help)|-(A|J|fada-|fcallgraph-info|fchecking|fcilkplus|fcondition-coverage|fdirectives-only|fgimple
-    |fgnu-tm|fhardcfr|fharden|fhelp|finstrument-functions-once|fleading-underscore|fopenacc|fpath-coverage|fno-preprocessed|fprofile-info|fprofile-report|fsanitize-sections|fsearch-include-path|fsplit-stack
+REFUSED = re.compile(r"""--(include-barrier|target-help|help)|-(A|J|fada-|fchecking|fcilkplus|fgimple
+    |fgnu-tm|fhardcfr|fharden-control|fhelp|fleading-underscore|fopenacc|fpath-coverage|fno-preprocessed|fprofile-info|fprofile-report|fsanitize-sections|fsearch-include-path|fsplit-stack
     |fsso-struct|fstack-limit|fstrub|ftarget-help|fversion|fvtv|gbtf|gctf|gprune-btf|gcoff|iplugindir|m16|m32|mx32|mandroid|mbionic|mforce-indirect-call|mlong-double-|mms-bitfields|mmusl|mnop-mcount|mrecord-
-    |msseregparm|mstack-arg-probe|muclibc|remap|traditional-cpp|dletters|fcall-saved|fcall-used|ffixed|fhandle-|fno-handle-|mdump-tune|msse5|fcheck-pointer-bounds|mintel-syntax|mno-intel-syntax|masm=intel|mabi=ms)""", re.X)
+    |msseregparm|mstack-arg-probe|muclibc|remap|dletters|fcall-saved|fcall-used|ffixed|fhandle-|fno-handle-|mdump-tune|msse5|fcheck-pointer-bounds|mintel-syntax|mno-intel-syntax|masm=intel|mabi=ms)""", re.X)
 
 
 def all_taken(folder):

@@ -141,7 +141,11 @@ struct:Work = {
     Profile:profile;                // --coverage, -fprofile-generate and -fprofile-use
     string:counts;                  // for that last one: the file with what was counted, or ""
     bool:traced;                    // -finstrument-functions
+    string:prefix;                  // -iprefix
+    bool:traditional;               // -traditional-cpp: C is preprocessed first, and then compiled
     bool:stack_usage;               // -fstack-usage
+    string:graph;                   // -fcallgraph-info=: "calls ", and what else is asked for
+    string:graph_to;                // where it goes for this file
     bool:functions_apart;           // -ffunction-sections: each has a section of its own, so that the linker can leave out what nobody needs
     bool:data_apart;                // and -fdata-sections
     string:frames;                  // what npkcee_core says of functions for that,
@@ -440,6 +444,14 @@ fixed string[36]:SHORT = [ "-M", "-MM", "-MD", "-MMD", "-MG", "-std=", "-o", "-O
     "-c", "-S", "-E", "-shared", "-static", "-v", "-w", "-Wall", "-Wextra", "-pedantic", "-pedantic-errors",
     "-ansi", "-C", "-CC", "-trigraphs", "-nostdinc", "-nostdlib", "-P", "-p", "-H" ];
 
+// 1 is for -iprefix, 2 for -iwithprefix and 3 for -iwithprefixbefore, by any of their names.
+func:prefix_option = int64(string:a) never fails {
+    string[7]:names = [ "-iprefix", "--include-prefix", "-iwithprefix", "--include-with-prefix", "--include-with-prefix-after", "-iwithprefixbefore", "--include-with-prefix-before" ];
+    int64[7]:sorts = [ 1i64, 1i64, 2i64, 2i64, 2i64, 3i64, 3i64 ];
+    for (int64:i in 0i64...7i64) { if (raw a.eq(names[i]) || i != 0i64 && i != 2i64 && i != 5i64 && raw starts(a, names[i] + "=")) { pass sorts[i]; } }
+    pass 0i64;
+};
+
 func:short_name = string(string:a) never fails {
     if (raw starts(a, "--")) {
         for (int64:i in 0i64...36i64) {
@@ -517,7 +529,35 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("-emit-llvm")) { w.llvm_text = true; }
         else if (raw a.eq("-C") || raw a.eq("-CC")) { drop list_push(@w.core, "-C"); }
         else if (raw a.eq("-fstack-usage")) { w.stack_usage = true; }
+        else if (raw a.eq("-traditional-cpp") || raw a.eq("--traditional-cpp") || raw a.eq("-traditional")) { w.traditional = true; drop list_push(@w.core, "-traditional-cpp"); }
         else if (raw a.eq("-fno-stack-usage")) { w.stack_usage = false; }
+        else if (raw a.eq("-fno-callgraph-info")) { w.graph = ""; }
+        else if (raw a.eq("-fcallgraph-info") || raw starts(a, "-fcallgraph-info=")) {
+            string:with_what = is (a.len > 17i64) : raw part(a, 17i64, a.len) : "";
+            if (with_what.len > 0i64 && !(raw with_what.eq("su")) && !(raw with_what.eq("da")) && !(raw with_what.eq("su,da")) && !(raw with_what.eq("da,su"))) {
+                drop say(`npkcee: error: after -fcallgraph-info= there can be su, da or both, and not "&{with_what}" [NPKCEE-DRV-001]`);
+                fail Failed;
+            }
+            w.graph = "calls " + with_what;
+        }
+        else if (raw a.eq("--embed-directory")) { drop list_push(@w.core, "--embed-dir=" + relay next_word(argv, @i, a)); }
+        else if (raw starts(a, "--embed-directory=")) { drop list_push(@w.core, "--embed-dir=" + raw part(a, 18i64, a.len)); }
+        else if (raw starts(a, "--embed-dir=")) { drop list_push(@w.core, move(a)); }
+        else if (raw prefix_option(a) > 0i64) {
+            // -iprefix says what goes in front of the folders of the others.
+            int64:which = raw prefix_option(a);
+            int64:cut = 0i64;
+            while (cut < a.len && a.ptr[cut] != 61u8) decreases a.len - cut { cut += 1i64; }
+            string:value = is (cut < a.len) : raw part(a, cut + 1i64, a.len) : relay next_word(argv, @i, a);
+            if (which == 1i64) { w.prefix = move(value); }
+            else {
+                if (which == 3i64) { drop list_push(@w.folders, w.prefix + value); }
+                drop list_push(@w.core, is (which == 3i64) : "-I" + "" : "-idirafter" + "");
+                drop list_push(@w.core, w.prefix + value);
+            }
+        }
+        else if (raw a.eq("-aux-info")) { drop list_push(@w.core, "--prototypes=" + relay next_word(argv, @i, a)); }
+        else if (raw starts(a, "-aux-info=")) { drop list_push(@w.core, "--prototypes=" + raw part(a, 10i64, a.len)); }
         else if (raw a.eq("-v")) { w.show = true; }
         else if (raw a.eq("-###")) { w.show = true; w.only_told = true; }
         else if (raw a.eq("-save-temps") || raw a.eq("--save-temps")) { w.saves = true; }
@@ -810,9 +850,9 @@ func:include_words = NIL(Work->:w, List<string>->:words) never fails {
         drop list_push(words, "-isystem");
         drop list_push(words, folders[i] + "");
     }
-    // <sanitizer/asan_interface.h> and <gcov.h> come with the libraries that they're about. Everything else there is looked for last.
+    // <sanitizer/asan_interface.h>, <gcov.h> and <backtrace.h> come with the libraries that they're about. What's there is looked for last.
     string:theirs = raw gcc_folder(w, false) + "/include";
-    if ((w.checks.asked != 0i64 || w.checks.watch.len > 0i64 || w.profile.arcs) && raw exists(theirs)) { drop list_push(words, "-idirafter"); drop list_push(words, move(theirs)); }
+    if (raw exists(theirs)) { drop list_push(words, "-idirafter"); drop list_push(words, move(theirs)); }
     pass NIL;
 };
 
@@ -986,7 +1026,7 @@ func:core_words = NIL(Work->:w, string:path, List<string>->:words) never fails {
 
 // The preprocessed text, for -save-temps. What's wrong with the program is said when it's compiled, which is from the
 // source itself, so that it's the same with this and without. After a mistake it goes as far as npkcee_core came, as with GCC.
-func:save_text = NIL(Work->:w, string:path, string:from, string:to) {
+func:save_text = NIL(Work->:w, string:path, string:from, string:to, bool:heard) {
     List<string>:words = raw list_init::<string>(32i64);
     drop core_words(w, path, @words);
     drop list_push(@words, "-E");
@@ -994,10 +1034,10 @@ func:save_text = NIL(Work->:w, string:path, string:from, string:to) {
     drop list_push(@words, to + "");
     drop list_push(@words, from + "");
     Mark:was = raw mark_of(to);
-    w.unheard = 1i64;
+    if (!heard) { w.unheard = 1i64; }
     Result<NIL>:r = run(w, raw core_program(w), @words, "");
     w.unheard = -1i64;
-    if (!r.is_error || w.status == 1i64) { pass NIL; }
+    if (!r.is_error || w.status == 1i64 && !heard) { pass NIL; }
     drop remove_changed(to, was);
     fail Failed;
 };
@@ -1058,6 +1098,7 @@ func:front = NIL(Work->:w, string:path, string:kind, string:from, string:to) {
         if (w.deps_rest) { drop list_push(@words, "--deps-rest"); }
     }
     if (w.measures) { w.frames = raw between(w, path, ".frames"); drop list_push(@words, "--frames=" + w.frames); }
+    if (w.graph_to.len > 0i64) { drop list_push(@words, "--callgraph=" + w.graph_to); if (raw asks_for(w.graph, "da")) { drop list_push(@words, "--callgraph-objects"); } }
     if ((w.profile.arcs || w.profile.notes) && w.stage != Stage.Preprocess && w.stage != Stage.Check && w.stage != Stage.Verify) { relay ask_to_count(w, path, @words); }
     if (w.stage == Stage.Verify) { drop list_push(@words, "-g"); }          // NIKOS has the types from there
     if (raw w.level.eq("0") && w.stage != Stage.Verify) { drop list_push(@words, "--direct"); }
@@ -1129,6 +1170,7 @@ func:translate = NIL(Work->:w, string:from, bool:careful, bool:text, bool:apart,
     if (notes.len == 0i64 || w.only_told) { pass NIL; }
     string:lines = raw usage_text(raw whole_file(notes), raw whole_file(w.frames));
     if (w.usage_to.len > 0i64) { relay put_in(w.usage_to, lines); }
+    if (w.graph_to.len > 0i64 && raw asks_for(w.graph, "su")) { relay put_in(w.graph_to, raw with_usage(raw whole_file(w.graph_to), lines)); }
     if (w.quiet || !(raw has_limits(@w.limits))) { pass NIL; }
     int64:errors = 0i64;
     string:over = raw over_limits(lines, @w.limits, @errors);
@@ -1338,11 +1380,19 @@ func:compile = string(Work->:w, int64:i) {
     w.now = raw seconds_now();
     bool:has_code = is_c && !no_further && !w.llvm_text && w.stage != Stage.Verify;
     w.usage_to = is (w.stack_usage && has_code) : raw saved_name(w, path, ".su") : "";
-    w.measures = has_code && (w.stack_usage || raw has_limits(@w.limits));
+    w.graph_to = is (w.graph.len > 0i64 && has_code) : raw saved_name(w, path, ".ci") : "";
+    w.measures = has_code && (w.stack_usage || raw asks_for(w.graph, "su") || raw has_limits(@w.limits));
+    if (w.graph_to.len > 0i64) { relay spare(w, "which function calls which", w.graph_to); }
     if (w.usage_to.len > 0i64) { relay spare(w, "what the stack is used for", w.usage_to); }
     if (raw w.kinds[i].eq("c")) {
         string:text = relay to_save(w, path, ".i", outcome);
-        if (text.len > 0i64) { relay save_text(w, path, from, text); }
+        if (text.len > 0i64) { relay save_text(w, path, from, text, false); }
+    }
+    if (w.traditional && raw kind.eq("c") && w.stage != Stage.Preprocess) {
+        string:text = raw between(w, path, ".i");
+        relay save_text(w, path, from, text, true);
+        from = move(text);
+        kind = "i";
     }
     if (no_further) { relay front(w, path, kind, from, w.output); pass ""; }
     // What it is before it's assembled, unless it was given so. With -S that's the result.
@@ -1841,7 +1891,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, openmp: false, openacc: false, no_start: false,
-        output: "", level: "0", intel: false, keep: "", counted: false, for_linker: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, stack_usage: false, limits: raw no_limits(), measures: false, functions_apart: false, data_apart: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", low: false, musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", intel: false, keep: "", counted: false, for_linker: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, graph: "", graph_to: "", prefix: "", traditional: false, stack_usage: false, limits: raw no_limits(), measures: false, functions_apart: false, data_apart: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", low: false, musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

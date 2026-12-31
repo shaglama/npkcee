@@ -655,4 +655,7 @@ func:basic_name = string(TKind:k) never fails {
     }
 };
 
+// The same with a name in it: `int (*f)(void)`.
+pub func:named_text = string(Session->:s, QT:t, string:name) never fails { pass raw text_around(s, t, name, 0i64); };
+
 pub func:type_text = string(Session->:s, QT:t) never fails { pass raw text_around(s, t, "", 0i64); };

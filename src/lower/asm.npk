@@ -303,6 +303,8 @@ func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:
             (116u8) { w.text = "{st}"; reg = true; },
             (117u8) { w.text = "{st(1)}"; reg = true; },
             (102u8) { w.text = "f"; reg = true; },
+            // Memory whose address changes with it, which this processor has none of, and numbers with a fraction: the others count.
+            (60u8, 62u8, 69u8, 70u8, 71u8, 67u8) { },
             (*) { drop err(s, loc, SYN + 91i64, `npkcee doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
         }
     }
@@ -515,6 +517,12 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     for (int64:i in 0i64...x.label_count) { list = list + (is (list.len > 0i64) : "," : "") + "!i"; }
     for (int64:i in 0i64...x.clobber_count) {
         string:c = raw register_called(s, s.asm_clobbers[x.clobbers + i]);
+        for (int64:k in 0i64...x.outs + x.ins) {
+            Expr:e = s.exprs[s.asm_operands[x.first + k].e.i];
+            if (e.op == EOp.Load) { e = s.exprs[e.a.i]; }
+            if (e.op != EOp.Var || !s.decls[e.n].is_register || s.decls[e.n].link_name.i == 0i64) { continue; }
+            if (raw (raw register_called(s, s.decls[e.n].link_name)).eq(c)) { drop err(s, x.loc, SYN + 93i64, `"&{raw name_of(s, s.decls[e.n].name)}" is in "&{c}", and the list at the end says that this changes it`); }
+        }
         if (list.len > 0i64) { list = list + ","; }
         list = list + (is (raw c.eq("cc")) : "~{flags}" : `~&{"{"}&{c}&{"}"}`);
     }

@@ -56,7 +56,7 @@ int f6(a) _Alignas(16) int a; { return a; } //~ error TYP-055
 int f7(a) register int a; { return a; }
 int f8(void) {
     _Noreturn int a = 1;                    //~ warning SYN-063
-    extern inline int f9(void);
+    extern inline int f9(void); //~ warning TYP-437
     for (inline int i = 0; i < a; i++) { }  //~ warning SYN-063
     return a;
 }

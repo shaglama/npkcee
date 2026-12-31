@@ -24,6 +24,7 @@ use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "../pp/later.npk".put_ahead;
+use "../emit/callgraph.npk".tell_prototype;
 use "../lower/asm.npk".register_called;
 use "../lower/copies.npk".*;
 use "../lower/functions.npk".*;
@@ -96,16 +97,14 @@ func:check_cleanup = NIL(Session->:s, DeclId:d) never fails {
 
 // A declaration, as far as its words and its declarator say.
 func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
-    int64:lanes = a.vector;
+    QT:ty = raw sized_as(s, a, @p.at, d.ty, d.loc);
     drop merge_attrs(s, a, @p.at, d.loc);
     Decl:v = a.d;
     v.name = d.name;
-    v.ty = d.ty;
+    v.ty = ty;
     v.written = d.written;
     v.loc = d.loc;
     drop tell_shunned(s, p, v);
-    if (p.at.mode == 0i64 && a.mode != 0i64) { drop check_mode(s, a, d.ty, d.loc); v.ty = raw of_mode(s, d.ty, a.mode); }
-    if (lanes != 0i64) { v.ty = raw vector_over(s, v.ty, lanes, d.loc); }
     v.ty = raw with_calls(s, raw with_order(s, v.ty, a.order, d.loc), a.calls);
     if (a.anywhere) { v.ty = raw qualified(s, v.ty, Q_ANYWHERE); }
     v.kind = is (raw is_function(s, v.ty)) : DKind.Func : DKind.Var;
@@ -150,6 +149,10 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     }
     if (v.is_register && v.link_name.i != 0i64 && raw has_q(v.ty, Q_VOLATILE) && raw is_asked(s, v.loc, " volatile-register-var all ")) {
         drop warn_as(s, v.loc, " volatile-register-var all ", TYP + 422i64, "a register isn't memory, so `volatile` promises nothing here");
+    }
+    if (v.kind == DKind.Var && s.scope > 0i64 && v.link_name.i != 0i64 && (p.storage == Storage.None || p.storage == Storage.Auto)) {
+        drop warn(s, v.loc, TYP + 443i64, `"&{raw name_of(s, v.name)}" has no name for the linker, since it's in no place that's always the same, so this one is ignored`);
+        v.link_name = NO_SYM;
     }
     if (v.visibility == Visibility.Unsaid && s.scope == 0i64) { v.visibility = s.shown; }
     v.transparent = a.transparent;
@@ -304,6 +307,7 @@ func:declare_function = DeclId(Session->:s, Spec->:p, Decl:given) never fails {
     }
     DeclId:d = raw declare_shared(s, v);
     if (s.acc_next != 0i64) { drop say_routine(s, d, s.acc_next, s.acc_next_loc); s.acc_next = 0i64; }
+    if (!s.with_body) { drop tell_prototype(s, d, v.loc, false, 0i64, 0i64); }
     pass d;
 };
 
@@ -393,7 +397,14 @@ func:value_for = ExprId(Session->:s, Spec->:p, Declared->:d) {
     bool:rounds = s.rounds;
     if (s.scope == 0i64 || p.storage == Storage.Static || p.tls || p.is_constexpr) { s.rounds = false; }      // as in static_initializer
     int64:records = s.records.count;
-    ExprId:e = relay assignment(s);
+    SymId:naming = s.naming;
+    int64:naming_in = s.naming_in;
+    if (p.with_auto) { s.naming = d.name; s.naming_in = s.scope; }
+    Result<ExprId>:value = assignment(s);
+    s.naming = naming;
+    s.naming_in = naming_in;
+    if (value.is_error) { fail Syntax; }
+    ExprId:e = value.value;
     if (p.with_auto || p.is_constexpr) { drop no_new_types(s, records); }
     if (raw is_bit_field(s, e) && !p.with_auto) { drop err(s, s.exprs[e.i].loc, SYN + 105i64, "a bit-field's type isn't one that a variable can have"); }
     e = raw value_of(s, e);
@@ -423,6 +434,25 @@ func:declare_typedef = NIL(Session->:s, Decl:v) never fails {
 
 // --- in a function --------------------------------------------------------------------------------------
 
+// The length of this array, or of one that it points at, isn't constant.
+func:tell_length = NIL(Session->:s, Decl:v) never fails {
+    if (!(raw is_asked(s, v.loc, " vla "))) { pass raw tell_newer_as(s, 9i64, v.loc, TYP + 280i64, "an array whose length isn't constant", "vla"); }
+    pass raw warn_as(s, v.loc, " vla ", TYP + 280i64, `the length of "&{raw name_of(s, v.name)}" is only known when the program runs`);
+};
+
+// To C90 what's between { and } is constant, whatever it's for: 6.5.7.
+func:tell_changing = NIL(Session->:s, int64:first) never fails {
+    int64:i = first;
+    while (i > 0i64) unbounded {                // the chain ends
+        ExprId:e = s.items[i].e;
+        if (!(raw is_known_number(s, e)) && !(raw fixed_value(s, e)).fine && !(raw is_bad_expr(s, e))) {
+            drop tell_newer(s, 9i64, s.exprs[e.i].loc, TYP + 444i64, "a value here that isn't constant");
+        }
+        i = s.items[i].next;
+    }
+    pass NIL;
+};
+
 func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:c, ExprId:ready) {
     Decl:v = given;
     bool:has_value = ready.i != 0i64 || raw at(s, Tok.Eq);
@@ -444,8 +474,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     if (p.is_constexpr) { drop check_constexpr(s, v.ty, v.loc); }
     v.defined = true;
     drop doubt_shadow(s, v.name, s.syms[v.name.i].decl, v.ty, v.loc);
-    if (raw is_variable(s, v.ty) && !(raw is_asked(s, v.loc, " vla "))) { drop tell_newer_as(s, 9i64, v.loc, TYP + 280i64, "an array whose length isn't constant", "vla"); }
-    if (raw is_variable(s, v.ty) && raw is_asked(s, v.loc, " vla ")) { drop warn_as(s, v.loc, " vla ", TYP + 280i64, `the length of "&{raw name_of(s, v.name)}" is only known when the program runs`); }
+    if (raw is_variable(s, v.ty) || raw is_modified(s, v.ty) && !(raw is_modified(s, p.ty))) { drop tell_length(s, v); }
     if (raw is_variable(s, v.ty) && s.opt.most_vla >= 0i64) { drop check_stack_room(s, raw size_expr(s, v.ty, v.loc), true, v.loc); }
     s.no_string = v.no_string;
     v.is_constexpr = p.is_constexpr;
@@ -493,6 +522,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
         if (has_value) {
             Loc:loc = s.tok.loc;
             if (ready.i == 0i64) { drop advance(s); }
+            bool:in_braces = raw at(s, Tok.LBrace);
             if (raw is_variable(s, v.ty) && !(raw at(s, Tok.LBrace) && (raw peek(s)).kind == Tok.RBrace)) {
                 drop err(s, loc, TYP + 147i64, `&{is (raw is_array(s, v.ty)) : "an array whose length" : "a struct whose size"} isn't constant can't have values from the start`);
                 v.ty = is (raw is_array(s, v.ty)) : raw array_of(s, raw elem_of(s, v.ty), UNKNOWN_LEN) : raw plain(T_BAD);       // as many as there are
@@ -502,6 +532,8 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
             s.rounds = rounds && !p.is_constexpr;
             st.item = relay values_for(s, @ty, ready, p.is_constexpr);
             s.rounds = rounds;
+            if (s.opt.c89 && in_braces && !(raw is_scalar(s, ty))) { drop tell_changing(s, st.item); }
+            if ((in_braces || raw is_array(s, ty)) && !(raw is_scalar(s, ty))) { drop tell_older(s, v.loc, TYP + 447i64, "traditional C has no first values for an array or a struct of a function's own"); }
             drop fits_the_stack(s, ty, loc);
             s.decls[d.i].ty = ty;
             if (st.item == 0i64) { st.item = -1i64; }           // `{}`: nothing but zeros
@@ -728,7 +760,10 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c, int64:head, Spec:before
         Decl:v = raw draft(s, @p, d, @a);
         bool:had_value = ready.i != 0i64 || raw at(s, Tok.Eq);
         if (raw is_modified(s, v.ty)) { drop open_reach(s, s.scope, false); }
-        if (v.kind == DKind.Typedef) { drop declare_typedef(s, v); }
+        if (v.kind == DKind.Typedef) {
+            if (raw is_modified(s, v.ty) && !(raw is_modified(s, p.ty))) { drop tell_length(s, v); }
+            drop declare_typedef(s, v);
+        }
         else if (v.kind == DKind.Func) {
             if (p.is_constexpr) { drop err(s, v.loc, CEV + 4i64, "only a variable can be a constexpr, and this is a function"); }
             if (head == 0i64 && alone && d.op_count > 0i64 && s.dops[d.first_op].kind == DOpKind.Function) {
@@ -868,10 +903,11 @@ func:old_ones = NIL(Session->:s, DOp:op) {
                 if (s.decls[v.i].name.i != d.name.i) { continue; }
                 found = true;
                 if (s.decls[v.i].ty.t.i != 0i64) { drop err(s, d.loc, TYP + 41i64, `"&{raw name_of(s, d.name)}" is declared twice`); }
-                QT:ty = raw adjusted(s, d.ty, 0i64);
+                QT:ty = raw adjusted(s, raw sized_as(s, @a, @p.at, d.ty, d.loc), 0i64);
                 s.decls[v.i].ty = ty;
                 s.decls[v.i].written = d.written;
                 s.decls[v.i].is_register = p.storage == Storage.Register;
+                s.decls[v.i].unused = a.d.unused || p.at.d.unused;
                 if ((raw here_already(s, d.name)).i == 0i64) { drop bind(s, d.name, v); }
             }
             if (!found) { drop err(s, d.loc, TYP + 149i64, `"&{raw name_of(s, d.name)}" isn't one of the parameters`); }
@@ -971,32 +1007,45 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     // GNU's `extern inline` gives way to one that's written out later for everybody.
     bool:inside = s.fun.i != 0i64;
     DeclId:was = is (inside) : raw inner_here(s, v.name) : s.syms[v.name.i].shared;
+    // What a block that has ended said of it counts here.
+    QT:before = is (s.decls[was.i].whole.t.i != 0i64 && s.decls[was.i].linkage != Linkage.Internal) : s.decls[was.i].whole : s.decls[was.i].ty;
     bool:gives_way = !inside && was.i != 0i64 && s.decls[was.i].by_gnu && s.decls[was.i].copy_only && !(p.is_inline && p.storage == Storage.Extern);
     if (op.names_only && was.i != 0i64) {
-        TypeDesc:said_so = raw desc(s, s.decls[was.i].ty);
+        TypeDesc:said_so = raw desc(s, before);
         if (said_so.kind == TKind.Function && said_so.proto == Proto.Fixed && said_so.count != op.count) {
             drop err(s, v.loc, TYP + 43i64, `"&{raw name_of(s, v.name)}" had &{said_so.count} parameters before, and has &{op.count} here`);
             drop note_first(s, was);
         }
         else if (said_so.kind == TKind.Function && said_so.proto == Proto.Fixed && raw not_as_said(s, said_so, op)) {
-            drop err(s, v.loc, TYP + 43i64, `"&{raw name_of(s, v.name)}" was a "&{raw type_text(s, s.decls[was.i].ty)}", and its parameters have other types here`);
+            drop err(s, v.loc, TYP + 43i64, `"&{raw name_of(s, v.name)}" was a "&{raw type_text(s, before)}", and its parameters have other types here`);
+            drop note_first(s, was);
+        }
+    }
+    if (!op.names_only && op.proto == Proto.Open && was.i != 0i64) {
+        TypeDesc:said_so = raw desc(s, before);
+        if (said_so.kind == TKind.Function && said_so.proto != Proto.Open && said_so.count > 0i64) {
+            string:message = `"&{raw name_of(s, v.name)}" had &{said_so.count} parameter&{is (said_so.count == 1i64) : "" : "s"} before, and has none here`;
+            // GCC says nothing of one that's only this file's.
+            if (s.decls[was.i].linkage == Linkage.Internal) { drop warn(s, v.loc, TYP + 43i64, message); } else { drop err(s, v.loc, TYP + 43i64, message); }
             drop note_first(s, was);
         }
     }
     // An old way of writing it that agrees with a prototype is as good as that prototype.
-    bool:open = op.names_only && !(was.i != 0i64 && raw as_promised(s, s.decls[was.i].ty, v.ty, op));
-    if (op.names_only && !open) { v.ty = s.decls[was.i].ty; }
+    bool:open = op.names_only && !(was.i != 0i64 && raw as_promised(s, before, v.ty, op));
+    if (op.names_only && !open) { v.ty = before; }
     drop doubt_aggregate(s, raw elem_of(s, v.ty), v.loc, false);
     if (!inside) { drop doubt_unknown(s, p, v, was); drop doubt_main(s, p, v, op); if (p.storage != Storage.Static) { drop doubt_library(s, v); } }
     if (op.names_only && was.i != 0i64) { drop doubt_promoted(s, s.decls[was.i].ty, op); }
     if (!inside && raw sym_reads(s, v.name, "main") && !s.opt.freestanding && (p.is_inline || p.is_noreturn)) { drop warn(s, v.loc, TYP + 276i64, `"main" isn't called like others, so it can't be &{is (p.is_inline) : "\"inline\"" : "\"_Noreturn\""}`); }
     if (!op.names_only && op.proto == Proto.Open && raw is_asked(s, v.loc, " old-style-definition ")) { drop warn_as(s, v.loc, " old-style-definition ", TYP + 278i64, `"()" is the old way to write that "&{raw name_of(s, v.name)}" takes nothing, and "(void)" the new one`); }
-    if (op.names_only && op.count > 0i64 && raw is_asked(s, v.loc, " old-style-definition ")) { drop warn_as(s, v.loc, " old-style-definition ", TYP + 278i64, `the parameters of "&{raw name_of(s, v.name)}" are written the old way, so nothing is checked where it's called`); }
+    if (op.names_only && op.count > 0i64 && (s.opt.std >= 23i64 || raw is_asked(s, v.loc, " old-style-definition "))) { drop warn_as(s, v.loc, " old-style-definition ", TYP + 278i64, `the parameters of "&{raw name_of(s, v.name)}" are written the old way, so nothing is checked where it's called`); }
     if (was.i != 0i64) { drop doubt_lengths(s, s.decls[was.i], v); }
+    if (!op.names_only && op.proto != Proto.Open) { drop tell_older(s, v.loc, TYP + 447i64, "traditional C has the types of a function's parameters after the brackets, and not in them"); }
     s.with_body = true;
     DeclId:f = is (inside) : raw declare_inner(s, v) : raw declare_function(s, p, v);
     s.with_body = false;
     if (gives_way) { s.decls[f.i].is_extern = false; s.decls[f.i].gnu_inline = false; s.decls[f.i].only_inline = false; s.decls[f.i].is_inline = false; }
+    if (s.decls[f.i].weakref) { drop err(s, v.loc, TYP + 150i64, `"&{raw name_of(s, v.name)}" is only another name, for a function that needn't be there, so it can't have a body`); drop note_first(s, f); }
     if (s.decls[f.i].defined && !gives_way) {
         drop err(s, v.loc, TYP + 150i64, `"&{raw name_of(s, v.name)}" has a body already`);
         drop note_first(s, f);
@@ -1005,12 +1054,14 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     int64:its = s.syms[(raw intern(s, "optimize")).i].attribute;
     bool:has_own = its > 0i64 && ((is (its > 63i64) : v.attrs_too >> (its - 64i64) : v.attrs >> (its - 1i64)) & 1i64) != 0i64;
     if (s.speed == 1i64 && !has_own) { s.decls[f.i].hints = s.decls[f.i].hints | HINT_NO_OPT; }
+    drop tell_prototype(s, f, v.loc, true, op.first, op.count);
     s.decls[f.i].by_gnu = s.decls[f.i].gnu_inline || s.opt.gnu_inline;
     s.decls[f.i].copy_only = p.is_inline && p.storage == Storage.Extern;
     s.decls[f.i].defined = true;
     s.decls[f.i].loc = v.loc;
     s.decls[f.i].written = v.written;
     s.decls[f.i].old_style = open;
+    s.decls[f.i].named = is (open || op.proto == Proto.Open) : op.count + 1i64 : 0i64;
     // This is what the body goes by, whatever was said before.
     QT:said = s.decls[f.i].ty;
     if (!(raw is_function(s, said))) { fail Syntax; }
@@ -1111,6 +1162,7 @@ func:external_declaration = NIL(Session->:s) {
         Declared:d = is (p.infer) : relay bare_name(s, @a) : relay declarator(s, p.ty, p.written, true, @a);
         drop no_words(s, d.first_op, d.op_count);
         relay asm_name(s, @a);
+        Loc:behind = is (raw at(s, Tok.KwAttribute)) : s.tok.loc : NO_LOC;
         relay attributes(s, @a);
         ExprId:ready = is (p.infer) : relay value_for(s, @p, @d) : NO_EXPR;
         if (s.syms[d.name.i].later != 0i64) { drop read_later(s, d.name); }         // the program declares it itself, or something else with its name
@@ -1120,6 +1172,7 @@ func:external_declaration = NIL(Session->:s) {
             if (p.is_constexpr) { drop err(s, v.loc, CEV + 4i64, "only a variable can be a constexpr, and this is a function"); }
             bool:written_out = d.op_count > 0i64 && s.dops[d.first_op].kind == DOpKind.Function;
             if (first && written_out && (raw at(s, Tok.LBrace) || s.dops[d.first_op].names_only && raw starts_declaration(s, s.tok))) {
+                if (behind.v != 0i64) { drop warn(s, behind, SYN + 123i64, "with GCC attributes can't stand between a function's parameters and its body: they go in front of its name"); }
                 pass relay function_body(s, @p, v, s.dops[d.first_op], decls);
             }
             DeclId:was = s.syms[v.name.i].shared;

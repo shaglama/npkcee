@@ -61,6 +61,12 @@ pub func:back_to_scope = NIL(Session->:s, int64:mark, int64:depth) never fails {
         if (b.is_tag) { s.syms[b.sym.i].tag = RecordId{ i: b.was }; }
         else { s.syms[b.sym.i].decl = DeclId{ i: b.was }; }
     }
+    while (s.narrowed.count > 0i64 && s.narrowed[s.narrowed.count - 1i64].scope > depth) decreases s.narrowed.count {
+        Narrowed:n = s.narrowed[s.narrowed.count - 1i64];
+        drop list_truncate(@s.narrowed, s.narrowed.count - 1i64);
+        if (s.decls[n.decl.i].whole.t.i == 0i64) { s.decls[n.decl.i].whole = s.decls[n.decl.i].ty; }
+        s.decls[n.decl.i].ty = n.ty;
+    }
     s.scope = depth;
     while (s.reach != 0i64 && s.reaches[s.reach].scope > depth) decreases s.reach { s.reach = s.reaches[s.reach].outer; }
     pass NIL;
@@ -320,6 +326,8 @@ func:keep = NIL(Session->:s, Decl->:to, Decl:from) never fails {
     if (from.clones.i != 0i64) { to.clones = from.clones; }
     if (from.padded != 0i64) { to.padded = from.padded; to.padded_before = from.padded_before; }
     if (from.clears.i != 0i64) { to.clears = from.clears; }
+    if (from.returns_by != 0i64) { to.returns_by = from.returns_by; }
+    if (from.jumps_by != 0i64) { to.jumps_by = from.jumps_by; }
     if (from.room_by != 0i64) { to.room_by = from.room_by; to.room_times = from.room_times; }
     pass NIL;
 };
@@ -388,27 +396,46 @@ pub func:declare_shared = DeclId(Session->:s, Decl:given) never fails {
         pass was;
     }
     if (raw is_bad(new.ty) || raw is_bad(o.ty)) { pass was; }
+    QT:all = is (o.whole.t.i != 0i64 && o.linkage != Linkage.Internal) : o.whole : o.ty;
     if (o.implied && !new.implied) {
         s.decls[was.i].implied = false;
         bool:says_little = raw is_function(s, new.ty) && (raw desc(s, new.ty)).proto == Proto.Open && raw compatible(s, raw elem_of(s, o.ty), raw elem_of(s, new.ty));
         if (!says_little) {
-            if (!(raw compatible(s, o.ty, new.ty))) { drop warn(s, new.loc, TYP + 43i64, `"&{name}" was taken for a "&{raw type_text(s, o.ty)}", and here it's a "&{raw type_text(s, new.ty)}"`); }
+            if (!(raw compatible(s, o.ty, new.ty))) {
+                string:message = `"&{name}" was taken for a "&{raw type_text(s, o.ty)}", and here it's a "&{raw type_text(s, new.ty)}"`;
+                // One that returns nothing was often written so when C had no "void" yet, and everybody goes on after that.
+                bool:taken = (raw desc(s, o.ty)).proto == Proto.Open && raw is_function(s, new.ty) && !(raw is_void(s, raw elem_of(s, new.ty)));
+                if (taken) { drop err(s, new.loc, TYP + 43i64, message); drop note_first(s, was); } else { drop warn(s, new.loc, TYP + 43i64, message); }
+            }
             s.decls[was.i].ty = new.ty;
         }
     }
-    else if (!(raw compatible(s, o.ty, new.ty))) {
-        drop err(s, new.loc, TYP + 43i64, `"&{name}" was a "&{raw type_text(s, o.ty)}", and here it's a "&{raw type_text(s, new.ty)}"`);
+    else if (!(raw compatible(s, all, new.ty))) {
+        drop err(s, new.loc, TYP + 43i64, `"&{name}" was a "&{raw type_text(s, all)}", and here it's a "&{raw type_text(s, new.ty)}"`);
         drop note_first(s, was);
         // What's written last is what the rest is likely to mean.
         s.decls[was.i].ty = new.ty;
+        s.decls[was.i].whole = NO_QT;
     }
     else {
+        TypeDesc:says = raw desc(s, new.ty);
+        if (o.defined && o.named > 0i64 && was.i != s.fun.i && says.kind == TKind.Function && says.proto != Proto.Open && !s.with_body) {
+            if (says.count != o.named - 1i64) { drop err(s, new.loc, TYP + 43i64, `"&{name}" has &{o.named - 1i64} parameter&{is (o.named == 2i64) : "" : "s"} where its body is, and here &{says.count}`); }
+            else { drop warn(s, new.loc, TYP + 435i64, `this says what "&{name}" takes, and it comes after its body, which doesn't`); }
+            drop note_first(s, was);
+        }
         if (raw enum_beside(s, o.ty, new.ty) && raw is_asked(s, new.loc, MIXED)) {
             drop warn_as(s, new.loc, MIXED, TYP + 386i64, `"&{name}" was a "&{raw type_text(s, o.ty)}", and here it's a "&{raw type_text(s, new.ty)}": whether an enum is that is the compiler's choice`);
             drop note_first(s, was);
         }
-        QT:one = raw composite(s, o.ty, new.ty);
+        // C17 6.2.7p4: a declaration says more of the type where it's in force, and no further. One of another block
+        // that has ended still has to agree with it.
+        QT:one = new.ty;
+        if (o.defined || s.syms[new.name.i].decl.i == was.i) { one = raw composite(s, o.ty, new.ty); }
+        QT:both = raw composite(s, all, new.ty);
+        if (s.scope > 0i64 && one.t.i != o.ty.t.i) { drop list_push(@s.narrowed, Narrowed{ decl: was, ty: o.ty, scope: s.scope }); }
         s.decls[was.i].ty = one;
+        s.decls[was.i].whole = is (both.t.i == one.t.i) : NO_QT : both;
     }
     if (new.defined || new.tentative || s.decls[was.i].written == 0i64) { s.decls[was.i].written = new.written; }
     bool:disagrees = raw disagree(o, new);
@@ -417,10 +444,18 @@ pub func:declare_shared = DeclId(Session->:s, Decl:given) never fails {
         drop note_first(s, was);
     }
     // With `weakref` it's "static" to C, and not to the linker.
-    if (new.linkage == Linkage.Internal && o.linkage != Linkage.Internal && !o.weakref) {
+    if (s.scope > 0i64 && o.linkage == Linkage.Internal && s.syms[new.name.i].decl.i != 0i64 && s.syms[new.name.i].decl.i != was.i) {
+        drop warn(s, new.loc, TYP + 45i64, `"&{name}" is another thing here, so this isn't sure to be about the "static" one from outside: C leaves that open`);
+        drop note_first(s, was);
+    }
+    // GNU's `extern inline` gives way to any other body, and to one that's only for this file too.
+    bool:becomes_own = new.linkage == Linkage.Internal && s.with_body && o.defined && o.by_gnu && o.copy_only;
+    if (becomes_own) { s.decls[was.i].linkage = Linkage.Internal; }
+    else if (new.linkage == Linkage.Internal && o.linkage != Linkage.Internal && !o.weakref) {
         drop err(s, new.loc, TYP + 44i64, `"&{name}" is "static" here, and wasn't before`);
         drop note_first(s, was);
     }
+    if (new.kind == DKind.Func && new.linkage == Linkage.None && o.linkage == Linkage.Internal && !s.with_body) { drop tell_older(s, new.loc, TYP + 447i64, `to traditional C this "&{name}" isn't the one that's "static"`); }
     if (new.linkage == Linkage.External && o.linkage == Linkage.Internal) {
         drop err(s, new.loc, TYP + 45i64, `"&{name}" was "static" before, and isn't here`);
         drop note_first(s, was);

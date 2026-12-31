@@ -1,0 +1,81 @@
+// Three of GCC's options that LLVM has nothing for: -fharden-compares and -fharden-conditional-branches ask everything twice, in case somebody
+// disturbs the processor just then, and -finstrument-functions-once calls the program's __cyg_profile_func_enter only the first time.
+//
+// Each calls a small function in the module that becomes a part of the one that calls it.
+
+mod:harden_text;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../source/intern.npk".intern;
+use "./function_text.npk".global_name;
+use "./function_text.npk".machine_name;
+use "./function_text.npk".operand;
+use "./function_text.npk".test_name;
+
+// The comparison that's so whenever this one isn't.
+func:opposite = string(Test:t) never fails {
+    pick (t) {
+        (Test.Eq) { pass "ne"; }, (Test.Ne) { pass "eq"; }, (Test.Slt) { pass "sge"; }, (Test.Sle) { pass "sgt"; }, (Test.Sgt) { pass "sle"; }, (Test.Sge) { pass "slt"; },
+        (Test.Ult) { pass "uge"; }, (Test.Ule) { pass "ugt"; }, (Test.Ugt) { pass "ule"; }, (Test.Uge) { pass "ult"; },
+        (Test.Oeq) { pass "une"; }, (Test.Une) { pass "oeq"; }, (Test.Olt) { pass "uge"; }, (Test.Ole) { pass "ugt"; }, (Test.Ogt) { pass "ule"; }, (Test.Oge) { pass "ult"; },
+        (Test.One) { pass "ueq"; }, (Test.Uno) { pass "ord"; }, (Test.Ord) { pass "uno"; }, (*) { pass ""; }
+    }
+};
+
+// What goes behind the comparison `n`: the same with values that LLVM can't know to be the same. It has to come out the other way.
+pub func:asked_twice = string(Session->:s, int64:n, Ins:x) never fails {
+    if (s.opt.hardened == 0i64) { pass ""; }
+    bool:branches = false;
+    for (int64:i in 0i64...s.cir.blocks.count) {
+        Block:b = s.cir.blocks[i];
+        if (!b.reached || b.stop <= b.first) { continue; }
+        Ins:last = s.cir.ins[b.stop - 1i64];
+        if (last.op == IOp.CondBr && last.a == n) { branches = true; }
+    }
+    if ((s.opt.hardened & (is (branches) : 2i64 : 1i64)) == 0i64) { pass ""; }
+    int64:m = s.cir.ins[x.a].ty;
+    bool:real = m == M_F32 || m == M_F64;
+    if (!real && m != M_I8 && m != M_I16 && m != M_I32 && m != M_I64 && m != M_PTR) { pass ""; }
+    s.asks_twice = true;
+    s.inlines = true;
+    string:ty = raw machine_name(m);
+    string:held = is (real) : "=x,0" : "=r,0";
+    string:t = `  %h&{n}.a = call &{ty} asm "", "&{held}"(&{ty} &{raw operand(s, x.a)})` + "\n";
+    t = t + `  %h&{n}.b = call &{ty} asm "", "&{held}"(&{ty} &{raw operand(s, x.b)})` + "\n";
+    t = t + `  %h&{n} = &{is (x.op == IOp.FCmp) : "fcmp" : "icmp"} &{raw opposite(x.test)} &{ty} %h&{n}.a, %h&{n}.b` + "\n";
+    pass t + `  call void @__npkcee_not_both(i1 %v&{n}, i1 %h&{n})` + "\n";
+};
+
+// At the start of the function `f`, and before each way back.
+pub func:enters_once = string(Session->:s, int64:f) never fails {
+    s.enters_once = true;
+    s.inlines = true;
+    drop list_push(@s.traced, f);
+    string:name = raw global_name(s, f);
+    pass "  %from = call ptr @llvm.returnaddress(i32 0)\n" + `  %once = call i1 @__npkcee_enter(ptr @.traced.&{f}, ptr &{name}, ptr %from)` + "\n";
+};
+pub func:leaves_once = string(Session->:s, int64:f) never fails { pass `  call void @__npkcee_leave(i1 %once, ptr &{raw global_name(s, f)}, ptr %from)` + "\n"; };
+
+// The functions themselves, at the end of the module.
+pub func:harden_text = string(Session->:s) never fails {
+    string:t = "";
+    if (s.asks_twice) {
+        t = "\ndefine internal void @__npkcee_not_both(i1 %a, i1 %b) alwaysinline nounwind {\n  %x = icmp eq i1 %a, %b\n  br i1 %x, label %bad, label %good\nbad:\n  call void @llvm.trap()\n  unreachable\n"
+            + "good:\n  ret void\n}\n";
+    }
+    if (!s.enters_once) { pass t; }
+    string[2]:names = [ "__cyg_profile_func_enter", "__cyg_profile_func_exit" ];
+    for (int64:k in 0i64...2i64) {
+        // The program can have them itself, in this very file.
+        DeclId:d = s.syms[(raw intern(s, names[k])).i].shared;
+        if (d.i == 0i64 || !s.decls[d.i].needed) { t = t + "\n" + `declare void @&{names[k]}(ptr, ptr)`; }
+    }
+    for (int64:i in 0i64...s.traced.count) { t = t + "\n" + `@.traced.&{s.traced[i]} = internal global i8 0`; }
+    t = t + "\n\ndefine internal i1 @__npkcee_enter(ptr %flag, ptr %f, ptr %from) alwaysinline nounwind {\n  %v = load i8, ptr %flag\n  %c = icmp eq i8 %v, 0\n  br i1 %c, label %first, label %after\n"
+        + "first:\n  store i8 1, ptr %flag\n  call void @__cyg_profile_func_enter(ptr %f, ptr %from)\n  ret i1 true\nafter:\n  ret i1 false\n}\n";
+    pass t + "define internal void @__npkcee_leave(i1 %once, ptr %f, ptr %from) alwaysinline nounwind {\n  br i1 %once, label %last, label %after\nlast:\n  call void @__cyg_profile_func_exit(ptr %f, ptr %from)\n"
+        + "  br label %after\nafter:\n  ret void\n}\n";
+};

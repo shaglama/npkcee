@@ -314,7 +314,7 @@ func:tell_cut = NIL(Session->:s, Expr:x, Filler:w) never fails {
     if (x.count < 3i64 || !list && !(raw sym_reads(s, w.name, "snprintf")) || !(raw is_asked(s, x.loc, CUT))) { pass NIL; }
     int128:n = raw number_in(s, s.elist[x.n + 1i64]);
     Printed:p = raw printed(s, x, 2i64);
-    if (n <= 1i128 || !p.sure || p.count < 0i64 || (p.count => int128) < n) { pass NIL; }           // with 0 or 1 it only asks how long it would be
+    if (n <= 0i128 || !p.sure || p.count < 0i64 || (p.count => int128) < n) { pass NIL; }           // with 0 it only asks how long it would be
     pass raw warn_as(s, x.loc, CUT, TYP + 389i64, `this makes at least &{p.count} character&{is (p.count == 1i64) : "" : "s"}, and "&{raw name_of(s, w.name)}" is told to keep &{(n - 1i128) =>! int64}`);
 };
 

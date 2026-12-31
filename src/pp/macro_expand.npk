@@ -412,7 +412,7 @@ func:doubt_time = NIL(Session->:s, SymId:name, Loc:loc) never fails {
     pass NIL;
 };
 
-func:special_token = Token(Session->:s, Special:which, Token:name) never fails {
+pub func:special_token = Token(Session->:s, Special:which, Token:name) never fails {
     // Inside a macro it's where the outermost call ends, but an argument has its own place.
     Loc:loc = is (raw is_expansion(name.loc)) : s.outer_end : name.loc;
     Place:p = raw place_of(s, loc);
@@ -469,7 +469,7 @@ func:enter = bool(Session->:s, MacroId:m, Token:name) never fails {
         bool:called = t.kind == Tok.LParen;
         bool:fine = false;
         if (called) { fine = raw collect(s, m, name); }
-        else { drop put_back(s, t); }
+        else { drop put_back(s, t); drop tell_older(s, name.loc, PP + 86i64, `traditional C has no way to write "&{raw name_of(s, name.sym)}" without arguments, once it's a macro with some`); }
         s.collecting -= 1i64;
         if (!fine) { s.hold -= 1i64; pass false; }
     }
@@ -533,7 +533,8 @@ pub func:pp_next = Token(Session->:s) never fails {
         if (t.kind != Tok.Ident) { pass t; }
         MacroId:m = s.syms[t.sym.i].macro_id;
         // What's preprocessed has had them, and with -dD they're there all the same.
-        if (m.i == 0i64 || s.opt.preprocessed && !s.in_directive && !(raw is_unseen(s, m)) || s.opt.keep_pragmas && s.alone < 0i64 && raw is_unseen(s, m)) {
+        if (s.unexpanded && (!s.in_directive || s.opt.traditional)) { pass t; }
+        if (m.i == 0i64 || s.opt.preprocessed && !s.opt.only_directives && !s.in_directive && !(raw is_unseen(s, m)) || s.opt.keep_pragmas && s.alone < 0i64 && raw is_unseen(s, m)) {
             Word:w = s.syms[t.sym.i].word;
             if (!s.in_directive && !s.opt.preprocessed && m.i == 0i64 && (w == Word.HasAttribute || w == Word.HasCAttribute || w == Word.HasBuiltin || w == Word.HasFeature || w == Word.HasExtension)) { pass raw there_token(s, t); }
             // In an argument it waits until the macro has been put together: `#x` can still want its text.

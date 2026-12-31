@@ -6,7 +6,7 @@
 The programs of tests/coverage have to give the same numbers as GCC's, line for line, but for what's in DIFFERENT. Of those in tests/run most lines
 have to: GCC puts some things together that are one line of a program, and a function that's always inlined counts where it's called.
 """
-import concurrent.futures, glob, os, re, shutil, subprocess, sys, tempfile
+import concurrent.futures, glob, os, random, re, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NPKCEE = ROOT + "/build/npkcee"
@@ -116,13 +116,58 @@ int main(int argc, char **argv) { int a = f(1); int before = edges; f(1); int sa
     return None if out == b"1 1\n" else f"-fsanitize-coverage: {out.decode()}"
 
 
+# -fcondition-coverage: random decisions, and for each condition whether it has shown that it matters. One decision to a line, since gcov only gives lines.
+def judged(top, seeds=range(6)):
+    if int(subprocess.run(["gcc", "-dumpversion"], capture_output=True, text=True).stdout.split(".")[0]) < 14:
+        return None
+    for seed in seeds:
+        rnd = random.Random(seed)
+
+        # No condition is there twice: GCC makes one of such. And none has a call: GCC 15 then loses sight of what masks what (findings/masked_condition.c).
+        def leaf():
+            v = f"v[{free.pop()}]" if free else "1 > 0"
+            return rnd.choice([v, v, f"!{v}", f"{v} > {rnd.randrange(3)}", f"{v} == 1", f"({v} & 1)", f"{v} != 0", f"{v}++ > 1", f"!({v} > 1)"])
+
+        def tree(depth):
+            if depth == 0 or rnd.random() < 0.2:
+                return leaf()
+            if rnd.random() < 0.15:
+                return f"!({tree(depth - 1)})"
+            return f"({tree(depth - 1)} {rnd.choice(['&&', '||'])} {tree(depth - 1)})"
+
+        text = "#include <stdio.h>\nint v[40], r;\n"
+        for i in range(12):
+            text += f"void f{i}(int b) {{\n    int n = 0;\n"
+            for _ in range(5):
+                free = rnd.sample(range(40), 40)
+                t = tree(rnd.randrange(1, 5))
+                text += rnd.choice([f"    if ({t}) r++;\n", f"    if ({t}) r++;\n    else r += 2;\n", f"    while (n++ < 3 && {t}) r++;\n", f"    r = {tree(2)} ? 1 : 2;\n", f"    r += ({t} && b);\n",
+                    f"    for (n = 0; n < 4 || {t}; n++)\n        if (n > 6)\n            break;\n", f"    do r++;\n    while ({t} && n++ < 5);\n", f"    if (n > 3) return;\n"])
+            text += "}\n"
+        text += "int main(void) {\n" + "".join(f"    for (int i = 0; i < 40; i++) v[i] = i * {rnd.randrange(1, 99)} % 7 % 3; f{rnd.randrange(12)}({rnd.randrange(2)});\n" for _ in range(60)) + '    printf("%d\\n", r);\n    return 0;\n}\n'
+        said = []
+        for compiler in (NPKCEE, "gcc"):
+            folder = f"{top}/judged-{seed}-{os.path.basename(compiler)}"
+            os.mkdir(folder)
+            with open(folder + "/j.c", "w") as f:
+                f.write(text)
+            r = run([compiler, "-w", "--coverage", "-fcondition-coverage", *(["-fprofile-update=atomic"] if seed % 2 else []), "j.c", "-o", "p"], folder)
+            out = run(["./p"], folder).stdout if r.returncode == 0 else r.stderr
+            out += b"".join(run(["gcov", "--conditions", "p-j.gcno"], folder).stdout.splitlines(True)[2:3])
+            with open(folder + "/j.c.gcov") as f:
+                said.append((out, "\n".join(re.findall(r"^(?:condition.*|.*: *\d+:(?=.*(?:if|while|for|r \+?=)).*)", re.sub(r"^ *[^:\n]*:", "", f.read().split("Runs:")[1], flags=re.M), re.M))))
+        if said[0] != said[1]:
+            a, b = (x[1].split("\n") for x in said)
+            return f"-fcondition-coverage, program {seed}: " + "; ".join(f"npkcee has {x!r}, and GCC {y!r}" for x, y in list(zip(a, b)) if x != y)[:600] + (str((said[0][0], said[1][0])) if said[0][0] != said[1][0] else "")
+
+
 def main():
     own = sorted(glob.glob(ROOT + "/tests/coverage/*.c"))
     paths = [os.path.abspath(p) for p in sys.argv[1:]] or own + sorted(glob.glob(ROOT + "/tests/run/*.c"))
     top = tempfile.mkdtemp(prefix="npkcee-coverage-")
     wrong = lines = same = 0
     with concurrent.futures.ThreadPoolExecutor(max(4, (os.cpu_count() or 4) // 2)) as pool:
-        others = [pool.submit(f, top) for f in (traced, profiled, watched)]
+        others = [pool.submit(f, top) for f in (traced, profiled, watched, judged)]
         for path, r in zip(paths, pool.map(lambda p: lines_of(top, p), paths)):
             name = os.path.basename(path)
             if r is None:

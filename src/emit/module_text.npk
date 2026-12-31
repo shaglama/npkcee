@@ -16,6 +16,7 @@ use "../contracts/cir.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../driver/machine.npk".jump_features;
 use "../driver/processor.npk".*;
 use "../sema/linker_names.npk".*;
 use "../sema/types.npk".*;
@@ -27,6 +28,7 @@ use "./coverage.npk".*;
 use "./data_text.npk".*;
 use "./debug.npk".*;
 use "./function_text.npk".*;
+use "./harden_text.npk".harden_text;
 use "./tells_text.npk".*;
 
 // --- the end of the file: C17 6.9.2 --------------------------------------------------------------------
@@ -36,6 +38,10 @@ func:settle_variable = NIL(Session->:s, int64:d) never fails {
     if (v.kind != DKind.Var || !v.tentative || v.defined) { pass NIL; }
     TypeDesc:t = raw desc(s, v.ty);
     if (t.kind == TKind.Array && !t.complete) {
+        TypeDesc:all = raw desc(s, v.whole);
+        if (all.kind == TKind.Array && all.complete && all.len != 1i64) {
+            pass raw err(s, v.loc, TYP + 43i64, `nothing here says how long "&{raw name_of(s, v.name)}" is, so it has one element, and in a block it was a "&{raw type_text(s, v.whole)}"`);
+        }
         drop warn(s, v.loc, TYP + 160i64, `nothing says how long "&{raw name_of(s, v.name)}" is, so it has one element`);
         QT:one = raw array_of(s, t.elem, 1i64);
         s.decls[d].ty = one;
@@ -203,6 +209,10 @@ func:join_names = NIL(Session->:s) never fails {
             if (m == n || o.link_name.i != d.link_name.i || o.same != 0i64 || raw stands_beside(s, o)) { continue; }
             if (!d.defined) { s.decls[n].same = m; break; }
             if (!o.defined) { s.decls[m].same = n; }
+            else if (o.link_name.i == o.name.i || n > m) {
+                drop err(s, d.loc, TYP + 442i64, `the linker's name for "&{raw name_of(s, d.name)}" is "&{raw name_of(s, d.link_name)}", and there's another thing here with that name`);
+                drop note(s, o.loc, "here");
+            }
         }
     }
     pass NIL;
@@ -536,7 +546,12 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     // What LLVM's functions go back by with -mfunction-return=: a processor that guesses where to waits in a loop. LLVM leaves it to somebody else.
     string[12]:thunk = [ ".pushsection .text.__x86_return_thunk,\\22axG\\22,@progbits,__x86_return_thunk,comdat", ".globl __x86_return_thunk", ".hidden __x86_return_thunk", ".type __x86_return_thunk, @function",
         "__x86_return_thunk: call 2f", "1: pause", "lfence", "jmp 1b", "2: lea 8(%rsp), %rsp", "ret", ".size __x86_return_thunk, . - __x86_return_thunk", ".popsection" ];
-    for (int64:i in 0i64...(is (s.opt.thunk) : 12i64 : 0i64)) { relay nio_put(out, `module asm "&{thunk[i]}"` + "\n"); }
+    bool:has_thunk = s.opt.thunk;
+    for (int64:i in 0i64...s.globals.count) {
+        Decl:d = s.decls[s.globals[i].i];
+        if (d.defined && (d.returns_by == 2i64 || d.returns_by == 3i64)) { has_thunk = true; }
+    }
+    for (int64:i in 0i64...(is (has_thunk) : 12i64 : 0i64)) { relay nio_put(out, `module asm "&{thunk[i]}"` + "\n"); }
     for (int64:i in 0i64...s.file_asm.count) {
         string:text = raw quoted(raw name_of(s, s.file_asm[i]));
         relay nio_put(out, is (s.opt.intel) : `module asm ".intel_syntax noprefix"` + "\n" + `module asm "&{text}"` + "\n" + `module asm ".att_syntax prefix"` + "\n" : `module asm "&{text}"` + "\n");
@@ -617,6 +632,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         if (s.opt.counts_to.len > 0i64) { relay nio_put(out, raw coverage_text(s, @covered, stamp)); }
     }
     if (s.tells.count > 0i64) { relay nio_put(out, raw tells_text(s)); }
+    relay nio_put(out, raw harden_text(s));
     if (s.uses_heap) { relay nio_put(out, "\ndeclare void @__gcc_nested_func_ptr_created(ptr, ptr, ptr)\ndeclare void @__gcc_nested_func_ptr_deleted()\n"); }
     if (s.unwinds) { relay nio_put(out, "\ndeclare i32 @__gcc_personality_v0(...)\n"); }
     string:asks = (is (s.opt.null_is_place) : " null_pointer_is_valid" : "") + (is (s.opt.small == 2i64) : " minsize optsize" : (is (s.opt.small == 1i64) : " optsize" : ""));
@@ -627,7 +643,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     asks = `&{is (raw s.opt.frames.eq("none")) : "" : ` "frame-pointer"="&{s.opt.frames}"`}&{asks} }` + "\n";
     string:same = `= {&{is (s.opt.exceptions) : "" : " nounwind"}&{is (s.opt.no_tables) : "" : " uwtable"}&{is (s.opt.no_red_zone) : " noredzone" : ""} `;
     for (int64:i in 0i64..s.cpu_groups.count) {
-        string:cpu = `"target-cpu"="&{s.opt.llvm_cpu}"&{raw cpu_words(is (i == 0i64) : s.base_cpu : s.cpu_groups[i - 1i64], s.opt.features)}`;
+        string:cpu = `"target-cpu"="&{s.opt.llvm_cpu}"&{raw cpu_words(is (i == 0i64) : s.base_cpu : s.cpu_groups[i - 1i64], raw jump_features(s.opt.features, is (i == 0i64) : 0i64 : s.jump_groups[i - 1i64]))}`;
         int64:n = is (i == 0i64) : 0i64 : 8i64 + 2i64 * i;
         relay nio_put(out, "\n" + `attributes #&{n} &{same}"no-trapping-math"="true" &{cpu}&{asks}` + `attributes #&{n + 1i64} &{same}&{cpu}&{asks}`);
     }

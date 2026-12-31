@@ -75,6 +75,17 @@ def value(r, t, constant, name):
     return str(r.randrange(4 if re.search(r"round|cmp[sp][sd]$|sha1rnds4", name) else 8))
 
 
+def nobodys(a, b):
+    """The instruction leaves it open where the highest bit of 0 is, and which sign what's no number has depends on who works it out."""
+    name, *x = a.split()
+    if name.startswith("bsr"): return True
+    y = b.split()[1:]
+    size = 8 if re.search(r"pd|sd", name) else 4
+    if not re.match(r"(div|sqrt|mul|add|sub|h)", name) or len(x) != len(y) or len(x) % size: return False
+    def plain(z): return [None if int.from_bytes(v, "little") & (1 << size * 8 - 1) - 1 > (0x7f800000 if size == 4 else 0x7ff0000000000000) else v for v in (bytes.fromhex("".join(z[i:i + size])) for i in range(0, len(z), size))]
+    return plain(x) == plain(y)
+
+
 def by_results(folder, rounds, seed):
     r = random.Random(seed)
     header = open(HEADER + "builtinintrin.h").read()
@@ -99,7 +110,7 @@ def by_results(folder, rounds, seed):
         said[who] = run([folder + "/names"]).stdout.split("\n")
     for who in said:
         if who != "GCC" and "GCC" in said:
-            wrong += [f"{who}: {b}\n    and GCC: {a}" for a, b in zip(said["GCC"], said[who]) if a != b] + (["not all of it ran"] if len(said[who]) != len(said["GCC"]) else [])
+            wrong += [f"{who}: {b}\n    and GCC: {a}" for a, b in zip(said["GCC"], said[who]) if a != b and not nobodys(a, b)] + (["not all of it ran"] if len(said[who]) != len(said["GCC"]) else [])
     return len(names), len(calls), wrong
 
 

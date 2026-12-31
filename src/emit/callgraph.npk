@@ -1,0 +1,125 @@
+// -fcallgraph-info: which function calls which, in the words of GCC's file for tools that draw such graphs (VCG). And -aux-info: every
+// function that's declared, with a prototype.
+
+mod:callgraph;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../sema/types.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+
+func:where_text = string(Session->:s, Loc:loc) never fails {
+    Place:p = raw place_of(s, loc);
+    pass `&{raw name_of(s, p.name)}:&{p.line}:&{p.column}`;
+};
+
+// What a function is in the graph: one of this file alone has the file's name in front.
+func:title_of = string(Session->:s, Decl:d) never fails {
+    string:name = raw name_of(s, d.link_name);
+    if (d.linkage != Linkage.Internal) { pass name + ""; }
+    pass `&{raw name_of(s, s.files[s.main_file.i].name)}:&{name}`;
+};
+
+func:add_line = NIL(Session->:s, string:line) never fails { drop list_push(@s.graph, line + "\n"); pass NIL; };
+
+// The function `f`, whose steps are all there. What it takes of the stack is put in later, when that's known.
+pub func:draw_function = NIL(Session->:s, DeclId:f) never fails {
+    if (!s.opt.graph) { pass NIL; }
+    Decl:d = s.decls[f.i];
+    string:own = raw title_of(s, d);
+    string:objects = "";
+    if (s.opt.graph_objects) {
+        int64:many = 0i64;
+        for (int64:i in 0i64...s.cir.ins.count) { if (s.cir.ins[i].op == IOp.Alloca) { many += 1i64; } }
+        objects = `\n&{many} dynamic objects`;
+        for (int64:i in 1i64...s.cir.slots.count) {
+            Decl:v = s.decls[s.cir.slots[i].decl];
+            if (s.cir.slots[i].decl != 0i64 && raw is_variable(s, v.ty)) { objects = objects + `\n &{raw name_of(s, v.name)} &{raw where_text(s, v.loc)}`; }
+        }
+    }
+    drop add_line(s, `node: { title: "&{own}" label: "&{raw name_of(s, d.name)}\n&{raw where_text(s, d.loc)}&{objects}" }`);
+    for (int64:k in 0i64...s.cir.order.count) {
+        Block:b = s.cir.blocks[s.cir.order[k]];
+        if (!b.reached) { continue; }
+        for (int64:i in b.first...b.stop) {
+            Ins:x = s.cir.ins[i];
+            if (x.op != IOp.Call && x.op != IOp.Invoke) { continue; }
+            Ins:whom = s.cir.ins[x.a];
+            bool:known = whom.op == IOp.Global;
+            string:to = is (known) : raw title_of(s, s.decls[whom.n]) : "__indirect_call" + "";
+            // What isn't in this file has a node too, once.
+            int64:n = is (known) : whom.n : 0i64;
+            bool:drawn = known && s.decls[n].defined;
+            for (int64:j in 0i64...s.graph_has.count) { if (s.graph_has[j] == n) { drawn = true; } }
+            if (!drawn) {
+                drop list_push(@s.graph_has, n);
+                Decl:o = s.decls[n];
+                string:label = is (known) : `&{raw name_of(s, o.name)}\n&{is (o.implied) : "<built-in>" + "" : raw where_text(s, o.loc)}` : "Indirect Call Placeholder" + "";
+                drop add_line(s, `node: { title: "&{to}" label: "&{label}" shape : ellipse }`);
+            }
+            drop add_line(s, `edge: { sourcename: "&{own}" targetname: "&{to}" label: "&{raw where_text(s, x.loc)}" }`);
+        }
+    }
+    pass NIL;
+};
+
+pub func:graph_text = string(Session->:s) never fails {
+    string:t = `graph: { title: "&{raw name_of(s, s.files[s.main_file.i].name)}"` + "\n";
+    for (int64:i in 0i64...s.graph.count) { t = t + s.graph[i]; }
+    pass t + "}\n";
+};
+
+// `int f (int a, char *b)`, with names where there are any.
+func:prototype = string(Session->:s, Decl:d, List<string>->:names) never fails {
+    TypeDesc:f = raw desc(s, d.ty);
+    string:list = "";
+    for (int64:i in 0i64...f.count) {
+        if (i > 0i64) { list = list + ", "; }
+        list = list + raw named_text(s, s.params[f.first + i], is (i < names.count) : (<-names)[i] + "" : "");
+    }
+    if (f.proto == Proto.Variadic) { list = list + (is (f.count > 0i64) : ", ..." : "..."); }
+    if (f.proto == Proto.Fixed && f.count == 0i64) { list = "void"; }
+    if (f.proto == Proto.Open) { list = "/* ??? */"; }
+    pass raw named_text(s, f.elem, `&{raw name_of(s, d.name)} (&{list})`);
+};
+
+// One line for -aux-info. `body` is for a function that's written out here, with `count` parameters from `first` on in the list of them.
+pub func:tell_prototype = NIL(Session->:s, DeclId:f, Loc:loc, bool:body, int64:first, int64:count) never fails {
+    if (!s.opt.prototypes) { pass NIL; }
+    Decl:d = s.decls[f.i];
+    if (!(raw is_function(s, d.ty))) { pass NIL; }
+    Place:p = raw place_of(s, loc);
+    TypeDesc:t = raw desc(s, d.ty);
+    List<string>:names = raw list_init::<string>(4i64);
+    string:list = "";
+    string:called = "";
+    string:said = "";
+    for (int64:i in 0i64...(is (body) : count : 0i64)) {
+        Decl:v = s.decls[s.pdecls[first + i].i];
+        string:name = raw name_of(s, v.name) + "";
+        string:whole = raw named_text(s, v.ty, name);
+        string:between = is (i > 0i64) : ", " : "";
+        list = list + between + whole;
+        called = called + between + name;
+        said = said + " " + whole + ";";
+        drop list_push(@names, move(name));
+    }
+    // An old one takes what its parameters are said to be.
+    string:text = is (body && t.proto == Proto.Open && count > 0i64) : raw named_text(s, t.elem, `&{raw name_of(s, d.name)} (&{list})`) : raw prototype(s, d, @names);
+    string:sort = (is (t.proto == Proto.Open) : "O" : "N") + (is (body) : "F" : "C");
+    string:line = `/* &{raw name_of(s, p.name)}:&{p.line}:&{sort} */ &{is (d.linkage == Linkage.Internal) : "static" : "extern"} &{text};`;
+    drop list_push(@s.told_functions, line + (is (body) : ` /* (&{called})&{said} */` : "") + "\n");
+    pass NIL;
+};
+
+pub func:prototypes_text = string(Session->:s) never fails {
+    string:t = "/* compiled from: . */\n";
+    for (int64:i in 0i64...s.told_functions.count) { t = t + s.told_functions[i]; }
+    pass t;
+};

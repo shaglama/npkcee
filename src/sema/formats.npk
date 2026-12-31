@@ -157,7 +157,10 @@ func:compare = NIL(Session->:s, Course->:r, ExprId:e, QT:want) never fails {
     if (e.i == 0i64 || raw is_bad_expr(s, e)) { pass NIL; }
     QT:have = raw unqual(raw type_of(s, e));
     if (raw goes_with(s, want, have)) {
-        bool:differ = raw is_integer(s, want) && raw is_integer(s, have) && raw is_unsigned(s, want) != raw is_unsigned(s, have) && !(raw is_int(s, e) && (s.exprs[e.i].v =>! int128) >= 0i128);
+        bool:places = r.reads && raw is_pointer(s, want) && raw is_pointer(s, have);
+        QT:p = is (places) : raw elem_of(s, want) : want;
+        QT:q = is (places) : raw unqual(raw elem_of(s, have)) : have;
+        bool:differ = raw is_integer(s, p) && raw is_integer(s, q) && raw kind_of(s, p) != TKind.Char && raw is_unsigned(s, p) != raw is_unsigned(s, q) && !(raw is_int(s, e) && (s.exprs[e.i].v =>! int128) >= 0i128);
         if (differ && raw is_asked(s, r.loc, SIGNS)) { drop warn_as(s, r.loc, SIGNS, TYP + 251i64, `"&{raw as_written(s, r)}" in this format is for a "&{raw type_text(s, want)}", and its argument is a "&{raw type_text(s, have)}"`); }
         if (r.reads && raw is_pointer(s, have) && raw has_q(raw elem_of(s, have), Q_CONST)) { drop say(s, r, 252i64, `"&{raw as_written(s, r)}" in this format writes to where its argument points, and that's const`); }
         pass NIL;
@@ -270,6 +273,31 @@ func:fits_size = bool(int64:c, Size:z) never fails {
     pass raw one_of(c, "cs[") && z == Size.Long;
 };
 
+// With -pedantic: is all of this conversion ISO C's, and of the one that's asked for?
+func:check_standard = NIL(Session->:s, Course->:r, int64:c) never fails {
+    if (!(raw is_asked(s, r.loc, " pedantic ")) || !(raw is_asked(s, r.loc, FORMAT))) { pass NIL; }
+    int64:since = 0i64;                 // 9999 is for never
+    bool:whole_one = raw one_of(c, "dioxXun");
+    for (int64:i in r.start + 1i64...r.at - 1i64) {
+        int64:l = raw letter(s, r.text, i);
+        if (l == 91i64) { break; }                                                                  // %[...]
+        if (raw one_of(l, "$'IqZm") || l == 76i64 && whole_one) { since = 9999i64; }
+        int64:next = raw letter(s, r.text, i + 1i64);
+        if (since < 9i64 && (raw one_of(l, "jzt") || l == 104i64 && next == 104i64 || l == 108i64 && next == 108i64 || l == 108i64 && (!r.reads && raw one_of(c, "fFeEgGaA") || raw one_of(c, "sc[")))) { since = 9i64; }
+        if (since < 23i64 && l == 119i64) { since = 23i64; }
+    }
+    if (raw one_of(c, "mCS")) { since = 9999i64; }
+    if (since < 9i64 && raw one_of(c, "aAF")) { since = 9i64; }
+    if (since < 23i64 && (c == 98i64 || c == 66i64)) { since = 23i64; }
+    pass raw tell_standard(s, r, since);
+};
+
+func:tell_standard = NIL(Session->:s, Course->:r, int64:since) never fails {
+    if (since == 0i64 || since <= s.opt.std && !(s.opt.c89 && since == 9i64)) { pass NIL; }
+    string:who = is (since == 9999i64) : "ISO C has no" : (is (since == 9i64) : "C90 has no" : "only since C23 there's a");
+    pass raw warn_as(s, r.loc, " pedantic format format-non-iso ", TYP + 446i64, `&{who} "&{raw as_written(s, r)}" in a format`);
+};
+
 // After a `%` of a printf.
 func:shown = NIL(Session->:s, Course->:r, Expr:call) never fails {
     int64:number = raw number_first(s, r);
@@ -309,6 +337,7 @@ func:shown = NIL(Session->:s, Course->:r, Expr:call) never fails {
         pass NIL;
     }
     drop check_flags(s, r, marks, c, precise, wide);
+    drop check_standard(s, r, c);
     if (!(raw fits_size(c, z))) { drop say(s, r, 256i64, `the size in "&{raw as_written(s, r)}" does nothing for "&{raw letter_text(s, c)}" in a format, or nobody knows what`); z = Size.None; }
     if (c == 109i64) { pass NIL; }                              // %m
     QT:want = raw plain(T_INT);
@@ -371,6 +400,7 @@ func:scanned = NIL(Session->:s, Course->:r, Expr:call) never fails {
     if (c == 37i64) { pass NIL; }
     if (!(raw one_of(c, "dioxXubBfFeEgGaAcspnCS["))) { drop say(s, r, 255i64, `"&{raw as_written(s, r)}" means nothing in this format`); pass NIL; }
     if (!(raw fits_size(c, z))) { drop say(s, r, 256i64, `the size in "&{raw as_written(s, r)}" does nothing for "&{raw letter_text(s, c)}" in a format, or nobody knows what`); z = Size.None; }
+    drop check_standard(s, r, c);
     if (skips) { pass NIL; }
     QT:what = raw plain(T_CHAR);
     if (raw one_of(c, "din")) { what = raw whole(s, z, false); }
@@ -395,10 +425,18 @@ func:timed = NIL(Session->:s, Course->:r) never fails {
     if (c == 69i64 || c == 79i64) { r.at += 1i64; c = raw here(s, r); }                 // E O
     r.at += 1i64;
     if (c <= 0i64) { r.stops = true; r.at -= 1i64; if (c == 0i64) { drop say(s, r, 254i64, `this format ends in the middle of a "%"`); } pass NIL; }
-    if (!(raw one_of(c, "aAbBcCdDeFgGhHIjmMnpPrRsStTuUVwWxXyYzZkl%+"))) { drop say(s, r, 255i64, `"&{raw as_written(s, r)}" means nothing in this format`); pass NIL; }
+    if (!(raw one_of(c, "aAbBcCdDeFgGhHIjmMnpPrRsStTuUVwWxXyYzZkl%"))) { drop say(s, r, 255i64, `"&{raw as_written(s, r)}" means nothing in this format`); pass NIL; }
     if (raw one_of(c, "yDgcx") && raw is_asked(s, r.loc, " format-y2k format-2 ")) {
         drop warn_as(s, r.loc, " format-y2k format-2 ", TYP + 257i64, `"&{raw as_written(s, r)}" can show only the last two digits of a year`);
     }
+    if (!(raw is_asked(s, r.loc, " pedantic ")) || !(raw is_asked(s, r.loc, FORMAT))) { pass NIL; }
+    int64:since = is (raw one_of(c, "CDeFgGhnrRtTuVz")) : 9i64 : 0i64;
+    for (int64:i in r.start + 1i64...r.at - 1i64) {
+        int64:l = raw letter(s, r.text, i);
+        if (l == 69i64 || l == 79i64) { since = 9i64; } else { since = 9999i64; }                 // E O, and flags and widths
+    }
+    if (raw one_of(c, "Pskl")) { since = 9999i64; }
+    drop tell_standard(s, r, since);
     pass NIL;
 };
 
