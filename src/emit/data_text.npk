@@ -110,13 +110,32 @@ func:takes_address = bool(Session->:s, QT:t, int64:offset, int64:size) never fai
     pass false;
 };
 
+// So many zeros are worth a piece of their own.
+fixed int64:LONG_RUN = 256i64;
+
+// Where the zeros from `from` on end, or `to`.
+func:zeros_from = int64(Session->:s, Init:v, int64:from, int64:to) never fails {
+    int64:i = from;
+    while (i < to && s.bytes[v.at + i] == 0u8) decreases to - i { i += 1i64; }
+    pass i;
+};
+
 // Can `d`'s value be said with its type?
 func:fits_type = bool(Session->:s, Decl:d) never fails {
     int64:size = raw size_of(s, d.ty);
     Init:v = s.inits[d.init];
     if (size == 0i64 || v.len > size) { pass false; }
-    // A few values and then thousands of zeros are shorter as bytes.
-    if (v.len > 0i64 && size > 4096i64 && v.len < size / 2i64) { pass false; }
+    // A few values with thousands of zeros around them are shorter as bytes.
+    if (v.len > 0i64 && size > 4096i64) {
+        int64:nothing = size - v.len;
+        int64:i = 0i64;
+        while (i < v.len) decreases v.len - i {
+            int64:stop = raw zeros_from(s, v, i, v.len);
+            if (stop - i >= LONG_RUN) { nothing += stop - i; }
+            i = is (stop > i) : stop : i + 1i64;
+        }
+        if (nothing > size / 2i64) { pass false; }
+    }
     int64:at = 0i64;
     for (int64:i in 0i64...v.count) {
         Reloc:r = s.relocs[v.first + i];
@@ -244,7 +263,20 @@ func:add_run = NIL(Session->:s, List<Piece>->:p, Init:v, int64:from, int64:to) n
     while (stop > from && s.bytes[v.at + stop - 1i64] == 0u8) decreases stop { stop -= 1i64; }
     if (stop < from) { stop = from; }
     if (to - stop < 16i64) { stop = is (stop == from) : from : to; }
-    if (stop > from) { drop list_push(p, Piece{ from: from, len: stop - from, zeros: false, reloc: -1i64 }); }
+    // Long runs of zeros before that are pieces too.
+    int64:begun = from;
+    int64:i = from;
+    int64:last = is (v.len < stop) : v.len : stop;
+    while (i < last) decreases last - i {
+        int64:over = raw zeros_from(s, v, i, last);
+        if (over - i >= LONG_RUN) {
+            if (i > begun) { drop list_push(p, Piece{ from: begun, len: i - begun, zeros: false, reloc: -1i64 }); }
+            drop list_push(p, Piece{ from: i, len: over - i, zeros: true, reloc: -1i64 });
+            begun = over;
+        }
+        i = is (over > i) : over : i + 1i64;
+    }
+    if (stop > begun) { drop list_push(p, Piece{ from: begun, len: stop - begun, zeros: false, reloc: -1i64 }); }
     if (to > stop) { drop list_push(p, Piece{ from: stop, len: to - stop, zeros: true, reloc: -1i64 }); }
     pass NIL;
 };

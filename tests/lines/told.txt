@@ -29,7 +29,7 @@ warned  -std=c23 -pedantic | void f(int x) { switch (x) { case 1: [[fallthrough]
 warned  -std=c23 -pedantic | void f(int x) { switch (x) { case 1: [[fallthrough, fallthrough]]; case 3: ; } }
 warned  -std=c23 -pedantic | [[fallthrough]];
 refused -std=c23 -pedantic | void f(int x) { switch (x) { case 1: [[fallthrough()]]; case 3: ; } }
-warned  -std=c17 -pedantic | double fabs(double); struct s { int b4:(int) __builtin_fabs (10.); };  //! nobody is told of the width
+warned  -std=c17 -pedantic | double fabs(double); struct s { int b4:(int) __builtin_fabs (10.); };
 refused -std=c17 -pedantic | void f(int m) { ((void)(sizeof(struct { int i:!!m; }))); }
 refused -std=c17 -pedantic | _Complex float fc3 = __builtin_complex (1.0f, 1.0);
 warned  -std=c17 -pedantic | inline int main (void) { return 0; }
@@ -755,7 +755,7 @@ silent  -Wshadow | double sin(double x) { return x; }
 silent  -Wshadow | int f(int index) { return index; }
 silent  -Wshadow | #include <strings.h>⏎int f(int index) { return index; }
 warned  -pedantic -std=c17 | unsigned d = (unsigned)-1.0;  //! it's told of where the number is
-warned  -pedantic -std=c17 | int d = (int)1e300;  //! it's told of where the number is
+warned  -pedantic -std=c17 | int d = (int)1e300;
 warned  -Wsign-conversion | void f(int x) { unsigned ui = x ? -5 : 1U; }
 warned  -Wsign-conversion | void f(int x) { unsigned ui = -5; }
 warned  -Wsign-conversion | struct { unsigned x : 1; } s; void f(int x) { s.x = x != 0 ? 0 : -1; }  //! -1 is what a bit is when it's set

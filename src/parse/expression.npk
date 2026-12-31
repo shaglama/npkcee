@@ -371,11 +371,14 @@ func:generic = ExprId(Session->:s, Loc:loc) {
     relay expect(s, Tok.LParen, `"("`);
     QT:asked = NO_QT;
     bool:by_type = raw starts_type(s, s.tok);
+    int64:before = s.liberties;
     if (by_type) { drop tell_newer(s, 26i64, s.tok.loc, SYN + 102i64, "a _Generic that asks about a type"); asked = relay type_name(s); }
     else {
         ExprId:e = raw value_of(s, relay assignment(s));
         asked = raw unqual(raw type_of(s, e));
+        s.liberties = before;               // only its type matters
     }
+    int64:taken_with = before;              // `liberties` after what's taken
     ExprId:taken = NO_EXPR;
     ExprId:otherwise = NO_EXPR;
     List<QT>:others = raw list_init::<QT>(4i64);
@@ -387,6 +390,8 @@ func:generic = ExprId(Session->:s, Loc:loc) {
             drop mark_read(s, e);
             if (otherwise.i != 0i64) { drop err(s, s.exprs[e.i].loc, TYP + 103i64, "a _Generic can have one default"); }
             otherwise = e;
+            if (taken.i == 0i64) { taken_with = s.liberties; }
+            s.liberties = before;
         }
         else {
             Loc:its = s.tok.loc;
@@ -399,11 +404,13 @@ func:generic = ExprId(Session->:s, Loc:loc) {
             if (raw compatible(s, ty, asked)) {
                 if (taken.i != 0i64) { drop err(s, s.exprs[e.i].loc, TYP + 104i64, `"&{raw type_text(s, asked)}" is here twice`); }
                 taken = e;
+                taken_with = s.liberties;
             }
             else {
                 for (int64:i in 0i64...others.count) { if (raw compatible(s, ty, others[i]) && !(raw is_bad(ty))) { drop err(s, its, TYP + 104i64, `"&{raw type_text(s, ty)}" is here twice`); break; } }
                 drop list_push(@others, ty);
             }
+            s.liberties = before;
         }
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
@@ -414,6 +421,7 @@ func:generic = ExprId(Session->:s, Loc:loc) {
         drop err(s, loc, TYP + 105i64, `none of these is for a "&{raw type_text(s, asked)}"`);
         pass raw bad_expr(s, loc);
     }
+    s.liberties = taken_with;
     pass taken;
 };
 
@@ -871,6 +879,7 @@ func:size_or_align = ExprId(Session->:s, bool:align, bool:gnu, Loc:loc) {
     ExprId:e = NO_EXPR;
     int64:sizes = s.sizes.count;
     s.aside += 1i64;                    // it's only asked about
+    int64:liberties = s.liberties;
     if (raw at(s, Tok.LParen) && raw starts_typed(s, raw peek(s))) {
         drop advance(s);
         Spec:p = raw no_spec(loc);
@@ -883,6 +892,7 @@ func:size_or_align = ExprId(Session->:s, bool:align, bool:gnu, Loc:loc) {
     }
     else { e = relay unary(s); }
     s.aside -= 1i64;
+    s.liberties = liberties;
     if (e.i != 0i64) {
         if (raw is_bad_expr(s, e)) { pass e; }
         drop mark_read(s, e);
@@ -1135,7 +1145,8 @@ pub func:constant = ExprId(Session->:s, string:what) { pass relay constant_like(
 // `given` is whether what a const variable starts with will do, as it does for a bit-field's width.
 pub func:constant_like = ExprId(Session->:s, string:what, bool:given) {
     int64:liberties = s.liberties;
-    ExprId:e = raw settled(s, raw value_of(s, relay conditional(s)), given);
+    ExprId:e = raw settled(s, raw value_of(s, relay conditional(s)), false);
+    if (given && !(raw is_int(s, e))) { e = raw settled(s, e, true); s.liberties += 1i64; }
     if (raw is_int(s, e) && raw is_integer(s, raw type_of(s, e))) {
         if (raw is_loose(s, e) || s.liberties != liberties) { drop tell_extension(s, s.exprs[e.i].loc, TYP + 360i64, `&{what} has to be what C calls a constant. This is only one because it can be worked out`); }
         pass e;
@@ -1158,6 +1169,18 @@ pub func:case_constant = ExprId(Session->:s, QT:ty) {
     ExprId:c = raw cast_to(s, e, ty);
     if (raw wide_order(raw wide_value(s, c), raw wide_value(s, e), false) != 0i64) { drop warn(s, s.exprs[e.i].loc, TYP + 130i64, `this doesn't fit in "&{raw type_text(s, ty)}", which the switch is about`); }
     pass c;
+};
+
+// What stands in an _Alignas, where neither GCC nor Clang takes anything else.
+pub func:strict_constant = int64(Session->:s, string:what) {
+    int64:liberties = s.liberties;
+    ExprId:e = raw settled(s, raw value_of(s, relay conditional(s)), false);
+    if (raw is_bad_expr(s, e)) { pass 1i64; }
+    if (!(raw is_int(s, e)) || raw is_loose(s, e) || s.liberties != liberties) {
+        drop err(s, s.exprs[e.i].loc, CEV + 1i64, `&{what} has to be what C calls an integer constant, and this isn't`);
+        pass 1i64;
+    }
+    pass raw small_value(s, e);
 };
 
 pub func:constant_value = int64(Session->:s, string:what) {

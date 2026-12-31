@@ -460,6 +460,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     if (p.storage == Storage.Extern) {
         if (has_value) { drop err(s, v.loc, TYP + 143i64, `an "extern" in a function can't have a value`); }
         v.lasting = true;
+        if (raw is_variable(s, v.ty)) { v.ty = raw with_known_lengths(s, v.ty, v.loc); }
         if (raw is_modified(s, v.ty)) { drop err(s, v.loc, TYP + 84i64, "what other files can have needs a type whose size doesn't depend on a variable"); v.ty = raw plain(T_BAD); }
         if (raw is_asked(s, v.loc, " nested-externs ")) { drop warn_as(s, v.loc, " nested-externs ", TYP + 279i64, `"&{raw name_of(s, v.name)}" isn't this function's, and is declared in here`); }
         discard(raw declare_shared(s, v));
@@ -472,6 +473,9 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     }
     v.ty = raw sound_type(s, v, true);
     if (p.is_constexpr) { drop check_constexpr(s, v.ty, v.loc); }
+    // `int a[n] = { }` can have any length.
+    bool:has_values = has_value && (ready.i != 0i64 || (raw peek(s)).kind != Tok.LBrace || (raw peek_further(s)).kind != Tok.RBrace);
+    if (raw is_variable(s, v.ty) && (has_values || p.storage == Storage.Static || p.tls)) { v.ty = raw with_known_lengths(s, v.ty, v.loc); }
     v.defined = true;
     drop doubt_shadow(s, v.name, s.syms[v.name.i].decl, v.ty, v.loc);
     if (raw is_variable(s, v.ty) || raw is_modified(s, v.ty) && !(raw is_modified(s, p.ty))) { drop tell_length(s, v); }

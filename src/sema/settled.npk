@@ -116,6 +116,14 @@ func:fixed_from = Fixed(Session->:s, ExprId:e, bool:reading) never fails {
             Known:k = raw known_at(s, x.a, x.ty, true);
             pass k.address;
         },
+        (EOp.Mul, EOp.Div, EOp.Shl, EOp.Shr, EOp.BitAnd, EOp.BitXor, EOp.BitOr) {
+            // An address and a number that leaves it as it is.
+            ExprId:by = raw settled(s, x.b, true);
+            if (!(raw is_int(s, by)) || raw size_of(s, x.ty) != s.opt.bits / 8i64) { pass NOT_FIXED; }
+            int64:n = s.exprs[by.i].v =>! int64;
+            pass is (n == (is (x.op == EOp.BitAnd) : -1i64 : (is (x.op == EOp.Mul || x.op == EOp.Div) : 1i64 : 0i64))) : raw fixed_from(s, x.a, reading) : NOT_FIXED;
+        },
+        (EOp.Call) { pass raw found_in_text(s, x); },
         (EOp.Cond) {
             Truth:t = raw truth_of(s, x.a);
             if (t == Truth.Unknown) { pass NOT_FIXED; }
@@ -123,6 +131,41 @@ func:fixed_from = Fixed(Session->:s, ExprId:e, bool:reading) never fails {
         },
         (*) { pass NOT_FIXED; }
     }
+};
+
+// What strchr and its like give for text that's known now.
+func:found_in_text = Fixed(Session->:s, Expr:x) never fails {
+    Expr:f = s.exprs[x.a.i];
+    if (f.op == EOp.AddrOf) { f = s.exprs[f.a.i]; }
+    if (f.op != EOp.Fun || x.count < 2i64 || s.opt.no_builtin || s.for_length) { pass NOT_FIXED; }
+    SymId:name = s.decls[f.n].name;
+    bool:last = raw sym_reads(s, name, "strrchr") || raw sym_reads(s, name, "rindex");
+    bool:memory = raw sym_reads(s, name, "memchr");
+    bool:text = raw sym_reads(s, name, "strstr");
+    if (!last && !memory && !text && !(raw sym_reads(s, name, "strchr")) && !(raw sym_reads(s, name, "index")) || x.count != (is (memory) : 3i64 : 2i64)) { pass NOT_FIXED; }
+    Fixed:in_it = raw fixed_from(s, s.elist[x.n], false);
+    ExprId:what = is (text) : NO_EXPR : raw settled(s, s.elist[x.n + 1i64], true);
+    ExprId:size = is (memory) : raw settled(s, s.elist[x.n + 2i64], true) : NO_EXPR;
+    if (!text && !(raw is_int(s, what)) || memory && !(raw is_int(s, size)) || !in_it.fine) { pass NOT_FIXED; }
+    int64:wanted = is (text) : 0i64 : raw small_value(s, what) & 255i64;
+    int64:most = is (memory) : raw small_value(s, size) : 1048576i64;
+    Fixed:part = is (text) : raw fixed_from(s, s.elist[x.n + 1i64], false) : NOT_FIXED;
+    int64:len = is (text) : raw text_length(s, s.elist[x.n + 1i64]) : 0i64;
+    if (len < 0i64) { pass NOT_FIXED; }
+    s.liberties += 1i64;
+    Fixed:found = raw standing_on(Base.Nothing, 0i64);              // NULL
+    for (int64:i in 0i64...most) {
+        int64:c = raw letter(s, in_it, i);
+        if (c < 0i64) { pass NOT_FIXED; }
+        bool:here = !text && c == wanted;
+        if (text) {
+            here = true;
+            for (int64:k in 0i64...len) { if (raw letter(s, in_it, i + k) != raw letter(s, part, k)) { here = false; break; } }
+        }
+        if (here) { found = raw further(in_it, i); }
+        if (here && !last || c == 0i64 && !memory) { break; }
+    }
+    pass found;
 };
 
 // --- what's in a const ----------------------------------------------------------------------------------
@@ -233,7 +276,17 @@ func:inside = bool(Session->:s, Fixed:f) never fails {
 func:same_place = Truth(Session->:s, Fixed:a, Fixed:b) never fails {
     if (!a.fine || !b.fine || a.minus != 0i64 || b.minus != 0i64) { pass Truth.Unknown; }
     if (a.base == b.base && a.n == b.n) { pass is (a.add == b.add) : Truth.Yes : Truth.No; }
-    if (a.base == Base.Str && b.base == Base.Str) { pass Truth.Unknown; }              // the linker makes one of two that are the same
+    if (a.base == Base.Str && b.base == Base.Str) {
+        // The linker makes one of two that are the same, and can have one begin inside the other. Where different words are, are different places.
+        int64:i = 0i64;
+        while (true) unbounded {                        // both come to their end
+            int64:c = raw letter(s, a, i);
+            if (c < 0i64 || raw letter(s, b, i) < 0i64) { pass Truth.Unknown; }
+            if (c != raw letter(s, b, i)) { pass Truth.No; }
+            if (c == 0i64) { pass Truth.Unknown; }
+            i += 1i64;
+        }
+    }
     bool:apart = raw inside(s, a) && raw inside(s, b) || a.base == Base.Nothing && a.add == 0i64 && raw inside(s, b) || b.base == Base.Nothing && b.add == 0i64 && raw inside(s, a);
     pass is (apart) : Truth.No : Truth.Unknown;
 };
@@ -314,6 +367,15 @@ func:number_function = ExprId(Session->:s, Expr:x, string:name, ExprId:first) ne
         pass NO_EXPR;
     }
     if (!(raw is_float(s, x.ty)) || raw is_decimal(s, x.ty)) { pass NO_EXPR; }
+    if (x.count == 2i64 && raw is_int(s, second) && (raw name.eq("__powidf2") || raw name.eq("__powisf2") || raw name.eq("__powixf2"))) {
+        Real:n = raw real_of(s, raw cast_to(s, second, raw plain(T_LDOUBLE)));
+        Answer:r = raw worked_out(raw place_in_names("pow"), one, n, given[2i64], raw float_kind(s, x.ty));
+        pass is (r.known) : raw float_expr(s, r.value, x.ty, x.loc) : NO_EXPR;
+    }
+    if (x.count == 2i64 && raw is_kind_of(name, "copysign") && s.exprs[second.i].op == EOp.Flt && !(raw is_decimal(s, raw type_of(s, second)))) {
+        one.neg = (raw real_of(s, second)).neg;
+        pass raw float_expr(s, one, x.ty, x.loc);
+    }
     if (x.count == 1i64 && raw is_kind_of(name, "fabs")) { one.neg = false; pass raw float_expr(s, one, x.ty, x.loc); }
     for (int64:i in 0i64...NAMES_COUNT) {
         if (!(raw is_kind_of(name, NAMES[i]))) { continue; }
@@ -347,6 +409,13 @@ pub func:library_value_as = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
     if (x.count == 1i64 && (raw sym_reads(s, name, "abs") || raw sym_reads(s, name, "labs") || raw sym_reads(s, name, "llabs")) && raw is_int(s, first)) {
         pass is ((s.exprs[first.i].v =>! int128) < 0i128) : raw int_expr(s, 0u128 -% s.exprs[first.i].v, x.ty, x.loc) : first;
     }
+    if (s.exprs[first.i].op == EOp.Pair && raw is_known_number(s, first) && x.count == 1i64) {
+        string:of = raw name_of(s, name) + "";
+        if (raw is_kind_of(of, "creal")) { pass raw part_of(s, first, 0i64, x.loc); }
+        if (raw is_kind_of(of, "cimag")) { pass raw part_of(s, first, 1i64, x.loc); }
+        if (raw is_kind_of(of, "conj")) { pass raw complex_negative(s, first, true, x.loc); }
+        pass e;
+    }
     if (raw is_float(s, raw type_of(s, first)) || raw is_int(s, first)) {
         ExprId:known = raw number_function(s, x, raw name_of(s, name) + "", first);
         if (known.i != 0i64) { pass known; }
@@ -379,7 +448,10 @@ pub func:library_value_as = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
     pass raw int_of(s, 0i64, T_INT, x.loc);
 };
 
-func:number_of = ExprId(Session->:s, uint128:v, QT:ty, Loc:loc) never fails {
+// Is there room for an address in one of these?
+func:holds_address = bool(Session->:s, QT:ty) never fails { pass raw is_pointer(s, ty) || raw is_integer(s, ty) && raw size_of(s, ty) == s.opt.bits / 8i64; };
+
+pub func:number_from_bits = ExprId(Session->:s, uint128:v, QT:ty, Loc:loc) never fails {
     if (!(raw is_float(s, ty))) { pass raw int_expr(s, v, ty, loc); }
     Expr:c = raw node(EOp.Flt, ty, NO_EXPR, NO_EXPR, loc);
     c.v = v;
@@ -412,14 +484,18 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
         (EOp.Load) {
             Expr:from = s.exprs[x.a.i];
             if ((from.op == EOp.Var || from.op == EOp.Compound) && (given && s.decls[from.n].given || s.decls[from.n].known)) {
-                pass raw number_of(s, s.decls[from.n].v, x.ty, x.loc);
+                pass raw number_from_bits(s, s.decls[from.n].v, x.ty, x.loc);
             }
             if (given && from.op == EOp.Compound && raw is_scalar(s, from.ty) && from.count > 0i64) {
                 if (!s.decls[from.n].is_constexpr) { s.liberties += 1i64; }
                 pass raw settled(s, s.items[from.count].e, given);
             }
+            if (given && from.op == EOp.Compound && raw is_complex(s, from.ty) && from.count > 0i64 && s.items[from.count].next == 0i64) {
+                ExprId:v = raw settled(s, s.items[from.count].e, given);
+                if (raw is_known_number(s, v)) { if (!s.decls[from.n].is_constexpr) { s.liberties += 1i64; } pass raw cast_to(s, v, x.ty); }
+            }
             Known:k = raw known_at(s, x.a, x.ty, given);
-            if (k.fine) { pass raw number_of(s, k.v, x.ty, x.loc); }
+            if (k.fine) { pass raw number_from_bits(s, k.v, x.ty, x.loc); }
             if (k.wide.i != 0i64) { pass k.wide; }
         },
         (EOp.Cast) {
@@ -461,9 +537,9 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
                 s.rounds = rounds;
                 pass c;
             }
-            if ((x.op == EOp.Eq || x.op == EOp.Ne) && raw is_pointer(s, raw type_of(s, a)) && raw is_pointer(s, raw type_of(s, b))) {
+            if ((x.op == EOp.Eq || x.op == EOp.Ne) && raw holds_address(s, raw type_of(s, a)) && raw holds_address(s, raw type_of(s, b))) {
                 Truth:same = raw same_place(s, raw fixed_value(s, a), raw fixed_value(s, b));
-                if (same != Truth.Unknown) { pass raw yes_no(s, (same == Truth.Yes) == (x.op == EOp.Eq), x.loc); }
+                if (same != Truth.Unknown) { pass raw loosened(s, raw yes_no(s, (same == Truth.Yes) == (x.op == EOp.Eq), x.loc), true); }
             }
             else if (raw is_compare(x.op) && raw is_pointer(s, raw type_of(s, a)) && raw is_pointer(s, raw type_of(s, b))) {
                 // `&v[1] > v`: which of two in one thing comes first
@@ -471,7 +547,7 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
                 Fixed:g = raw fixed_value(s, b);
                 if (f.fine && g.fine && f.base != Base.Nothing && f.base == g.base && f.n == g.n && f.minus == 0i64 && g.minus == 0i64) {
                     bool:yes = is (x.op == EOp.Lt) : f.add < g.add : (is (x.op == EOp.Le) : f.add <= g.add : (is (x.op == EOp.Gt) : f.add > g.add : f.add >= g.add));
-                    pass raw yes_no(s, yes, x.loc);
+                    pass raw loosened(s, raw yes_no(s, yes, x.loc), true);
                 }
             }
         },

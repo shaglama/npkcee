@@ -923,6 +923,8 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
     s.aside += 1i64;                    // whoever writes a cast knows that a number changes
     ExprId:e = raw cast_to(s, a, ty);
     s.aside -= 1i64;
+    // `(int) 1e30`: any answer would do.
+    if (s.aside == 0i64 && s.exprs[a.i].op == EOp.Flt && !s.exprs[a.i].loose && s.exprs[e.i].op == EOp.Int && s.exprs[e.i].loose) { s.liberties += 1i64; }
     s.exprs[e.i].written = EOp.Cast;
     if (e.i == a.i) {
         // Still an expression of its own: `(int)x` is no longer x, and no bit-field.

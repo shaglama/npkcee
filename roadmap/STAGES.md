@@ -30,7 +30,7 @@ What's known to be missing, on 31 December 2026. npkcee gives an error for what 
 | What else C2y may get | `if` with a declaration, named loops, `0o17`, `_Countof`, escapes with braces and `_Defer` are there |
 | Variables of the whole program that are a register: `register long sp asm("rsp");` | there for `rsp`. LLVM can't keep any other register of x86-64 out of use |
 | AVX-512 and later | there, with all sets up to AMX and AVX10.2. As with Clang, a vector of 32 or 64 bytes that's a named parameter of a function with `...` isn't passed as GCC does it |
-| `-Wpedantic` and `-pedantic-errors` | there, and the same as GCC's for 565 lines in five versions of C. Other rare extensions can still be taken without a word (*quiet*) |
+| `-Wpedantic` and `-pedantic-errors` | there, and the same as GCC's for 715 lines in five versions of C. Other rare extensions can still be taken without a word (*quiet*) |
 | Warnings | those of `-Wall`, `-Wextra`, `-Wtraditional` and many more are there. Pointers are followed from one statement to the next, and numbers aren't, so GCC finds some that depend on those. Not yet: what `-fanalyzer` finds |
 | OpenMP | there, with what GCC 15 has of 5.1, 5.2 and 6.0. Not yet, and not in GCC either: `interchange`, `begin declare variant`, and tiles of loops of which an inner one isn't as long every time |
 | OpenACC | there, for the processor that the program runs on. Not yet: a vector of `long double`, which one of GCC's tests has |
