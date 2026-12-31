@@ -25,6 +25,7 @@ alone() {
     local name=$1 said=$out/$steps; shift
     local from=$SECONDS
     { echo "== $name"; "$@" || { touch "$out/bad"; echo "== $name FAILS"; }; echo "   $((SECONDS - from)) s"; } > "$said" 2>&1
+    grep -q "^nothing is tested" "$said" && touch "$out/$steps.nothing"
     cat "$said"
 }
 pick() { [ $long = yes ] && echo $2 || echo $1; }
@@ -134,6 +135,8 @@ if [ $long = yes ]; then
 fi
 wait
 [ -e "$out/bad" ] && bad=1
+nothing=$(find "$out" -name "*.nothing" | wc -l)
 rm -r "$out"
+[ $nothing = 0 ] || echo "$nothing of them had nothing to test with here: look for \"nothing is tested\"."
 [ $bad = 0 ] && echo "All of them pass." || echo "Something FAILS."
 exit $bad
