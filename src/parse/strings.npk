@@ -67,6 +67,7 @@ func:read_strings = StrLit(Session->:s, Prefix->:which) never fails {
         }
         while (p < stop) decreases stop - p {
             Unit:u = is (is_raw) : raw utf8_at(s, p) : raw unit_at(s, p, width, t.loc);
+            if (width > 1i64 && !u.code_point && s.text[p] >= 128u8) { drop no_character(s, t.loc); break; }
             if (u.code_point) { drop put_character(s, u.value, width, is (prefix == Prefix.Utf8) : Charset.Utf8 : s.opt.strings_in, t.loc); } else { drop put(s, u.value, width); }
             p = u.next;
         }

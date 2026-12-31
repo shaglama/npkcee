@@ -147,6 +147,9 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
         drop err(s, v.loc, TYP + 351i64, `there's no register "&{raw name_of(s, v.link_name)}" for "&{raw name_of(s, v.name)}"`);
         v.link_name = NO_SYM;
     }
+    if (v.is_register && v.link_name.i != 0i64 && raw has_q(v.ty, Q_VOLATILE) && raw is_asked(s, v.loc, " volatile-register-var all ")) {
+        drop warn_as(s, v.loc, " volatile-register-var all ", TYP + 422i64, "a register isn't memory, so `volatile` promises nothing here");
+    }
     if (v.visibility == Visibility.Unsaid && s.scope == 0i64) { v.visibility = s.shown; }
     v.transparent = a.transparent;
     drop check_room(s, @v);
@@ -417,6 +420,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     if (p.storage == Storage.Extern) {
         if (has_value) { drop err(s, v.loc, TYP + 143i64, `an "extern" in a function can't have a value`); }
         v.lasting = true;
+        if (raw is_modified(s, v.ty)) { drop err(s, v.loc, TYP + 84i64, "what other files can have needs a type whose size doesn't depend on a variable"); v.ty = raw plain(T_BAD); }
         if (raw is_asked(s, v.loc, " nested-externs ")) { drop warn_as(s, v.loc, " nested-externs ", TYP + 279i64, `"&{raw name_of(s, v.name)}" isn't this function's, and is declared in here`); }
         discard(raw declare_shared(s, v));
         if (has_value) {
@@ -432,6 +436,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     drop doubt_shadow(s, v.name, s.syms[v.name.i].decl, v.ty, v.loc);
     if (raw is_variable(s, v.ty) && !(raw is_asked(s, v.loc, " vla "))) { drop tell_newer_as(s, 9i64, v.loc, TYP + 280i64, "an array whose length isn't constant", "vla"); }
     if (raw is_variable(s, v.ty) && raw is_asked(s, v.loc, " vla ")) { drop warn_as(s, v.loc, " vla ", TYP + 280i64, `the length of "&{raw name_of(s, v.name)}" is only known when the program runs`); }
+    if (raw is_variable(s, v.ty) && s.opt.most_vla >= 0i64) { drop check_stack_room(s, raw size_expr(s, v.ty, v.loc), true, v.loc); }
     s.no_string = v.no_string;
     v.is_constexpr = p.is_constexpr;
     if (p.tls && p.storage != Storage.Static) { drop err(s, v.loc, SYN + 65i64, `a thread's own variable has to be "static" or "extern" in a function`); }
@@ -442,6 +447,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
         v.linkage = Linkage.Internal;
         v.link_name = raw unique_name(s, v.name, ".");
         if (raw is_variable(s, v.ty)) { drop err(s, v.loc, TYP + 144i64, "what lasts can't have a length that isn't constant"); v.ty = raw plain(T_BAD); }
+        if (!has_value && raw is_array(s, v.ty) && !(raw is_complete(s, v.ty))) { drop err(s, v.loc, TYP + 142i64, `"&{raw name_of(s, v.name)}" is a "&{raw type_text(s, v.ty)}", whose size isn't known`); v.ty = raw plain(T_BAD); }
         DeclId:d = raw declare_here(s, v);
         drop list_push(@s.globals, d);
         if (s.opt.debug) {

@@ -136,7 +136,15 @@ pub func:utf8_at = Unit(Session->:s, int64:p) never fails {
         if ((d & 192i64) != 128i64) { pass Unit{ next: p + 1i64, code_point: false, value: c }; }
         v = v * 64i64 + (d & 63i64);
     }
+    // Text in another code, such as EUC-JP, can have bytes that look like more than are needed for a character, or like half of one. They're bytes, then.
+    bool:long_way = n == 1i64 && v < 128i64 || n == 2i64 && v < 2048i64 || n == 3i64 && v < 65536i64;
+    if (long_way || v >= 55296i64 && v <= 57343i64 || v > 1114111i64) { pass Unit{ next: p + 1i64, code_point: false, value: c }; }
     pass Unit{ next: p + n + 1i64, code_point: n > 0i64 || c < 128i64, value: v };
+};
+
+// A byte that's no UTF-8, where a wide character has to be made of it.
+pub func:no_character = NIL(Session->:s, Loc:loc) never fails {
+    pass raw err(s, loc, LEX + 77i64, "a byte in here is no character of UTF-8, so nothing says which wide character is meant");
 };
 
 // C2y's escapes with as many digits as one likes: `\x{41}`, `\o{101}` and `\u{41}`. The digits are from `p` on. `fine` is whether they end with a }.
@@ -244,6 +252,7 @@ pub func:read_char = CharText(Session->:s, Token:t) never fails {
     int64:n = 0i64;
     while (p < stop) decreases stop - p {
         Unit:u = raw unit_at(s, p, width, t.loc);
+        if (width > 1i64 && !u.code_point && s.text[p] >= 128u8) { drop no_character(s, t.loc); }
         if (prefix == Prefix.None && u.code_point && u.value > 127i64) {
             // Its bytes, one by one.
             Encoded:e = raw encoded(s.opt.strings_in, u.value);

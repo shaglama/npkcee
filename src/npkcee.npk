@@ -1030,7 +1030,7 @@ func:front = NIL(Work->:w, string:path, string:kind, string:from, string:to) {
         drop list_push(@words, "-D__ASSEMBLER__");
         drop list_push(@words, "-xassembler-with-cpp");
     }
-    else if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { drop list_push(@words, `--careful-registers=&{to}.careful`); drop list_push(@words, `--asm-outside=&{to}.outside`); }
+    else if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { drop list_push(@words, `--careful-registers=&{to}.careful`); drop list_push(@words, `--asm-outside=&{to}.outside`); drop list_push(@words, `--inlines=&{to}.inline`); }
     if (raw kind.eq("i")) { drop list_push(@words, "-xcpp-output"); }
     string:rule = "";               // the file that it goes in
     if (w.deps) {
@@ -1211,9 +1211,13 @@ func:back = NIL(Work->:w, string:from, string:to, bool:assembly, string:saved) {
         if (assembly) { drop list_push(@words, "-S"); }
         pass relay run(w, opt, @words, to);
     }
-    drop list_push(@words, better + "");
-    if (as_text) { drop list_push(@words, "-S"); }
-    relay run(w, opt, @words, "");
+    // At -O0 opt has only one thing to do, which is to make functions a part of others that have to be. A small program is there in half the time without it.
+    if (words.count == 3i64 && raw words[0i64].eq("-O0") && !w.only_told && !(raw exists(from + ".inline"))) { better = from + ""; }
+    else {
+        drop list_push(@words, better + "");
+        if (as_text) { drop list_push(@words, "-S"); }
+        relay run(w, opt, @words, "");
+    }
     List<string>:said = raw list_init::<string>(8i64);
     drop asked_for(w, false, @said);
     Asked:asked = raw in_llvms_words(@said);

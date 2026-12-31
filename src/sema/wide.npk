@@ -20,7 +20,7 @@ use "./types.npk".*;
 pub fixed int64:LIMBS = 1024i64;
 pub struct:Wide = { uint64[1024]:limb; };
 
-func:blank = Wide() never fails { Wide:w = Wide{ limb: [] }; pass w; };
+pub func:blank = Wide() never fails { Wide:w = Wide{ limb: [] }; pass w; };
 
 pub func:is_big = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Big; };
 
@@ -98,7 +98,7 @@ pub func:wide_sum = Wide(Wide:a, Wide:b, bool:one_more) never fails {
 pub func:wide_less = Wide(Wide:a, Wide:b) never fails { pass raw wide_sum(a, raw wide_not(b), true); };
 pub func:wide_negated = Wide(Wide:a) never fails { pass raw wide_less(raw blank(), a); };
 
-func:wide_product = Wide(Wide:a, Wide:b) never fails {
+pub func:wide_product = Wide(Wide:a, Wide:b) never fails {
     Wide:r = raw blank();
     uint128:low = (1u128 << 64u128) - 1u128;
     for (int64:i in 0i64...LIMBS) {
@@ -186,7 +186,7 @@ pub func:wide_order = int64(Wide:p, Wide:q, bool:uns) never fails {
 };
 
 // The highest bit that's set, or -1.
-func:highest_bit = int64(Wide->:w) never fails {
+pub func:highest_bit = int64(Wide->:w) never fails {
     int64:bits = LIMBS * 64i64;
     while (bits > 0i64 && (w.limb[(bits - 1i64) / 64i64] >> (((bits - 1i64) % 64i64) =>! uint64) & 1u64) == 0u64) decreases bits { bits -= 1i64; }
     pass bits - 1i64;

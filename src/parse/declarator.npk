@@ -166,6 +166,7 @@ pub func:of_parameter = NIL(Session->:s, Spec->:p) never fails {
 
 func:parameter = DeclId(Session->:s) {
     if (!(raw starts_declaration(s, s.tok)) && !(raw at(s, Tok.LBracket)) && s.opt.std < 23i64) { relay wrong(s, 15i64, "there's no type here"); }
+    if (raw at(s, Tok.KwExtension)) { drop err(s, s.tok.loc, SYN + 10i64, "`__extension__` comes before a declaration, and not in it"); }
     Spec:p = relay specifiers(s, true);
     drop of_parameter(s, @p);
     int64:first = s.dops.count;
@@ -421,6 +422,12 @@ func:variable_array = QT(Session->:s, QT:elem, ExprId:length, Loc:loc) never fai
         drop kept(s, count, n, loc);
         n = raw value_of(s, raw variable(s, count, loc));
     }
+    ExprId:known_now = is (s.opt.most_vla >= 0i64) : raw settled(s, length, true) : NO_EXPR;
+    if (known_now.i != 0i64 && raw is_int(s, known_now) && !(raw is_variable(s, elem))) {
+        uint128:bytes = s.exprs[known_now.i].v * (raw size_of(s, elem) =>! uint128);
+        s.decls[keeper.i].given = true;
+        s.decls[keeper.i].v = bytes;
+    }
     drop kept(s, keeper, raw binary(s, EOp.Mul, n, raw size_expr(s, elem, loc), loc), loc);
     pass raw make_array(s, elem, VLA_LEN, keeper);
 };
@@ -518,7 +525,7 @@ pub func:type_name = QT(Session->:s) {
 
 // No storage class was written where only a type can be.
 pub func:only_a_type = NIL(Session->:s, Spec->:p) never fails {
-    if (p.storage != Storage.None || p.is_inline || p.tls || p.is_constexpr) { drop err(s, p.loc, SYN + 17i64, "only a type belongs here"); }
+    if (p.storage != Storage.None || p.is_inline || p.is_noreturn || p.tls || p.is_constexpr || p.stated > 0i64) { drop err(s, p.loc, SYN + 17i64, "only a type belongs here"); }
     pass NIL;
 };
 

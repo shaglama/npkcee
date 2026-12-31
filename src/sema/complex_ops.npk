@@ -33,6 +33,9 @@ pub func:complex_side = ExprId(Session->:s, ExprId:e, QT:work) never fails {
     pass raw cast_to(s, e, is (raw is_complex(s, raw type_of(s, e))) : work : raw elem_of(s, work));
 };
 
+// No decimal number is part of a complex one.
+pub func:goes_with_complex = bool(Session->:s, QT:p, QT:q) never fails { pass !(raw is_decimal(s, p)) && !(raw is_decimal(s, q)); };
+
 pub func:takes_complex = bool(Session->:s, EOp:op, ExprId:a, ExprId:b) never fails {
     if (!(raw is_arithmetic(s, raw type_of(s, a))) || !(raw is_arithmetic(s, raw type_of(s, b)))) { pass false; }
     pass op == EOp.Add || op == EOp.Sub || op == EOp.Mul || op == EOp.Div || op == EOp.Eq || op == EOp.Ne;

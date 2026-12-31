@@ -319,7 +319,7 @@ class Shares(regions.Statements):
         for _ in range(self.r.randint(3, 6)):
             self.region(1, self.NUMBERS, self.NUMBERS, [], "", False)
             self.add(1, "show();")
-        return self.program()
+        return self.program(True)
 
 
 def all_shares(count, seed):

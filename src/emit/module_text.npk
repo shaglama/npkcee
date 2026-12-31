@@ -21,6 +21,7 @@ use "../sema/linker_names.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
 use "../source/source_map.npk".*;
 use "./coverage.npk".*;
 use "./data_text.npk".*;
@@ -73,6 +74,21 @@ func:shares_version = bool(Session->:s, Decl:a, Decl:b) never fails {
         from += one.len + 1i64;
     }
     pass false;
+};
+
+fixed string:LESS_SAID = " missing-attributes all ";
+
+// Whoever calls the function by its other name doesn't know what's promised of it.
+func:doubt_alias = NIL(Session->:s, Decl:v, Decl:its) never fails {
+    if (!(raw is_asked(s, v.loc, LESS_SAID))) { pass NIL; }
+    int64:left = its.hints & ~v.hints;
+    string:t = (is ((left & HINT_CONST) != 0i64) : `, "const"` : "" + "") + (is ((left & HINT_PURE) != 0i64 && (v.hints & HINT_CONST) == 0i64) : `, "pure"` : "" + "")
+        + (is ((left & HINT_NEW) != 0i64) : `, "malloc"` : "" + "") + (is ((left & HINT_COLD) != 0i64) : `, "cold"` : "" + "") + (is ((left & HINT_HOT) != 0i64) : `, "hot"` : "" + "")
+        + (is (its.nothrow && !v.nothrow) : `, "nothrow"` : "" + "") + (is (its.noreturn && !v.noreturn) : `, "noreturn"` : "" + "")
+        + (is (its.gives_place && !v.gives_place) : `, "returns_nonnull"` : "" + "") + (is (its.returns_twice && !v.returns_twice) : `, "returns_twice"` : "" + "");
+    if (t.len == 0i64) { pass NIL; }
+    drop warn_as(s, v.loc, LESS_SAID, TYP + 421i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", which has more attributes: &{string_slice(t, 2i64, t.len) ?| ""}`);
+    pass NIL;
 };
 
 // The linker finds a version only of what's in the file and what other files can see, and one version is one thing. Otherwise a program
@@ -131,6 +147,7 @@ pub func:end_of_file = NIL(Session->:s) never fails {
         else {
             s.decls[s.globals[i].i].slot = to.i;
             Decl:its = s.decls[to.i];
+            if (v.kind == DKind.Func && its.kind == DKind.Func && !v.weakref && s.errors == 0i64) { drop doubt_alias(s, v, its); }
             if (v.kind == DKind.Func && its.kind == DKind.Func && !v.chosen && !v.weakref && s.errors == 0i64 && !(raw compatible(s, v.ty, its.ty))) {
                 drop warn_as(s, v.loc, " attribute-alias ", TYP + 408i64, `"&{raw name_of(s, v.name)}" is a "&{raw type_text(s, v.ty)}", and stands for "&{raw name_of(s, v.alias)}", which is a "&{raw type_text(s, its.ty)}"`);
             }

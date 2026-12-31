@@ -53,7 +53,7 @@ def one_talk(tmp, name, options):
 
 def one_check(tmp, source, level):
     out = os.path.join(tmp, os.path.basename(source)[:-2] + level.replace(" ", "") + ".o")
-    with open(source) as f:
+    with open(source, errors="replace") as f:
         options = re.findall(r"/\* npkcee: (.*?) \*/", f.readline())
     r = run([NPKCEE, *level.split(), "-w", "-c", source, "-o", out] + " ".join(options).split())
     if r.returncode:
@@ -88,7 +88,7 @@ def one_list(tmp, source):
         told.append(variables(out))
     lost = {x for x in told[1] - told[0] if x[0] and not x[0].startswith("__") and not x[1].startswith("__vla_expr")}       # those are from the compilers' own headers, and what stands outside of functions can be left out
     # Newer glibc's <math.h> has macros with variables in them (`__u`) for Clang, where others get __builtin_isless.
-    with open(source) as f:
+    with open(source, errors="replace") as f:
         written = set(re.findall(r"\w+", f.read()))
     lost = {x for x in lost if not x[1].startswith("__") or x[1] in written}
     return f"{source}, -O2: gdb hears nothing of {sorted(lost)[:5]}" if lost else ""

@@ -493,7 +493,9 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
         (SOp.Labeled) {
             if (s.labels[st.label.i].name.i == 0i64) {
                 SOp:next = s.stmts[(is (st.s1.i != 0i64) : st.s1 : st.next).i].op;
-                bool:short = next == SOp.Break || next == SOp.Goto || next == SOp.Continue;
+                // It leaves the switch at once, or there's nothing more in that: then nobody needs to be told that the one before goes on.
+                bool:last = st.next.i == 0i64 && st.s1.i == 0i64;
+                bool:short = next == SOp.Break || next == SOp.Goto || next == SOp.Continue || last;
                 if (s.cir.now != 0i64 && s.cir.did.v != 0i64 && s.cir.did.v != AT_BRANCH.v && !s.labels[st.label.i].falls && !short) { drop list_push(@s.cir.falls, Fall{ block: s.cir.now, loc: s.cir.did, next: st.loc }); }
                 s.cir.did = NO_LOC;
             }

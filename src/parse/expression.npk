@@ -326,7 +326,9 @@ func:function_name = ExprId(Session->:s, Token:t) never fails {
         p = u.next;
     }
     drop list_push(@s.bytes, 0u8);
-    pass raw string_expr(s, StrLit{ at: at, len: s.bytes.count - at, width: 1i64, used: false }, QT{ t: T_CHAR, q: Q_CONST }, t.loc);
+    ExprId:e = raw string_expr(s, StrLit{ at: at, len: s.bytes.count - at, width: 1i64, used: false }, QT{ t: T_CHAR, q: Q_CONST }, t.loc);
+    s.exprs[e.i].written = EOp.Var;             // it's a variable, and no string that could fill another one
+    pass e;
 };
 
 // --- primary --------------------------------------------------------------------------------------------

@@ -20,8 +20,8 @@ int main(void) {
         for (int j = 0; j < 3; j++) for (int k = 0; k < 4; k++) {
             [[omp::directive(atomic)]] x += j + k; }
     [[omp::directive(parallel sections)]] {
-        [[omp::directive(section)]] { counter++; }
-        [[omp::directive(section)]] { counter--; }
+        [[omp::directive(section)]] { [[omp::directive(atomic)]] x++; }
+        [[omp::directive(section)]] { [[omp::directive(atomic)]] x--; }
     }
     [[omp::directive(parallel num_threads(4), copyin(counter))]] { counter += omp_get_thread_num(); }
     static int s1, s2 [[omp::decl(threadprivate)]], s3;

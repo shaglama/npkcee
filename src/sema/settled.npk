@@ -203,10 +203,12 @@ pub func:known_at = Known(Session->:s, ExprId:e, QT:ty, bool:given) never fails 
 
 // --- once more ---------------------------------------------------------------------------------------------------------------
 
-// Is this inside a variable that's nowhere else, and not at its end?
+// Is this inside a variable that's nowhere else, and not at its end? Or it's where a function or a label is.
 func:inside = bool(Session->:s, Fixed:f) never fails {
+    if (f.base == Base.Label) { pass f.add == 0i64; }
     if (f.base != Base.Decl) { pass false; }
     Decl:d = s.decls[f.n];
+    if (d.kind == DKind.Func) { pass f.add == 0i64 && !d.weak && d.alias.i == 0i64 && !d.weakref; }
     if (d.weak || d.alias.i != 0i64 || d.kind != DKind.Var || !(raw is_complete(s, d.ty))) { pass false; }
     pass f.add >= 0i64 && f.add < raw size_of(s, d.ty);
 };
@@ -379,6 +381,13 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
             ExprId:v = raw library_value(s, e);
             pass is (v.i != e.i) : raw loosened(s, v, true) : e;
         },
+        (EOp.StmtExpr) {
+            // `({ 1; })`: nothing is in there but that.
+            StmtId:in_it = s.stmts[x.n].s1;
+            while (in_it.i != 0i64 && s.stmts[in_it.i].op == SOp.Empty) unbounded { in_it = s.stmts[in_it.i].next; }           // the chain ends
+            ExprId:a = is (in_it.i == 0i64 && x.a.i != 0i64) : raw settled(s, x.a, given) : NO_EXPR;
+            if (a.i != 0i64 && raw is_known_number(s, a)) { pass raw loosened(s, a, true); }
+        },
         (EOp.Load) {
             Expr:from = s.exprs[x.a.i];
             if ((from.op == EOp.Var || from.op == EOp.Compound) && (given && s.decls[from.n].given || s.decls[from.n].known)) {
@@ -430,6 +439,11 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
                 Truth:same = raw same_place(s, raw fixed_value(s, a), raw fixed_value(s, b));
                 if (same != Truth.Unknown) { pass raw yes_no(s, (same == Truth.Yes) == (x.op == EOp.Eq), x.loc); }
             }
+        },
+        (EOp.PtrDiff) {
+            // `&a[2] - &a[0]`
+            Fixed:f = is (x.c.i == 0i64 && x.n > 0i64) : raw fixed_value(s, e) : NOT_FIXED;
+            if (f.fine && f.base == Base.Nothing && f.minus == 0i64) { pass raw loosened(s, raw int_expr(s, raw fitted(s, (f.add => int128) =>! uint128, x.ty), x.ty, x.loc), true); }
         },
         (EOp.LogAnd, EOp.LogOr) {
             Truth:a = raw truth_of(s, raw settled(s, x.a, given));

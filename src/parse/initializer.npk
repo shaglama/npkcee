@@ -223,10 +223,15 @@ func:put_item = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
 
 // Is `e` a string that an array of `ty` can be made of?
 func:string_for = bool(Session->:s, QT:ty, ExprId:e) never fails {
-    if (!(raw is_array(s, ty)) || s.exprs[e.i].op != EOp.Str) { pass false; }
+    if (!(raw is_array(s, ty)) || s.exprs[e.i].op != EOp.Str || s.exprs[e.i].written == EOp.Var) { pass false; }
     QT:elem = raw elem_of(s, ty);
     if (!(raw is_integer(s, elem)) || raw has_q(elem, Q_ATOMIC)) { pass false; }
-    pass raw size_of(s, elem) == s.strs[s.exprs[e.i].n].width;
+    int64:width = s.strs[s.exprs[e.i].n].width;
+    if (raw size_of(s, elem) != width) { pass false; }
+    // Any of the three kinds of `char`, and otherwise the type that the string's characters have: `short x[] = u"a"` isn't one.
+    TKind:k = raw kind_of(s, elem);
+    if (width == 1i64) { pass k == TKind.Char || k == TKind.SChar || k == TKind.UChar; }
+    pass raw compatible(s, raw unqual(elem), raw unqual(raw elem_of(s, raw type_of(s, e))));
 };
 
 func:put_string = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
@@ -443,7 +448,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
         if (raw accept(s, Tok.Comma) && !(raw at(s, Tok.RBrace))) {
             drop warn(s, s.tok.loc, TYP + 121i64, "there's no place for this value");
             while (!(raw at(s, Tok.RBrace))) unbounded {
-                discard(relay assignment(s));
+                if (raw at(s, Tok.LBrace)) { drop advance(s); drop skip_brackets(s); } else { discard(relay assignment(s)); }
                 if (!(raw accept(s, Tok.Comma))) { break; }
             }
         }
@@ -582,6 +587,20 @@ func:keep_items = int64(Session->:s, Fill->:f) never fails {
     pass first;
 };
 
+// Are they arrays with the same elements, and as many of them where both say so?
+func:as_long = bool(Session->:s, QT:ty, QT:its) never fails {
+    QT:a = ty;
+    QT:b = its;
+    while (raw is_array(s, a) && raw is_array(s, b)) unbounded {        // each is in the one before
+        int64:n = (raw desc(s, a)).len;
+        int64:m = (raw desc(s, b)).len;
+        if (n >= 0i64 && m >= 0i64 && n != m) { pass false; }
+        a = raw elem_of(s, a);
+        b = raw elem_of(s, b);
+    }
+    pass raw compatible(s, raw unqual(a), raw unqual(b));
+};
+
 // What comes after the `=`, for a variable of type `ty`, whose length it can settle. The
 // answer is the first of its items, or 0 when there are none.
 pub func:initializer = int64(Session->:s, QT->:ty) {
@@ -602,11 +621,18 @@ pub func:initializer = int64(Session->:s, QT->:ty) {
                 count = (raw desc(s, raw type_of(s, e))).len;
             }
             else if (s.exprs[e.i].op == EOp.Compound && raw is_array(s, raw type_of(s, e))) {      // GNU's
+                if (!(raw as_long(s, whole.ty, raw type_of(s, e)))) {
+                    drop err(s, s.exprs[e.i].loc, TYP + 125i64, `a "&{raw type_text(s, raw type_of(s, e))}" can't be the first value of a "&{raw type_text(s, whole.ty)}"`);
+                    pass 0i64;
+                }
                 if (d.len == UNKNOWN_LEN) { <-ty = raw type_of(s, e); }
                 pass s.exprs[e.i].count;
             }
             else {
-                drop err(s, s.exprs[e.i].loc, TYP + 125i64, "an array starts with braces, or a string");
+                bool:other = s.exprs[e.i].op == EOp.Str && s.exprs[e.i].written != EOp.Var;
+                string:theirs = is (other) : raw type_text(s, raw elem_of(s, raw type_of(s, e))) : "" + "";
+                drop err(s, s.exprs[e.i].loc, TYP + 125i64, is (other) : `each character of this string is a "&{theirs}", and there's no such string for a "&{raw type_text(s, <-ty)}"`
+                    : "an array starts with braces, or a string");
                 count = 1i64;
             }
         }
@@ -631,6 +657,7 @@ pub func:fits_the_stack = NIL(Session->:s, QT:ty, Loc:loc) never fails {
 
 // `(type){ ... }`. The parser is at the `{`.
 pub func:compound_literal = ExprId(Session->:s, QT:given, Spec->:p, Loc:loc) {
+    if (p.is_inline || p.is_noreturn) { drop err(s, loc, SYN + 17i64, "what's made this way is no function"); }
     QT:ty = is (p.is_constexpr) : raw qualified(s, given, Q_CONST) : given;
     if (raw is_function(s, ty) || raw is_void(s, ty) || !(raw is_complete(s, ty)) && !(raw is_array(s, ty)) || raw is_variable(s, ty)) {
         drop err(s, loc, TYP + 126i64, `there's no making a "&{raw type_text(s, ty)}" this way`);

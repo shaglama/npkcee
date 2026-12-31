@@ -12,6 +12,9 @@ use "../contracts/session.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
+use "./convert.npk".*;
+use "./operators.npk".*;
+use "./settled.npk".*;
 use "./types.npk".*;
 
 // Has anybody asked for anything?
@@ -59,6 +62,7 @@ pub func:doubt_unknown_variable = NIL(Session->:s, Decl:v, bool:known) never fai
 // --- structs ----------------------------------------------------------------------------------------------------
 
 fixed string:PADDED = " padded ";
+fixed string:NOT_ALIGNED = " packed-not-aligned all ";
 fixed string:NOT_AT_END = " flex-array-member-not-at-end ";
 
 // Bytes in the record `r` that belong to no member. `locs` is where its members are written.
@@ -76,6 +80,12 @@ pub func:doubt_padding = NIL(Session->:s, RecordId:r, List<Loc>->:locs) never fa
             drop warn_as(s, loc, NOT_AT_END, TYP + 404i64, "a struct that ends in an array of no stated length isn't the last thing in this one, so what the array has is in the way of what comes next");
         }
         if (!(raw is_complete(s, m.ty))) { continue; }
+        int64:asked = is ((x.packed || x.squeezed) && !m.is_bits) : raw asked_for_align(s, m.ty) : 0i64;
+        if (asked > 1i64 && raw is_asked(s, loc, NOT_ALIGNED)) {
+            int64:its = s.types[x.ty.i].align;
+            if (its % asked != 0i64) { drop warn_as(s, loc, NOT_ALIGNED, TYP + 420i64, `this member is to be aligned to &{asked}, and the &{is (x.is_union) : "union" : "struct"} around it is only aligned to &{its}`); }
+            else if (m.offset % asked != 0i64) { drop warn_as(s, loc, NOT_ALIGNED, TYP + 420i64, `this member is to be aligned to &{asked}, and comes &{m.offset} bytes after the start`); }
+        }
         if (x.is_union) { at = 0i64; }
         int64:here = m.offset * 8i64 + (is (m.is_bits) : m.bit : 0i64);
         if (here > at && raw is_asked(s, loc, PADDED)) {
@@ -91,6 +101,18 @@ pub func:doubt_padding = NIL(Session->:s, RecordId:r, List<Loc>->:locs) never fa
         drop warn_as(s, x.loc, PADDED, TYP + 403i64, `the last &{many} of this &{is (x.is_union) : "union" : "struct"} are there so that the next one is aligned`);
     }
     pass NIL;
+};
+
+// The alignment that a program has asked for with the type, and not the one that it would have anyway. 0 is for none.
+func:asked_for_align = int64(Session->:s, QT:ty) never fails {
+    QT:t = ty;
+    while (raw is_array(s, t)) unbounded { t = raw elem_of(s, t); }                // each is in the one before
+    if ((t.q & Q_ALIGN) > Q_ANYWHERE) { pass raw align_of(s, t); }
+    if (!(raw is_record(s, t))) { pass 0i64; }
+    Record:r = s.records[(raw desc(s, t)).rec.i];
+    int64:own = raw align_of(s, t);
+    for (int64:i in 0i64...r.count) { if (raw align_of(s, s.members[r.first + i].ty) >= own) { pass raw asked_for_align(s, s.members[r.first + i].ty); } }
+    pass own;
 };
 
 // Does the last thing in it have no stated length?
@@ -169,4 +191,23 @@ pub func:doubt_alias = NIL(Session->:s, ExprId:e) never fails {
     if (raw is_void(s, to) || raw is_function(s, to) || raw is_function(s, from) || raw has_q(to, Q_ANYWHERE) || !(raw is_complete(s, to)) || !(raw is_asked(s, x.loc, ALIAS))) { pass NIL; }
     if (raw can_be_in(s, to, from, 0i64) || raw can_be_in(s, from, to, 0i64)) { pass NIL; }
     pass raw warn_as(s, x.loc, ALIAS, TYP + 405i64, `there's a "&{raw type_text(s, raw unqual(from))}" here, and this takes it for a "&{raw type_text(s, raw unqual(to))}". Other compilers don't expect that. memcpy is sure to work`);
+};
+
+// Room on the stack, for -Walloca-larger-than= and -Wvla-larger-than=. A size that isn't known is only told of if it's a variable's that nothing has been
+// compared with, and where GCC looks at that as well.
+pub func:check_stack_room = NIL(Session->:s, ExprId:size, bool:vla, Loc:loc) never fails {
+    int64:most = is (vla) : s.opt.most_vla : s.opt.most_alloca;
+    string:names = is (vla) : " vla-larger-than " : " alloca-larger-than ";
+    if (most < 0i64 || !(raw is_asked(s, loc, names))) { pass NIL; }
+    string:what = is (vla) : "this array" : "this `alloca`";
+    ExprId:sure = raw settled(s, size, true);
+    int128:n = is (raw is_int(s, sure)) : s.exprs[sure.i].v =>! int128 : -1i128;
+    if (n > most => int128) { pass raw warn_as(s, loc, names, TYP + 418i64, `&{what} takes more of the stack than &{most} bytes, which is the most that it should`); }
+    if (vla || n >= 0i128) {
+        if (!vla && s.loops > 0i64) { drop warn_as(s, loc, names, TYP + 418i64, "each turn of the loop takes more of the stack here, and nothing is given back before the function ends"); }
+        pass NIL;
+    }
+    int64:d = raw only_variable(s, size);
+    if (d == 0i64 || s.decls[d].compared || s.decls[d].lasting || !s.opt.optimize) { pass NIL; }
+    pass raw warn_as(s, loc, names, TYP + 418i64, `nothing says how large "&{raw name_of(s, s.decls[d].name)}" can be, so &{what} can take more of the stack than there is`);
 };
