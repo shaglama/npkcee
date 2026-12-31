@@ -148,6 +148,9 @@ struct:Work = {
     string:graph_to;                // where it goes for this file
     bool:functions_apart;           // -ffunction-sections: each has a section of its own, so that the linker can leave out what nobody needs
     bool:data_apart;                // and -fdata-sections
+    bool:records;                   // -frecord-gcc-switches: the file says what the command was
+    string:asked;                   // that command
+    bool:frame_sizes;               // -fstack-size-section: and how much of the stack each function takes
     bool:zeros_written;             // -fno-zero-initialized-in-bss: what's all zeros takes room in the file like the rest
     string:frames;                  // what npkcee_core says of functions for that,
     string:usage_to;                // and the file that says it, of the file that's compiled now
@@ -510,6 +513,23 @@ func:ask = NIL(Work->:w, string:word) never fails {
     pass NIL;
 };
 
+// The command in one line, for -frecord-gcc-switches. As with Clang a blank in a word has a `\` before it.
+func:whole_command = string(cstring[]:argv) never fails {
+    string:all = "";
+    for (int64:i in 0i64...argv.len) {
+        string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
+        if (i > 0i64) { all = all + " "; }
+        int64:from = 0i64;
+        for (int64:k in 0i64...a.len) {
+            if (a.ptr[k] != 32u8 && a.ptr[k] != 92u8) { continue; }
+            all = all + raw part(a, from, k) + "\\";
+            from = k;
+        }
+        all = all + raw part(a, from, a.len);
+    }
+    pass all;
+};
+
 func:read_words = NIL(Work->:w, cstring[]:argv) {
     int64:i = 1i64;
     bool:typed = false;         // the program is what's typed in, and nothing says that it's C
@@ -580,6 +600,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             int64:from = 4i64;
             for (int64:k in 4i64..a.len) { if (k == a.len || a.ptr[k] == 44u8) { drop ask(w, raw part(a, from, k)); from = k + 1i64; } }
         }
+        else if (raw a.eq("-mbranches-within-32B-boundaries")) { drop ask(w, move(a)); }           // Clang's driver knows it too
         else if (raw a.eq("-Xassembler")) { drop ask(w, relay next_word(argv, @i, a)); }
         else if (raw a.eq("-o")) { w.output = relay next_word(argv, @i, a); }
         else if (raw starts(a, "-o")) { w.output = raw part(a, 2i64, a.len); }
@@ -703,6 +724,11 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             if (raw read_sanitizer(@w.checks, a) || raw read_machine(@w.machine, a)) { }
             if (raw a.eq("-ffunction-sections") || raw a.eq("-fno-function-sections")) { w.functions_apart = raw a.eq("-ffunction-sections"); }
             if (raw a.eq("-fdata-sections") || raw a.eq("-fno-data-sections")) { w.data_apart = raw a.eq("-fdata-sections"); }
+            if (raw a.eq("-fstack-size-section") || raw a.eq("-fno-stack-size-section")) { w.frame_sizes = raw a.eq("-fstack-size-section"); }
+            if (raw stops(a, "record-gcc-switches") || raw stops(a, "record-command-line")) {
+                if (raw starts(a, "-f")) { w.records = !(raw starts(a, "-fno-")); }
+                if (w.records && w.asked.len == 0i64) { w.asked = raw whole_command(argv); }
+            }
             if (raw a.eq("-fzero-initialized-in-bss") || raw a.eq("-fno-zero-initialized-in-bss")) { w.zeros_written = raw a.eq("-fno-zero-initialized-in-bss"); }
             if (raw a.eq("-finstrument-functions") || raw a.eq("-fno-instrument-functions")) { w.traced = raw a.eq("-finstrument-functions"); }
             if (raw a.eq("-m64") || raw a.eq("-m32") || raw a.eq("-m16")) { w.low = !(raw a.eq("-m64")); }
@@ -741,6 +767,11 @@ func:quoted = string(string:t) never fails {
     pass r + "\"";
 };
 
+func:has_part = bool(string:t, string:which) never fails {
+    for (int64:i in 0i64..t.len - which.len) { if (raw which.eq(string_slice(t, i, i + which.len) ?| "")) { pass true; } }
+    pass false;
+};
+
 // One program, to its end. What it says is passed on.
 func:run_through = NIL(Work->:w, string:exe, List<string>->:words) {
     w.status = -1i64;
@@ -751,6 +782,10 @@ func:run_through = NIL(Work->:w, string:exe, List<string>->:words) {
     if (w.watch.stopped) { fail Failed; }
     if (x.exited && x.status <= w.unheard) { x.err = ""; }
     if (!(raw stops(exe, "/npkcee_core"))) { x.err = raw in_own_words(x.err); }
+    // LLVM's own assembler doesn't know all of GNU's directives.
+    if (x.status == 1i64 && !w.as_apart && raw has_part(x.err, "<inline asm>:") && raw has_part(x.err, " error: ") && (raw find_program(w, "as")).len > 0i64) {
+        x.err = x.err + `npkcee: if GNU's assembler takes this "asm", -fno-integrated-as has it read by that one` + "\n";
+    }
     // Where what it said can't be passed on, there's nobody to tell. It counts all the same, as with GCC.
     Result<NIL>:heard = pour(@w.watch, 2i64, x.err);
     if (heard.is_error) { }
@@ -1015,6 +1050,7 @@ func:core_words = NIL(Work->:w, string:path, List<string>->:words) never fails {
     drop list_push(words, "-fdebug-compilation-dir=" + (is (w.folder.len > 0i64) : w.folder + "" : raw here(w)));
     drop include_words(w, words);
     if (w.show && !w.only_told) { drop list_push(words, "--show-folders"); }
+    if (w.records) { drop list_push(words, "--command-line=" + w.asked); }
     if (raw path.eq("-")) { drop list_push(words, "--called=<stdin>"); }
     if (raw is_set(w, "SOURCE_DATE_EPOCH")) { drop list_push(words, "--told-time=" + raw setting(w, "SOURCE_DATE_EPOCH")); }
     else {
@@ -1160,6 +1196,7 @@ func:translate = NIL(Work->:w, string:from, bool:careful, bool:text, bool:apart,
     }
     drop list_push(@words, `--function-sections=&{w.functions_apart}`);
     drop list_push(@words, `--data-sections=&{w.data_apart}`);
+    if (w.frame_sizes) { drop list_push(@words, "--stack-size-section"); }
     if (w.zeros_written) { drop list_push(@words, "--nozero-initialized-in-bss"); }
     if (w.machine.traps) { drop list_push(@words, "--trap-unreachable"); drop list_push(@words, "--no-trap-after-noreturn"); }
     // LLVM's quick way to give out registers loses results of an `asm goto` that jumps.
@@ -1894,7 +1931,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, openmp: false, openacc: false, no_start: false,
-        output: "", level: "0", intel: false, keep: "", counted: false, for_linker: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, graph: "", graph_to: "", prefix: "", traditional: false, stack_usage: false, limits: raw no_limits(), measures: false, functions_apart: false, data_apart: false, zeros_written: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", low: false, musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", intel: false, keep: "", counted: false, for_linker: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, graph: "", graph_to: "", prefix: "", traditional: false, stack_usage: false, limits: raw no_limits(), measures: false, functions_apart: false, data_apart: false, records: false, asked: "", frame_sizes: false, zeros_written: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", low: false, musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

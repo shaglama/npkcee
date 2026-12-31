@@ -791,6 +791,7 @@ func:directive = Token(Session->:s, Token:hash) never fails {
     Fence:guard = s.now.guard;
     if (guard == Fence.Start || guard == Fence.Closed) { s.now.guard = Fence.No; }
     int64:begins = t.at;
+    string:told = "";                                       // what -E says of it, where that isn't as it was written
     if (s.now.file.i != 0i64) { drop tell_old_directive(s, w, hash, t); }
     pick (w) {
         (Word.Define)  { drop define(s); },
@@ -859,7 +860,18 @@ func:directive = Token(Session->:s, Token:hash) never fails {
             s.now.bol = true;
             pass made;
         },
-        (Word.Ident) { drop tell_extension(s, hash.loc, PP + 67i64, "only GNU C has #ident"); drop finish_line(s); },
+        (Word.Ident) {
+            drop tell_extension(s, hash.loc, PP + 67i64, "only GNU C has #ident");
+            Token:said = raw lex(s);
+            if (said.kind == Tok.Ident) {                               // a macro can say it
+                s.unread = said;
+                s.has_unread = true;
+                said = raw pp_next(s);
+                if (said.kind == Tok.Str) { told = "ident " + raw spelling(s, said); }
+            }
+            if (said.kind == Tok.Str && s.text[said.at] == 34u8) { drop list_push(@s.idents, raw name_of(s, raw name_in_quotes(s, said)) + ""); }
+            if (said.kind != Tok.Newline) { drop finish_line(s); }
+        },
         (*) {
             if (s.opt.assembly) { drop finish_line(s); }
             else if (t.kind == Tok.Number) { drop line(s, t, true); }
@@ -870,9 +882,10 @@ func:directive = Token(Session->:s, Token:hash) never fails {
         }
     }
     s.in_directive = false;
-    if (s.opt.keep_defines && s.opt.keep_pragmas && (w == Word.Define || w == Word.Undef) && s.now.file.i != 0i64) {
+    if (s.opt.keep_pragmas && (w == Word.Ident || s.opt.keep_defines && (w == Word.Define || w == Word.Undef)) && s.now.file.i != 0i64) {
         s.now.bol = true;
-        Token:whole = raw pragma_line(begins, s.now.pos - begins, hash.loc);
+        if (told.len > 0i64) { begins = s.text.count; drop add_text(s, told); }
+        Token:whole = raw pragma_line(begins, is (told.len > 0i64) : told.len : s.now.pos - begins, hash.loc);
         whole.flags = AT_BOL | STRINGIFY;               // which says that it isn't a pragma
         pass whole;
     }

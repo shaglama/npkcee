@@ -448,6 +448,15 @@ for compiler in NPKCEE, "gcc":
     shutil.rmtree(folder)
 
 
+# What only GNU's assembler takes: npkcee says how it gets there.
+folder = fresh()
+with open(folder + "/wide.c", "w") as f: f.write('int f(void) { asm(".string16 \\"a\\""); return 1; }\n')
+with open(folder + "/told.c", "w") as f: f.write('__attribute__((error("never"))) void no(void); void g(void) { no(); }\n')
+alone, with_gnu, other = (run(folder, NPKCEE, "-c", *words) for words in (["wide.c"], ["-fno-integrated-as", "wide.c"], ["told.c"]))
+check("an asm that only GNU's assembler takes", alone[0] == 1 and "-fno-integrated-as" in alone[2] and with_gnu[0] == 0 and other[0] == 1 and "-fno-integrated-as" not in other[2], f"{alone} {with_gnu} {other}")
+shutil.rmtree(folder)
+
+
 # Who can read and write what's made, as GCC has it: what the umask leaves. With 002, others in the group can write to it.
 MADE = "-c -MMD -o a.o a.c", "-c start.S", "-S a.c", "-E -o a.i a.c", "-E -P -o a.txt a.c", "-E -o start.i start.S", "-E -dM -o macros a.c", "-MM -MF rule a.c", "-MM -o rule.2 a.c", "-MM -MMD -o none a.c", "-c -Wp,-MD,rule.3 -o b.o a.c", "-o prog a.c o.c", "-shared -fPIC -o lib.so o.c", "-r -o both.o o.o"
 for umask in "000", "002", "022", "027", "077":

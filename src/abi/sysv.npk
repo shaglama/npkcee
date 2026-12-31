@@ -239,7 +239,7 @@ pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
         if (m < 32i64) { h.ext = is (raw is_unsigned(s, ty)) : 1i64 : 2i64; }
         pass h;
     }
-    if (returned && !cplx && s.opt.all_in_memory) { h.way = Way.Memory; pass h; }
+    if (returned && !cplx && s.opt.all_in_memory && h.size > 0i64) { h.way = Way.Memory; pass h; }
     if (cplx && returned && raw kind_of(s, raw elem_of(s, ty)) == TKind.LDouble) {
         // A long double's two parts come back in the x87's two top registers, and are passed on the stack.
         h.way = Way.Pieces;

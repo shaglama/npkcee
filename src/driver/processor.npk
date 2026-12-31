@@ -375,6 +375,9 @@ pub func:rarer_macros = string(int64:has) never fails {
     pass t;
 };
 
+// What LLVM is to know of them after all: it uses this one of its own accord.
+pub func:rarer_features = string(int64:has) never fails { pass is (raw has_fma4(has)) : "+fma4," : ""; };
+
 // The macros, by their numbers here: first that of each set, and then those that come with one of them.
 fixed string:CAPITALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
 fixed string[7]:MORE = [ "__EVEX512__", "__EVEX256__", "__FP_FAST_FMA", "__FP_FAST_FMAF", "__FP_FAST_FMAF32", "__FP_FAST_FMAF64", "__FP_FAST_FMAF32x" ];
@@ -397,12 +400,14 @@ func:as_macro = string(string:name) never fails {
     pass t + "__";
 };
 
-// Is it there on a processor that has these?
-pub func:has_macro = bool(int64:has, int64:i) never fails {
+func:has_fma4 = bool(int64:rarer) never fails { pass (rarer >> (raw rarer_called("fma4")) & 1i64) != 0i64; };
+
+// Is it there on a processor that has these, and of the rarer ones those? Both FMA and FMA4 have a * b + c in one step.
+pub func:has_macro = bool(int64:has, int64:rarer, int64:i) never fails {
     if (i < SET_COUNT) { pass (has >> i & 1i64) != 0i64; }
     if (i == SET_COUNT) { pass (has & CPU_AVX512) != 0i64; }
     if (i == SET_COUNT + 1i64) { pass (has & VL) != 0i64; }
-    pass (has & (FMA | CPU_AVX512)) != 0i64;
+    pass (has & (FMA | CPU_AVX512)) != 0i64 || raw has_fma4(rarer);
 };
 
 // All of them.

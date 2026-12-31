@@ -276,7 +276,7 @@ func:local = NIL(Session->:s, Stmt:st) never fails {
     bool:is_plain = raw is_scalar(s, d.ty) || raw is_vector(s, d.ty) || raw is_bad(d.ty) || raw is_record(s, d.ty) || raw is_array(s, d.ty) || raw is_complex(s, d.ty);
     if (is_new && is_plain && d.cleanup.i == 0i64) { drop list_push(@s.cir.births, Birth{ before: s.cir.ins.count, slot: slot }); }
     if (st.item != 0i64) {
-        Place:p = Place{ at: raw slot_address(s, slot), ty: raw unqual(d.ty), align: s.cir.slots[slot].align, width: 0i64, bit: 0i64 };
+        Place:p = Place{ at: raw slot_address(s, slot), ty: raw unqual(d.ty), align: s.cir.slots[slot].align, width: 0i64, bit: 0i64, cell: 0i64 };
         drop fill_place(s, p, st.item);
     }
     if (raw needs_undo(s, st.n)) { s.cir.undo_now = s.decls[st.n].body; }

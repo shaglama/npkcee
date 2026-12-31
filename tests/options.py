@@ -15,6 +15,8 @@ Functions: which of them have a frame pointer, a canary, a call of mcount and a 
 Files: what -H shows, and which mixes of -MF, -MT and -MP make sense.
 
 Programs: 16 bytes at once, 6 GB of arrays, and what gprof counts.
+
+Options that hardly anybody asks for: what stays in the file with -fkeep-static-functions, how structs come back with -fpcc-struct-return, and their like.
 """
 import os, random, re, shutil, struct, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
@@ -53,7 +55,7 @@ FLAGS = [s for s in SETS if s not in ("xsave", "vaes", "avx512dq", "avx512vp2int
 ABOUT_MACROS = ["-undef", "-undef -std=c99", "-undef -std=c23", "-std=c99", "-ansi", "-std=gnu89", "-std=gnu99", "-std=c11", "-std=c23", "-std=gnu23", "-ffreestanding", "-fno-hosted", "-ffreestanding -fhosted", "-fno-freestanding -ffreestanding", "-nostdinc",
     "-frounding-math", "-fno-asynchronous-unwind-tables", "-fno-asynchronous-unwind-tables -fno-dwarf2-cfi-asm", "-fno-asynchronous-unwind-tables -g", "-fno-asynchronous-unwind-tables -funwind-tables", "-fno-dwarf2-cfi-asm", "-fcf-protection=branch", "-fcf-protection=full",
     "-O2", "-Os", "-fpic", "-fPIC", "-fpie", "-fPIE", "-fno-pie", "-fpie -fPIC", "-fstack-protector", "-fstack-protector-strong", "-fstack-protector-all", "-fstack-protector-explicit", "-fstack-protector-explicit -fstack-protector", "-fstack-protector-all -fno-stack-protector",
-    "-mcmodel=small", "-mcmodel=medium", "-mcmodel=large", "-mcmodel=kernel -fno-pie", "-funsigned-char", "-fshort-enums", "-fshort-wchar", "-fsingle-precision-constant", "-fgnu89-inline", "-pthread", "-fwrapv", "-ftrapv", "-g3", "-pg", "-fpack-struct", "-malign-double"]
+    "-mcmodel=small", "-mcmodel=medium", "-mcmodel=large", "-mcmodel=kernel -fno-pie", "-funsigned-char", "-fshort-enums", "-fshort-wchar", "-fsingle-precision-constant", "-fgnu89-inline", "-pthread", "-fwrapv", "-ftrapv", "-g3", "-pg", "-fpack-struct", "-malign-double", "-fsignaling-nans", "-fsignaling-nans -fno-signaling-nans", "-mgeneral-regs-only", "-mno-sse -mno-80387", "-mfma4", "-mxop", "-march=bdver1"]
 
 
 def macros(cc, options, folder):
@@ -426,10 +428,123 @@ def left_alone(cc, options, folder):
             "uses": bool(re.search(r"callq?\s+\*?seen", f["uses"])), "aligned": sorted(set(re.findall(r"\.p2align\s+(\d+)", text)))[-1:] if any("align" in o for o in options) else ""}
 
 
+# --- options that hardly anybody asks for ------------------------------------------------------------------------------
+
+# What a struct takes with -m32, where a double or a long long isn't aligned to its size.
+EIGHT = """struct s1 { char c; double d; }; struct s2 { char c; long long l; }; struct s3 { char c; long double l; }; struct s4 { char c; int i; }; union u { char c; double d; }; struct s5 { int i; union u u; double a[2]; };
+struct __attribute__((packed)) s6 { char c; double d; }; struct s7 { char c; _Complex double d; }; struct s8 { char c; int i : 3; long long l : 40; }; typedef double few __attribute__((aligned(4))); struct s9 { int i; few d; };
+#define TWO(t) sizeof(struct t), _Alignof(struct t)
+__attribute__((section("numbers"))) int all_of_them[] = { TWO(s1), TWO(s2), TWO(s3), TWO(s4), TWO(s5), TWO(s6), TWO(s7), TWO(s8), TWO(s9), __alignof__(double), __alignof__(long long), __alignof__(long double) };
+"""
+# Volatile bit-fields, which are read and written in as many bytes as their type has.
+WHOLE = """struct a { volatile unsigned x : 8; volatile unsigned y : 8, z : 3; }; struct b { volatile short x : 3, y : 9; volatile long l : 40; int k : 5; }; struct c { char c; volatile int i : 7; };
+int a1(struct a *p) { return p->y; } int a2(struct a *p) { return p->z; } void a3(struct a *p) { p->y = 3; } int b1(struct b *p) { return p->y; } long b2(struct b *p) { return p->l; }
+void b3(struct b *p) { p->x = 1; } int b4(volatile struct b *p) { return p->k; } int c1(struct c *p) { return p->i; }
+"""
+UNUSED = """static int never = 3; static const int fixed = 4; static int zeros[4]; static int f(void) { static int inside = 5; return inside++; } static inline int g(void) { return 2; } inline int c99(void) { return 3; } extern int there; static int h(int);
+int main(void) { static int in_main = 6; static const int fixed_too = 7; return 0; }
+"""
+GIVEN = """struct s { int a; }; struct s f(int a) { struct s r = { a }; return r; } union u { long l; }; union u g(int a) { union u r = { a }; return r; } _Complex float c(float a) { return a; } _Complex double cd(double a) { return a; }
+struct d { double a, b; } i(void) { struct d x = { 1, 2 }; return x; } long double ld(void) { return 1; } __int128 q(void) { return 1; } typedef int v4 __attribute__((vector_size(16))); v4 v(void) { return (v4) { 1 }; }
+struct s __attribute__((ms_abi)) m(int a) { struct s r = { a }; return r; } struct big { long a[4]; } b(void) { struct big r = { }; return r; }
+struct e { } h(int a) { struct e x; return x; } struct e __attribute__((ms_abi)) mh(int a) { struct e x; return x; } struct a { int k[1]; } arr(int a) { return (struct a) { { a } }; } struct ee { struct e a, b; } two(int a) { struct ee x; return x; }
+"""
+MARKED = """void a(void) { } __attribute__((cf_check)) void b(void) { } void c(void (*p)(void)) { p(); a(); } static void d(void) { } void (*pd)(void) = d; __attribute__((nocf_check)) void e(void) { } static __attribute__((cf_check)) void f(void) { } void (*pf)(void) = f;
+"""
+SIGNED = """#define ONE "one"
+#ident "mine"
+#pragma ident "other"
+#ident ONE
+int a;
+"""
+FAR = """extern int there; int here = 4; extern _Thread_local int own; int get(void) { return there; } int *address(void) { return &there; } int near(void) { return here; } void put(int a) { there = a; } int owned(void) { return own; }
+int first(int a) { return a; } int second(int a) { return a + 1; } int main(void) { return 0; }
+"""
+JUMPS = """int two(int (*p)(int), int k) { return p(k) + 1; } int at(int *p, int i) { return i < 4 ? p[p[i]] : 0; }
+"""
+# What calls `aligned` has the stack 8 bytes off.
+CROOKED = r"""#include <stdio.h>
+#include <string.h>
+__attribute__((noinline)) int aligned(void) { _Alignas(16) char b[16]; void *volatile p = b; memset(p, 1, 16); return (long) p % 16 + b[3]; }
+int crooked(void); __asm__(".text\ncrooked: subq $16, %rsp\n call aligned\n addq $16, %rsp\n ret\n");
+int main(void) { printf("%d %d\n", aligned(), crooked()); }
+"""
+SELDOM = {"eight.c": EIGHT, "whole.c": WHOLE, "unused.c": UNUSED, "given.c": GIVEN, "marked.c": MARKED, "signed.c": SIGNED, "far.c": FAR, "jumps.c": JUMPS, "crooked.c": CROOKED}
+
+
+def made(cc, options, name, folder, *how):
+    """The object file, or with -S the assembly, of the program `name`."""
+    out = f"{folder}/{name}.{'n' if cc == NPKCEE else 'g'}{abs(hash((*options, *how)))}"
+    r = run(cc, ["-w", *options, *(how or ["-c"]), name, "-o", out], folder)
+    return out if r.returncode == 0 else sys.exit(f"{cc} {options} {name}: {r.stderr}")
+
+
+def bodies(cc, options, name, folder):
+    with open(made(cc, options, name, folder, "-S")) as f: return re.findall(r"^(\w+):(.*?)^\s*\.size", f.read(), re.M | re.S)
+
+
+def read(what, *options): return subprocess.run([what, *options], capture_output=True, text=True, errors="replace").stdout
+
+
+def bounds(cc, options, folder):
+    o = made(cc, ["-m32", *options], "eight.c", folder)
+    subprocess.run(["objcopy", "-O", "binary", "-j", "numbers", o, o + ".n"], check=True)
+    with open(o + ".n", "rb") as f: return [n for n, in struct.iter_unpack("<i", f.read())]
+
+
+# Where each function reads and writes, and how many bytes.
+def widths(cc, options, folder):
+    size = lambda word: {"b": 1, "w": 2, "l": 4, "q": 8}[re.sub(r"^mov[sz]([bwl])[wlq]$", r"\1", word)[-1]]
+    return {f: sorted({(int(at or 0), size(word)) for word, at in re.findall(r"^\s+(\w+)\s[^\n]*?(\d*)\(%rdi\)", body, re.M)}) for f, body in bodies(cc, options, "whole.c", folder)}
+
+
+def names_left(cc, options, folder): return sorted(re.sub(r"\.\d+$", "", l[17:]) for l in read("nm", made(cc, options, "unused.c", folder)).splitlines())
+
+
+# Which functions give back the address that they were told to write to.
+def by_memory(cc, options, folder): return [f for f, body in bodies(cc, options, "given.c", folder) if re.search(r"movq\s+%r(di|cx), %rax", body)]
+
+
+def marks(cc, options, folder): return sorted(f for f, body in bodies(cc, options, "marked.c", folder) if "endbr64" in body)
+
+
+def signs(cc, options, folder):
+    said = re.findall(r"\]  (.*)", read("readelf", "-p", ".comment", made(cc, options, "signed.c", folder)))
+    return sorted(l for l in said if not re.match("GCC|npkcee", l)), len(said), [l for l in run(cc, ["-E", *options, "signed.c"], folder).stdout.splitlines() if "ident" in l]
+
+
+def far(cc, options, folder):
+    o = made(cc, options, "far.c", folder)
+    return sorted(set(re.findall(r"GOTPC\S*\s+(there|here)", read("objdump", "-dr", o)))), re.findall(r"Properties:.*", read("readelf", "-n", o))
+
+
+# If every function begins where the option says, and if the file says how it was made.
+def begins(cc, options, folder):
+    o = made(cc, options, "far.c", folder)
+    return all(int(l[:16], 16) % 64 == 0 for l in read("nm", o).splitlines() if " T " in l), "-fmin-function-alignment=64" in read("readelf", "-p", ".GCC.command.line", o)
+
+
+# The same as Clang's: what stands between a jump and where it goes, and between a read and what's made of it.
+def fences(cc, options, folder):
+    return [(f, sorted(re.findall(r"lfence|__\w+_r11|\borq\b", body))) for f, body in bodies("clang-20" if cc == "gcc" else cc, options, "jumps.c", folder)]
+
+
+def kept_like_clang(cc, options, folder): return sorted(re.sub(r"^(. )?\w+\.(?=[a-z])", r"\1", re.sub(r"\.\d+$", "", l)) for l in names_left("clang-20" if cc == "gcc" else cc, options, folder))
+
+
+ABOUT_SELDOM = [(bounds, ["", "-malign-double", "-malign-double -mno-align-double", "-m96bit-long-double"]), (widths, ["-O1 -fstrict-volatile-bitfields"]),
+    (names_left, ["-O2", "-O2 -fkeep-static-functions", "-O2 -fkeep-inline-functions", "-O2 -fkeep-static-functions -fkeep-inline-functions"]),
+    (by_memory, ["-O1", "-O1 -fpcc-struct-return", "-O1 -fno-reg-struct-return", "-O1 -fpcc-struct-return -freg-struct-return"]), (marks, ["-O1 -fcf-protection -mmanual-endbr", "-O1 -fcf-protection=branch -mmanual-endbr", "-O1 -mmanual-endbr"]),
+    (signs, ["", "-fno-ident", "-fno-ident -fident"]), (far, ["-O1 -fno-pie", "-O1 -fno-pie -mno-direct-extern-access", "-O1 -fPIE -mno-direct-extern-access", "-O1 -fno-pie -mno-direct-extern-access -mdirect-extern-access"]),
+    (begins, ["-Os -fmin-function-alignment=64", "-Os -fmin-function-alignment=64 -frecord-gcc-switches"]),
+    (fences, ["-O2 -mretpoline", "-O2 -mretpoline -mretpoline-external-thunk", "-O2 -mretpoline -mno-retpoline", "-O2 -mlvi-cfi", "-O2 -mlvi-hardening", "-O2 -mlvi-hardening -mno-lvi-hardening", "-O2 -mseses", "-O2 -mspeculative-load-hardening"]),
+    (kept_like_clang, ["-O0 -femit-all-decls", "-O2 -fkeep-persistent-storage-variables", "-O2 -fkeep-static-consts"])]
+
+
 # What npkcee refuses of all that GCC's own list has: it's for another machine, or would change what a program does.
 REFUSED = re.compile(r"""--(include-barrier|target-help|help)|-(A|J|fada-|fchecking|fcilkplus|fgimple
     |fgnu-tm|fhardcfr|fharden-control|fhelp|fleading-underscore|fopenacc|fpath-coverage|fno-preprocessed|fprofile-info|fprofile-report|fsanitize-sections|fsearch-include-path|fsplit-stack
-    |fsso-struct|fstack-limit|fstrub|ftarget-help|fversion|fvtv|gbtf|gctf|gprune-btf|gcoff|iplugindir|m16|m32|mx32|mandroid|mbionic|mforce-indirect-call|mlong-double-|mms-bitfields|mmusl|mnop-mcount|mrecord-
+    |fsso-struct|fstack-limit|fstrub|ftarget-help|fversion|fvtv|gbtf|gctf|gprune-btf|gcoff|iplugindir|m16|m32|mx32|mandroid|mbionic|mforce-indirect-call|mlong-double-|mms-bitfields|mmusl|mnop-mcount|mrecord-|mneeded
     |msseregparm|mstack-arg-probe|muclibc|remap|dletters|fcall-saved|fcall-used|ffixed|fhandle-|fno-handle-|mdump-tune|msse5|fcheck-pointer-bounds|mintel-syntax|mno-intel-syntax|masm=intel|mabi=ms)""", re.X)
 
 
@@ -464,7 +579,7 @@ def main():
         if not (re.search("avx10|diamond", " ".join(m)) and "-mno-avx" in " ".join(m)): mixes.append(m)
     with tempfile.TemporaryDirectory(prefix="npkcee-options-") as folder:
         folder = keep or folder
-        for name, text in {**HEADERS, "sizes.c": SIZES, "functions.c": FUNCTIONS, "at_once.c": AT_ONCE, "large.c": LARGE, "counted.c": COUNTED, "signs.c": SIGNS, "stacks.c": STACKS, "notes.c": NOTES, "intel.c": INTEL, "wide.c": LONG_DOUBLES, "powers.c": POWERS, "padded.c": PADDED, "apart.c": APART, "fast.c": FAST, "kept.c": KEPT, "one.c": "int x;\n", **{f"name{i}.c": t + "\n" for i, t in enumerate(NAMES)}}.items():
+        for name, text in {**HEADERS, "sizes.c": SIZES, "functions.c": FUNCTIONS, "at_once.c": AT_ONCE, "large.c": LARGE, "counted.c": COUNTED, "signs.c": SIGNS, "stacks.c": STACKS, "notes.c": NOTES, "intel.c": INTEL, "wide.c": LONG_DOUBLES, "powers.c": POWERS, "padded.c": PADDED, "apart.c": APART, "fast.c": FAST, "kept.c": KEPT, **SELDOM, "one.c": "int x;\n", **{f"name{i}.c": t + "\n" for i, t in enumerate(NAMES)}}.items():
             os.makedirs(os.path.dirname(f"{folder}/{name}"), exist_ok=True)
             open(f"{folder}/{name}", "w").write(text)
         jobs = [(here, m, folder) if "-march=native" in m else (beside, "instructions", folder, m, instructions) for m in mixes] + [(changed_macros, o.split(), folder) for o in ABOUT_MACROS]
@@ -489,6 +604,7 @@ def main():
                                                                              "-O2 -fno-math-errno", "-Ofast -mavx2 -mfma", "-O3 -fcx-limited-range")]
         jobs += [(beside, "kept.c", folder, o.split(), left_alone) for o in ("-O2", "-O2 -fno-inline", "-O2 -fno-jump-tables", "-O2 -fno-optimize-sibling-calls", "-O2 -falign-functions=64", "-O2 -falign-functions=32:20",
                                                                            "-O2 -fPIC -fsemantic-interposition", "-O2 -fPIC -fno-semantic-interposition")]
+        jobs += [(beside, ask.__name__, folder, o.split(), ask) for ask, all_of_them in ABOUT_SELDOM for o in all_of_them] + [(beside, "crooked.c", folder, o.split(), ran("crooked.c")) for o in ("-O2 -mincoming-stack-boundary=3", "-O0 -mincoming-stack-boundary=3")]
         change("gcc", [], folder); change(NPKCEE, [], folder)
         with ThreadPoolExecutor(max(2, min(6, os.cpu_count() // 2))) as pool:
             for job in [pool.submit(*j) for j in jobs]: job.result()

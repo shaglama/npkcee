@@ -18,7 +18,7 @@ fixed int64:HASH_SLOTS = 1024i64;
 
 // With -m32 nothing but SSE's numbers is aligned to more than 4 bytes, as the ABI for the i386 has it.
 func:basic = NIL(Session->:s, TKind:k, int64:size, bool:uns) never fails {
-    bool:low = s.opt.bits == 32i64 && (size == 8i64 && k != TKind.Dec64 || size == 12i64);
+    bool:low = s.opt.bits == 32i64 && (size == 8i64 && k != TKind.Dec64 && !s.opt.double_eight || size == 12i64);
     drop list_push(@s.types, TypeDesc{
         kind: k, elem: NO_QT, len: 0i64, rec: NO_RECORD, size: size, align: is (low) : 4i64 : (is (size > 0i64) : size : 1i64),
         complete: size > 0i64, uns: uns, proto: Proto.Fixed, first: 0i64, count: 0i64, next: 0i64, vla: NO_DECL, depth: 0i64 });

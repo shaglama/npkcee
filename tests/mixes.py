@@ -38,8 +38,13 @@ CHOICES = [
     ["-frounding-math", "-ftrapping-math", "-ffp-contract=off", "-fmath-errno", "-fno-math-errno"],
     ["-fvisibility=hidden", "-fvisibility=protected", "-ftls-model=initial-exec", "-fcommon", "-fno-common"],
     ["-fsanitize=address", "-fsanitize=undefined", "-fsanitize=thread", "-fsanitize=leak", "-fsanitize=undefined -fsanitize-undefined-trap-on-error", "-fsanitize-coverage=trace-pc -DCOVERED"],
+    ["-mretpoline", "-mlvi-cfi", "-mlvi-hardening", "-mseses", "-mspeculative-load-hardening", "-mbranches-within-32B-boundaries"],
+    ["-fkeep-static-functions -fkeep-inline-functions", "-fkeep-static-consts", "-femit-all-decls", "-fkeep-persistent-storage-variables", "-fmin-function-alignment=32", "-frecord-gcc-switches", "-fno-ident"],
+    ["-mincoming-stack-boundary=3", "-mno-tls-direct-seg-refs", "-mno-direct-extern-access", "-fstrict-volatile-bitfields"],
     ["-flto", "-fuse-ld=bfd", "-Wl,-z,now", "-Wl,--as-needed", "-s"],
 ]
+# Only Clang has these, so GCC does without them.
+CLANGS = {"-mretpoline", "-mlvi-cfi", "-mlvi-hardening", "-mseses", "-mspeculative-load-hardening", "-mbranches-within-32B-boundaries", "-femit-all-decls", "-fkeep-persistent-storage-variables"}
 HOOKS = """void __attribute__((no_instrument_function)) __cyg_profile_func_enter(void *a, void *b) { }
 void __attribute__((no_instrument_function)) __cyg_profile_func_exit(void *a, void *b) { }
 """
@@ -95,7 +100,7 @@ def one(path, own, wanted, mix, folder):
     code, said, err = build_and_run(ROOT + "/build/npkcee", path, options, folder)
     if code == 0 and (wanted is None or said == wanted.split(b"\n--stderr--\n")[0]): return ""
     what = f"{code}, {err[:300] if code else ''}" if code else "prints something else"
-    code, said, err = build_and_run("gcc", path, options, folder)
+    code, said, err = build_and_run("gcc", path, [o for o in options if o not in CLANGS], folder)
     also = "and GCC's goes" if code == 0 and (wanted is None or said == wanted.split(b"\n--stderr--\n")[0]) else "GCC's doesn't go either"
     return f"{also}: {os.path.relpath(path, ROOT)} {' '.join(options)}: {what}"
 

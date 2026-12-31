@@ -210,6 +210,7 @@ pub struct:Options = {
     bool:no_errno;              // -fno-math-errno: the library's functions don't set it
     bool:no_trap;               // -fno-trapping-math
     bool:rounds_too;            // -frounding-math itself
+    bool:signals;               // -fsignaling-nans: a sum with one of those stops the program or leaves a sign, so none is left out or worked out early
     bool:asks_traps;            // -ftrapping-math itself: a sum that nobody needs may not stop the program, or leave a sign that there was one
     bool:unsafe;                // -funsafe-math-optimizations itself, for a macro
     bool:limited;               // -fcx-limited-range: products and quotients of complex numbers by the simple rule
@@ -263,6 +264,15 @@ pub struct:Options = {
     bool:swapped;               // -fsso-struct=big-endian: every struct has its numbers with the highest byte first, unless it says otherwise
     int64:pack;                 // -fpack-struct=N: that's as if a #pragma pack(N) came first
     int64:asm_words;            // are `asm` and `typeof` more than names? 1 for -fasm, 2 for -fno-asm, and 0 as -std= has it
+    bool:far_externs;           // -mno-direct-extern-access: what's in another file can be in a library, and is only reached by a table
+    bool:notes_far;             // and the linker hears of it
+    bool:strict_fields;         // -fstrict-volatile-bitfields
+    int64:keeps;                // what stays in the file without any use: 1 for static functions, 2 for those that are inline too, 4 for constants, 8 for every variable
+    int64:align_least;          // -fmin-function-alignment=, or 0
+    bool:marked_by_hand;        // -mmanual-endbr
+    bool:no_ident;              // -fno-ident: the file doesn't say who made it
+    bool:double_eight;          // -malign-double: with -m32, numbers of 8 bytes are aligned to that
+    string:command_line;        // for -frecord-gcc-switches
     bool:realigns;              // -mstackrealign: a function doesn't rely on how the stack is aligned where it's called
     string:counts;              // -pg: what each function calls first, as an attribute of LLVM's
     string:frames;              // which functions have a frame pointer: all, non-leaf or none
@@ -296,6 +306,7 @@ pub struct:Session = {
     int64:extent;               // where the values of the last initializer end
     bool:defect;                // the mistake is in npkcee
     bool:big_atomics;           // something needs libatomic's functions for any size
+    List<string>:idents;        // what each `#ident "..."` has
     bool:uses_heap;             // libgcc's functions for -ftrampoline-impl=heap are called
     bool:runs_stack;            // instructions on the stack are run: see lower/nested.npk
     bool:unwinds;               // a function has something to undo when a call in it doesn't come back
@@ -553,7 +564,7 @@ pub func:new_options = Options() never fails {
     pass Options{
         llvm_cpu: "x86-64", bits: 64i64, code16: false, calls: 0i64, small_back: false, std: 17i64, gnu: true, assembly: false, preprocessed: false, traditional: false, only_directives: false, trigraphs: false, freestanding: false, no_headers: false, nameless: false, cpu: 0i64, no_tables: false, exceptions: false, no_cfi: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), comment_level: 3i64, aliases: 0i64, goes_far: false, most_room: -1i64, most_alloca: -1i64, most_vla: -1i64, most_size: -1i64, at_end: 0i64, at_start: 0i64, tab: 8i64, bidi_off: false, bidi_any: false, bidi_numbers: false, const_strings: false, of_system: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, small_pic: false, optimize: false,
-        data_apart: false, zeros_written: false, conditions: false, hardened: 0i64, watched_once: false, graph: false, graph_objects: false, prototypes: false, wrapv: false, trapv: false, openmp: false, openacc: false, openmp_simd: false, heap_ways: false, ms_calls: false, intel: false, gnuc: "15.2.0", ms_layout: false, swapped: false, long_double: 80i64, c94: false, c89: false, gnu_inline: false, hides: false, protects_names: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, files_in: Charset.Utf8, strings_in: Charset.Utf8, strings_named: "UTF-8", bits_unsigned: false, comments: false, no_sse: false, no_sse2: false, no_x87: false, model: "", tuned: "", rarer: 3i64, features: "", more_words: "", more_flags: raw list_init::<string>(2i64), thunk: false, returns_by: 0i64, padded: 0i64, padded_before: 0i64, no_dollars: false, all_in_memory: false, null_is_place: false, pedantic_errors: false, no_plt: false, tls_model: 0i64, fast: 0i64, fused: 0i64, no_errno: false, no_trap: false, rounds_too: false, asks_traps: false, unsafe: false, limited: false, never_inline: false, align_functions: 0i64, interposed: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, gcov: "", notes_to: "", counts_to: "", gcov_atomic: false, watched: "", unwatched: "", unwatched_files: "", sanitize: 0i64, goes_on: 0i64, traps: 0i64, minimal: false, scopes: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
+        data_apart: false, zeros_written: false, far_externs: false, notes_far: false, strict_fields: false, keeps: 0i64, align_least: 0i64, marked_by_hand: false, no_ident: false, double_eight: false, command_line: "", conditions: false, hardened: 0i64, watched_once: false, graph: false, graph_objects: false, prototypes: false, wrapv: false, trapv: false, openmp: false, openacc: false, openmp_simd: false, heap_ways: false, ms_calls: false, intel: false, gnuc: "15.2.0", ms_layout: false, swapped: false, long_double: 80i64, c94: false, c89: false, gnu_inline: false, hides: false, protects_names: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, files_in: Charset.Utf8, strings_in: Charset.Utf8, strings_named: "UTF-8", bits_unsigned: false, comments: false, no_sse: false, no_sse2: false, no_x87: false, model: "", tuned: "", rarer: 3i64, features: "", more_words: "", more_flags: raw list_init::<string>(2i64), thunk: false, returns_by: 0i64, padded: 0i64, padded_before: 0i64, no_dollars: false, all_in_memory: false, null_is_place: false, pedantic_errors: false, no_plt: false, tls_model: 0i64, fast: 0i64, fused: 0i64, no_errno: false, no_trap: false, rounds_too: false, signals: false, asks_traps: false, unsafe: false, limited: false, never_inline: false, align_functions: 0i64, interposed: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, gcov: "", notes_to: "", counts_to: "", gcov_atomic: false, watched: "", unwatched: "", unwatched_files: "", sanitize: 0i64, goes_on: 0i64, traps: 0i64, minimal: false, scopes: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
     };
 };
 
@@ -585,7 +596,7 @@ pub func:blank_tree = Tree(int64:of, StmtId:body) never fails {
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
-        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, has_names: false, own_names: raw list_init::<int64>(1i64), alone: -1i64, endless: false, broken_output: false, defect: false, inlines: false, careful_registers: false, big_atomics: false, unwinds: false, runs_stack: false, uses_heap: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, has_names: false, own_names: raw list_init::<int64>(1i64), alone: -1i64, endless: false, broken_output: false, defect: false, inlines: false, careful_registers: false, big_atomics: false, unwinds: false, runs_stack: false, idents: raw list_init::<string>(1i64), uses_heap: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64), embedded: raw list_init::<Embedded>(4i64),
         lines: raw list_init::<int64>(16384i64), trigraphs: raw list_init::<Trigraph>(4i64), roots: raw list_init::<Root>(8i64),
