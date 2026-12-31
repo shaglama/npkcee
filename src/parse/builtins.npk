@@ -336,7 +336,7 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     }
     string[10]:whole = [ "iceil", "ifloor", "irint", "iround", "lceil", "lfloor", "llceil", "llfloor", "", "" ];
     for (int64:i in 0i64...8i64) { drop name_it(s, whole[i] + "", Builtin.ToWhole); drop name_it(s, whole[i] + "f", Builtin.ToWhole); drop name_it(s, whole[i] + "l", Builtin.ToWhole); }
-    drop name_it(s, "bswap128", Builtin.Bswap128); drop name_it(s, "speculation_safe_value", Builtin.SafeValue); drop name_it(s, "assoc_barrier", Builtin.KeptApart);
+    drop name_it(s, "bswap128", Builtin.Bswap128); drop name_it(s, "speculation_safe_value", Builtin.SafeValue); drop name_it(s, "speculation_safe_value_ptr", Builtin.SafeValue); drop name_it(s, "assoc_barrier", Builtin.KeptApart);
     drop name_it(s, "assume", Builtin.Assume); drop name_it(s, "clear_padding", Builtin.ClearPadding); drop name_it(s, "counted_by_ref", Builtin.CountedByRef);
     drop name_it(s, "alloca_with_align_and_max", Builtin.AllocaLimited); drop name_it(s, "stack_address", Builtin.StackAddress);
     drop library(s, "memcpy", "ppPz"); drop library(s, "memmove", "ppPz"); drop library(s, "memset", "ppiz"); drop library(s, "memcmp", "iPPz");
@@ -705,12 +705,33 @@ func:swap_bytes = ExprId(Session->:s, List<ExprId>->:args, TypeId:of, Loc:loc) {
     pass raw call_builtin(s, Builtin.Bswap64, args, raw plain(of), of, loc);
 };
 
-func:not_a_number = ExprId(Session->:s, List<ExprId>->:args, TypeId:ty, bool:quiet, Loc:loc) {
+// __builtin_nan with digits that are only known later, or with a string that has something else in it: the library's function reads that. It has none for
+// `nans` and for _Float16, and then the linker says so, as with GCC and Clang.
+func:nan_of_library = ExprId(Session->:s, SymId:name, List<ExprId>->:args, TypeId:ty, Loc:loc) never fails {
+    QT:text = raw pointer_to(s, QT{ t: T_CHAR, q: Q_CONST });
+    drop converted(s, args, 0i64, text);
+    string:word = raw name_of(s, name);
+    string:there = (string_slice(word, 10i64, word.len) ?| "") + "";
+    if (raw there.eq("nanq")) { there = "nanf128" + ""; }
+    Decl:d = BLANK_DECL;
+    d.kind = DKind.Func;
+    d.name = raw intern(s, there);
+    drop list_push(@s.params, text);
+    d.ty = raw function_of(s, raw plain(ty), Proto.Fixed, 1i64);
+    d.loc = loc;
+    d.implied = true;
+    DeclId:f = s.syms[d.name.i].shared;
+    if (f.i == 0i64 || s.decls[f.i].kind != DKind.Func || (raw desc(s, s.decls[f.i].ty)).proto == Proto.Open) { f = raw declare_unseen(s, d); }
+    pass raw call_with(s, raw function_node(s, f, loc), args, loc);
+};
+
+func:not_a_number = ExprId(Session->:s, SymId:name, List<ExprId>->:args, TypeId:ty, bool:quiet, Loc:loc) {
     relay count_args(s, args, 1i64, 1i64, loc);
     Expr:a = s.exprs[(<-args)[0i64].i];
-    if (raw is_decimal(s, raw plain(ty))) { pass raw dec_expr(s, raw dec_nan(!quiet), raw plain(ty), loc); }
+    if (raw is_bad(a.ty)) { pass (<-args)[0i64]; }
+    if (a.op != EOp.AddrOf || s.exprs[a.a.i].op != EOp.Str) { pass raw nan_of_library(s, name, args, ty, loc); }
     Real:r = raw real_nan();
-    if (a.op == EOp.AddrOf && s.exprs[a.a.i].op == EOp.Str) {
+    {
         // Its digits are the low bits.
         StrLit:lit = s.strs[s.exprs[a.a.i].n];
         uint128:v = 0u128;
@@ -720,9 +741,10 @@ func:not_a_number = ExprId(Session->:s, List<ExprId>->:args, TypeId:ty, bool:qui
             if (i == 0i64 && c == 48u8) { base = 8u128; continue; }
             if (i == 1i64 && (c | 32u8) == 120u8) { base = 16u128; continue; }
             int64:d = is (c <= 57u8) : (c => int64) - 48i64 : ((c | 32u8) => int64) - 87i64;
-            if (d < 0i64 || d >= 16i64) { break; }
+            if (d < 0i64 || d >= (base =>! int64)) { pass raw nan_of_library(s, name, args, ty, loc); }
             v = v *% base +% (d =>! uint128);
         }
+        if (raw is_decimal(s, raw plain(ty))) { pass raw dec_expr(s, raw dec_nan(!quiet), raw plain(ty), loc); }
         TKind:k = raw kind_of(s, raw plain(ty));
         int64:p = is (k == TKind.Float) : 24i64 : (is (k == TKind.Double) : 53i64 : (is (k == TKind.Half) : 11i64 : (is (k == TKind.Brain) : 8i64 : (is (k == TKind.Quad) : 113i64 : 64i64))));
         v = v & ((1u128 << ((p - 2i64) =>! uint128)) - 1u128);
@@ -887,8 +909,20 @@ func:number_of = int128(Session->:s, ExprId:e) never fails {
     pass cut =>! int128;
 };
 
-func:with_overflow = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, Loc:loc) {
+func:with_overflow = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc:loc) {
     relay count_args(s, args, 3i64, 3i64, loc);
+    Builtin:which = b;
+    if (b == Builtin.AddTyped || b == Builtin.SubTyped || b == Builtin.MulTyped) {
+        // __builtin_saddl_overflow and its like are functions as others are: the name says that these are a long, and the last a pointer to one.
+        string:word = raw name_of(s, name);
+        bool:signed = word.ptr[10i64] == 115u8;
+        int64:longs = word.len - 23i64;                     // what's between __builtin_sadd and _overflow
+        TypeId:t = is (longs == 0i64) : (is (signed) : T_INT : T_UINT) : (is (longs == 1i64) : (is (signed) : T_LONG : T_ULONG) : (is (signed) : T_LLONG : T_ULLONG));
+        for (int64:i in 0i64...2i64) { drop converted(s, args, i, raw plain(t)); }
+        drop converted(s, args, 2i64, raw pointer_to(s, raw plain(t)));
+        for (int64:i in 0i64...3i64) { if (raw is_bad_expr(s, (<-args)[i])) { pass (<-args)[i]; } }
+        which = is (b == Builtin.AddTyped) : Builtin.AddOverflow : (is (b == Builtin.SubTyped) : Builtin.SubOverflow : Builtin.MulOverflow);
+    }
     QT:p = raw type_of(s, (<-args)[2i64]);
     if (!(raw is_integer(s, raw type_of(s, (<-args)[0i64]))) || !(raw is_integer(s, raw type_of(s, (<-args)[1i64]))) || !(raw is_pointer(s, p)) || !(raw is_integer(s, raw elem_of(s, p))) || raw has_q(raw elem_of(s, p), Q_CONST)) {
         drop err(s, loc, TYP + 163i64, "this takes two integers, and a pointer to one that can be written to");
@@ -898,12 +932,6 @@ func:with_overflow = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, Loc:loc
     if (raw number_kind(s, into) == TKind.Bool || raw kind_of(s, into) == TKind.Enum || raw has_q(into, Q_ATOMIC)) {
         drop err(s, loc, TYP + 163i64, `the result of this goes into an integer, and not into a "&{raw type_text(s, into)}"`);
         fail BadArguments;
-    }
-    Builtin:which = b;
-    if (b == Builtin.AddTyped || b == Builtin.SubTyped || b == Builtin.MulTyped) {
-        // All of one type, which the pointer has too.
-        for (int64:i in 0i64...2i64) { drop converted(s, args, i, raw unqual(raw elem_of(s, p))); }
-        which = is (b == Builtin.AddTyped) : Builtin.AddOverflow : (is (b == Builtin.SubTyped) : Builtin.SubOverflow : Builtin.MulOverflow);
     }
     pass raw call_builtin(s, which, args, raw plain(T_BOOL), (raw elem_of(s, p)).t, loc);
 };
@@ -936,6 +964,8 @@ func:atomic_call = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:cou
     bool:changes = b != Builtin.AtomicExchangeN && b != Builtin.SyncLockTest && ret.t.i == 0i64 && values == 1i64;
     // `values` of the arguments after the first are of the type that's worked on.
     relay count_args(s, args, count, 64i64, loc);
+    // What comes after them only says which variables this is about, for the __sync functions, and isn't worked out.
+    drop list_truncate(args, count);
     QT:to = raw type_of(s, (<-args)[0i64]);
     // Steps that change it can be on a _BitInt of any size. The others need one of the processor's.
     bool:wide = changes && raw is_pointer(s, to) && raw kind_of(s, raw elem_of(s, to)) == TKind.BitInt;
@@ -1266,6 +1296,11 @@ func:doubt_last = NIL(Session->:s, ExprId:e, Loc:loc) never fails {
     pass NIL;
 };
 
+// `e`, after what an argument does that it doesn't need.
+func:with_effects = ExprId(Session->:s, ExprId:aside, ExprId:e, Loc:loc) never fails {
+    pass is (raw is_quiet(s, aside)) : e : raw add_expr(s, raw node(EOp.Comma, raw type_of(s, e), aside, e, loc));
+};
+
 func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args, Loc:loc) {
     Builtin:b = raw meant(s, asked);
     QT:none = raw plain(T_VOID);
@@ -1448,18 +1483,18 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         (Builtin.Parity) { pass relay count_bits(s, Builtin.Parity, args, T_UINT, loc); },
         (Builtin.Parityl, Builtin.Parityll) { pass relay count_bits(s, Builtin.Parity, args, is (b == Builtin.Parityl) : T_ULONG : T_ULLONG, loc); },
         (Builtin.InfOf) { pass raw infinite(s, raw type_at_end(s, raw name_of(s, name)), loc); },
-        (Builtin.NanOf, Builtin.NansOf) { pass relay not_a_number(s, args, raw type_at_end(s, raw name_of(s, name)), b == Builtin.NanOf, loc); },
+        (Builtin.NanOf, Builtin.NansOf) { pass relay not_a_number(s, name, args, raw type_at_end(s, raw name_of(s, name)), b == Builtin.NanOf, loc); },
         (Builtin.FabsOf) { pass relay float_function(s, Builtin.Fabs, args, 1i64, raw type_at_end(s, raw name_of(s, name)), loc); },
         (Builtin.CopysignOf) { pass relay float_function(s, Builtin.Copysign, args, 2i64, raw type_at_end(s, raw name_of(s, name)), loc); },
         (Builtin.HugeVal, Builtin.Inf) { pass raw infinite(s, T_DOUBLE, loc); },
         (Builtin.HugeValf, Builtin.Inff) { pass raw infinite(s, T_FLOAT, loc); },
         (Builtin.HugeVall, Builtin.Infl) { pass raw infinite(s, T_LDOUBLE, loc); },
-        (Builtin.Nan) { pass relay not_a_number(s, args, T_DOUBLE, true, loc); },
-        (Builtin.Nanf) { pass relay not_a_number(s, args, T_FLOAT, true, loc); },
-        (Builtin.Nanl) { pass relay not_a_number(s, args, T_LDOUBLE, true, loc); },
-        (Builtin.Nans) { pass relay not_a_number(s, args, T_DOUBLE, false, loc); },
-        (Builtin.Nansf) { pass relay not_a_number(s, args, T_FLOAT, false, loc); },
-        (Builtin.Nansl) { pass relay not_a_number(s, args, T_LDOUBLE, false, loc); },
+        (Builtin.Nan) { pass relay not_a_number(s, name, args, T_DOUBLE, true, loc); },
+        (Builtin.Nanf) { pass relay not_a_number(s, name, args, T_FLOAT, true, loc); },
+        (Builtin.Nanl) { pass relay not_a_number(s, name, args, T_LDOUBLE, true, loc); },
+        (Builtin.Nans) { pass relay not_a_number(s, name, args, T_DOUBLE, false, loc); },
+        (Builtin.Nansf) { pass relay not_a_number(s, name, args, T_FLOAT, false, loc); },
+        (Builtin.Nansl) { pass relay not_a_number(s, name, args, T_LDOUBLE, false, loc); },
         (Builtin.Fabs) { pass relay float_function(s, Builtin.Fabs, args, 1i64, T_DOUBLE, loc); },
         (Builtin.Fabsf) { pass relay float_function(s, Builtin.Fabs, args, 1i64, T_FLOAT, loc); },
         (Builtin.Fabsl) { pass relay float_function(s, Builtin.Fabs, args, 1i64, T_LDOUBLE, loc); },
@@ -1472,7 +1507,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             pass relay about_floats(s, b, args, 2i64, loc);
         },
         (Builtin.FpClassify) { pass relay about_floats(s, b, args, 6i64, loc); },
-        (Builtin.AddOverflow, Builtin.SubOverflow, Builtin.MulOverflow, Builtin.AddTyped, Builtin.SubTyped, Builtin.MulTyped) { pass relay with_overflow(s, b, args, loc); },
+        (Builtin.AddOverflow, Builtin.SubOverflow, Builtin.MulOverflow, Builtin.AddTyped, Builtin.SubTyped, Builtin.MulTyped) { pass relay with_overflow(s, b, name, args, loc); },
         (Builtin.AddOverflows, Builtin.SubOverflows, Builtin.MulOverflows) {
             relay count_args(s, args, 3i64, 3i64, loc);
             for (int64:i in 0i64...3i64) { if (!(raw is_integer(s, raw type_of(s, (<-args)[i])))) { drop err(s, loc, TYP + 163i64, "this takes three integers"); fail BadArguments; } }
@@ -1717,8 +1752,12 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         (Builtin.AssumeAligned) {
             relay count_args(s, args, 2i64, 3i64, loc);
             drop converted(s, args, 0i64, p);
-            for (int64:i in 1i64...args.count) { drop converted(s, args, i, raw plain(raw t_size(s))); }
-            pass (<-args)[0i64];
+            ExprId:e = (<-args)[0i64];
+            for (int64:i in 1i64...args.count) {
+                drop converted(s, args, i, raw plain(raw t_size(s)));
+                e = raw with_effects(s, (<-args)[i], e, loc);
+            }
+            pass e;
         },
         (Builtin.SyncFetchAdd, Builtin.SyncFetchSub, Builtin.SyncFetchOr, Builtin.SyncFetchAnd, Builtin.SyncFetchXor, Builtin.SyncAddFetch, Builtin.SyncSubFetch,
          Builtin.SyncOrFetch, Builtin.SyncAndFetch, Builtin.SyncXorFetch, Builtin.SyncFetchNand, Builtin.SyncNandFetch, Builtin.SyncLockTest) { pass relay atomic_call(s, b, args, 2i64, 1i64, NO_QT, loc); },
@@ -1765,8 +1804,9 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         (Builtin.AtomicLockFree) {
             relay count_args(s, args, 2i64, 2i64, loc);
             ExprId:size = raw settled(s, (<-args)[0i64], false);
+            bool:always = raw sym_reads(s, name, "__atomic_always_lock_free");
             if (!(raw is_int(s, size))) {
-                if (raw sym_reads(s, name, "__atomic_always_lock_free") || !(raw is_integer(s, raw type_of(s, size)))) { drop err(s, loc, CEV + 1i64, "how large it is has to be an integer that's known now"); fail BadArguments; }
+                if (always || !(raw is_integer(s, raw type_of(s, size)))) { drop err(s, loc, CEV + 1i64, "how large it is has to be an integer that's known now"); fail BadArguments; }
                 // A bit of 278 is set for each of 1, 2, 4 and 8.
                 QT:ty = raw plain(raw t_size(s));
                 DeclId:keeper = raw hidden_variable(s, ty, loc);
@@ -1774,10 +1814,11 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
                 ExprId:n = raw value_of(s, raw variable(s, keeper, loc));
                 ExprId:bit = raw binary(s, EOp.Shr, raw int_of(s, 278i64, T_INT, loc), raw binary(s, EOp.BitAnd, n, raw int_of(s, 15i64, T_INT, loc), loc), loc);
                 ExprId:both = raw binary(s, EOp.BitAnd, bit, raw binary(s, EOp.Lt, n, raw int_of(s, 16i64, T_INT, loc), loc), loc);
-                pass raw comma(s, set, raw cast_to(s, both, raw plain(T_BOOL)), loc);
+                pass raw with_effects(s, (<-args)[1i64], raw comma(s, set, raw cast_to(s, both, raw plain(T_BOOL)), loc), loc);
             }
             int64:n = raw small_value(s, size);
-            pass raw int_of(s, is (n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64) : 1i64 : 0i64, T_BOOL, loc);
+            ExprId:answer = raw int_of(s, is (n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64) : 1i64 : 0i64, T_BOOL, loc);
+            pass is (always) : answer : raw with_effects(s, (<-args)[1i64], answer, loc);
         },
         // __builtin_strlen("abc") is 3 before the program starts, and an array can have as many elements.
         (Builtin.Library) {

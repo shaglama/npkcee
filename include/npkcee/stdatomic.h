@@ -34,7 +34,7 @@ typedef enum memory_order {
 #define kill_dependency(y) (y)
 #define atomic_thread_fence(order) __atomic_thread_fence(order)
 #define atomic_signal_fence(order) __atomic_signal_fence(order)
-#define atomic_is_lock_free(object) __atomic_is_lock_free(sizeof(*(object)), 0)
+#define atomic_is_lock_free(object) __atomic_is_lock_free(sizeof(*(object)), (object))
 typedef _Atomic _Bool atomic_bool;
 typedef _Atomic char atomic_char;
 typedef _Atomic signed char atomic_schar;
