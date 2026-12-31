@@ -104,6 +104,7 @@ func:array_suffix = NIL(Session->:s) {
         drop advance(s);
     }
     else if (!(raw at(s, Tok.RBracket))) {
+        int64:liberties = s.liberties;
         ExprId:given = raw value_of(s, relay assignment(s));
         s.for_length = true;
         ExprId:e = raw settled(s, given, false);
@@ -114,10 +115,15 @@ func:array_suffix = NIL(Session->:s) {
             drop err(s, loc, TYP + 80i64, `an array's length is an integer, and this is a "&{raw type_text(s, raw type_of(s, e))}"`);
             op.len = 1i64;
         }
+        else if (s.opt.pedantic_errors && s.scope > 0i64 && s.lists == 0i64 && raw is_int(s, e) && (raw is_loose(s, e) || s.liberties != liberties)) {
+            // Strictly it's one whose length is only known when the program runs.
+            op.len = VLA_LEN;
+            op.e = e;
+        }
         else if (raw is_int(s, e)) {
             op.len = raw small_value(s, e);
             if (op.len == 0i64) { drop tell_extension(s, loc, TYP + 426i64, "only GNU C has arrays without any elements"); }
-            if (s.scope == 0i64 && raw is_loose(s, e)) { drop warn_as(s, loc, " gnu-folding-constant ", TYP + 427i64, "this isn't what C calls a constant, as an array's length has to be outside of a function. It can be worked out all the same"); }
+            if (s.scope == 0i64 && (raw is_loose(s, e) || s.liberties != liberties)) { drop warn_as(s, loc, " gnu-folding-constant ", TYP + 427i64, "this isn't what C calls a constant, as an array's length has to be outside of a function. It can be worked out all the same"); }
             if (op.len < 0i64) {
                 drop err(s, loc, TYP + 81i64, "an array can't have fewer elements than none");
                 op.len = 1i64;
@@ -414,15 +420,47 @@ pub func:kept = NIL(Session->:s, DeclId:in_what, ExprId:e, Loc:loc) never fails 
     pass NIL;
 };
 
+// How many bytes there are in a `ty` whose lengths are all constants or const variables, or -1.
+func:known_size = int64(Session->:s, QT:ty) never fails {
+    if (raw is_bad(ty) || !(raw is_complete(s, ty))) { pass -1i64; }
+    if (!(raw is_variable(s, ty))) { pass raw size_of(s, ty); }
+    TypeDesc:d = raw desc(s, ty);
+    if (d.kind != TKind.Array) { pass -1i64; }
+    if (d.len == VLA_LEN) { pass is (s.decls[d.vla.i].given) : s.decls[d.vla.i].v =>! int64 : -1i64; }
+    int64:each = raw known_size(s, d.elem);
+    pass is (each < 0i64) : each : each * d.len;
+};
+
+// `ty`, where its lengths are const variables, with what's in those: Clang takes that for a constant where nothing else will do, and tells of it.
+pub func:with_known_lengths = QT(Session->:s, QT:ty, Loc:loc) never fails {
+    TypeDesc:d = raw desc(s, ty);
+    int64:size = raw known_size(s, ty);
+    if (d.kind != TKind.Array || size < 0i64 || !(raw is_variable(s, ty))) { pass ty; }
+    QT:elem = raw with_known_lengths(s, d.elem, NO_LOC);
+    int64:n = d.len;
+    if (n == VLA_LEN) { int64:each = raw known_size(s, elem); if (each <= 0i64) { pass ty; } n = size / each; }
+    if (loc.v != 0i64) { drop warn_as(s, loc, " gnu-folding-constant ", TYP + 427i64, "this array's length is what a const variable starts with. GCC takes no such constant, and Clang does"); }
+    pass raw qualified(s, raw array_of(s, elem, n), ty.q);
+};
+
 // The size of an array whose length isn't constant is kept in a variable that nothing names.
 func:variable_array = QT(Session->:s, QT:elem, ExprId:length, Loc:loc) never fails {
-    if (s.scope == 0i64 && !s.only_named) {
+    DeclId:keeper = raw hidden_variable(s, raw plain(raw t_u64(s)), loc);
+    ExprId:now = raw settled(s, length, true);
+    int64:each = raw known_size(s, elem);
+    if (raw is_int(s, now) && each >= 0i64) {
+        int64:n = raw small_value(s, now);
+        if (n >= 0i64 && n <= raw most_bytes(s) && (each == 0i64 || n <= raw most_bytes(s) / each)) { s.decls[keeper.i].given = true; s.decls[keeper.i].v = (n * each) =>! uint128; }
+    }
+    if (s.scope == 0i64) {
+        // GNU has `sizeof(int (*)[n])`, where nobody asks for the length.
+        if (s.aside == 0i64 && !(raw is_quiet(s, length))) { s.liberties += 1i64; }              // nobody works it out
+        QT:ty = raw make_array(s, elem, VLA_LEN, keeper);
+        if (s.only_named) { pass ty; }
+        if (s.decls[keeper.i].given) { pass raw with_known_lengths(s, ty, loc); }
         drop err(s, loc, TYP + 84i64, "an array outside of any function has to have a constant length");
         pass raw array_of(s, elem, 1i64);
     }
-    DeclId:keeper = raw hidden_variable(s, raw plain(raw t_u64(s)), loc);
-    if (s.scope == 0i64 && s.aside == 0i64 && !(raw is_quiet(s, length))) { s.liberties += 1i64; }              // nobody works it out
-    if (s.scope == 0i64) { pass raw make_array(s, elem, VLA_LEN, keeper); }          // GNU has `sizeof(int (*)[n])`, where nobody asks for the length
     ExprId:sure = length;
     if ((s.opt.sanitize & SAN_LENGTH) != 0i64) {
         List<ExprId>:one = raw list_init::<ExprId>(1i64);
@@ -436,12 +474,6 @@ func:variable_array = QT(Session->:s, QT:elem, ExprId:length, Loc:loc) never fai
         s.decls[keeper.i].same = count.i;
         drop kept(s, count, n, loc);
         n = raw value_of(s, raw variable(s, count, loc));
-    }
-    ExprId:known_now = is (s.opt.most_vla >= 0i64) : raw settled(s, length, true) : NO_EXPR;
-    if (known_now.i != 0i64 && raw is_int(s, known_now) && !(raw is_variable(s, elem))) {
-        uint128:bytes = s.exprs[known_now.i].v * (raw size_of(s, elem) =>! uint128);
-        s.decls[keeper.i].given = true;
-        s.decls[keeper.i].v = bytes;
     }
     drop kept(s, keeper, raw binary(s, EOp.Mul, n, raw size_expr(s, elem, loc), loc), loc);
     pass raw make_array(s, elem, VLA_LEN, keeper);

@@ -11,7 +11,6 @@ gnu99-const-expr-4
 Werror-1
 Werror-10
 Werror-4
-bitfld-21
 c2x-attr-deprecated-2
 c2x-attr-deprecated-4
 c2x-attr-fallthrough-5
@@ -111,7 +110,6 @@ spellcheck-params
 spellcheck-params-2
 # npkcee refuses these, and Clang doesn't
 c2x-has-c-attribute-2
-c99-const-expr-13
 cwsc1
 pr100619
 pr104786

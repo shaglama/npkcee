@@ -61,7 +61,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | [c-testsuite](https://github.com/c-testsuite/c-testsuite) | 220 of 220, at `-O0` and `-O2` |
 | GCC 13's torture tests (the ones that run) | 1,673 of 1,695. [The rest, with the reason for each](tests/torture_known.txt): Clang 20 refuses or fails most of those as well |
 | The programs that GCC's tests only compile | 1,898 of 1,927 at `-O0 -g` and `-O2`. [The rest](tests/compiles_known.txt) are mostly mistakes that Clang refuses too |
-| GCC's tests of what a compiler takes, refuses and says (`gcc.dg`) | 5,529 of 5,876 are taken or refused as they should be, and give what they should. Most of [the others](tests/diagnoses_known.txt) want something that Clang doesn't have either |
+| GCC's tests of what a compiler takes, refuses and says (`gcc.dg`) | 5,531 of 5,876 are taken or refused as they should be, and give what they should. Most of [the others](tests/diagnoses_known.txt) want something that Clang doesn't have either |
 | The tests of other C compilers | none of LLVM's 172 larger programs gives a wrong result, and those of Clang, TinyCC, lacc, cproc, 8cc, cake and slimcc (some 10,000 files) show no wrong result any more. What's refused is under "What it doesn't do" |
 
 ### The language, beside GCC and Clang

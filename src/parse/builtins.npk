@@ -814,6 +814,14 @@ func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:co
         }
         pass raw call_builtin(s, b, args, raw plain(T_INT), ty.t, loc);
     }
+    if (s.exprs[a.i].op == EOp.Flt && b == Builtin.FpClassify) {
+        // The answers for a NaN, an infinity, and what's normal, subnormal or 0.
+        Real:r = raw real_of(s, a);
+        int64:which = is (r.class == Class.Nan) : 0i64 : (is (r.class == Class.Infinite) : 1i64 : (is (r.class == Class.Zero) : 4i64 : (is (r.exp < raw least_exponent(s, ty)) : 3i64 : 2i64)));
+        bool:all_known = true;
+        for (int64:i in 0i64...5i64) { all_known = all_known && raw is_int(s, (<-args)[i]); }
+        if (all_known) { pass (<-args)[which]; }
+    }
     if (s.exprs[a.i].op == EOp.Flt && count == 1i64) {
         Real:r = raw real_of(s, a);
         int64:v = -1i64;
@@ -858,7 +866,7 @@ func:float_function = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:
     if (s.exprs[x.i].op == EOp.Flt && s.exprs[(<-args)[count - 1i64].i].op == EOp.Flt) {
         Real:r = raw real_of(s, x);
         r.neg = is (b == Builtin.Copysign) : (raw real_of(s, (<-args)[1i64])).neg : false;
-        pass raw float_expr(s, r, raw plain(of), loc);
+        pass raw loosened(s, raw float_expr(s, r, raw plain(of), loc), true);
     }
     pass raw call_builtin(s, b, args, raw plain(of), of, loc);
 };
@@ -1642,7 +1650,11 @@ pub func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:a
         },
         (Builtin.ClzG, Builtin.CtzG, Builtin.PopcountG, Builtin.ParityG, Builtin.FfsG, Builtin.ClrsbG, Builtin.LeadingZeros, Builtin.LeadingOnes, Builtin.TrailingZeros,
          Builtin.TrailingOnes, Builtin.FirstLeadingZero, Builtin.FirstLeadingOne, Builtin.FirstTrailingZero, Builtin.FirstTrailingOne, Builtin.CountZeros, Builtin.CountOnes,
-         Builtin.HasSingleBit, Builtin.BitWidth, Builtin.BitFloor, Builtin.BitCeil, Builtin.RotateLeft, Builtin.RotateRight) { pass relay of_any_width(s, b, args, loc); },
+         Builtin.HasSingleBit, Builtin.BitWidth, Builtin.BitFloor, Builtin.BitCeil, Builtin.RotateLeft, Builtin.RotateRight) {
+            ExprId:e = relay of_any_width(s, b, args, loc);
+            bool:gnus = b == Builtin.ClzG || b == Builtin.CtzG || b == Builtin.PopcountG || b == Builtin.ParityG || b == Builtin.FfsG || b == Builtin.ClrsbG;
+            pass raw loosened(s, e, !gnus);                 // those of <stdbit.h> are functions, and no constants
+        },
         (Builtin.Bswap128) { pass relay swap_bytes(s, args, T_UINT128, loc); },
         (Builtin.AddCarry, Builtin.SubCarry) {
             // two numbers, what's carried in, and where what's carried out goes
@@ -1841,7 +1853,8 @@ pub func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:a
             if (e.i != 0i64) { pass e; }
             e = raw by_float(s, name, args, loc);
             if (e.i != 0i64) { pass e; }
-            pass raw library_value(s, raw call_with(s, raw library_node(s, name, loc), args, loc));
+            ExprId:v = raw library_value(s, raw call_with(s, raw library_node(s, name, loc), args, loc));
+            pass raw loosened(s, v, s.exprs[v.i].op == EOp.Flt);
         },
         (Builtin.Clangs) { pass relay clang_call(s, name, args, loc); },
         (Builtin.None, Builtin.ConvertVector, Builtin.Named, Builtin.FpClass, Builtin.CopyHere, Builtin.FillHere, Builtin.PastCache) { fail Syntax; }

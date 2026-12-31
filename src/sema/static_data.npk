@@ -16,6 +16,7 @@ use "../source/intern.npk".*;
 use "./convert.npk".*;
 use "./settled.npk".*;
 use "./types.npk".*;
+use "./vector_constants.npk".*;
 use "./wide.npk".*;
 
 // --- bytes ---------------------------------------------------------------------------------------------
@@ -72,6 +73,19 @@ func:put_copy = bool(Session->:s, List<uint8>->:b, List<Reloc>->:r, ExprId:e, in
     pass true;
 };
 
+// A vector that has to be worked out. No if it can't be.
+func:put_lanes = bool(Session->:s, List<uint8>->:b, ExprId:e, int64:at) never fails {
+    int64:n = raw lanes_in(s, raw type_of(s, e));
+    int64:size = is (n > 0i64) : raw size_of(s, raw elem_of(s, raw type_of(s, e))) : 0i64;
+    for (int64:i in 0i64...n) {
+        ExprId:v = raw known_lane(s, e, i);
+        if (v.i == 0i64) { pass false; }
+        drop put_bytes(b, at + i * size, s.exprs[v.i].v, size);
+    }
+    s.liberties += 1i64;
+    pass n > 0i64;
+};
+
 // The items from `first`, moved by `offset`.
 func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first, int64:offset) never fails {
     int64:i = first;
@@ -109,7 +123,8 @@ func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first,
                 if (!s.decls[from.n].is_constexpr) { s.liberties += 1i64; }            // which only GNU C has for a constant
                 drop put_items(s, b, r, from.count, at);
             }
-            else if (e.op != EOp.Load || !(raw put_copy(s, b, r, e.a, at, raw size_of(s, it.ty)))) { drop not_constant(s, it.e); }
+            else if (e.op == EOp.Load && raw put_copy(s, b, r, e.a, at, raw size_of(s, it.ty))) { }
+            else if (!(raw put_lanes(s, b, it.e, at))) { drop not_constant(s, it.e); }
             continue;
         }
         bool:turned = raw has_q(it.ty, Q_SWAPPED);

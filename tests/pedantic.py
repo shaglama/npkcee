@@ -244,7 +244,6 @@ TAKEN = {
     "int a = (int) 1e20;": "it's too large for an int, and whoever writes a cast knows that",
     "enum { A = 1 ? 2 : (3, 4) };": "C89 has no comma in a constant, not even where nobody works it out",
     'int a = *"abc";': 'GCC takes `"abc"[1]` for a constant, and not this',
-    'int a = "a" == "b";': "nobody knows whether two strings are one, and GCC says no",
 }
 
 

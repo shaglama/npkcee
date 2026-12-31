@@ -15,7 +15,7 @@ _Atomic int b10 __attribute__((vector_size(16)));       //~ error TYP-168
 v4si g1 = 1;                    //~ error TYP-002
 v4si g2 = { 1, 2, 3, 4, 5 };    //~ warning TYP-121
 v4si g3 = { [2] = 1 };          //~ error SYN-041
-v4si g4 = (v4si){ 1 } + (v4si){ 2 };                    //~ error CEV-003
+v4si g4 = g3 + (v4si){ 2 };      //~ error CEV-003
 int f(v4si a, v4sf f, v2si h, v16qi c, v2di l, int i, long n, double d, float r, struct s s, int *p)
 {
     a = a + f;                  //~ warning TYP-170

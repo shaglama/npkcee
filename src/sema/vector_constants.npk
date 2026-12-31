@@ -1,0 +1,112 @@
+// A vector that's worked out before the program starts: `(v4) { 1, 2, 3, 4 } * 2` in a static variable. Clang takes that, and GCC doesn't.
+
+mod:vector_constants;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "./complex_ops.npk".*;
+use "./convert.npk".*;
+use "./operators.npk".*;
+use "./settled.npk".*;
+use "./types.npk".*;
+use "./vector_ops.npk".element;
+
+// How many elements there are, or 0 where each of them isn't a number with bytes of its own.
+pub func:lanes_in = int64(Session->:s, QT:ty) never fails {
+    if (!(raw is_vector(s, ty))) { pass 0i64; }
+    QT:one = raw elem_of(s, ty);
+    int64:n = s.types[ty.t.i].len;
+    pass is (n > 0i64 && raw size_of(s, one) <= 16i64 && raw size_of(s, one) * n == raw size_of(s, ty)) : n : 0i64;
+};
+
+// The element `i` of `e` as a number that's known now, or NO_EXPR.
+pub func:known_lane = ExprId(Session->:s, ExprId:e, int64:i) never fails {
+    ExprId:v = raw lane(s, e, i);
+    if (v.i == 0i64 || !(raw is_constant(s, v))) { pass NO_EXPR; }
+    ExprId:r = raw cast_to(s, v, raw unqual(raw elem_of(s, raw type_of(s, e))));
+    pass is (s.exprs[r.i].op == EOp.Int || s.exprs[r.i].op == EOp.Flt) : r : NO_EXPR;
+};
+
+func:lane = ExprId(Session->:s, ExprId:e, int64:i) never fails {
+    Expr:x = s.exprs[e.i];
+    QT:one = raw unqual(raw elem_of(s, x.ty));
+    if (i < 0i64 || i >= raw lanes_in(s, x.ty)) { pass NO_EXPR; }
+    pick (x.op) {
+        (EOp.Load) {
+            Expr:from = s.exprs[x.a.i];
+            if (from.op == EOp.Compound) {
+                int64:n = from.count;
+                while (n != 0i64) unbounded {               // the chain ends
+                    Item:it = s.items[n];
+                    n = it.next;
+                    if (it.offset == 0i64 && raw is_vector(s, it.ty)) { pass is (it.ty.t.i == x.ty.t.i) : raw known_lane(s, it.e, i) : NO_EXPR; }
+                    if (it.offset == i * raw size_of(s, one)) { pass raw settled(s, it.e, true); }
+                }
+                pass raw int_of(s, 0i64, T_INT, x.loc);
+            }
+            // a const variable
+            Known:k = raw known_at(s, raw element(s, x.a, raw int_of(s, i, T_INT, x.loc), x.loc), one, true);
+            pass is (k.fine) : raw number_from_bits(s, k.v, one, x.loc) : NO_EXPR;
+        },
+        (EOp.Splat) { pass raw settled(s, x.a, true); },
+        (EOp.Neg, EOp.BitNot) {
+            ExprId:a = raw known_lane(s, x.a, i);
+            if (a.i == 0i64) { pass a; }
+            pass is (x.op == EOp.Neg) : raw minus(s, a, x.loc) : raw inverted(s, a, x.loc);
+        },
+        (EOp.Mul, EOp.Div, EOp.Rem, EOp.Add, EOp.Sub, EOp.Shl, EOp.Shr, EOp.BitAnd, EOp.BitXor, EOp.BitOr, EOp.Eq, EOp.Ne, EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge) {
+            ExprId:a = raw known_lane(s, x.a, i);
+            ExprId:b = is (a.i == 0i64) : a : raw known_lane(s, x.b, i);
+            if (b.i == 0i64) { pass b; }
+            if ((x.op == EOp.Shl || x.op == EOp.Shr) && (s.exprs[b.i].op != EOp.Int || s.exprs[b.i].v >= ((raw bits_of(s, one)) =>! uint128))) { pass NO_EXPR; }
+            if (!(raw is_compare(x.op))) { pass raw made(s, x.op, a, b, one, x.loc); }
+            Truth:t = raw truth_of(s, raw made(s, x.op, a, b, raw plain(T_INT), x.loc));
+            pass is (t == Truth.Unknown) : NO_EXPR : raw int_of(s, is (t == Truth.Yes) : -1i64 : 0i64, T_INT, x.loc);
+        },
+        (EOp.Cond) {
+            Truth:t = raw truth_of(s, raw settled(s, x.a, true));
+            pass is (t == Truth.Unknown) : NO_EXPR : raw known_lane(s, is (t == Truth.Yes) : x.b : x.c, i);
+        },
+        (EOp.Cast) { pass raw bits_there(s, x.a, i * raw size_of(s, one), one); },
+        (EOp.BuiltinCall) {
+            ExprId:first = is (x.count > 0i64) : s.elist[x.n] : NO_EXPR;
+            if (x.bi == Builtin.ConvertVector) { pass raw known_lane(s, first, i); }
+            if (x.bi != Builtin.ShuffleVector) { pass NO_EXPR; }
+            int64:k = raw small_value(s, s.elist[x.n + 2i64 + i]);
+            int64:all = raw lanes_in(s, raw type_of(s, first));
+            if (k < 0i64) { pass raw int_of(s, 0i64, T_INT, x.loc); }                   // any will do
+            pass is (k < all) : raw known_lane(s, first, k) : raw known_lane(s, s.elist[x.n + 1i64], k - all);
+        },
+        (*) { pass NO_EXPR; }
+    }
+};
+
+// The bytes from `at` in the vector or number `e`, as a `one`.
+func:bits_there = ExprId(Session->:s, ExprId:e, int64:at, QT:one) never fails {
+    int64:size = raw size_of(s, one);
+    QT:ty = raw type_of(s, e);
+    uint128:v = 0u128;
+    if (!(raw is_vector(s, ty))) {
+        ExprId:a = raw settled(s, e, true);
+        if (s.exprs[a.i].op != EOp.Int || at + size > raw size_of(s, ty)) { pass NO_EXPR; }
+        v = s.exprs[a.i].v >> ((at * 8i64) =>! uint128);
+    } else {
+        if (raw lanes_in(s, ty) == 0i64) { pass NO_EXPR; }
+        int64:each = raw size_of(s, raw elem_of(s, ty));
+        int64:done = 0i64;
+        while (done < size) decreases size - done {
+            ExprId:a = raw known_lane(s, e, (at + done) / each);
+            if (a.i == 0i64) { pass a; }
+            uint128:bits = s.exprs[a.i].v;
+            int64:inside_it = (at + done) % each;
+            if (each < 16i64) { bits = bits & ((1u128 << ((each * 8i64) =>! uint128)) - 1u128); }
+            v = v | ((bits >> ((inside_it * 8i64) =>! uint128)) << ((done * 8i64) =>! uint128));
+            done += each - inside_it;
+        }
+    }
+    if (raw is_float(s, one)) { pass raw number_from_bits(s, is (size < 16i64) : v & ((1u128 << ((size * 8i64) =>! uint128)) - 1u128) : v, one, s.exprs[e.i].loc); }
+    pass raw int_expr(s, raw fitted(s, v, one), one, s.exprs[e.i].loc);
+};

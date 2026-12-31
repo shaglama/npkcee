@@ -261,7 +261,7 @@ func:cast_constant = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
         if (uns) { v = is (r.neg) : 0u128 : raw fitted(s, ~0u128, ty); }
         else { v = is (r.neg) : 0u128 -% (1u128 << ((bits - 1i64) =>! uint128)) : (1u128 << ((bits - 1i64) =>! uint128)) - 1u128; }
     }
-    pass raw int_expr(s, v, ty, x.loc);
+    pass raw loosened(s, raw int_expr(s, v, ty, x.loc), true);
 };
 
 // To or from a complex number, where that needs no work when the program runs: C17 6.3.1.6 and 7. None if it does.

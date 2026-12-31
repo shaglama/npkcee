@@ -757,7 +757,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                     drop need_alignment(s, like, loc);
                     v = raw align_of(s, like);
                 }
-                else { v = relay constant_value(s, "an alignment"); }
+                else { v = relay strict_constant(s, "an alignment"); }
                 v = raw check_align(s, v, loc);
                 if (v > p.at.d.align) { p.at.d.align = v; }
                 if (v > p.stated) { p.stated = v; } else if (p.stated == 0i64) { p.stated = -1i64; }
@@ -990,9 +990,11 @@ func:typeof_specifier = QT(Session->:s) {
     QT:ty = NO_QT;
     if (raw starts_type(s, s.tok)) { ty = relay type_name(s); }
     else {
+        int64:liberties = s.liberties;
         s.aside += 1i64;
         ExprId:e = relay expression(s);
         s.aside -= 1i64;
+        s.liberties = liberties;
         drop mark_read(s, e);
         ty = raw without_order(s, raw type_of(s, e));
         if (raw is_bit_field(s, e)) { drop err(s, s.exprs[e.i].loc, TYP + 113i64, "a bit-field has no type that something else could have"); }

@@ -550,8 +550,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
         first = false;
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
-    if (first && (s.opt.std >= 23i64 || s.opt.gnu)) { drop tell_newer(s, 23i64, loc, TYP + 124i64, "nothing in the braces of a value"); }
-    if (first && s.opt.std < 23i64 && !s.opt.gnu) { drop warn(s, loc, TYP + 124i64, "there's nothing in these braces"); }
+    if (first) { drop tell_newer(s, 23i64, loc, TYP + 124i64, "nothing in the braces of a value"); }
     if (raw asks(s)) {
         bool:zeros = values == 1i64 && zero;
         if (deeper && !zeros && raw is_asked(s, loc, NO_BRACES)) { drop warn_as(s, loc, NO_BRACES, TYP + 273i64, "something in here is a struct or an array of its own, and has no braces"); }
