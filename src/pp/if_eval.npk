@@ -14,6 +14,7 @@ use "../lex/literals.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
+use "./asserts.npk".*;
 use "./directives.npk".*;
 use "./embed.npk".*;
 use "./later.npk".is_ours;
@@ -234,6 +235,11 @@ func:unary_here = Num(Session->:s, Reading->:r, bool:live) {
         },
         (Tok.Char)  { CharText:c = raw read_char(s, t); drop step(s, r); pass Num{ bits: c.value =>! uint64, uns: c.prefix != Prefix.None && c.prefix != Prefix.Wide }; },
         (Tok.Ident) { pass relay name(s, r, live); },
+        (Tok.Hash)  {
+            bool?:is_so = raw is_asserted(s, t, @r.t);
+            if (is_so == NIL) { fail BadCondition; }
+            pass raw truth(is_so ?? false);
+        },
         (Tok.Newline, Tok.Eof) { relay wrong(s, t.loc, PP + 47i64, "a value is missing at the end of this condition"); },
         (*)         { relay wrong(s, t.loc, PP + 47i64, `a value belongs here, not "&{raw spelling(s, t)}"`); }
     }

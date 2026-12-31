@@ -5,6 +5,7 @@
 // sees to. Numbers come back in eax and edx, or on the x87's stack.
 //
 // `regparm(N)` has up to three arguments in eax, edx and ecx, as does -mregparm=N, which kernels are built with. `fastcall` has two in ecx and edx.
+// With `sseregparm` or -msseregparm three of `float` and `double` are in xmm0 to xmm2, and one comes back in xmm0.
 
 mod:i386;
 
@@ -44,7 +45,8 @@ func:filler = QT(Session->:s, QT:ty) never fails {
 func:is_filled_by_float = bool(Session->:s, QT:ty) never fails { QT:one = raw filler(s, ty); pass one.t.i != 0i64 && (raw is_float(s, one) || raw is_vector(s, one) || raw is_complex(s, one)); };
 
 // `calls` is how the function is called: see CALLS_* in contracts/c_types.npk.
-pub func:how_32 = How(Session->:s, QT:ty, bool:returned, int64:calls) never fails {
+pub func:how_32 = How(Session->:s, QT:ty, bool:returned, int64:given) never fails {
+    int64:calls = given % CALLS_SSE;
     int64:m = raw machine(s, ty);
     int64:size = raw size_of(s, ty);
     How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 4i64, at1: 0i64, whole: 0i64, sse: 0i64, size: size, align: raw align_of(s, ty), ext: 0i64, footing: raw footing_of(s, ty), given: false, only_counts: false, skips: false };
@@ -75,7 +77,7 @@ pub func:how_32 = How(Session->:s, QT:ty, bool:returned, int64:calls) never fail
             pass h;
         }
         if (!cplx && raw is_record(s, ty) && s.records[(raw desc(s, ty)).rec.i].transparent && s.records[(raw desc(s, ty)).rec.i].count > 0i64) {
-            How:one = raw how_32(s, s.members[s.records[(raw desc(s, ty)).rec.i].first].ty, returned, calls);
+            How:one = raw how_32(s, s.members[s.records[(raw desc(s, ty)).rec.i].first].ty, returned, given);
             one.way = Way.Pieces;
             one.size = h.size;
             one.align = h.align;
@@ -94,11 +96,13 @@ pub func:how_32 = How(Session->:s, QT:ty, bool:returned, int64:calls) never fail
         h.whole = is (size > 4i64) : 2i64 : 1i64;
         h.only_counts = size > 4i64 && calls < CALLS_REGPARM;
     }
+    if ((raw kind_of(s, ty) == TKind.Float || raw kind_of(s, ty) == TKind.Double) && given >= CALLS_SSE) { h.given = !returned; h.ext = is (returned) : 3i64 : 0i64; }
     pass h;
 };
 
 // How many arguments, of four bytes each, have a register.
-pub func:registers_of = int64(int64:calls) pure never fails {
+pub func:registers_of = int64(int64:given) pure never fails {
+    int64:calls = given % CALLS_SSE;
     if (calls >= CALLS_REGPARM) { pass calls % 4i64; }
     pass is (calls == CALLS_FAST) : 2i64 : (is (calls == CALLS_THIS) : 1i64 : 0i64);
 };
@@ -118,6 +122,10 @@ pub func:take_32 = How(Left->:left, How:wanted) never fails {
             h.t2 = is (h.whole > 2i64) : M_I32 : M_NONE;
             h.at2 = 8i64;
         }
+    }
+    if (h.given && h.whole == 0i64) {                       // a number for one of SSE's: see `sseregparm`
+        h.given = left.sse > 0i64;
+        if (h.given) { left.sse -= 1i64; }
     }
     if (h.sse > 0i64) {
         if (left.sse > 0i64) { left.sse -= 1i64; }

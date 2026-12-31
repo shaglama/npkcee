@@ -70,7 +70,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 |---|---|
 | Structs, calls and `...` | 10,000 random functions, called between npkcee's code and Clang's in both directions: no difference |
 | Complex numbers | 60,000 random sums give what Clang's do, bit for bit, infinities and minus zeros included |
-| Macros | 50,000 random uses of macros and of `#if` give the tokens that Clang or GCC gives, and the same spaces where `#` shows them |
+| Macros | 50,000 random uses of macros and of `#if` give the tokens that Clang or GCC gives, and the same spaces where `#` shows them. 3,000 files with [GNU's assertions](tests/assertions.py) go as with GCC |
 | Headers that ask for each other | in 3,000 [random programs](tests/random_headers.py), the program's own headers and the system's: of 29,744 lines npkcee says which file they're from, and if that's the system's, as GCC or Clang does |
 | Types | Of 80,000 pairs of random types, npkcee says which go together as Clang or GCC does |
 | Long programs | with 20,000 cases, `else if`s, functions, strings, members or values in a random order in one go, or an interpreter with 250 `goto *`: right, and in seconds |
@@ -94,7 +94,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 |---|---|
 | OpenMP | All 633 of [GCC 15's own tests](tests/openmp.py) for it that are programs for this machine are right, and of 893 that are only compiled npkcee takes and refuses all but [76](tests/openmp_known.txt) as GCC does. In 13,000 random loops with every kind of schedule, tiles, and code between them, each turn is done once, with the right values. 1,500 random programs with tasks, threads and regions in each other do what GCC's do. `-fsanitize=thread` finds [the races between such threads](tests/checks/openmp.c) and doesn't take the rest for one, as it does with GCC and Clang, whose libraries for OpenMP it can't look into. So does [`-fsanitize=memory`](tests/checks/openmp_memory.c) |
 | OpenACC | 1,000 [random programs](tests/openacc.py) do what GCC's do where there's no other device, and so do all but [three](tests/openacc_known.txt) of GCC 15's own 245. Of its 210 sources that are only compiled npkcee takes and refuses all but three as GCC does |
-| The i386, with `-m32` | 15,000 random functions called between npkcee's code and GCC's, and 13,000 random structs, are the same. Of GCC 13's 1,695 torture tests 1,676 go, and [the rest](tests/i386_known.txt) are mostly those that don't for x86-64 |
+| The i386, with `-m32` | 15,000 random functions called between npkcee's code and GCC's, and 13,000 random structs, are the same, and so are 40,000 functions with [mixes of the attributes and options](tests/called.py) that say how to call them. Of GCC 13's 1,695 torture tests 1,676 go, and [the rest](tests/i386_known.txt) are mostly those that don't for x86-64 |
 | Decimal floating point | 4,800 [random sums](tests/decimals.py) and conversions give GCC's bytes, as constants and when the program runs, and so do GCC's own tests that are programs |
 | MMX, SSE to SSE4.2, AES, AVX, AVX2, FMA, F16C | [each of the 555 functions](tests/sse.py) up to AES and of the [410 others](tests/avx.py) gives what Clang's gives |
 | AVX-512 and what came after it | So does [each of 3,900 functions](tests/avx512.py) of its first five sets. The other 1,300 are for processors that the machine used doesn't have: they come to the same instructions as with Clang |

@@ -216,7 +216,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         How:h = raw take(s, @left, raw how_for(s, fty, s.exprs[e.i].ty, false));
         drop check_registers(s, h, s.exprs[e.i].loc);
         // LLVM takes it that such a function takes a multiple of 16 bytes off the stack then, and it doesn't.
-        if (h.way == Way.Memory && h.footing > 4i64 && s.opt.bits == 32i64 && c.sig.calls != 0i64 && (c.sig.calls < CALLS_REGPARM || c.sig.calls >= CALLS_REGPARM + 4i64)) {
+        if (h.way == Way.Memory && h.footing > 4i64 && s.opt.bits == 32i64 && c.sig.calls % CALLS_SSE != 0i64 && (c.sig.calls % CALLS_SSE < CALLS_REGPARM || c.sig.calls % CALLS_SSE >= CALLS_REGPARM + 4i64)) {
             drop err(s, s.exprs[e.i].loc, TYP + 352i64, `npkcee can't pass a "&{raw type_text(s, s.exprs[e.i].ty)}" to a function that takes its arguments off the stack itself, by an attribute such as "stdcall"`);
         }
         drop push_argument(s, @args, v, h);

@@ -500,6 +500,7 @@ func:directive = string(Session->:s, string:t, Loc:loc) never fails {
     if (raw word.eq("error")) { drop err(s, loc, PP + 17i64, "#error " + rest); pass ""; }
     if (raw word.eq("warning")) { drop tell(s, loc, PP + 19i64, "#warning " + rest); pass ""; }
     if (raw word.eq("pragma") || raw word.eq("ident")) { pass t + ""; }
+    if (raw word.eq("assert") || raw word.eq("unassert")) { pass ""; }              // no condition can ask for them here
     if (word.len > 0i64 || rest.len > 0i64) { drop err(s, loc, PP + 29i64, `there's no directive "#&{word}&{is (word.len > 0i64) : "" : rest + ""}"`); }
     pass "";
 };

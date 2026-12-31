@@ -51,6 +51,7 @@ step "what <math.h> gives in a constant, against GCC" tests/mathematics.py $(pic
 step "structs and calls, against Clang" tests/abi.py $(pick 200 10000)
 step "structs and calls, against GCC" tests/abi.py $(pick 50 1000) 5000 --other gcc
 step "structs and calls with -m32, against GCC" tests/abi.py $(pick 50 5000) 1 --m32 --other gcc
+step "attributes and options about calls with -m32, against GCC" tests/called.py $(pick 40 1000)
 step "structs and calls in Windows' way, against GCC" tests/abi.py $(pick 50 1500) 1 --other gcc --ms
 step "structs and calls with AVX, against Clang" tests/abi.py $(pick 100 3000) 1 --avx
 step "structs and calls with AVX, against GCC" tests/abi.py $(pick 50 1000) 5000 --avx --other gcc
@@ -58,6 +59,7 @@ step "structs and calls with AVX-512, against GCC" tests/abi.py $(pick 50 1000) 
 step "bit-fields without a name in calls" tests/unnamed.py
 step "sums with complex numbers, against Clang" tests/complex.py $(pick 2000 40000)
 step "macros and #if, against Clang and GCC" tests/random_pp.py $(pick 100 1000)
+step "assertions, against GCC" tests/assertions.py $(pick 200 3000)
 step "headers of its own and the system's, against Clang and GCC" tests/random_headers.py $(pick 200 3000)
 step "what the -W options and #pragma say of warnings, against GCC and Clang" tests/diagnostics.py $(pick 200 3000)
 step "warnings, against GCC and Clang" tests/doubts.py $(pick 1000 20000)

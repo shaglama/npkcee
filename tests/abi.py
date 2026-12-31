@@ -41,7 +41,7 @@ SCALARS += list(OTHERS)
 DECIMAL = {"float": "dec32", "double": "dec64", "quad": "dec128", "long double": "dec128"}
 WEIGHTS += [3, 2, 4, 2, 2]
 M32 = "--m32" in sys.argv
-WAYS = ["stdcall", "fastcall", "thiscall", "cdecl", "regparm(0)", "regparm(1)", "regparm(2)", "regparm(3)", "regparm(3)", "stdcall, regparm(2)"]
+WAYS = ["stdcall", "fastcall", "thiscall", "cdecl", "regparm(0)", "regparm(1)", "regparm(2)", "regparm(3)", "regparm(3)", "stdcall, regparm(2)", "cdecl, regparm(1)"]
 if M32:
     # There's no __int128. Vectors of 8 bytes and less go in MMX's registers with GCC, where neither npkcee nor Clang puts them, and not all of the others are there.
     KEPT = [i for i, t in enumerate(SCALARS) if "int128" not in t and t not in ("_Complex long double", "cquad", "brain") and (t not in VECTORS or SIZES[VECTORS[t][0]] * VECTORS[t][1] == 16 and VECTORS[t][0] not in ("__int128", "half"))]
@@ -301,6 +301,8 @@ class Maker:
             # LLVM miscounts where one of these is aligned to 16 bytes and the function takes it off the stack itself, so npkcee refuses that.
             even = any(self.has_even(t) for t in params)
             if M32 and rest is None and not even and r.random() < 0.5: sig = "__attribute__((%s)) " % r.choice(WAYS) + sig
+            # Which Clang doesn't have.
+            if M32 and "gcc" in sys.argv and r.random() < 0.4: sig = "__attribute__((sseregparm)) " + sig
             header.append(sig + ";")
             body = ['printf("f%d gets");' % f]
             for i, t in enumerate(params):
