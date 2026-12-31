@@ -242,7 +242,7 @@ func:put_string = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
     if (d.len >= 0i64 && len - 1i64 == d.len && !s.no_string && raw is_asked(s, s.exprs[e.i].loc, UNENDED)) {
         drop warn_as(s, s.exprs[e.i].loc, UNENDED, TYP + 270i64, `there's no room for the 0 at the end of this string, and nothing says that it needs none: the attribute "nonstring" does`);
     }
-    if (d.len >= 0i64 && len - 1i64 > d.len) { drop warn(s, s.exprs[e.i].loc, TYP + 120i64, `this string is longer than the &{d.len} elements it's for`); }
+    if (d.len >= 0i64 && len - 1i64 > d.len) { drop warn_rule(s, s.exprs[e.i].loc, TYP + 120i64, `this string is longer than the &{d.len} elements it's for`); }
     drop exact_string(s, e, raw elem_of(s, at.ty));
     pass raw put_item(s, f, at, e);
 };
@@ -261,7 +261,7 @@ func:put_value = NIL(Session->:s, Fill->:f, List<Step>->:steps, Spot:first, Expr
         Step:into = raw step_into(s, at.ty, at.offset);
         drop open_ended(s, f, at.ty, at.offset, s.exprs[e.i].loc);
         if (into.next >= into.count) {
-            if (raw is_record(s, raw type_of(s, e)) || true) { drop warn(s, s.exprs[e.i].loc, TYP + 121i64, "there's no place for this value"); }
+            if (raw is_record(s, raw type_of(s, e)) || true) { drop warn_rule(s, s.exprs[e.i].loc, TYP + 121i64, "there's no place for this value"); }
             pass NIL;
         }
         if (f.jumped) { drop choose(s, f, @into); }
@@ -451,7 +451,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
             drop put_item(s, f, whole, raw assign_to(s, raw exactly(s, e, ty, whole.width), ty, "a value"));
         }
         if (raw accept(s, Tok.Comma) && !(raw at(s, Tok.RBrace))) {
-            drop warn(s, s.tok.loc, TYP + 121i64, "there's no place for this value");
+            drop warn_rule(s, s.tok.loc, TYP + 121i64, "there's no place for this value");
             while (!(raw at(s, Tok.RBrace))) unbounded {
                 if (raw at(s, Tok.LBrace)) { drop advance(s); drop skip_brackets(s); } else { discard(relay assignment(s)); }
                 if (!(raw accept(s, Tok.Comma))) { break; }
@@ -489,7 +489,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
         }
         drop open_ended(s, f, steps[top].ty, steps[top].offset, s.tok.loc);
         if (steps[top].next >= steps[top].count) {
-            drop warn(s, s.tok.loc, TYP + 121i64, "there's no place for this value");
+            drop warn_rule(s, s.tok.loc, TYP + 121i64, "there's no place for this value");
             if (raw at(s, Tok.LBrace)) { drop advance(s); drop skip_brackets(s); } else { discard(relay assignment(s)); }
         }
         else {

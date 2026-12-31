@@ -237,7 +237,7 @@ func:cast_constant = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
         Wide:exact = raw wide_of(0u128, true);
         if (raw is_decimal(s, x.ty) && raw dec_wide(raw dec_in(s, e), raw bits_of(s, ty), raw is_unsigned(s, ty), @exact)) { pass raw loosened(s, raw wide_expr(s, exact, ty, x.loc), x.loose); }
         Real:r = raw real_of(s, e);
-        if (!(raw real_fits(r, raw bits_of(s, ty), raw is_unsigned(s, ty))) && s.aside == 0i64) { drop warn(s, x.loc, TYP + 177i64, `this number doesn't fit in "&{raw type_text(s, ty)}"`); }
+        if (!(raw real_fits(r, raw bits_of(s, ty), raw is_unsigned(s, ty))) && s.aside == 0i64) { s.liberties += 1i64; drop warn(s, x.loc, TYP + 177i64, `this number doesn't fit in "&{raw type_text(s, ty)}"`); }
         pass raw loosened(s, raw wide_expr(s, raw real_wide(r, raw bits_of(s, ty), raw is_unsigned(s, ty)), ty, x.loc), x.loose);
     }
     if (x.op == EOp.Int) {
@@ -254,7 +254,7 @@ func:cast_constant = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
     bool:uns = raw is_unsigned(s, ty);
     if (w.fits && raw fitted(s, w.value, ty) == w.value && !(uns && r.neg && w.value != 0u128)) { pass raw loosened(s, raw int_expr(s, w.value, ty, x.loc), x.loose); }
     // C leaves open what one that doesn't fit gives. It's the nearest that does, as GCC has it, and 0 for a NaN.
-    if (s.aside == 0i64) { drop warn(s, x.loc, TYP + 177i64, `this number doesn't fit in "&{raw type_text(s, ty)}"`); }
+    if (s.aside == 0i64) { s.liberties += 1i64; drop warn(s, x.loc, TYP + 177i64, `this number doesn't fit in "&{raw type_text(s, ty)}"`); }
     int64:bits = raw size_of(s, ty) * 8i64;
     uint128:v = 0u128;
     if (r.class != Class.Nan) {

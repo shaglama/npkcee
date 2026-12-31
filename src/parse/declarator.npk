@@ -462,7 +462,7 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
                 ty = QT{ t: p.t, q: op.q };
             },
             (DOpKind.Array) {
-                if (raw is_flexible(s, ty)) { drop tell_extension(s, op.loc, TYP + 358i64, "only GNU C has an array of structs that end in an array of no stated length"); }
+                if (raw ends_open(s, ty, 64i64)) { drop tell_extension(s, op.loc, TYP + 358i64, "only GNU C has an array of structs that end in an array of no stated length"); }
                 if (raw is_function(s, ty) || raw is_void(s, ty)) {
                     drop err(s, op.loc, TYP + 85i64, `there's no array of "&{raw type_text(s, ty)}"`);
                     ty = raw plain(T_INT);

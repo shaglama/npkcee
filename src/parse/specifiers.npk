@@ -47,6 +47,7 @@ pub struct:Spec = {
     int64:stated;       // the largest _Alignas
     bool:with_auto;     // `auto` was written, and in C23
     bool:unnamed;       // a struct or union without a tag, written out here
+    bool:bare;          // there wasn't a single word, which C89 had for an int
     bool:whole;         // it says something without a name after it: one with a tag, an enum, or attributes alone
     bool:infer;         // __auto_type, or C23's `auto` with no type
     int64:written;      // how the type was written: a typedef's name
@@ -58,7 +59,7 @@ pub struct:Spec = {
 };
 
 pub func:no_spec = Spec(Loc:loc) never fails {
-    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, is_noreturn: false, is_constexpr: false, stated: 0i64, with_auto: false, unnamed: false, whole: false, infer: false, written: 0i64, shunned: NO_DECL, shunned_type: NO_TYPE, shunned_at: NO_LOC, at: raw no_attrs(), loc: loc };
+    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, bare: false, is_noreturn: false, is_constexpr: false, stated: 0i64, with_auto: false, unnamed: false, whole: false, infer: false, written: 0i64, shunned: NO_DECL, shunned_type: NO_TYPE, shunned_at: NO_LOC, at: raw no_attrs(), loc: loc };
 };
 
 // C17 6.7.5p4: _Alignas can only ask for more than a type has already.
@@ -193,7 +194,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
             s.member_turn += 1i64;                  // the names in it are members here too
         }
         else { drop warn(s, p.loc, TYP + 67i64, "this declares no member"); }
-        if (raw at(s, Tok.RBrace)) { pass raw warn(s, s.tok.loc, SYN + 1i64, `there should be ";" before "}"`); }
+        if (raw at(s, Tok.RBrace)) { pass raw warn_rule(s, s.tok.loc, SYN + 1i64, `there should be ";" before "}"`); }
         drop advance(s);
         pass NIL;
     }
@@ -240,7 +241,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         if (!(raw accept(s, Tok.Comma))) { break; }
     }
     // Everybody else only warns about the last one's.
-    if (raw at(s, Tok.RBrace)) { pass raw warn(s, s.tok.loc, SYN + 1i64, `there should be ";" before "}"`); }
+    if (raw at(s, Tok.RBrace)) { pass raw warn_rule(s, s.tok.loc, SYN + 1i64, `there should be ";" before "}"`); }
     pass relay expect(s, Tok.Semi, `";"`);
 };
 
@@ -252,7 +253,7 @@ func:doubt_members = NIL(Session->:s, RecordId:r, List<Field>->:fields) never fa
         Member:m = (<-fields)[i].m;
         bool:grows = raw is_array(s, m.ty) && !(raw is_complete(s, m.ty));
         if (m.name.i != 0i64 || raw is_record(s, m.ty)) { named += is (grows) : 0i64 : 1i64; }
-        if (raw is_flexible(s, m.ty)) { drop tell_extension(s, (<-fields)[i].loc, TYP + 358i64, "a struct that ends in an array of no stated length can only be in another one with GNU C"); }
+        if (!s.records[r.i].is_union && raw ends_open(s, m.ty, 64i64)) { drop tell_extension(s, (<-fields)[i].loc, TYP + 358i64, "a struct that ends in an array of no stated length can only be in another one with GNU C"); }
         if (m.is_bits && m.name.i != 0i64) {
             TKind:k = raw kind_of(s, m.ty);
             if (k != TKind.Int && k != TKind.UInt && k != TKind.Bool && k != TKind.BitInt) { drop tell_newer(s, 9i64, (<-fields)[i].loc, TYP + 358i64, "a bit-field that isn't an int"); }
@@ -267,6 +268,15 @@ func:doubt_members = NIL(Session->:s, RecordId:r, List<Field>->:fields) never fa
         drop tell_extension(s, s.records[r.i].loc, TYP + 358i64, `nothing in this &{word} has a name, which only GNU C takes`);
     }
     pass NIL;
+};
+
+// The same for GNU's rule about what can be in a struct or an array: a union does it too when one of its members does.
+pub func:ends_open = bool(Session->:s, QT:ty, int64:deep) never fails decreases deep {
+    if (!(raw is_record(s, ty)) || deep <= 0i64) { pass false; }
+    Record:r = s.records[(raw desc(s, ty)).rec.i];
+    if (r.flexible) { pass true; }
+    if (r.is_union) { for (int64:i in 0i64...r.count) { if (raw ends_open(s, s.members[r.first + i].ty, deep - 1i64)) { pass true; } } }
+    pass false;
 };
 
 // Does it end in an array of no stated length?
@@ -885,7 +895,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
             pass p;
         }
         else if (s.opt.std >= 23i64 && !s.opt.permissive || !storage && q == 0i64) { drop err(s, p.loc, SYN + 15i64, "there's no type here"); }
-        else { drop once_fine(s, p.loc, OLD_INT, SYN + 15i64, `there's no type here, so it's "int"`); }
+        else { drop once_fine(s, p.loc, OLD_INT, SYN + 15i64, `there's no type here, so it's "int"`); p.bare = (s.opt.c89 || s.opt.permissive) && p.storage == Storage.None && q == 0i64 && !p.tls && !p.is_inline && !p.is_noreturn && p.stated == 0i64; }
         p.ty = raw plain(T_INT);
     }
     if (p.at.vector != 0i64 && p.at.mode != 0i64) { drop check_mode(s, @p.at, p.ty, p.loc); p.ty = raw of_mode(s, p.ty, p.at.mode); p.at.mode = 0i64; }
@@ -963,7 +973,7 @@ pub func:nameless = NIL(Session->:s, Spec->:p) never fails {
     if (p.is_constexpr) { pass raw err(s, p.loc, CEV + 4i64, "a constexpr has to have a value, and there's nothing here that has one"); }
     if (s.scope == 0i64 && (p.storage == Storage.Auto || p.storage == Storage.Register)) { pass raw err(s, p.loc, SYN + 62i64, "only a function has variables like this"); }
     if (p.at.standard.i != 0i64) { pass raw warn(s, p.loc, SYN + 66i64, `the attribute "&{raw name_of(s, p.at.standard)}" is about what's declared here, and that's nothing. A struct's own come after the word "struct"`); }
-    if (!p.whole) { pass raw warn(s, p.loc, SYN + 66i64, "this declares nothing"); }
+    if (!p.whole) { pass raw warn_rule(s, p.loc, SYN + 66i64, "this declares nothing"); }
     if (p.storage != Storage.None || p.tls || p.ty.q != 0i64 || p.stated != 0i64) {
         // With `const` it isn't even another declaration of a struct that's there already.
         Loc:first = s.records[(raw desc(s, p.ty)).rec.i].loc;

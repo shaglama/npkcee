@@ -105,7 +105,10 @@ func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first,
             // `(__m64)0x00ff00ffll`: a number's bits, which a vector can be made of.
             ExprId:number = is (raw is_vector(s, it.ty) && e.op == EOp.Cast) : raw settled(s, e.a, true) : NO_EXPR;
             if (number.i != 0i64 && raw is_int(s, number)) { drop put_bytes(b, at, s.exprs[number.i].v, raw size_of(s, it.ty)); }
-            else if (from.op == EOp.Compound) { drop put_items(s, b, r, from.count, at); }
+            else if (from.op == EOp.Compound) {
+                if (!s.decls[from.n].is_constexpr) { s.liberties += 1i64; }            // which only GNU C has for a constant
+                drop put_items(s, b, r, from.count, at);
+            }
             else if (e.op != EOp.Load || !(raw put_copy(s, b, r, e.a, at, raw size_of(s, it.ty)))) { drop not_constant(s, it.e); }
             continue;
         }

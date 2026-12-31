@@ -81,7 +81,9 @@ func:int_literal = ExprId(Session->:s, Token:t) never fails {
     }
     // As with GCC, which has C99's leave to take a type of its own.
     QT:ty = raw plain(is (s.opt.bits == 32i64) : T_LLONG : T_INT128);
+    s.breaks_rule = !s.opt.c89;
     drop warn(s, t.loc, LEX + 42i64, `this number is too large for any type of C that has a sign, so here it's an "&{raw type_text(s, ty)}"`);
+    s.breaks_rule = false;
     pass raw int_expr(s, raw fitted(s, v, ty), ty, t.loc);
 };
 

@@ -1,0 +1,565 @@
+int a[0];
+struct s { };
+struct s { int a; int b[0]; };
+struct s { int b[]; };
+struct s { int a; struct { int c; }; };
+struct s { int a; union { int c; float d; }; };
+struct s { int; int b; };
+struct s { int a;; int b; };
+struct s { int a };
+union u { int a; }; union u f(int k) { return (union u) k; }
+int f(int k) { return k ?: 3; }
+int f(int k) { switch (k) { case 1 ... 5: return 1; } return 0; }
+int f(void) { return ({ int a = 1; a; }); }
+int f(int k) { void *p = &&x; goto *p; x: return k; }
+int f(int k) { __label__ x; x: return k; }
+int f(int k) { int g(int j) { return j + k; } return g(1); }
+int f(void *p) { return *(char *)(p + 1); }
+int f(void) { return sizeof(void); }
+int f(void) { return sizeof(f); }
+int f(void) { return _Alignof(void); }
+int f(void) { return _Alignof(f); }
+int f(int k) { return _Alignof k; }
+int f(int k) { return _Alignof(k); }
+int f(void) { int a = 0b101; return a; }
+int f(void) { return 1i != 0; }
+double d = 0x1.8p3;
+double d = 1.0d;
+float d = 1.0f16;
+double d = 1.0w;
+_Decimal64 d = 1.0dd;
+__int128 a;
+long long a;
+int a = 1LL;
+int a = 1ULL;
+int f(void) { int a[] = { [0 ... 3] = 1 }; return a[0]; }
+struct s { int a; } x = { a: 1 };
+int a[3] = { [1] 5 };
+struct s { int a; } x = { .a = 1 };
+int a[3] = { };
+int a[2] = { 1, 2, 3 };
+struct { int a; } x = {};
+int f(void) { return 1; };
+int a;;
+;
+int f(int k) { return k; } extern int g;;
+int f(void) { for (int i = 0; i < 3; i++) ; return 0; }
+int f(void) { f(); int k = 1; return k; }
+int f(int n) { int a[n]; return sizeof a; }
+int f(int n, int a[n]) { return a[0]; }
+int f(int a[static 3]) { return a[0]; }
+int f(int a[const]) { return a[0]; }
+int f(int a[*]);
+inline int f(void) { return 1; }
+static inline int f(void) { return 1; }
+int f(int *restrict p) { return *p; }
+_Bool b;
+_Complex double c;
+_Complex c;
+_Complex int c;
+_Noreturn void f(void);
+_Static_assert(1, "a");
+_Static_assert(1);
+struct s { int a; _Static_assert(1, "a"); };
+_Thread_local int a;
+_Alignas(8) int a;
+_Atomic int a;
+_Atomic(int) a;
+int f(int k) { return _Generic(k, int: 1, default: 2); }
+char *s = u8"a";
+unsigned short s[] = u"a";
+unsigned s[] = U"a";
+int a = u'a';
+int a = u8'a';
+char *s = "\e";
+int a = '\e';
+char *s = "\u00e9";
+int \u00e9;
+int é;
+int a$b;
+#define F(a...) a
+#define F(...) __VA_ARGS__
+#define F(a, ...) a, ## __VA_ARGS__
+#define F(a, ...) a
+#define F(a) a
+#define F(a, ...) __VA_OPT__(a)
+#include_next <stddef.h>
+#warning a
+#ident "a"
+#assert a(b)
+#import <stddef.h>
+#elifdef A
+#line 100000
+#line 0
+#embed "/dev/null"
+// comment
+int a; // comment
+#define F(a) a\n int x = F();
+#define F(a, b) 1 a\n int x = F(,);
+#define F(x, ...) x\n int y = F(1);
+#define F(...) 1\n int y = F();
+#if 1LL\n#endif
+#if 1, 2\n#endif
+#if (1, 2)\n#endif
+#pragma STDC FP_CONTRACT ON
+#define defined 1
+#define X defined(A)\n#if X\n#endif
+#undef __FILE__
+#define __STDC__ 2
+enum e { A, B, };
+enum e { A = 1u << 31 };
+enum e { A = 5000000000 };
+enum e;
+enum e : int { A };
+enum e : char;
+extern enum e x; enum e { A };
+struct s; extern struct s x;
+static struct s x; struct s { int a; };
+static int a[];
+extern int a[]; int a[3];
+int f();
+int f(a) int a; { return a; }
+int f(int a, ...) { return a; }
+int f(...);
+int f(int) { return 1; }
+int f(int k) { return k; } int g(void) { return f; }
+void f(void) { return 1; }
+void g(void); void f(void) { return g(); }
+int f(int k) { return; }
+int f(int k) { if (k) return 1; }
+f(void) { return 1; }
+a;
+static a;
+const a;
+int f(int k) { register j = k; return j; }
+typedef a;
+int f(void) { return g(); }
+int f(unsigned *p, int *q) { return p == q; }
+void f(char *p, unsigned char *q) { p = q; }
+void f(int *p, long *q) { p = q; }
+void f(int *p) { p = 5; }
+int f(int *p) { return p; }
+void f(const int *p) { int *q = p; }
+int f(int *p, void (*q)(void)) { return p == (int *) q; }
+void *f(void) { return (void *) f; }
+void *f(void) { return f; }
+void f(void *p) { void (*g)(void) = p; g(); }
+void f(void *p) { void (*g)(void) = (void (*)(void)) p; g(); }
+int f(int *p) { return p > 0; }
+int f(int *p, void *q) { return p < q; }
+int f(void (*p)(void), void (*q)(void)) { return p < q; }
+int f(void *p, void *q) { return p - q; }
+void f(void *p) { p++; }
+int f(int a) { return a ? f : 0; }
+void f(int a) { a ? f(1) : 0; }
+void f(int a) { a ? (void) 0 : 1; }
+int f(int a) { return (a, 1)[&a]; }
+int f(struct s { int a; } x) { return x.a; }
+int f(int a) { (a) = 1; +a = 1; return a; }
+int f(int a) { (long) a = 1; return a; }
+int f(int a, int b) { (a ? a : b) = 1; return a; }
+int f(int a) { return sizeof(int[a]); }
+int x[2] = { 1, 2 }; int *p = (int []) { 1 };
+int a = (int) { 1 };
+struct s { int a, b; }; struct s x = (struct s) { 1, 2 };
+int f(void) { struct s { int a; } *p = &(struct s) { 1 }; return p->a; }
+int a[] = (int []) { 1, 2 };
+char a[2] = "ab";
+char a[2] = "abc";
+char a[] = ("ab");
+char a[] = { "ab" };
+char *f(void) { return __func__; }
+char *f(void) { return __FUNCTION__; }
+char *f(void) { return __PRETTY_FUNCTION__; }
+char *s = __func__;
+typeof(int) a;
+__typeof__(int) a;
+__typeof_unqual__(int) a;
+__auto_type a = 1;
+auto a = 1;
+constexpr int a = 1;
+int f(void) { return __alignof__(int); }
+int f(int a) { return __alignof__ a; }
+int f(void) { asm("nop"); return 1; }
+int f(void) { __asm__("nop"); return 1; }
+asm("nop");
+__extension__ int a[0];
+int f(void) { return __extension__ ({ 1; }); }
+int a __attribute__((unused));
+[[deprecated]] int a;
+int f(int k) { switch (k) { [[fallthrough]]; case 1: ; } return 1; }
+int f(int k) { x: }
+int f(int k) { x: int j = 1; return j; }
+int f(int k) { switch (k) { case 1: int j = 1; return j; } return 1; }
+int f(int k) { switch (k) { case 1: } return 1; }
+int f(int k) { while (k) { x: } return 1; }
+bool b;
+int *p = nullptr;
+int a = 1'000;
+_BitInt(5) a;
+int a = 5wb;
+static_assert(1);
+thread_local int a;
+alignas(8) int a;
+void f(void) { unreachable(); }
+int f(int k) { if (int j = k) return j; return 0; }
+int f(int k) { if (int j = k; j) return j; return 0; }
+int f(void) { return 0o17; }
+int f(int a[]) { return _Countof a; }
+int a[3]; int n = _Countof a;
+int f(int k) { x: while (k) { break x; } return 0; }
+int f(void) { _Defer { } return 0; }
+char *s = "\x{41}";
+char *s = "\o{41}";
+int f(int k) { return k++ + ++k; }
+int volatile f(void);
+const int f(void);
+void f(const void);
+void f(void, int);
+void f(register int a);
+void f(static int a);
+int long a; long a b;
+long long long a;
+long float a;
+short double a;
+unsigned a, b : 3;
+struct s { long a : 3; };
+struct s { char a : 3; };
+struct s { _Bool a : 1; };
+struct s { enum { A } a : 3; };
+struct s { unsigned long long a : 40; };
+struct s { __int128 a : 3; };
+struct s { float a : 3; };
+struct s { int a : 0; };
+struct s { int : 0; };
+struct s { int : 3; };
+struct s { int a; }; const struct s;
+struct { int a; };
+union { int a; };
+int typedef a;
+int extern a;
+int static f(void) { return 1; }
+const const int a;
+typedef const int c; const c a;
+typedef int t; typedef int t;
+typedef int t; typedef long t;
+int f(void) { extern int g(void); static int h(void); return g(); }
+int f(void) { extern int a = 1; return a; }
+extern int a = 1;
+int f(int a) { int a; return 1; }
+int f(int k) { return (int) (struct s { int a; } *) 0; }
+struct s { int a; int b[]; }; struct s x = { 1, { 2 } };
+struct s { int a; int b[]; }; struct t { struct s x; int c; };
+struct s { int a; int b[]; }; struct s x[3];
+struct s { int a; int b[]; } ; union u { struct s x; };
+union u { int b[]; };
+struct s { int a : 3; } x; int f(void) { return sizeof(x.a); }
+int f(void) { return (1, 2); }
+int a = (1, 2);
+int a[(1, 2)];
+int a[1.5 > 1];
+int a[(int) 1.5];
+int a[(int) +1.5];
+int f(int k) { switch (k) { case (1, 2): ; } return 1; }
+const int n = 3; int a[n];
+const int n = 3; int a = n;
+static const int n = 3; int f(int k) { switch (k) { case n: ; } return 1; }
+int a = sizeof(int) == 4 ? 1 : 1 / 0;
+int a = 1 || 1 / 0;
+int f(void) { return __builtin_popcount(3); }
+int a[__builtin_popcount(3)];
+int a[__builtin_strlen("ab")];
+int f(int k) { return !k == 1 ? : 2; }
+extern void v;
+void v;
+extern const void v; const void *f(void) { return &v; }
+int f(void *p) { return *p, 1; }
+int f(void *p) { *p; return 1; }
+int f(void *p) { return &*p == p; }
+int f(int *p) { return &p[1] == p; }
+int f(void) { return "abc"[1]; }
+int main() { }
+void main(void) { }
+int main(int a) { return a; }
+int main(int argc, char **argv, char **envp) { return 0; }
+static int main(void) { return 0; }
+inline int main(void) { return 0; }
+int f(double _Complex c) { return ~c != 0; }
+int f(double _Complex c) { return __real__ c; }
+_Complex double f(_Complex double c) { return ++c; }
+double f(void) { return __builtin_inf(); }
+__float128 a;
+_Float128 a;
+_Float16 a;
+_Float32x a;
+__label__ a;
+int f(int k) { if (k) ; else ; return 1; }
+int f(int k) { if (k) { } else int j; return 1; }
+int f(int a, int a);
+int f(int a; int b[a], int a);
+int f(int n; int a[n], int n) { return n; }
+int f(void) { return L'ab'; }
+int a = 'abc';
+int a = '';
+char *s = "a\nb";
+int a = 08;
+int a = 99999999999999999999;
+int a = 9223372036854775808;
+int a = 4294967296;
+unsigned a = -1;
+char a = 300;
+int a = 1 << 33;
+int a = -1 << 3;
+int a = 1 / 0;
+int a = 2147483647 + 1;
+#define A(x) #x\nchar *s = A(\\);
+#define A(x) L ## x\nint a = A('b') ## 1;
+int f(void) { goto x; { int a[f()]; x: return a[0]; } }
+int f(struct s *p); struct s { int a; };
+int f(enum e *p);
+int f(enum e p);
+struct s { struct s a; };
+struct s { void a; };
+struct s { int f(void); };
+struct s { int a; int a; };
+struct s { int n; int a[n]; };
+int f(int n) { struct s { int a[n]; } x; return sizeof x; }
+int f(int n) { typedef int t[n]; t a; return sizeof a; }
+int f(int n) { static int a[n]; return a[0]; }
+int f(int n) { extern int a[n]; return a[0]; }
+int f(int n) { int a[n] = { }; return a[0]; }
+int f(int n) { int a[n] = { 1 }; return a[0]; }
+int f(int n) { int (*p)[n] = 0; return sizeof *p; }
+int a[-1];
+int a[3000000000];
+int a["a"];
+int f()[3];
+int f(void)(void);
+int a[3](void);
+int (*a[])(void) = { };
+void a[3];
+int f(void) { return 1 +; }
+struct s { int a; int b };
+union u { int a; int b };
+struct s { int a : 3 };
+struct s { int a[2] };
+int a = { 1, 2 };
+struct s { int a; } x = { 1, 2 };
+struct s { int a[2]; int b; } x = { { 1, 2, 3 }, 4 };
+void f(void) { int a[2] = { 1, 2, 3 }; }
+void f(void) { int a[1] = { 1, f }; }
+int a[2] = { [2] = 1 };
+int a[] = { [-1] = 1 };
+char a[3] = { "abcd" };
+char a[3] = { "ab", 1 };
+char a[2][2] = { "ab", "abc" };
+char a[1] = "";
+char a[0] = "";
+char *p = { "a", "b" };
+#import "stddef.h"
+static int a[]; static int a[3];
+static int a[]; int f(void) { return a[0]; }
+static int a[]; int f(void) { return sizeof a; }
+int a[]; int f(void) { return a[0]; }
+static struct s x;
+static struct s x[]; struct s { int a; };
+static char a[] = "a";
+void f(void) { static int a[]; }
+void f(void) { extern int a[]; }
+void f(a) int a; { }
+void f(a, b) int a; char *b; { }
+void f(a) { }
+int f() { return 1; }
+int f(); int g(void) { return f(1); }
+void f(int a) { a ? 1 : f(1); }
+void f(int a) { a ? f(1) : f(2); }
+void f(int a) { a ? (void) 1 : 2.0; }
+void f(int a, int *p) { a ? (void) 1 : p; }
+void f(int a, int *p) { a ? *(void *) p : (void) 1; }
+int a[2] = { (int) { 1 }, 2 };
+int a = (int) { 1 } + 1;
+static const int b = (const int) { 1 };
+int *p = &(int) { 1 };
+int *p = (int [2]) { 1 };
+struct s { int a; } x = (struct s) { 1 };
+struct s { int a; } x[2] = { (struct s) { 1 } };
+struct s { int a; struct { int c; } b; } x = { 1, (struct s) { 1 } };
+int f(void) { static int a = (int) { 1 }; return a; }
+int f(void) { int a = (int) { 1 }; return a; }
+_Complex double c = (_Complex double) { 1 };
+struct { int a; } const;
+struct s { int a; } const;
+struct s { int a; } static;
+typedef struct { int a; };
+typedef struct s { int a; };
+typedef struct s;
+struct s { int a; }; struct s;
+struct s; struct s;
+enum { A };
+enum e { A }; enum e;
+enum { A } const;
+const enum { A };
+static enum { A };
+const;
+static;
+int;
+long;
+void;
+extern struct s { int a; };
+void f(void) { struct { int a; }; }
+void f(void) { int; }
+void f(void) { struct s; }
+void f(void) { const int; }
+void f(void) { ; }
+int f(const void *p) { return &*p == p; }
+extern void v; void *f(void) { return &v; }
+extern volatile void v; volatile void *f(void) { return &v; }
+void f(void *p) { *p; }
+void f(void *p) { (void) *p; }
+long a = 9223372036854775807;
+unsigned long a = 9223372036854775808;
+unsigned long a = 9223372036854775808u;
+unsigned long a = 18446744073709551616;
+long a = 0x8000000000000000;
+int f(void) { return 9223372036854775808 != 0; }
+long a = 9223372036854775808LL;
+#if 9223372036854775808\n#endif
+#if 0x8000000000000000\n#endif
+int a = 1 << 32;
+int a = 1 << 31;
+int a = 3 << 31;
+int a = -1 << 1;
+int a = 1 << -1;
+int a = 1 >> 32;
+unsigned a = 1u << 32;
+unsigned a = 1u << 31;
+int a = -1 >> 1;
+enum { A = 1 << 33 };
+enum { A = -1 << 1 };
+enum { A = 1 << 31 };
+int a[1 << 33 ? 1 : 2];
+struct s { int a : 1 << 1; };
+int f(int k) { switch (k) { case 1 << 33: ; } return 1; }
+int f(int k) { switch (k) { case 2147483647 + 1: ; } return 1; }
+int f(void) { return 1 << 33; }
+int f(void) { return 2147483647 + 1; }
+int f(void) { static int a = 2147483647 + 1; return a; }
+int f(void) { int a = 2147483647 + 1; return a; }
+int a = 2147483647 * 2;
+int a = -2147483647 - 2;
+int a = 2147483647 + 1 > 0;
+int a = 2147483647 + 1u;
+int a = -(-2147483647 - 1);
+long a = 2147483647 + 1;
+float a = 2147483647 + 1;
+double a = 1.0 / 0.0;
+double a = 0.0 / 0.0;
+int a = (int) 1e20;
+char a = (char) 300;
+int a = 5 / 0;
+int a = 0 ? 1 / 0 : 1;
+int a = 0 && 1 / 0;
+int a = 1 || 2147483647 + 1;
+int a = 0 ? 2147483647 + 1 : 1;
+enum { A = 2147483647 + 1 };
+enum { A = 2147483647, B };
+enum { A = 2147483648 };
+enum { A = 4294967295 };
+enum { A = 4294967296 };
+enum { A = -2147483649 };
+enum { A = 1.5 > 1 };
+enum { A = (int) 1.5 };
+enum { A = (1, 2) };
+enum { A = 1 ? 2 : (3, 4) };
+int a = 2147483648;
+int a = 3000000000u;
+int a = 1e10;
+unsigned char a = 256;
+signed char a = 200;
+_Static_assert(1.0 < 2, "a");
+_Static_assert((int) 1.5, "a");
+_Static_assert((1, 1), "a");
+_Static_assert(1 << 33, "a");
+_Static_assert(__builtin_popcount(3) == 2, "a");
+int a[__builtin_popcount(3)]; int b = sizeof a;
+int a[(int) (1.0 + 1)];
+int a[(long) &a];
+int a = &a - &a;
+int a[2]; long d = &a[1] - &a[0];
+int a = (int) &a;
+long a = (long) &a;
+long a = (long) &a + 1;
+char a = (char) &a;
+_Bool a = &a;
+int *p = 0; int *q = (int *) 5;
+int a = "abc"[1];
+int a = *"abc";
+int a = !"abc";
+int a = "a" == "b";
+int a = &a == 0;
+const int n = 1; int a[n];
+const int n = 1; int a = n;
+const int n = 1; enum { A = n };
+const int n = 1; _Static_assert(n, "a");
+struct s { int a, b; }; int c = __builtin_offsetof(struct s, b);
+struct s { int a, b; }; int c = (long) &((struct s *) 0)->b;
+struct s { int a, b; }; int c[(long) &((struct s *) 0)->b];
+int f(void) { return g(); } int g(void) { return 1; }
+f(a) { return a; }
+a = 1;
+a, b;
+*a;
+a[3];
+const a = 1;
+auto a;
+register a;
+void f(void) { auto a = 1; }
+void f(void) { register a = 1; }
+void f(void) { static a; }
+void f(void) { const a = 1; }
+void f(const a) { }
+void f(register a) { }
+int f(const);
+struct s { const a; };
+struct s { a; };
+int a = sizeof(const);
+int *f(int p) { return p; }
+void f(int *p) { *p = p; }
+void f(int *p) { p = 1; }
+void f(int *p) { f(1); }
+void f(int p) { f(&p); }
+void f(int *p, char *q) { p = q; }
+void f(int *p, unsigned *q) { p = q; }
+void f(int *p, const int *q) { p = q; }
+void f(int **p, const int **q) { q = p; }
+void f(void) { return f(); }
+void f(int a) { return (void) a; }
+int f(void) { return; }
+int f(void) { }
+int f(int *p, int q) { return p == q; }
+int f(int *p, long *q) { return p == q; }
+int f(int *p, long *q) { return p < q; }
+int f(int *p) { return p >= (void *) 0; }
+int f(int k, int *p) { return (k ? p : 1) != 0; }
+int f(int k, int *p, long *q) { return (k ? p : q) != 0; }
+int f(int k, int *p, void *q) { return (k ? p : q) != 0; }
+int f(int k, void *p, void (*q)(void)) { return (k ? p : q) != 0; }
+int f(int k, const int *p, int *q) { return (k ? p : q) != 0; }
+struct s { int n; int b[]; }; union u { struct s x; int c; };
+struct s { int n; int b[]; }; struct t { union { struct s x; } y; };
+struct s { int n; int b[]; }; struct t { int c; struct s x; };
+struct s { int n; int b[]; }; struct s a[2];
+struct s { int n; int b[]; }; union u { struct s x; }; union u a[2];
+struct s { int : 3; int b[]; };
+struct s { int a : 3; int b[]; };
+struct s { int b[]; int a; };
+union u { int a; int b[]; };
+static void v;
+void f(void) { void v; }
+void f(void v);
+void f(void v) { }
+struct s { void v; };
+void a[2];
+int f(void), g(void);
+int f(int a), b;
+int f(void) { return 1; } int f(void);

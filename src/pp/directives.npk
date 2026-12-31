@@ -807,7 +807,7 @@ func:directive = Token(Session->:s, Token:hash) never fails {
             else { drop finish_line(s); }
         },
         (Word.Include) { drop include(s, hash, false, false); },
-        (Word.Import) { drop include(s, hash, false, true); },
+        (Word.Import) { drop tell_extension(s, hash.loc, PP + 67i64, "only GNU C has #import"); drop include(s, hash, false, true); },
         (Word.IncludeNext) {
             if (s.now.file.i == s.main_file.i) { drop warn(s, hash.loc, PP + 68i64, "#include_next in the program's own file looks where #include does"); }
             drop tell_extension(s, hash.loc, PP + 67i64, "only GNU C has #include_next");
