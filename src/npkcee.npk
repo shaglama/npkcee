@@ -1110,7 +1110,7 @@ func:front = NIL(Work->:w, string:path, string:kind, string:from, string:to) {
         drop list_push(@words, "-D__ASSEMBLER__");
         drop list_push(@words, "-xassembler-with-cpp");
     }
-    else if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { drop list_push(@words, `--careful-registers=&{to}.careful`); drop list_push(@words, `--asm-outside=&{to}.outside`); drop list_push(@words, `--inlines=&{to}.inline`); }
+    else if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { drop list_push(@words, `--careful=&{to}.careful`); drop list_push(@words, `--asm-outside=&{to}.outside`); drop list_push(@words, `--inlines=&{to}.inline`); }
     if (raw kind.eq("i")) { drop list_push(@words, "-xcpp-output"); }
     string:rule = "";               // the file that it goes in
     if (w.deps) {
@@ -1201,6 +1201,8 @@ func:translate = NIL(Work->:w, string:from, bool:careful, bool:text, bool:apart,
     if (w.machine.traps) { drop list_push(@words, "--trap-unreachable"); drop list_push(@words, "--no-trap-after-noreturn"); }
     // LLVM's quick way to give out registers loses results of an `asm goto` that jumps.
     if (raw w.level.eq("0") && careful) { drop list_push(@words, "-optimize-regalloc"); drop list_push(@words, "-regalloc=greedy"); }
+    // And without this its CodeGenPrepare can go round for ever in a function with `goto *`: findings/no_end.c.
+    else if (careful) { drop list_push(@words, "-addr-sink-using-gep=0"); }
     drop list_push(@words, from + "");
     drop list_push(@words, "-o");
     drop list_push(@words, to + "");

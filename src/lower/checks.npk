@@ -344,6 +344,13 @@ pub func:check_called = NIL(Session->:s, int64:f, QT:fty, Loc:loc) never fails {
     s.cir.doing = loc;
     int64:marked = raw new_block(s);
     int64:past = raw new_block(s);
+    if (s.opt.heap_ways) {
+        // The instructions that libgcc makes for a function inside another one can stand at the start of a page, with nothing before it.
+        int64:inner = raw new_block(s);
+        int64:in_page = raw op2(s, IOp.And, M_I64, raw op2(s, IOp.PToI, M_I64, f, 0i64), raw number_m(s, M_I64, 4095i64));
+        drop go_if(s, raw compare_m(s, Test.Eq, in_page, raw number_m(s, M_I64, 0i64)), past, inner);
+        drop start_block(s, inner);
+    }
     int64:mark = raw load_m(s, M_I32, raw offset_m(s, f, -8i64), 1i64, false);
     drop go_if(s, raw compare_m(s, Test.Eq, mark, raw number_m(s, M_I32, KEY_MARK)), marked, past);
     drop start_block(s, marked);

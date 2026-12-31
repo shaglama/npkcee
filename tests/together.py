@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Random programs that put the rarer parts of C inside each other, against GCC and Clang.
 
-    tests/together.py [COUNT [SEED]] [low]
+    tests/together.py [COUNT [SEED]] [low] [nested] [openmp]
 
 Values of `({ })`, atomics, `_BitInt`, arrays of variable length and pointers to them, compound
 literals, `_Generic`, `typeof`, vectors, complex numbers, bit-fields, `goto *`, `switch` with ranges,
 and what checks for overflow: each has parts that are any of the others. What changes a variable has
 one of its own, so no result depends on an order that C leaves open. Built by GCC at -O0 and -O2, by
 Clang at -O1, and by npkcee at -O0, -O1 and -O2 -g. With `low` it's all for -m32, without `__int128`.
+With `nested` there are GNU's functions inside others too, and with `openmp` what threads do together: GCC alone says what's right then.
 """
 import concurrent.futures, os, random, shutil, subprocess, sys, tempfile
 
@@ -16,6 +17,8 @@ sys.path.insert(0, ROOT + "/tests/tools")
 import low
 
 LOW = "low" in sys.argv
+NESTED = "nested" in sys.argv         # functions inside others, which Clang doesn't have
+OPENMP = "openmp" in sys.argv
 NPKCEE = os.environ.get("NPKCEE", ROOT + "/build/npkcee")
 
 HEAD = """#include <stdio.h>
@@ -61,6 +64,7 @@ class Maker:
         self.r = random.Random(seed)
         self.n = 0
         self.names = []             # each is an expression that can be read here
+        self.copies = []            # those that a region of OpenMP has copies of
 
     def new(self, letter="x"):
         self.n += 1
@@ -87,6 +91,8 @@ class Maker:
         kinds = [self.plain] * 5 + [self.compare, self.choice, self.block, self.block, self.atomic, self.atomic, self.odd, self.vla, self.vla, self.literal,
                  self.generic, self.vector, self.vector, self.complex, self.bits, self.checked, self.call, self.punned, self.floating, self.pointer, self.jumps, self.switched, self.loop,
                  self.cleaned, self.left, self.left, self.records, self.records, self.functions, self.memory, self.local, self.local, self.whole_complex, self.asm, self.converted, self.places]
+        if NESTED: kinds += [self.nested] * 8
+        if OPENMP: kinds += [self.shared] * 8
         way = r.choice(kinds)
         if way == (self.jumps if self.varies else self.vla): way = self.block           # "goto *" in a function doesn't go with arrays of variable length
         return self.inside(lambda: way(d - 1))
@@ -375,6 +381,52 @@ class Maker:
         if k < .7: return f"({{ v8 {x} = {{ (unsigned short) ({self.e(d)}), 9, 8 }}; {x} = {x} {r.choice(['<<', '>>'])} ({self.small(d - 1, 16)}); {x} = -{x}; {x} += 1; (U) {x}[{self.small(d - 1, 8)}] + (U) (~{x})[1]; }})"
         return f"({{ union {{ v4 v; U u[2]; struct s s; }} {x} = {{ .u = {{ {self.e(d)}, {self.e(d - 1)} }} }}; {x}.v += 3; {x}.v = {x}.v > 7 ? {x}.v : (v4) {{ 1, 2, 3, 4 }}; {x}.u[{self.small(d - 1, 2)}]; }})".replace(f"{x}.v = {x}.v > 7 ? {x}.v : (v4) {{ 1, 2, 3, 4 }};", f"{x}.v = ({x}.v > 7) & {x}.v;")
 
+    def nested(self, d):            # a function inside this one, that uses what's around it
+        r = self.r
+        f, a, k = self.new("in"), self.new("a"), self.new("k")
+        start = self.e(d - 1)
+        given = self.e(d - 1)
+        self.names = [n for n in self.names if n not in self.copies] + [k]              # GCC takes the one outside: findings/own_copy.c
+        out = self.names[:]
+        t = r.choice(INTS[:11])
+        self.names.append(a)
+        body = r.choice([lambda: f"return {self.e(d)};", lambda: f"{k} += {self.e(d - 1)}; return {self.e(d - 1)};", lambda: f"if ({a} > 9) return {f}({a} / 5) + {k}; {k}++; return {self.e(d - 1)};"])()
+        self.names = out
+        return f"({{ U {k} = {start}; U {f}({t} {a}) {{ {body} }} " + r.choice([
+            f"U {f}r = {f}(({t}) ({given})); {f}r + {k};", f"U (*{f}p)({t}) = {f}; U {f}r = {f}p(({t}) ({given})); {f}r * 3 + {k};",
+            f"U {f}r = 0; for (int {f}i = 0; {f}i < 2; {f}i++) {f}r = {f}r * 7 + {f}(({t}) {f}i); {f}r ^ {k};"]) + " })"
+
+    def shared(self, d):            # what threads do together
+        r = self.r
+        k, i, p = self.new("k"), self.new("i"), self.new("p")
+        start = self.e(d - 1)
+        t = r.choice(INTS)
+        kept = self.names[:]
+        inside = r.choice(["parallel num_threads(2)", "parallel num_threads(1)", "parallel num_threads(2) if (0)"])
+        way = r.random()
+        if way < .3:
+            self.names.append(i)
+            self.copies.append(i)
+            of = r.choice(["parallel for", "parallel for simd", "simd", "parallel for schedule(dynamic)", "parallel for num_threads(3) schedule(static, 1)", "parallel for collapse(1) if (0)"])
+            work = f'_Pragma("omp {of} reduction(+ : {k})") for (int {i} = 0; {i} < {r.randint(1, 5)}; {i}++) {k} += {self.e(d - 1)};'
+        elif way < .5:
+            self.names.append(k)
+            work = f'_Pragma("omp {inside}") {{ _Pragma("omp {r.choice(["single", "master", "masked"])}") {{ {k} ^= {self.e(d - 1)}; }} }}'
+        elif way < .65:
+            self.names.append(k)
+            work = f'_Pragma("omp {inside}") {{ _Pragma("omp single") {{ U {p} = {self.e(d - 1)}; _Pragma("omp {r.choice(["task", "task firstprivate(" + p + ")", "task if (0)", "taskgroup"])} {"shared(" + k + ")"}") {{ {k} = {k} * 3 + {p} + ({self.e(d - 1)}); }} }} }}'.replace(f'taskgroup shared({k})', 'taskgroup')
+        elif way < .8:
+            work = f'_Pragma("omp {inside}") {{ U {p} = {self.e(d - 1)}; _Pragma("omp {r.choice(["critical", "atomic"])}") {k} += {p}; }}' if "(1)" in inside or "if" in inside else f'_Pragma("omp {inside} reduction(^ : {k})") {{ {k} ^= {self.e(d - 1)}; }}'
+        elif way < .9:
+            work = f'U {p}[2]; _Pragma("omp parallel sections num_threads(2)") {{ _Pragma("omp section") {p}[0] = {self.e(d - 1)}; _Pragma("omp section") {p}[1] = {self.e(d - 1)}; }} {k} += {p}[0] * 5 + {p}[1];'
+        else:
+            self.names.append(k)
+            self.copies.append(k)
+            work = f'{t} {p} = ({t}) ({self.e(d - 1)}); _Pragma("omp parallel num_threads(1) firstprivate({p}, {k}) shared({k}s)") {{ {p} ^= ({t}) 1; {k} += (U) {p}; {k}s = {self.e(d - 1)}; }} {k} += {k}s + (U) {p};'
+            work = f"U {k}s = 0; " + work
+        self.names = kept
+        return f"({{ U {k} = {start}; {work} {k}; }})"
+
     def places(self, d):            # what's changed is itself worked out
         r = self.r
         a, i, p = self.new("a"), self.new("i"), self.new("p")
@@ -405,7 +457,9 @@ def program(seed):
 
 
 WAYS = [("gcc -O0", ["gcc", "-O0"]), ("gcc -O2", ["gcc", "-O2"]), ("clang", ["clang-20", "-O1"]), ("npkcee -O0", [NPKCEE, "-O0"]), ("npkcee -O1", [NPKCEE, "-O1"]), ("npkcee -O2 -g", [NPKCEE, "-O2", "-g"])]
+if NESTED or OPENMP: WAYS = [w for w in WAYS if w[0] != "clang"]           # it doesn't have the one, and for the other a library of its own
 MORE = [*low.words(), "-msse2", "-mfpmath=sse"] if LOW else []
+if OPENMP: MORE.append("-fopenmp")
 
 
 def one(seed, room):
@@ -420,9 +474,9 @@ def one(seed, room):
         except subprocess.TimeoutExpired:
             said[name] = "takes too long"
         if os.path.exists(path): os.remove(path)
-    theirs = {said[n] for n, _ in WAYS[:2 if LOW and "__float128" in text else 3] if not said[n].startswith("refused")}          # Clang's __float128 is wrong with -m32
-    ours = {said[n] for n, _ in WAYS[3:]}
-    if len(theirs) != 1 or said["gcc -O0"].startswith("refused") and said["clang"].startswith("refused"): return seed, "between", said      # GCC's -O2 alone is no witness
+    theirs = {said[n] for n in list(said)[:2 if NESTED or OPENMP or LOW and "__float128" in text else 3] if not said[n].startswith("refused")}          # Clang's __float128 is wrong with -m32
+    ours = {said[n] for n in list(said)[2 if NESTED or OPENMP else 3:]}
+    if len(theirs) != 1 or said["gcc -O0"].startswith("refused") and said.get("clang", "refused").startswith("refused"): return seed, "between", said      # GCC's -O2 alone is no witness
     if ours != theirs: return seed, "wrong", said
     os.remove(path + ".c")
     return seed, "", said
@@ -440,7 +494,7 @@ def main():
         got = list(pool.map(lambda s: one(s, room), range(first, first + count)))
     wrong = [(s, said) for s, w, said in got if w == "wrong"]
     between = [(s, said) for s, w, said in got if w == "between"]
-    print(f"{count} programs with the rarer parts of C{' for -m32' if LOW else ''}: {len(wrong)} are wrong, in {len(between)} GCC and Clang differ")
+    print(f"{count} programs with the rarer parts of C{' for -m32' if LOW else ''}{', functions inside others' if NESTED else ''}{', and OpenMP' if OPENMP else ''}: {len(wrong)} are wrong, in {len(between)} GCC and Clang differ")
     if "-v" in sys.argv:
         for s, said in wrong + between:
             print(s, {k: v.replace(room, "")[:230] for k, v in said.items()})

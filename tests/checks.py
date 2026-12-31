@@ -17,6 +17,9 @@ DIFFERENT = {
     ("rules.c", 54): r"index 4 out of bounds for type 'int\[\*\]'",         # and this one too
     ("unsigned.c", 11): r"index 4 out of bounds for type 'int\[0\]'",
     ("rules.c", 84): r"load of misaligned address ADDRESS for type 'struct S'",         # neither looks at a struct that's copied
+    ("inner.c", 1): r"^fine$",
+    ("inner_heap.c", 1): r"^fine$",
+    ("inner.c", 2): r"^18: call to function .* through pointer to incorrect function type 'int \(\*\)\(int\)'",
 }
 
 
