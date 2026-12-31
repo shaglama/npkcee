@@ -73,7 +73,7 @@ pub func:extended = uint128(uint128:v, int64:bits, bool:uns) pure never fails {
 pub func:fitted = uint128(Session->:s, uint128:v, QT:ty) never fails {
     if (raw number_kind(s, ty) == TKind.Bool) { pass is (v != 0u128) : 1u128 : 0u128; }
     if (raw is_integer(s, ty)) { pass raw extended(v, raw bits_of(s, ty), raw is_unsigned(s, ty)); }
-    pass raw extended(v, 64i64, true);          // a pointer
+    pass raw extended(v, s.opt.bits, true);          // a pointer
 };
 
 pub func:int_expr = ExprId(Session->:s, uint128:v, QT:ty, Loc:loc) never fails {
@@ -227,10 +227,13 @@ func:cast_constant = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
     bool:to_wide = raw kind_of(s, ty) == TKind.BitInt && raw bits_of(s, ty) > 128i64;
     if (x.op == EOp.Big || to_wide && x.op == EOp.Int) {
         if (raw is_pointer(s, ty)) { pass NO_EXPR; }               // when the program runs
+        if (raw is_decimal(s, ty)) { pass raw loosened(s, raw dec_expr(s, raw wide_dec(raw wide_value(s, e), raw is_unsigned(s, x.ty), raw kind_of(s, ty)), ty, x.loc), true); }
         if (to_float) { pass raw loosened(s, raw float_expr(s, raw wide_real(raw wide_value(s, e), raw is_unsigned(s, x.ty)), ty, x.loc), true); }
         pass raw loosened(s, raw wide_expr(s, raw wide_value(s, e), ty, x.loc), x.loose);
     }
     if (to_wide) {
+        Wide:exact = raw wide_of(0u128, true);
+        if (raw is_decimal(s, x.ty) && raw dec_wide(raw dec_in(s, e), raw bits_of(s, ty), raw is_unsigned(s, ty), @exact)) { pass raw loosened(s, raw wide_expr(s, exact, ty, x.loc), x.loose); }
         Real:r = raw real_of(s, e);
         if (!(raw real_fits(r, raw bits_of(s, ty), raw is_unsigned(s, ty))) && s.aside == 0i64) { drop warn(s, x.loc, TYP + 177i64, `this number doesn't fit in "&{raw type_text(s, ty)}"`); }
         pass raw loosened(s, raw wide_expr(s, raw real_wide(r, raw bits_of(s, ty), raw is_unsigned(s, ty)), ty, x.loc), x.loose);

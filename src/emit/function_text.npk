@@ -198,9 +198,10 @@ func:ext_name = string(int64:ext) never fails {
 pub func:pass_text = string(Pass:p) never fails {
     if (p.byval > 0i64) { pass `ptr byval([&{p.byval} x i8]) align &{p.align}`; }
     if (p.chain) { pass "ptr nest"; }
-    if (p.sret > 0i64) { pass `ptr sret([&{p.sret} x i8]) align &{p.align}`; }
-    if (p.ext != 0i64) { pass raw machine_name(p.ty) + (is (p.ext == 1i64) : " zeroext" : " signext"); }
-    pass raw machine_name(p.ty) + (is (p.solid) : " nonnull" : "");
+    string:t = is (p.given) : " inreg" + "" : "";
+    if (p.sret > 0i64) { pass "ptr" + t + ` sret([&{p.sret} x i8]) align &{p.align}`; }
+    if (p.ext != 0i64) { pass raw machine_name(p.ty) + t + (is (p.ext == 1i64) : " zeroext" : " signext"); }
+    pass raw machine_name(p.ty) + t + (is (p.solid) : " nonnull" : "");
 };
 
 // Is this the frame of the function around the one that's called, which has no use for it?
@@ -222,7 +223,7 @@ func:put_arguments = NIL(Session->:s, Ins:x) never fails {
 
 // What can be long is written as it comes, and a string is made of the rest.
 func:call_text = string(Session->:s, Ins:x) never fails {
-    string:ret = (is (x.op == IOp.Call && x.ty2 == M_NONE && raw is_float_m(raw elem_m(x.ty))) : raw flags_here(s) : "" + "") + (is (x.sig.ms) : "win64cc " : "") + raw ext_name(x.sig.ext) + raw pair_name(x.ty, x.ty2);
+    string:ret = (is (x.op == IOp.Call && x.ty2 == M_NONE && raw is_float_m(raw elem_m(x.ty))) : raw flags_here(s) : "" + "") + raw calls_word(s, x.sig.calls) + raw ext_name(x.sig.ext) + raw pair_name(x.ty, x.ty2);
     string:t = is (x.op == IOp.Invoke) : "invoke " + ret + " " : (is (x.sig.tail) : "musttail call " : "call ") + ret + " ";
     if (x.sig.variadic) {
         t = t + "(";
@@ -323,8 +324,8 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
         (Intrin.IsConstant) { pass `call i1 @llvm.is.constant.&{is (raw is_float_m(s.cir.ins[x.a].ty)) : raw float_suffix(s.cir.ins[x.a].ty) : (is (s.cir.ins[x.a].ty == M_PTR) : "p0" : raw machine_name(s.cir.ins[x.a].ty))}(&{a})`; },
         (Intrin.Setjmp) { pass `call i32 @llvm.eh.sjlj.setjmp(&{a}) returns_twice`; },
         (Intrin.Longjmp) { pass `call void @llvm.eh.sjlj.longjmp(&{a})`; },
-        (Intrin.ReadTop) { pass `call i64 @llvm.read_volatile_register.i64(metadata !{!"rsp"})`; },
-        (Intrin.WriteTop) { pass `call void @llvm.write_register.i64(metadata !{!"rsp"}, &{a})`; },
+        (Intrin.ReadTop) { pass `call &{t} @llvm.read_volatile_register.&{t}(metadata !{!"&{is (s.opt.bits == 32i64) : "e" : "r"}sp"})`; },
+        (Intrin.WriteTop) { pass `call void @llvm.write_register.i&{s.opt.bits}(metadata !{!"&{is (s.opt.bits == 32i64) : "e" : "r"}sp"}, &{a})`; },
         (Intrin.MakeWay) {
             if (x.n == 1i64) { pass `call void @__gcc_nested_func_ptr_created(&{raw typed(s, x.c)}, &{raw typed(s, x.b)}, &{a})`; }
             pass `call void @llvm.init.trampoline(&{a}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)})`;
@@ -337,10 +338,10 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
         (Intrin.LoadFence) { pass "call void @llvm.x86.sse2.lfence()"; },
         (Intrin.StoreFence) { pass "call void @llvm.x86.sse.sfence()"; },
         (Intrin.FullFence) { pass "call void @llvm.x86.sse2.mfence()"; },
-        (Intrin.BigLoad) { pass `call void @__atomic_load(i64 &{x.n}, &{a}, &{raw typed(s, x.b)}, i32 &{raw order_number(x.order)})`; },
-        (Intrin.BigStore) { pass `call void @__atomic_store(i64 &{x.n}, &{a}, &{raw typed(s, x.b)}, i32 &{raw order_number(x.order)})`; },
-        (Intrin.BigExchange) { pass `call void @__atomic_exchange(i64 &{x.n}, &{a}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i32 &{raw order_number(x.order)})`; },
-        (Intrin.BigSwap) { pass `call zeroext i1 @__atomic_compare_exchange(i64 &{x.n}, &{a}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i32 &{raw order_number(x.order)}, i32 &{raw order_number(x.otherwise)})`; },
+        (Intrin.BigLoad) { pass `call void @__atomic_load(i&{s.opt.bits} &{x.n}, &{a}, &{raw typed(s, x.b)}, i32 &{raw order_number(x.order)})`; },
+        (Intrin.BigStore) { pass `call void @__atomic_store(i&{s.opt.bits} &{x.n}, &{a}, &{raw typed(s, x.b)}, i32 &{raw order_number(x.order)})`; },
+        (Intrin.BigExchange) { pass `call void @__atomic_exchange(i&{s.opt.bits} &{x.n}, &{a}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i32 &{raw order_number(x.order)})`; },
+        (Intrin.BigSwap) { pass `call zeroext i1 @__atomic_compare_exchange(i&{s.opt.bits} &{x.n}, &{a}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i32 &{raw order_number(x.order)}, i32 &{raw order_number(x.otherwise)})`; },
         (Intrin.TimeStamp) { pass "call i64 @llvm.x86.rdtsc()"; },
         (Intrin.Bswap) { pass `call &{t} @llvm.bswap.&{t}(&{a})`; },
         (Intrin.Ctpop) { pass `call &{t} @llvm.ctpop.&{t}(&{a})`; },
@@ -356,7 +357,7 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
         (Intrin.FrameAddress) { pass `call ptr @llvm.frameaddress.p0(&{a})`; },
         (Intrin.FrameEnd) { pass `call ptr @llvm.eh.dwarf.cfa(&{a})`; },
         (Intrin.UnwindInit) { pass "call void @llvm.eh.unwind.init()"; },
-        (Intrin.EhReturn) { pass `call void @llvm.eh.return.i64(&{a}, &{raw typed(s, x.b)})`; },
+        (Intrin.EhReturn) { pass `call void @llvm.eh.return.i&{s.opt.bits}(&{a}, &{raw typed(s, x.b)})`; },
         (*) { pass "unknown"; }
     }
 };
@@ -592,10 +593,11 @@ pub func:not_called_words = string(Session->:s, Decl:d) never fails {
 // Where LLVM has the parameter `i` of a function: a struct before it can be two of LLVM's. -1 if it isn't one whole number there.
 func:place_of = int64(Session->:s, QT:ty, int64:i) never fails {
     TypeDesc:d = raw desc(s, ty);
-    Left:left = raw all_registers(false);
+    Left:left = raw all_registers(s, ty, false);
     int64:at = 0i64;
     for (int64:k in 0i64...d.count) {
-        How:h = raw take(@left, raw how_for(s, ty, s.params[d.first + k], false));
+        How:h = raw take(s, @left, raw how_for(s, ty, s.params[d.first + k], false));
+        if (h.skips) { at += 1i64; }
         if (k == i) { pass is (h.way == Way.Plain && h.t1 <= M_I64) : at : -1i64; }
         at += is (h.way == Way.Nothing) : 0i64 : (is (h.way == Way.Pieces && h.t2 != M_NONE) : 2i64 : 1i64);
     }
@@ -613,7 +615,7 @@ pub func:room_words = string(Session->:s, Decl:d) never fails {
 
 // What goes before what a function returns, in LLVM's words: how it's called, and what's known of a pointer that it returns.
 pub func:return_words = string(Session->:s, Decl:d) never fails {
-    string:t = is ((d.hints & HINT_INTERRUPT) != 0i64) : "x86_intrcc " : (is (d.kind == DKind.Func && raw is_ms(s, d.ty)) : "win64cc " : "" + "");
+    string:t = is ((d.hints & HINT_INTERRUPT) != 0i64) : "x86_intrcc " : (is (d.kind == DKind.Func) : raw calls_word(s, raw calls_of(s, d.ty)) : "");
     if (d.kind != DKind.Func || !(raw is_pointer(s, raw elem_of(s, d.ty)))) { pass t; }
     if ((d.hints & HINT_NEW) != 0i64) { t = t + "noalias "; }
     if (d.gives_place && !s.opt.null_is_place && (s.opt.sanitize & SAN_NONNULL_RET) == 0i64) { t = t + "nonnull "; }
@@ -621,13 +623,29 @@ pub func:return_words = string(Session->:s, Decl:d) never fails {
     pass t;
 };
 
+// What memory a function with the attribute `const` or `pure` has to do with. To LLVM that's also where a struct that it returns goes, and the copies of those that
+// it's given, unless they're in registers.
+func:memory_word = string(Session->:s, Decl:d) never fails {
+    bool:reads = (d.hints & HINT_CONST) == 0i64;
+    if (d.kind != DKind.Func) { pass is (reads) : " memory(read)" + "" : " memory(none)"; }
+    TypeDesc:f = raw desc(s, d.ty);
+    bool:writes = (raw how_for(s, d.ty, raw unqual(f.elem), true)).way == Way.Memory;
+    bool:given = f.proto != Proto.Fixed;
+    Left:left = raw all_registers(s, d.ty, writes);
+    for (int64:i in 0i64...f.count) {
+        Way:way = (raw take(s, @left, raw how_for(s, d.ty, s.params[f.first + i], false))).way;
+        if (way == Way.Memory || way == Way.Reference) { given = true; }
+    }
+    if (reads) { pass is (writes) : " memory(read, argmem: readwrite)" + "" : " memory(read)"; }
+    pass is (writes) : " memory(argmem: readwrite)" + "" : (is (given) : " memory(argmem: read)" : " memory(none)");
+};
+
 // What's known of a function by its attributes, or asked for it. `here` is whether this is its body.
 pub func:hint_words = string(Session->:s, Decl:d, bool:here) never fails {
     string:t = is ((s.opt.no_plt || (d.hints & HINT_NO_PLT) != 0i64) && !here) : " nonlazybind" : "" + "";
     if (d.hints == 0i64) { pass t; }
     if (!d.noreturn && !d.returns_twice) {
-        if ((d.hints & HINT_CONST) != 0i64) { t = t + " memory(none) willreturn nounwind"; }
-        else if ((d.hints & HINT_PURE) != 0i64) { t = t + " memory(read) willreturn nounwind"; }
+        if ((d.hints & (HINT_CONST | HINT_PURE)) != 0i64) { t = t + raw memory_word(s, d) + " willreturn nounwind"; }
     }
     if ((d.hints & HINT_COLD) != 0i64) { t = t + " cold"; }
     else if ((d.hints & HINT_HOT) != 0i64) { t = t + " hot"; }

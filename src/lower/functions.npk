@@ -56,7 +56,8 @@ func:new_param = int64(Session->:s, int64:ty) never fails {
 func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fails {
     QT:ty = raw unqual(s.decls[d.i].ty);
     QT:arrives = is (old_style) : raw default_promoted(s, ty) : ty;
-    How:h = raw take(left, raw how_for(s, s.decls[s.fun.i].ty, arrives, false));
+    How:h = raw take(s, left, raw how_for(s, s.decls[s.fun.i].ty, arrives, false));
+    if (h.skips) { discard(raw new_param(s, M_I32)); s.cir.params[s.cir.params.count - 1i64].given = true; }
     int64:slot = raw slot_for(s, d.i);
     int64:align = s.cir.slots[slot].align;
     int64:at = raw slot_address(s, slot);
@@ -66,6 +67,7 @@ func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fai
         (Way.Plain) {
             int64:v = raw new_param(s, h.t1);
             s.cir.params[s.cir.params.count - 1i64].ext = h.ext;
+            s.cir.params[s.cir.params.count - 1i64].given = h.given;
             if (h.t1 != raw machine(s, arrives)) { v = raw same_bits(s, v, raw machine(s, arrives)); }
             drop store_m(s, at, raw converted_m(s, v, arrives, ty), align, false);
         },
@@ -81,15 +83,16 @@ func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fai
             // Whole pieces, which can be longer than the struct is.
             int64:room = is (h.size % 8i64 == 0i64) : at : raw slot_address(s, raw new_slot(s, 16i64, 16i64, 0i64, 0i64));
             drop store_m(s, raw offset_m(s, room, h.at1), raw new_param(s, h.t1), 8i64, false);
-            if (h.t2 != M_NONE) { drop store_m(s, raw offset_m(s, room, h.at2), raw new_param(s, h.t2), 8i64, false); }
+            s.cir.params[s.cir.params.count - 1i64].given = h.given;
+            if (h.t2 != M_NONE) { drop store_m(s, raw offset_m(s, room, h.at2), raw new_param(s, h.t2), 8i64, false); s.cir.params[s.cir.params.count - 1i64].given = h.given; }
             drop copy_bytes(s, at, room, h.size, raw least(align, h.align), false);
         },
         (Way.Memory) {
             int64:from = raw new_param(s, M_PTR);
             int64:n = s.cir.params.count - 1i64;
             s.cir.params[n].byval = h.size;
-            s.cir.params[n].align = raw stack_align(h.align);
-            drop copy_bytes(s, at, from, h.size, raw least(align, h.align), false);
+            s.cir.params[n].align = h.footing;
+            drop copy_bytes(s, at, from, h.size, raw least(raw least(align, h.align), h.footing), false);
         }
     }
     pass NIL;
@@ -135,8 +138,10 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     drop check_registers(s, back, s.decls[f.i].loc);
     if (back.way == Way.Memory) {
         int64:p = raw new_param(s, M_PTR);
-        s.cir.params[0i64].sret = back.size;
+        s.cir.params[0i64].sret = is (back.size > 0i64) : back.size : 1i64;          // an empty struct has a place too
         s.cir.params[0i64].align = back.align;
+        bool:given = raw pointer_given(s, s.decls[f.i].ty);
+        s.cir.params[0i64].given = given;
         if (!s.decls[f.i].naked) {
             s.cir.back = raw new_slot(s, 8i64, 8i64, M_PTR, 0i64);
             s.cir.back_as = p;
@@ -154,18 +159,20 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     s.cir.ret = is (back.way == Way.Memory || back.way == Way.Nothing) : M_NONE : back.t1;
     s.cir.ret2 = is (back.way == Way.Pieces) : back.t2 : M_NONE;
     s.cir.ret_ext = back.ext;
-    Left:left = raw all_registers(back.way == Way.Memory);
+    Left:left = raw all_registers(s, s.decls[f.i].ty, back.way == Way.Memory);
     if (s.decls[f.i].naked) {
         // They're where the caller put them, and the assembly takes them from there.
         for (int64:i in 0i64...s.param_count) {
-            How:h = raw take(@left, raw how_for(s, s.decls[f.i].ty, raw unqual(s.decls[s.pdecls[s.first_param + i].i].ty), false));
+            How:h = raw take(s, @left, raw how_for(s, s.decls[f.i].ty, raw unqual(s.decls[s.pdecls[s.first_param + i].i].ty), false));
+            if (h.skips) { discard(raw new_param(s, M_I32)); s.cir.params[s.cir.params.count - 1i64].given = true; }
             if (h.way == Way.Nothing) { continue; }
             discard(raw new_param(s, is (h.way == Way.Memory) : M_PTR : h.t1));
-            if (h.way == Way.Pieces && h.t2 != M_NONE) { discard(raw new_param(s, h.t2)); }
+            s.cir.params[s.cir.params.count - 1i64].given = h.given;
+            if (h.way == Way.Pieces && h.t2 != M_NONE) { discard(raw new_param(s, h.t2)); s.cir.params[s.cir.params.count - 1i64].given = h.given; }
         }
     }
     else {
-        for (int64:i in 0i64...(is (s.opt.no_sse2 || s.opt.no_x87) : s.param_count : 0i64)) { Decl:p = s.decls[s.pdecls[s.first_param + i].i]; drop check_registers(s, raw how(s, raw unqual(p.ty), false), p.loc); }
+        for (int64:i in 0i64...(is (s.opt.no_sse2 || s.opt.no_x87) : s.param_count : 0i64)) { Decl:p = s.decls[s.pdecls[s.first_param + i].i]; drop check_registers(s, raw how_for(s, s.decls[f.i].ty, raw unqual(p.ty), false), p.loc); }
         for (int64:i in 0i64...s.param_count) {
             int64:first = s.cir.params.count;
             drop receive(s, s.pdecls[s.first_param + i], @left, s.decls[f.i].old_style);
@@ -177,8 +184,8 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         }
         if ((s.decls[f.i].hints & HINT_INTERRUPT) != 0i64 && s.cir.params.count > 0i64) {
             // What the processor puts on the stack: five words.
-            s.cir.params[0i64].byval = 40i64;
-            s.cir.params[0i64].align = 8i64;
+            s.cir.params[0i64].byval = 5i64 * s.opt.bits / 8i64;
+            s.cir.params[0i64].align = s.opt.bits / 8i64;
         }
         drop receive_rooms(s, f.i);
     }

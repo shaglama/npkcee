@@ -132,6 +132,10 @@ pub struct:How = {
     int64:size;
     int64:align;
     int64:ext;          // for a narrow number: 1 zero-extended, 2 sign-extended
+    int64:footing;      // how it's aligned on the stack
+    bool:given;         // it has a register because the function asks for that: only with -m32
+    bool:only_counts;   // it's on the stack, and takes them from what comes after it
+    bool:skips;         // which leaves one empty
 };
 
 func:piece = int64(Class8:c, int64:bytes) pure never fails {
@@ -159,6 +163,17 @@ func:classify_wide = NIL(Session->:s, QT:ty, int64:offset, int64[8]->:all) never
         QT:elem = raw elem_of(s, ty);
         int64:one = raw size_of(s, elem);
         for (int64:i in 0i64...(is (one > 0i64 && size <= 64i64) : size / one : 0i64)) { drop classify_wide(s, elem, offset + i * one, all); }
+        pass NIL;
+    }
+    if (raw is_complex(s, ty)) {
+        QT:part = raw elem_of(s, ty);
+        drop classify_wide(s, part, offset, all);
+        pass raw classify_wide(s, part, offset + raw size_of(s, part), all);
+    }
+    TKind:k = raw kind_of(s, ty);
+    if ((k == TKind.Quad || k == TKind.Dec128) && n < 7i64) {
+        if ((<-all)[n] != 3i64) { (<-all)[n] = 1i64; }
+        if ((<-all)[n + 1i64] == 0i64) { (<-all)[n + 1i64] = 2i64; }
         pass NIL;
     }
     bool:fits = n < 8i64 && offset % 8i64 == 0i64;
@@ -192,7 +207,8 @@ func:is_wide = bool(Session->:s, QT:ty) never fails {
 
 pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
     int64:m = raw machine(s, ty);
-    How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 8i64, at1: 0i64, whole: 0i64, sse: 0i64, size: raw size_of(s, ty), align: raw align_of(s, ty), ext: 0i64 };
+    How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 8i64, at1: 0i64, whole: 0i64, sse: 0i64, size: raw size_of(s, ty), align: raw align_of(s, ty), ext: 0i64, footing: 8i64, given: false, only_counts: false, skips: false };
+    if (h.align > 8i64) { h.footing = h.align; }
     if (raw is_vector(s, ty)) {
         // As one register, if it's one's. With no AVX, those with more than 16 bytes go in memory, as GCC has it.
         if (raw in_wide(s, h.size) && raw elem_m(m) != M_I128) { h.sse = 1i64; pass h; }
@@ -271,13 +287,13 @@ pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
 #[derive(Copy)]
 pub struct:Left = { int64:whole; int64:sse; };
 
-pub func:all_registers = Left(bool:hidden_pointer) pure never fails {
+pub func:all_of_64 = Left(bool:hidden_pointer) pure never fails {
     pass Left{ whole: is (hidden_pointer) : 5i64 : 6i64, sse: 8i64 };
 };
 
 // Takes the registers for one argument. A struct that finds too few of them goes on the
 // stack whole, and leaves those there are to the arguments after it.
-pub func:take = How(Left->:left, How:wanted) never fails {
+pub func:take_64 = How(Left->:left, How:wanted) never fails {
     How:h = wanted;
     if (h.whole <= left.whole && h.sse <= left.sse) {
         left.whole -= h.whole;

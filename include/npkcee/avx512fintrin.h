@@ -1116,31 +1116,37 @@ __NPKCEE_F int _mm_cvtss_i32(__m128 __a) { int __r; __asm__("vcvtss2si %1, %0" :
 #define _mm_cvt_roundss_si32(__a, __n) (__extension__({ int __r; __asm__("vcvtss2si %R2%1, %0" : "=r"(__r) : "v"((__m128)(__a)), "i"(__n)); __r; }))
 __NPKCEE_F unsigned int _mm_cvtss_u32(__m128 __a) { unsigned int __r; __asm__("vcvtss2usi %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvt_roundss_u32(__a, __n) (__extension__({ unsigned int __r; __asm__("vcvtss2usi %R2%1, %0" : "=r"(__r) : "v"((__m128)(__a)), "i"(__n)); __r; }))
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_F long long _mm_cvtss_i64(__m128 __a) { long long __r; __asm__("vcvtss2si %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvt_roundss_i64(__a, __n) (__extension__({ long long __r; __asm__("vcvtss2si %R2%1, %0" : "=r"(__r) : "v"((__m128)(__a)), "i"(__n)); __r; }))
 #define _mm_cvt_roundss_si64(__a, __n) (__extension__({ long long __r; __asm__("vcvtss2si %R2%1, %0" : "=r"(__r) : "v"((__m128)(__a)), "i"(__n)); __r; }))
 __NPKCEE_F unsigned long long _mm_cvtss_u64(__m128 __a) { unsigned long long __r; __asm__("vcvtss2usi %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvt_roundss_u64(__a, __n) (__extension__({ unsigned long long __r; __asm__("vcvtss2usi %R2%1, %0" : "=r"(__r) : "v"((__m128)(__a)), "i"(__n)); __r; }))
+#endif
 __NPKCEE_F int _mm_cvttss_i32(__m128 __a) { int __r; __asm__("vcvttss2si %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtt_roundss_i32(__a, __n) (__extension__({ int __r; __asm__("vcvttss2si %r2%1, %0" : "=r"(__r) : "v"((__m128)(__a)), "i"(__n)); __r; }))
 #define _mm_cvtt_roundss_si32(__a, __n) (__extension__({ int __r; __asm__("vcvttss2si %r2%1, %0" : "=r"(__r) : "v"((__m128)(__a)), "i"(__n)); __r; }))
 __NPKCEE_F unsigned int _mm_cvttss_u32(__m128 __a) { unsigned int __r; __asm__("vcvttss2usi %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtt_roundss_u32(__a, __n) (__extension__({ unsigned int __r; __asm__("vcvttss2usi %r2%1, %0" : "=r"(__r) : "v"((__m128)(__a)), "i"(__n)); __r; }))
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_F long long _mm_cvttss_i64(__m128 __a) { long long __r; __asm__("vcvttss2si %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtt_roundss_i64(__a, __n) (__extension__({ long long __r; __asm__("vcvttss2si %r2%1, %0" : "=r"(__r) : "v"((__m128)(__a)), "i"(__n)); __r; }))
 #define _mm_cvtt_roundss_si64(__a, __n) (__extension__({ long long __r; __asm__("vcvttss2si %r2%1, %0" : "=r"(__r) : "v"((__m128)(__a)), "i"(__n)); __r; }))
 __NPKCEE_F unsigned long long _mm_cvttss_u64(__m128 __a) { unsigned long long __r; __asm__("vcvttss2usi %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtt_roundss_u64(__a, __n) (__extension__({ unsigned long long __r; __asm__("vcvttss2usi %r2%1, %0" : "=r"(__r) : "v"((__m128)(__a)), "i"(__n)); __r; }))
+#endif
 __NPKCEE_F __m128 _mm_cvti32_ss(__m128 __a, int __b) { __m128 __r; __asm__("vcvtsi2ssl %2, %1, %0" : "=v"(__r) : "v"(__a), "r"(__b)); return __r; }
 #define _mm_cvt_roundi32_ss(__a, __b, __n) (__extension__({ __m128 __r; __asm__("vcvtsi2ssl %2, %R3%1, %0" : "=v"(__r) : "v"((__m128)(__a)), "r"((int)(__b)), "i"(__n)); __r; }))
 #define _mm_cvt_roundsi32_ss(__a, __b, __n) (__extension__({ __m128 __r; __asm__("vcvtsi2ssl %2, %R3%1, %0" : "=v"(__r) : "v"((__m128)(__a)), "r"((int)(__b)), "i"(__n)); __r; }))
 __NPKCEE_F __m128 _mm_cvtu32_ss(__m128 __a, unsigned int __b) { __m128 __r; __asm__("vcvtusi2ssl %2, %1, %0" : "=v"(__r) : "v"(__a), "r"(__b)); return __r; }
 #define _mm_cvt_roundu32_ss(__a, __b, __n) (__extension__({ __m128 __r; __asm__("vcvtusi2ssl %2, %R3%1, %0" : "=v"(__r) : "v"((__m128)(__a)), "r"((unsigned int)(__b)), "i"(__n)); __r; }))
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_F __m128 _mm_cvti64_ss(__m128 __a, long long __b) { __m128 __r; __asm__("vcvtsi2ssq %2, %1, %0" : "=v"(__r) : "v"(__a), "r"(__b)); return __r; }
 #define _mm_cvt_roundi64_ss(__a, __b, __n) (__extension__({ __m128 __r; __asm__("vcvtsi2ssq %2, %R3%1, %0" : "=v"(__r) : "v"((__m128)(__a)), "r"((long long)(__b)), "i"(__n)); __r; }))
 #define _mm_cvt_roundsi64_ss(__a, __b, __n) (__extension__({ __m128 __r; __asm__("vcvtsi2ssq %2, %R3%1, %0" : "=v"(__r) : "v"((__m128)(__a)), "r"((long long)(__b)), "i"(__n)); __r; }))
 __NPKCEE_F __m128 _mm_cvtu64_ss(__m128 __a, unsigned long long __b) { __m128 __r; __asm__("vcvtusi2ssq %2, %1, %0" : "=v"(__r) : "v"(__a), "r"(__b)); return __r; }
 #define _mm_cvt_roundu64_ss(__a, __b, __n) (__extension__({ __m128 __r; __asm__("vcvtusi2ssq %2, %R3%1, %0" : "=v"(__r) : "v"((__m128)(__a)), "r"((unsigned long long)(__b)), "i"(__n)); __r; }))
+#endif
 __NPKCEE_F __m128d _mm_mask_add_sd(__m128d __w, __mmask8 __u, __m128d __a, __m128d __b) { __NPKCEE_2M("vaddsd ") }
 __NPKCEE_F __m128d _mm_maskz_add_sd(__mmask8 __u, __m128d __a, __m128d __b) { __NPKCEE_2Z(__m128d, "vaddsd ") }
 #define _mm_add_round_sd(__a, __b, __n) __NPKCEE_2N(__m128d, "vaddsd %R[n]", (__m128d)(__a), (__m128d)(__b), (__n))
@@ -1255,28 +1261,34 @@ __NPKCEE_F int _mm_cvtsd_i32(__m128d __a) { int __r; __asm__("vcvtsd2si %1, %0" 
 #define _mm_cvt_roundsd_si32(__a, __n) (__extension__({ int __r; __asm__("vcvtsd2si %R2%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), "i"(__n)); __r; }))
 __NPKCEE_F unsigned int _mm_cvtsd_u32(__m128d __a) { unsigned int __r; __asm__("vcvtsd2usi %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvt_roundsd_u32(__a, __n) (__extension__({ unsigned int __r; __asm__("vcvtsd2usi %R2%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), "i"(__n)); __r; }))
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_F long long _mm_cvtsd_i64(__m128d __a) { long long __r; __asm__("vcvtsd2si %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvt_roundsd_i64(__a, __n) (__extension__({ long long __r; __asm__("vcvtsd2si %R2%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), "i"(__n)); __r; }))
 #define _mm_cvt_roundsd_si64(__a, __n) (__extension__({ long long __r; __asm__("vcvtsd2si %R2%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), "i"(__n)); __r; }))
 __NPKCEE_F unsigned long long _mm_cvtsd_u64(__m128d __a) { unsigned long long __r; __asm__("vcvtsd2usi %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvt_roundsd_u64(__a, __n) (__extension__({ unsigned long long __r; __asm__("vcvtsd2usi %R2%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), "i"(__n)); __r; }))
+#endif
 __NPKCEE_F int _mm_cvttsd_i32(__m128d __a) { int __r; __asm__("vcvttsd2si %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtt_roundsd_i32(__a, __n) (__extension__({ int __r; __asm__("vcvttsd2si %r2%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), "i"(__n)); __r; }))
 #define _mm_cvtt_roundsd_si32(__a, __n) (__extension__({ int __r; __asm__("vcvttsd2si %r2%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), "i"(__n)); __r; }))
 __NPKCEE_F unsigned int _mm_cvttsd_u32(__m128d __a) { unsigned int __r; __asm__("vcvttsd2usi %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtt_roundsd_u32(__a, __n) (__extension__({ unsigned int __r; __asm__("vcvttsd2usi %r2%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), "i"(__n)); __r; }))
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_F long long _mm_cvttsd_i64(__m128d __a) { long long __r; __asm__("vcvttsd2si %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtt_roundsd_i64(__a, __n) (__extension__({ long long __r; __asm__("vcvttsd2si %r2%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), "i"(__n)); __r; }))
 #define _mm_cvtt_roundsd_si64(__a, __n) (__extension__({ long long __r; __asm__("vcvttsd2si %r2%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), "i"(__n)); __r; }))
 __NPKCEE_F unsigned long long _mm_cvttsd_u64(__m128d __a) { unsigned long long __r; __asm__("vcvttsd2usi %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtt_roundsd_u64(__a, __n) (__extension__({ unsigned long long __r; __asm__("vcvttsd2usi %r2%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), "i"(__n)); __r; }))
+#endif
 __NPKCEE_F __m128d _mm_cvti32_sd(__m128d __a, int __b) { __m128d __r; __asm__("vcvtsi2sdl %2, %1, %0" : "=v"(__r) : "v"(__a), "r"(__b)); return __r; }
 __NPKCEE_F __m128d _mm_cvtu32_sd(__m128d __a, unsigned int __b) { __m128d __r; __asm__("vcvtusi2sdl %2, %1, %0" : "=v"(__r) : "v"(__a), "r"(__b)); return __r; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_F __m128d _mm_cvti64_sd(__m128d __a, long long __b) { __m128d __r; __asm__("vcvtsi2sdq %2, %1, %0" : "=v"(__r) : "v"(__a), "r"(__b)); return __r; }
 #define _mm_cvt_roundi64_sd(__a, __b, __n) (__extension__({ __m128d __r; __asm__("vcvtsi2sdq %2, %R3%1, %0" : "=v"(__r) : "v"((__m128d)(__a)), "r"((long long)(__b)), "i"(__n)); __r; }))
 #define _mm_cvt_roundsi64_sd(__a, __b, __n) (__extension__({ __m128d __r; __asm__("vcvtsi2sdq %2, %R3%1, %0" : "=v"(__r) : "v"((__m128d)(__a)), "r"((long long)(__b)), "i"(__n)); __r; }))
 __NPKCEE_F __m128d _mm_cvtu64_sd(__m128d __a, unsigned long long __b) { __m128d __r; __asm__("vcvtusi2sdq %2, %1, %0" : "=v"(__r) : "v"(__a), "r"(__b)); return __r; }
 #define _mm_cvt_roundu64_sd(__a, __b, __n) (__extension__({ __m128d __r; __asm__("vcvtusi2sdq %2, %R3%1, %0" : "=v"(__r) : "v"((__m128d)(__a)), "r"((unsigned long long)(__b)), "i"(__n)); __r; }))
+#endif
 __NPKCEE_F __m128d _mm_mask_cvtss_sd(__m128d __w, __mmask8 __u, __m128d __a, __m128 __b) { __NPKCEE_2M("vcvtss2sd ") }
 __NPKCEE_F __m128d _mm_maskz_cvtss_sd(__mmask8 __u, __m128d __a, __m128 __b) { __NPKCEE_2Z(__m128d, "vcvtss2sd ") }
 __NPKCEE_F __m128 _mm_mask_cvtsd_ss(__m128 __w, __mmask8 __u, __m128 __a, __m128d __b) { __NPKCEE_2M("vcvtsd2ss ") }

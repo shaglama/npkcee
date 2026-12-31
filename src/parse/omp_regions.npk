@@ -364,8 +364,10 @@ pub func:put_taskloop = NIL(Session->:s, Directive->:d) {
     if (d.varies) { drop put_state(s, d); }
     relay put_turns(s, d);
     drop put(s, "}");
-    drop put(s, "{ extern void GOMP_taskloop(void (*)(void *), void *, void (*)(void *, void *), long, long, unsigned, unsigned long, int, long, long, long);");
-    drop put(s, `if (__omp_n_&{k} != 0) GOMP_taskloop(` + raw called(region) + `, 0, __builtin_omp_size(&{region}), __builtin_omp_align(&{region}), 0`);
+    string:wide = is (s.opt.bits == 32i64) : "unsigned long long" + "" : "long";
+    string:ull = is (s.opt.bits == 32i64) : "_ull" + "" : "";
+    drop put(s, `{ extern void GOMP_taskloop&{ull}(void (*)(void *), void *, void (*)(void *, void *), long, long, unsigned, unsigned long, int, &{wide}, &{wide}, &{wide});`);
+    drop put(s, `if (__omp_n_&{k} != 0) GOMP_taskloop&{ull}(` + raw called(region) + `, 0, __builtin_omp_size(&{region}), __builtin_omp_align(&{region}), &{is (s.opt.bits == 32i64) : 256i64 : 0i64}`);              // 256: it counts up
     drop put(s, " | (");
     drop put_condition(s, d, "taskloop", "1");
     drop put(s, " ? 1024 : 0)");
@@ -439,6 +441,11 @@ pub func:put_target = NIL(Session->:s, Directive->:d) {
     d.parts = d.parts & ~TARGET;
     if ((d.parts & (SHARES | MASTER)) == 0i64) { relay put_private(s, d, Of.Private, false); }
     relay put_parts(s, d, TARGET);
+    if (d.acc) {
+        // -2: not on another device, whatever there is.
+        drop put(s, "} { extern void GOACC_parallel_keyed(int, void (*)(void *), unsigned long, void **, unsigned long *, unsigned short *, ...);");
+        pass raw put(s, `GOACC_parallel_keyed(-2, (void (*)(void *)) __builtin_omp_code(&{region}), 0, __builtin_omp_data(&{region}), 0, 0, 0); } }`);
+    }
     drop put(s, "} { extern void GOMP_target_ext(int, void (*)(void *), unsigned long, void *, void *, void *, unsigned, void **, void **);");
     drop put(s, `void *__omp_with_&{d.k}[] = { (void *) -130816l, `);
     if (raw has_clause(d, Of.ThreadLimit)) {

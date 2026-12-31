@@ -91,16 +91,22 @@ __NPKCEE_SSE int _mm_ucomineq_ss(__m128 __a, __m128 __b) { return __a[0] != __b[
 // --- to and from integers ------------------------------------------------------------------------
 __NPKCEE_SSE int _mm_cvtss_si32(__m128 __a) { int __r; __asm__("%vcvtss2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
 __NPKCEE_SSE int _mm_cvt_ss2si(__m128 __a) { int __r; __asm__("%vcvtss2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE long long _mm_cvtss_si64(__m128 __a) { long long __r; __asm__("%vcvtss2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
 __NPKCEE_SSE long long _mm_cvtss_si64x(__m128 __a) { long long __r; __asm__("%vcvtss2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+#endif
 __NPKCEE_SSE int _mm_cvttss_si32(__m128 __a) { int __r; __asm__("%vcvttss2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
 __NPKCEE_SSE int _mm_cvtt_ss2si(__m128 __a) { int __r; __asm__("%vcvttss2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE long long _mm_cvttss_si64(__m128 __a) { long long __r; __asm__("%vcvttss2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
 __NPKCEE_SSE long long _mm_cvttss_si64x(__m128 __a) { long long __r; __asm__("%vcvttss2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+#endif
 __NPKCEE_SSE __m128 _mm_cvtsi32_ss(__m128 __a, int __b) { __a[0] = (float)__b; return __a; }
 __NPKCEE_SSE __m128 _mm_cvt_si2ss(__m128 __a, int __b) { __a[0] = (float)__b; return __a; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE __m128 _mm_cvtsi64_ss(__m128 __a, long long __b) { __a[0] = (float)__b; return __a; }
 __NPKCEE_SSE __m128 _mm_cvtsi64x_ss(__m128 __a, long long __b) { __a[0] = (float)__b; return __a; }
+#endif
 __NPKCEE_SSE float _mm_cvtss_f32(__m128 __a) { return __a[0]; }
 
 // --- from nothing, and from memory ------------------------------------------------------------------

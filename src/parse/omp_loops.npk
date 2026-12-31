@@ -62,6 +62,7 @@ pub func:new_region = int64(Session->:s, RegionKind:kind, Directive->:d) {
     r.kind = kind;
     r.loc = d.loc;
     r.has_numbers = kind == RegionKind.Taskloop;
+    r.acc = d.acc;
     int64:i = raw clause_at(d, Of.Default);
     if (i >= 0i64 && kind != RegionKind.Target) {
         Clause:c = d.clauses[i];
@@ -128,7 +129,7 @@ pub func:keep_tokens = int64(Session->:s, List<Token>->:from) never fails {
 };
 
 pub func:not_such_a_loop = NIL(Session->:s, Loc:loc) {
-    drop err(s, loc, SYN + 112i64, "OpenMP needs a loop like `for (int i = a; i < b; i += c)` here, so that it's known before how often it goes round");
+    drop err(s, loc, SYN + 112i64, "there should be a loop like `for (int i = a; i < b; i += c)` here, so that it's known before how often it goes round");
     fail Syntax;
 };
 
@@ -527,10 +528,10 @@ pub func:put_chosen = NIL(Session->:s, Directive->:d) {
     pass raw put(s, `_Bool __omp_free = --&{p}[0] == 0; GOMP_atomic_end(); if (__omp_free) __builtin_free(&{p}); }`);
 };
 
-// Has the variable of loop `j` to be right after the loop, where nothing says so but `simd`?
+// Has the variable of loop `j` to be right after the loop, where nothing says so but `simd`? In OpenACC it's what it was before.
 pub func:is_left = bool(Session->:s, Directive->:d, int64:j) never fails {
     Head:h = d.loops[j];
-    pass (d.parts & SIMD) != 0i64 && h.type_count == 0i64 && !(raw is_listed(s, d, Of.Private, h.name)) && !(raw is_listed(s, d, Of.Last, h.name)) && (raw decl_of(s, h.name)).kind == DKind.Var;
+    pass (d.parts & SIMD) != 0i64 && !d.acc && h.type_count == 0i64 && !(raw is_listed(s, d, Of.Private, h.name)) && !(raw is_listed(s, d, Of.Last, h.name)) && (raw decl_of(s, h.name)).kind == DKind.Var;
 };
 
 pub func:put_left = NIL(Session->:s, Directive->:d) never fails {

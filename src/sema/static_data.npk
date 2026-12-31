@@ -130,7 +130,10 @@ func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first,
             if (raw kind_of(s, is (raw is_complex(s, it.ty)) : raw elem_of(s, it.ty) : it.ty) == TKind.LDouble) { drop not_constant(s, it.e); }          // see lower/orders.npk
             else if (e.op == EOp.Pair && raw is_known_number(s, it.e)) { drop put_turned(b, at, s.exprs[e.a.i].v, size / 2i64); drop put_turned(b, at + size / 2i64, s.exprs[e.b.i].v, size / 2i64); }
             else if (e.op == EOp.Int || e.op == EOp.Flt) { drop put_turned(b, at, e.v, size); }
-            else if (e.op == EOp.Big) { for (int64:k in 0i64...e.count) { drop put_turned(b, at + size - 8i64 * (k + 1i64), s.limbs[e.n + k] => uint128, 8i64); } }
+            else if (e.op == EOp.Big) {
+                // With -m32 it can end in the middle of one of the 64-bit limbs.
+                for (int64:k in 0i64...e.count) { int64:n = is (size - 8i64 * k < 8i64) : size - 8i64 * k : 8i64; drop put_turned(b, at + size - 8i64 * k - n, s.limbs[e.n + k] => uint128, n); }
+            }
             else {
                 Fixed:f = raw fixed_value(s, it.e);
                 if (f.fine && f.base == Base.Nothing) { drop put_turned(b, at, (f.add =>! uint64) => uint128, size); }
@@ -145,7 +148,7 @@ func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first,
             continue;
         }
         if (e.op == EOp.Int || e.op == EOp.Flt) { drop put_bytes(b, at, e.v, size); continue; }
-        if (e.op == EOp.Big) { for (int64:k in 0i64...e.count) { drop put_bytes(b, at + 8i64 * k, s.limbs[e.n + k] => uint128, 8i64); } continue; }
+        if (e.op == EOp.Big) { for (int64:k in 0i64...e.count) { drop put_bytes(b, at + 8i64 * k, s.limbs[e.n + k] => uint128, is (size - 8i64 * k < 8i64) : size - 8i64 * k : 8i64); } continue; }
         Fixed:f = raw fixed_value(s, it.e);
         if (!f.fine) { drop not_constant(s, it.e); continue; }
         if (f.base == Base.Nothing) { drop put_bytes(b, at, (f.add =>! uint64) => uint128, size); continue; }

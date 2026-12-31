@@ -33,7 +33,7 @@ def one(seed):
         open(folder + "/p.c", "wb").write(text)
         answers = []
         for command in (["clang-20", "-O0"], [GCC, "-O0"], [NPKCEE, "-O0"], [NPKCEE, "-O2"]):
-            code, _, err = run(command + ["-w", "-I/usr/include/csmith", "p.c", "-o", "p"], folder, 60)
+            code, _, err = run(command + ["-w", "-I" + os.environ.get("CSMITH_INCLUDE", "/usr/include/csmith"), "p.c", "-o", "p"], folder, 60)
             if code != 0:
                 if len(answers) < 2:
                     return seed, "left out", None, b""

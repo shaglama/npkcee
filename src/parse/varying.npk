@@ -24,13 +24,13 @@ use "./scope.npk".*;
 struct:Far = { DeclId:base; int64:bits; int64:known; };
 
 func:in_bytes = ExprId(Session->:s, Far:f, Loc:loc) never fails {
-    ExprId:more = raw int_of(s, f.bits / 8i64, T_ULONG, loc);
+    ExprId:more = raw int_of(s, f.bits / 8i64, raw t_u64(s), loc);
     pass is (f.base.i == 0i64) : more : raw binary(s, EOp.Add, raw value_of(s, raw variable(s, f.base, loc)), more, loc);
 };
 
 func:put_away = DeclId(Session->:s, ExprId:e, Loc:loc) never fails {
-    DeclId:d = raw hidden_variable(s, raw plain(T_ULONG), loc);
-    drop kept(s, d, raw cast_to(s, e, raw plain(T_ULONG)), loc);
+    DeclId:d = raw hidden_variable(s, raw plain(raw t_u64(s)), loc);
+    drop kept(s, d, raw cast_to(s, e, raw plain(raw t_u64(s))), loc);
     pass d;
 };
 
@@ -40,7 +40,7 @@ func:onward = Far(Session->:s, Far:f, int64:align, Loc:loc) never fails {
     r.bits = raw up_to(f.bits, 8i64);
     if (f.base.i == 0i64 || f.known % align == 0i64) { r.bits = raw up_to(r.bits, align * 8i64); pass r; }
     r.bits += (align - 1i64) * 8i64;
-    ExprId:up = raw binary(s, EOp.BitAnd, raw in_bytes(s, r, loc), raw int_of(s, 0i64 - align, T_ULONG, loc), loc);
+    ExprId:up = raw binary(s, EOp.BitAnd, raw in_bytes(s, r, loc), raw int_of(s, 0i64 - align, raw t_u64(s), loc), loc);
     r.base = raw put_away(s, up, loc);
     r.bits = 0i64;
     r.known = align;

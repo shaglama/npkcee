@@ -8,10 +8,12 @@ use "../contracts/cir.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../abi/sysv.npk".*;
+use "../abi/windows.npk".*;
 use "../parse/scope.npk".*;
 use "../sema/types.npk".*;
 use "../source/intern.npk".*;
 use "./build.npk".*;
+use "./calls.npk".*;
 use "./unwinding.npk".*;
 use "./values.npk".*;
 use "./vectors.npk".*;
@@ -35,15 +37,32 @@ pub func:libgcc_call = int64(Session->:s, string:name, QT:gives_back, List<Given
         s.syms[id.i].decl = known;
     }
     s.decls[f.i].seen = true;
-    Ins:c = raw step(IOp.Call, raw machine(s, gives_back), raw global_address(s, f.i), 0i64);
+    // With -m32 the largest numbers come back in memory.
+    QT:fty = s.decls[f.i].ty;
+    How:back = raw how_for(s, fty, gives_back, true);
+    int64:m = raw machine(s, gives_back);
+    bool:there = back.way == Way.Memory;
+    List<Pass>:all = raw list_init::<Pass>(args.count + 1i64);
+    int64:room = is (there) : raw slot_address(s, raw new_slot(s, back.size, back.align, 0i64, 0i64)) : 0i64;
+    if (there) { Pass:p = raw pass_of(room, M_PTR); p.sret = is (back.size > 0i64) : back.size : 1i64; p.align = back.align; drop list_push(@all, p); }
+    for (int64:i in 0i64...args.count) { How:h = raw how_for(s, fty, (<-args)[i].ty, false); h.ext = 0i64; drop push_argument(s, @all, (<-args)[i].v, h); }
+    Ins:c = raw step(IOp.Call, is (there) : M_NONE : back.t1, raw global_address(s, f.i), 0i64);
     c.n = s.cir.args.count;
-    c.count = args.count;
-    c.sig.fixed_count = args.count;
+    c.count = all.count;
+    c.sig.fixed_count = all.count;
     c.sig.nothrow = true;
-    for (int64:i in 0i64...args.count) {
-        drop list_push(@s.cir.args, Pass{ val: (<-args)[i].v, ty: raw machine(s, (<-args)[i].ty), ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false, chain: false });
-    }
-    pass raw add_call(s, c);
+    for (int64:i in 0i64...all.count) { drop list_push(@s.cir.args, all[i]); }
+    int64:r = raw add_call(s, c);
+    pass is (there) : raw load_m(s, m, room, back.align, false) : (is (back.t1 != m) : raw same_bits(s, r, m) : r);
+};
+
+// `a` op `b`, two __float128 with -m32: LLVM passes them to libgcc where they'd be if nothing were aligned to more than 4 bytes, and gets nonsense.
+pub func:quad_sum = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never fails {
+    QT:of = raw unqual(ty);
+    List<Given>:args = raw list_init::<Given>(2i64);
+    drop list_push(@args, Given{ v: a, ty: of });
+    drop list_push(@args, Given{ v: b, ty: of });
+    pass raw libgcc_call(s, is (op == EOp.Add) : "__addtf3" : (is (op == EOp.Sub) : "__subtf3" : (is (op == EOp.Mul) : "__multf3" : "__divtf3")), of, @args);
 };
 
 // --- more than 4,096 bits: LLVM would take minutes to multiply two of these ----------------------------------------------

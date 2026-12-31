@@ -140,22 +140,30 @@ __NPKCEE_SSE __m128i _mm_cvtpd_epi32(__m128d __a) { __m128i __r; __asm__("%vcvtp
 __NPKCEE_SSE __m128i _mm_cvttpd_epi32(__m128d __a) { __m128i __r; __asm__("%vcvttpd2dq %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
 __NPKCEE_SSE int _mm_cvtsd_si32(__m128d __a) { int __r; __asm__("%vcvtsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
 __NPKCEE_SSE int _mm_cvttsd_si32(__m128d __a) { int __r; __asm__("%vcvttsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE long long _mm_cvtsd_si64(__m128d __a) { long long __r; __asm__("%vcvtsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
 __NPKCEE_SSE long long _mm_cvtsd_si64x(__m128d __a) { long long __r; __asm__("%vcvtsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
 __NPKCEE_SSE long long _mm_cvttsd_si64(__m128d __a) { long long __r; __asm__("%vcvttsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
 __NPKCEE_SSE long long _mm_cvttsd_si64x(__m128d __a) { long long __r; __asm__("%vcvttsd2si %1, %0" : "=r"(__r) : "x"(__a)); return __r; }
+#endif
 __NPKCEE_SSE __m128 _mm_cvtsd_ss(__m128 __a, __m128d __b) { __a[0] = (float)__b[0]; return __a; }
 __NPKCEE_SSE __m128d _mm_cvtss_sd(__m128d __a, __m128 __b) { __a[0] = __b[0]; return __a; }
 __NPKCEE_SSE __m128d _mm_cvtsi32_sd(__m128d __a, int __b) { __a[0] = __b; return __a; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE __m128d _mm_cvtsi64_sd(__m128d __a, long long __b) { __a[0] = (double)__b; return __a; }
 __NPKCEE_SSE __m128d _mm_cvtsi64x_sd(__m128d __a, long long __b) { __a[0] = (double)__b; return __a; }
+#endif
 __NPKCEE_SSE double _mm_cvtsd_f64(__m128d __a) { return __a[0]; }
 __NPKCEE_SSE int _mm_cvtsi128_si32(__m128i __a) { return ((__v4si)__a)[0]; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE long long _mm_cvtsi128_si64(__m128i __a) { return __a[0]; }
 __NPKCEE_SSE long long _mm_cvtsi128_si64x(__m128i __a) { return __a[0]; }
+#endif
 __NPKCEE_SSE __m128i _mm_cvtsi32_si128(int __a) { return (__m128i)(__v4si){ __a, 0, 0, 0 }; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE __m128i _mm_cvtsi64_si128(long long __a) { return (__m128i){ __a, 0 }; }
 __NPKCEE_SSE __m128i _mm_cvtsi64x_si128(long long __a) { return (__m128i){ __a, 0 }; }
+#endif
 
 // --- integers: from nothing, and from memory ------------------------------------------------------------------------
 __NPKCEE_SSE __m128i _mm_setzero_si128(void) { return (__m128i){ 0 }; }
@@ -187,7 +195,9 @@ __NPKCEE_SSE void _mm_storeu_si32(void *__p, __m128i __a) { ((struct __npkcee_i3
 __NPKCEE_SSE void _mm_storeu_si16(void *__p, __m128i __a) { ((struct __npkcee_i16_u *)__p)->__v = ((__v8hi)__a)[0]; }
 __NPKCEE_SSE void _mm_stream_si128(__m128i *__p, __m128i __a) { __asm__("%vmovntdq %1, %0" : "=m"(*__p) : "x"(__a)); }
 __NPKCEE_SSE void _mm_stream_si32(int *__p, int __a) { __asm__("movnti %1, %0" : "=m"(*__p) : "r"(__a)); }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE void _mm_stream_si64(long long *__p, long long __a) { __asm__("movnti %1, %0" : "=m"(*__p) : "r"(__a)); }
+#endif
 __NPKCEE_SSE void _mm_maskmoveu_si128(__m128i __a, __m128i __b, char *__p) { __asm__("%vmaskmovdqu %1, %0" : : "x"(__a), "x"(__b), "D"(__p) : "memory"); }
 
 // --- integers: arithmetic, which wraps ----------------------------------------------------------------------------------------

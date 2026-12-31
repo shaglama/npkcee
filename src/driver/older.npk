@@ -1,0 +1,26 @@
+// The processors that only -m32 is for, from the i386 to the last ones without 64 bits, as GCC calls them.
+
+mod:older;
+
+pub struct:Older = { bool:known; string:llvm; int64:sets; string:names; };
+
+// Its name; what LLVM calls it; how far its sets of instructions go, from 0 for none and 1 for MMX to 4 for SSE3; and what GCC's macros call it.
+fixed int64:COUNT = 33i64;
+fixed string[132]:OLDER = [
+    "i386", "i386", "0", "",
+    "i486", "i486", "0", "i486", "winchip-c6", "winchip-c6", "1", "i486", "winchip2", "winchip2", "1", "i486", "c3", "c3", "1", "i486", "samuel-2", "c3", "1", "i486",
+    "i586", "i586", "0", "i586 pentium", "pentium", "pentium", "0", "i586 pentium", "lakemont", "lakemont", "0", "i586 pentium", "pentium-mmx", "pentium-mmx", "1", "i586 pentium",
+    "i686", "i686", "0", "i686 pentiumpro", "pentiumpro", "pentiumpro", "0", "i686 pentiumpro", "pentium2", "pentium2", "1", "i686 pentiumpro",
+    "pentium3", "pentium3", "2", "i686 pentiumpro", "pentium3m", "pentium3m", "2", "i686 pentiumpro", "c3-2", "c3-2", "2", "i686 pentiumpro", "nehemiah", "c3-2", "2", "i686 pentiumpro",
+    "pentium-m", "pentium-m", "3", "i686 pentiumpro", "c7", "prescott", "4", "i686 pentiumpro", "esther", "prescott", "4", "i686 pentiumpro",
+    "pentium4", "pentium4", "3", "pentium4", "pentium4m", "pentium4m", "3", "pentium4", "prescott", "prescott", "4", "nocona",
+    "k6", "k6", "1", "k6", "k6-2", "k6-2", "1", "k6", "k6-3", "k6-3", "1", "k6", "geode", "geode", "1", "geode",
+    "athlon", "athlon", "1", "athlon", "athlon-tbird", "athlon-tbird", "1", "athlon", "athlon-4", "athlon-4", "2", "athlon", "athlon-xp", "athlon-xp", "2", "athlon", "athlon-mp", "athlon-mp", "2", "athlon",
+    "generic", "i686", "0", "i686 pentiumpro" ];
+
+pub func:older_one = Older(string:name) never fails {
+    for (int64:i in 0i64...COUNT) {
+        if (raw name.eq(OLDER[4i64 * i])) { pass Older{ known: true, llvm: OLDER[4i64 * i + 1i64] + "", sets: (OLDER[4i64 * i + 2i64].ptr[0i64] - 48u8) => int64, names: OLDER[4i64 * i + 3i64] + "" }; }
+    }
+    pass Older{ known: false, llvm: "", sets: 4i64, names: "" };
+};

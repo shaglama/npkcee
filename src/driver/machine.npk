@@ -5,6 +5,10 @@ mod:machine;
 
 pub struct:Machine = {
     bool:no_mmx;
+    bool:by_four;               // -mpreferred-stack-boundary=2: the stack is aligned to 4 bytes, which only -m32 can have
+    bool:asks_mmx;              // -mmmx, -msse and -msse2: whatever -march= has
+    bool:asks_sse;
+    bool:asks_sse2;
     bool:no_sse2;
     bool:no_sse;                // no register for floating point is touched, and nothing can be passed in one
     bool:no_x87;                // nor the older ones: -msoft-float and -mgeneral-regs-only
@@ -22,7 +26,7 @@ pub struct:Machine = {
 };
 
 pub func:any_machine = Machine() never fails {
-    pass Machine{ no_mmx: false, no_sse2: false, no_sse: false, no_x87: false, features: "", words: "", flags: raw list_init::<string>(2i64), thunk: false, padded: 0i64, padded_before: 0i64, precision: "", flushes: false, keeps_small: false, traps: false, wrong: "" };
+    pass Machine{ no_mmx: false, by_four: false, asks_mmx: false, asks_sse: false, asks_sse2: false, no_sse2: false, no_sse: false, no_x87: false, features: "", words: "", flags: raw list_init::<string>(2i64), thunk: false, padded: 0i64, padded_before: 0i64, precision: "", flushes: false, keeps_small: false, traps: false, wrong: "" };
 };
 
 func:starts = bool(string:t, string:with_what) never fails { pass t.len >= with_what.len && raw with_what.eq(string_slice(t, 0i64, with_what.len) ?| ""); };
@@ -34,6 +38,12 @@ func:number = int64(string:t) never fails {
     int64:v = 0i64;
     for (int64:i in 0i64...t.len) { if (t.ptr[i] < 48u8 || t.ptr[i] > 57u8) { pass -1i64; } v = v * 10i64 + (t.ptr[i] => int64) - 48i64; }
     pass v;
+};
+
+// `t` without that part of it, if it's there.
+func:without = string(string:t, string:piece) never fails {
+    for (int64:i in 0i64...t.len) { if (i + piece.len <= t.len && raw piece.eq(string_slice(t, i, i + piece.len) ?| "")) { pass raw part(t, 0i64, i) + raw part(t, i + piece.len, t.len); } }
+    pass t + "";
 };
 
 // The last one counts.
@@ -55,12 +65,12 @@ pub func:read_machine = bool(Machine->:m, string:a) never fails {
     while (cut < a.len && a.ptr[cut] != 61u8) decreases a.len - cut { cut += 1i64; }
     string:name = raw part(a, 0i64, cut);
     string:value = is (cut < a.len) : raw part(a, cut + 1i64, a.len) : "";
-    if (raw a.eq("-mno-mmx") || raw a.eq("-mmmx")) { m.no_mmx = raw a.eq("-mno-mmx"); }
+    if (raw a.eq("-mno-mmx") || raw a.eq("-mmmx")) { m.no_mmx = raw a.eq("-mno-mmx"); m.asks_mmx = !m.no_mmx; }
     else if (raw a.eq("-mno-vzeroupper") || raw a.eq("-mvzeroupper")) { m.features = m.features + (is (raw a.eq("-mvzeroupper")) : "+" : "-") + "vzeroupper,"; }
     else if (raw a.eq("-mno-sse2")) { m.no_sse2 = true; }
     else if (raw a.eq("-mno-sse")) { m.no_sse = true; m.no_sse2 = true; }
-    else if (raw a.eq("-msse")) { m.no_sse = false; }
-    else if (raw a.eq("-msse2")) { m.no_sse = false; m.no_sse2 = false; }
+    else if (raw a.eq("-msse")) { m.no_sse = false; m.asks_sse = true; }
+    else if (raw a.eq("-msse2")) { m.no_sse = false; m.no_sse2 = false; m.asks_sse = true; m.asks_sse2 = true; }
     else if (raw a.eq("-mno-80387") || raw a.eq("-msoft-float")) { m.no_x87 = true; }
     else if (raw a.eq("-m80387") || raw a.eq("-mhard-float")) { m.no_x87 = false; }
     else if (raw a.eq("-mgeneral-regs-only")) { m.no_mmx = true; m.no_sse = true; m.no_sse2 = true; m.no_x87 = true; }
@@ -69,10 +79,14 @@ pub func:read_machine = bool(Machine->:m, string:a) never fails {
     else if (raw a.eq("-mdaz-ftz") || raw a.eq("-mno-daz-ftz")) { m.flushes = raw a.eq("-mdaz-ftz"); m.keeps_small = !m.flushes; }
     else if (raw name.eq("-mindirect-branch")) {
         if (!(raw one_of(value, " keep thunk thunk-inline thunk-extern "))) { m.wrong = `after -mindirect-branch= there can be keep, thunk, thunk-inline or thunk-extern, and not "&{value}"`; pass true; }
+        // The last one counts.
+        m.features = raw without(raw without(m.features, "+retpoline-indirect-calls,+retpoline-indirect-branches,"), "+retpoline-external-thunk,");
         if (raw value.eq("keep")) { pass true; }
         m.features = m.features + "+retpoline-indirect-calls,+retpoline-indirect-branches," + (is (raw value.eq("thunk-extern")) : "+retpoline-external-thunk," : "");
     }
     else if (raw name.eq("-mfunction-return")) {
+        m.words = raw without(m.words, " fn_ret_thunk_extern");
+        m.thunk = false;
         if (raw value.eq("keep")) { pass true; }
         if (!(raw one_of(value, " thunk thunk-inline thunk-extern "))) { m.wrong = `after -mfunction-return= there can be keep, thunk, thunk-inline or thunk-extern, and not "&{value}"`; pass true; }
         m.thunk = !(raw value.eq("thunk-extern"));
@@ -87,7 +101,8 @@ pub func:read_machine = bool(Machine->:m, string:a) never fails {
     }
     else if (raw name.eq("-mpreferred-stack-boundary")) {
         int64:n = raw number(value);
-        if (n < 3i64 || n > 12i64) { m.wrong = `after -mpreferred-stack-boundary= there can be 3 to 12, and not "&{value}"`; pass true; }
+        if (n < 2i64 || n > 12i64) { m.wrong = `after -mpreferred-stack-boundary= there can be 3 to 12, and not "&{value}"`; pass true; }
+        m.by_four = n == 2i64;
         drop set_flag(m, "1", "override-stack-alignment", `i32 &{1i64 << n}`);
     }
     else if (raw name.eq("-mstack-protector-guard")) {
@@ -128,6 +143,14 @@ pub func:padding_words = string(int64:all, int64:before) never fails {
 };
 
 // What isn't there, and what's more, as LLVM has it in a function's `target-features`.
+// One of the processors that only -m32 is for has nothing that it isn't asked for.
+pub func:make_older = NIL(Machine->:m, int64:sets) never fails {
+    if (sets < 1i64 && !m.asks_mmx) { m.no_mmx = true; }
+    if (sets < 2i64 && !m.asks_sse) { m.no_sse = true; }
+    if (sets < 3i64 && !m.asks_sse2) { m.no_sse2 = true; }
+    pass NIL;
+};
+
 pub func:machine_features = string(Machine->:m) never fails {
     pass m.features + (is (m.no_mmx) : "-mmx," : "") + (is (m.no_sse2) : "-sse2," : "") + (is (m.no_sse) : "-sse," : "") + (is (m.no_x87) : "-x87," : "");
 };

@@ -36,7 +36,7 @@ func:length10 = int64(uint256:v) pure never fails {
 };
 
 // `v` * 10^tens as such a number, with `more` when there was something after its last digit. It's rounded once, to the even one of two that are as near.
-func:dec_fit = Dec(bool:neg, uint256:v, int64:tens, bool:more, TKind:k) pure never fails {
+pub func:dec_fit = Dec(bool:neg, uint256:v, int64:tens, bool:more, TKind:k) pure never fails {
     int64:least = 0i64 - raw dec_bias(k);
     int64:most = raw dec_most(k);
     int64:room = raw dec_digits(k);

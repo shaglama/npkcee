@@ -168,7 +168,7 @@ pub func:put_interop = NIL(Session->:s, int64:first, int64:stop, Loc:loc) {
             i = x.next;
             relay only_a_name(s, x);
             QT:ty = (raw decl_of(s, x.name)).ty;
-            if (!(raw is_integer(s, ty)) || raw size_of(s, ty) != 8i64) { drop err(s, x.loc, TYP + 393i64, `"&{raw name_of(s, x.name)}" is a "&{raw type_text(s, ty)}", and this is about an omp_interop_t`); fail Syntax; }
+            if (!(raw is_integer(s, ty)) || raw size_of(s, ty) != s.opt.bits / 8i64) { drop err(s, x.loc, TYP + 393i64, `"&{raw name_of(s, x.name)}" is a "&{raw type_text(s, ty)}", and this is about an omp_interop_t`); fail Syntax; }
             if (c.of != Of.Use) { drop put_around(s, "", x.name, " = 0;"); }
         }
     }

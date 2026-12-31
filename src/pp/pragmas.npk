@@ -483,7 +483,8 @@ func:whose = Whose(Session->:s) never fails {
     s.keep_unknown = true;                  // it's read again
     Token:named = raw lex(s);
     Word:w = raw word_of(s, named);
-    bool:of_omp = s.opt.openmp && named.kind == Tok.Ident && raw sym_reads(s, named.sym, "omp");
+    bool:of_acc = s.opt.openacc && named.kind == Tok.Ident && raw sym_reads(s, named.sym, "acc");
+    bool:of_omp = of_acc || s.opt.openmp && named.kind == Tok.Ident && raw sym_reads(s, named.sym, "omp");
     Word:second = is (w == Word.Gcc) : raw word_of(s, raw lex(s)) : Word.Plain;
     s.keep_unknown = false;
     s.now = was;
@@ -516,7 +517,7 @@ func:expanded_line = Token(Session->:s, Loc:loc) never fails {
 
 // A #pragma omp, for the parser. Macros in it are expanded, as with GCC.
 func:omp_line = Token(Session->:s, Loc:loc) never fails {
-    discard(raw lex(s));                                // `omp`
+    bool:acc = raw sym_reads(s, (raw lex(s)).sym, "acc");                // or `omp`
     Arg:rest = raw expanded_rest(s, loc);
     int64:at = s.omp_tokens.count;
     for (int64:i in rest.exp_first...rest.exp_first + rest.exp_count) {
@@ -524,7 +525,7 @@ func:omp_line = Token(Session->:s, Loc:loc) never fails {
         if (t.kind == Tok.Ident) { t.kind = s.syms[t.sym.i].tok; }
         drop list_push(@s.omp_tokens, t);
     }
-    pass Token{ kind: Tok.Omp, flags: AT_BOL, sym: NO_SYM, at: at, len: rest.exp_count, loc: loc };
+    pass Token{ kind: Tok.Omp, flags: is (acc) : AT_BOL | FROM_ACC : AT_BOL, sym: NO_SYM, at: at, len: rest.exp_count, loc: loc };
 };
 
 // The line after `#pragma`. Gives a token back if -E passes it on, or the parser has to follow it.

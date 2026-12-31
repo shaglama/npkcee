@@ -105,3 +105,17 @@ int masks(void) {
   n += (rl() & 0xffffffff) == -1; //~ warning TYP-228
   return n;
 }
+// An assignment with a cast around it is there for what it does.
+extern char heap_end[]; char *heap; void *place; long wide;
+void casts(int i, int k) {
+  (void *) (heap = heap_end);
+  (long) (i = 3);
+  (long) ++i;
+  (unsigned) (k ? (i = 1) : (i = 2));
+  ((struct s *) (place = heap));
+  (_Bool) (i = 3); //~ warning TYP-224
+  (char) i++; //~ warning TYP-224
+  (i = 3) == 3; //~ warning TYP-224
+  (void *) heap; //~ warning TYP-223
+  (char) (wide = 3);
+}

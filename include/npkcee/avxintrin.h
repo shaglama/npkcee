@@ -148,8 +148,10 @@ __NPKCEE_AVX int _mm256_extract_epi16(__m256i __a, int __n) { return ((__v16hu)_
 __NPKCEE_AVX __m256i _mm256_insert_epi16(__m256i __a, short __b, int __n) { __v16hi __r = (__v16hi)__a; __r[__n & 15] = __b; return (__m256i)__r; }
 __NPKCEE_AVX int _mm256_extract_epi32(__m256i __a, int __n) { return ((__v8si)__a)[__n & 7]; }
 __NPKCEE_AVX __m256i _mm256_insert_epi32(__m256i __a, int __b, int __n) { __v8si __r = (__v8si)__a; __r[__n & 7] = __b; return (__m256i)__r; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_AVX long long _mm256_extract_epi64(__m256i __a, int __n) { return ((__v4di)__a)[__n & 3]; }
 __NPKCEE_AVX __m256i _mm256_insert_epi64(__m256i __a, long long __b, int __n) { __v4di __r = (__v4di)__a; __r[__n & 3] = __b; return (__m256i)__r; }
+#endif
 __NPKCEE_AVX __m256d _mm256_castps_pd(__m256 __a) { return (__m256d)__a; }
 __NPKCEE_AVX __m256i _mm256_castps_si256(__m256 __a) { return (__m256i)__a; }
 __NPKCEE_AVX __m256 _mm256_castpd_ps(__m256d __a) { return (__m256)__a; }

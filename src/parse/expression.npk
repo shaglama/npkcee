@@ -30,6 +30,8 @@ use "../sema/wide.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
+use "./acc_rules.npk".check_routine;
+use "./acc_rules.npk".check_declared;
 use "./asked.npk".*;
 use "./builtins.npk".*;
 use "./declaration.npk".*;
@@ -193,7 +195,8 @@ func:character = ExprId(Session->:s, Token:t) never fails {
     CharText:c = raw read_char(s, t);
     TypeId:ty = T_INT;
     pick (c.prefix) {
-        (Prefix.None, Prefix.Wide) { },
+        (Prefix.None) { },
+        (Prefix.Wide) { ty = raw t_wchar(s); },
         (Prefix.Utf8) { ty = T_UCHAR; },
         (Prefix.Utf16) { ty = T_USHORT; },
         (Prefix.Utf32) { ty = T_UINT; }
@@ -293,12 +296,14 @@ func:named = ExprId(Session->:s, Token:t) {
                 pass relay builtin_name(s, own);
             }
             if (s.omp_open.count > 0i64) { drop check_called(s, d, t); }
+            if (x.acc != 0i64 && raw at(s, Tok.LParen)) { drop check_routine(s, d, t.loc); }
             if (s.omp_variants.count > 0i64 && raw at(s, Tok.LParen) && (t.flags & NO_VARIANT) == 0i64) { pass relay called_variant(s, d, t.loc); }
             pass raw function_node(s, d, t.loc);
         },
         (DKind.Var) {
             if (raw is_bad(x.ty)) { pass raw bad_expr(s, t.loc); }
             if (s.regions.count > 1i64) { drop check_named(s, d, t); }
+            if (s.opt.openacc && x.lasting && (t.flags & FROM_OMP) == 0i64) { drop check_declared(s, d, t.loc); }
             pass raw variable(s, d, t.loc);
         },
         (DKind.Typedef, DKind.None) { relay wrong(s, 30i64, `"&{raw name_of(s, t.sym)}" is a type, and there should be a value here`); }
@@ -428,7 +433,7 @@ func:offset_of = ExprId(Session->:s, Loc:loc) {
     drop advance(s);
     if (raw is_bad_expr(s, e)) { pass e; }
     if (raw is_bit_field(s, e)) { drop err(s, loc, TYP + 18i64, "a bit-field has no address of its own"); pass raw bad_expr(s, loc); }
-    ExprId:r = raw cast_to(s, raw address_as(s, e, raw pointer_to(s, raw type_of(s, e)), loc), raw plain(T_ULONG));
+    ExprId:r = raw cast_to(s, raw address_as(s, e, raw pointer_to(s, raw type_of(s, e)), loc), raw plain(raw t_size(s)));
     if (raw is_int(s, r) && tight) { s.exprs[r.i].loose = false; }          // it's a constant to C, however it's worked out
     pass r;
 };
@@ -757,7 +762,7 @@ func:with_sizes = ExprId(Session->:s, int64:from, ExprId:e, Loc:loc) never fails
         Stmt:st = s.stmts[s.sizes[i].i];
         if (st.op == SOp.Expr) { r = raw add_expr(s, raw node(EOp.Comma, raw type_of(s, r), st.a, r, loc)); continue; }
         ExprId:v = raw variable(s, DeclId{ i: st.n }, loc);
-        ExprId:set = raw add_expr(s, raw node(EOp.Assign, raw plain(T_ULONG), v, st.a, loc));
+        ExprId:set = raw add_expr(s, raw node(EOp.Assign, raw plain(raw t_u64(s)), v, st.a, loc));
         r = raw add_expr(s, raw node(EOp.Comma, raw type_of(s, r), set, r, loc));
     }
     drop list_truncate(@s.sizes, from);
@@ -803,12 +808,12 @@ func:count_of = ExprId(Session->:s, Loc:loc) {
         drop err(s, loc, TYP + 357i64, `this counts an array's elements, and a "&{raw type_text(s, ty)}" &{is (d.kind == TKind.Array) : "doesn't say how many it has" : "is none"}`);
         pass raw bad_expr(s, loc);
     }
-    if (d.len >= 0i64) { drop list_truncate(@s.sizes, sizes); pass raw int_of(s, d.len, T_ULONG, loc); }
+    if (d.len >= 0i64) { drop list_truncate(@s.sizes, sizes); pass raw int_of(s, d.len, raw t_size(s), loc); }
     if (e.i != 0i64 && s.scope > 0i64 && !(raw is_quiet(s, e))) { drop worked_out(s, raw value_of(s, e), loc); }
-    pass raw with_sizes(s, sizes, raw binary(s, EOp.Div, raw size_expr(s, ty, loc), raw size_expr(s, d.elem, loc), loc), loc);
+    pass raw with_sizes(s, sizes, raw cast_to(s, raw binary(s, EOp.Div, raw size_expr(s, ty, loc), raw size_expr(s, d.elem, loc), loc), raw plain(raw t_size(s))), loc);
 };
 
-func:size_or_align = ExprId(Session->:s, bool:align, Loc:loc) {
+func:size_or_align = ExprId(Session->:s, bool:align, bool:gnu, Loc:loc) {
     QT:ty = NO_QT;
     ExprId:e = NO_EXPR;
     int64:sizes = s.sizes.count;
@@ -837,14 +842,14 @@ func:size_or_align = ExprId(Session->:s, bool:align, Loc:loc) {
     if (align || !(raw is_variable(s, ty))) { drop list_truncate(@s.sizes, sizes); }
     if (align) {
         if (e.i == 0i64) { drop need_alignment(s, ty, loc); }
-        int64:a = raw align_of(s, ty);
+        int64:a = is (gnu || e.i != 0i64 && s.exprs[e.i].op == EOp.Var) : raw best_align(s, ty) : raw own_align(s, ty);
         if (e.i != 0i64 && s.exprs[e.i].op == EOp.Member) { a = s.members[s.exprs[e.i].n].align; }
         if (e.i != 0i64 && (s.exprs[e.i].op == EOp.Var || s.exprs[e.i].op == EOp.Fun) && s.decls[s.exprs[e.i].n].align > 0i64 && !s.decls[s.exprs[e.i].n].evened) { a = s.decls[s.exprs[e.i].n].align; }
-        pass raw int_of(s, a, T_ULONG, loc);
+        pass raw int_of(s, a, raw t_size(s), loc);
     }
     if (raw is_void(s, ty) || raw is_function(s, ty)) {             // GNU's
         if (raw is_asked(s, loc, " pointer-arith pedantic ")) { drop warn_as(s, loc, " pointer-arith pedantic ", TYP + 290i64, `a "&{raw type_text(s, ty)}" has no size, and GNU's 1 is taken for it`); }
-        pass raw int_of(s, 1i64, T_ULONG, loc);
+        pass raw int_of(s, 1i64, raw t_size(s), loc);
     }
     if (raw is_bad(ty)) { pass raw bad_expr(s, loc); }
     if (!(raw is_complete(s, ty))) {
@@ -854,7 +859,7 @@ func:size_or_align = ExprId(Session->:s, bool:align, Loc:loc) {
     if (e.i != 0i64 && s.exprs[e.i].op == EOp.Var && s.decls[s.exprs[e.i].n].was_array) {
         drop warn_as(s, loc, " sizeof-array-argument ", TYP + 291i64, `"&{raw name_of(s, s.decls[s.exprs[e.i].n].name)}" is a parameter, so this is the size of a "&{raw type_text(s, raw unqual(ty))}" and not of an array`);
     }
-    ExprId:size = raw size_expr(s, ty, loc);
+    ExprId:size = raw cast_to(s, raw size_expr(s, ty, loc), raw plain(raw t_size(s)));
     if (s.exprs[size.i].op == EOp.Int) {
         drop list_push(@s.sized, Sized{ e: e, ty: ty });
         s.exprs[size.i].n = 0i64 - (s.sized.count - 1i64);
@@ -922,7 +927,7 @@ pub func:unary = ExprId(Session->:s) {
             relay deeper(s);
             drop advance(s);
             if (t.kind == Tok.KwAlignof && !(raw starts_low(s, t))) { drop tell_newer(s, 11i64, t.loc, SYN + 102i64, "_Alignof"); }
-            ExprId:e = relay size_or_align(s, t.kind == Tok.KwAlignof, t.loc);
+            ExprId:e = relay size_or_align(s, t.kind == Tok.KwAlignof, raw starts_low(s, t), t.loc);
             s.nest -= 1i64;
             pass e;
         },

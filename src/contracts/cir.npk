@@ -196,7 +196,7 @@ pub struct:Sig = {
     int64:ext;          // a narrow result: 1 when it was zero-extended, 2 when sign-extended
     bool:noreturn;
     bool:returns_twice;
-    bool:ms;            // it's called as Windows' functions are: see abi/windows.npk
+    int64:calls;        // another way to call it than the usual one: see calls_of in abi/windows.npk
     bool:nothrow;       // it always comes back, or ends the program: the attribute `nothrow`
     bool:math;          // it reads and writes no memory: a function of <math.h> where nobody asks for `errno`
     bool:merged;        // it's to become a part of its caller: the attribute `flatten` there
@@ -204,7 +204,7 @@ pub struct:Sig = {
     bool:real;          // the function that the name means, though this file has a body for calls of its own (emit/function_text.npk)
 };
 
-pub fixed Sig:NO_SIG = Sig{ ms: false, variadic: false, fixed_count: 0i64, ext: 0i64, noreturn: false, returns_twice: false, nothrow: false, math: false, merged: false, tail: false, real: false };
+pub fixed Sig:NO_SIG = Sig{ calls: 0i64, variadic: false, fixed_count: 0i64, ext: 0i64, noreturn: false, returns_twice: false, nothrow: false, math: false, merged: false, tail: false, real: false };
 
 pub fixed Ins:BLANK_INS = Ins{
     op: IOp.None, ty: 0i64, ty2: 0i64, a: 0i64, b: 0i64, c: 0i64, n: 0i64, m: 0i64, count: 0i64, v: 0u128, test: Test.None,
@@ -221,6 +221,7 @@ pub struct:Pass = {
     int64:sret;         // where so many bytes are returned, or 0
     int64:align;        // for either
     bool:solid;         // of a parameter: never a null pointer
+    bool:given;         // it has a register, with -m32: LLVM's `inreg`
     bool:chain;         // where the variables of the function around this one are: see lower/nested.npk
 };
 

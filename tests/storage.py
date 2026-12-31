@@ -95,11 +95,13 @@ def one(seed):
         open(f + ".c", "w").write(text)
         said = []
         for i, way in enumerate((["gcc"], ["gcc", "-O1"], [ROOT + "/build/npkcee"], [ROOT + "/build/npkcee", "-O2"])):
-            p = subprocess.run([*way, "-w", "-std=gnu23", "-ftrivial-auto-var-init=zero", f + ".c", "-o", f"{f}.{i}"], capture_output=True, text=True)
+            p = subprocess.run([*way, "-w", "-std=gnu23", "-fwrapv", "-ftrivial-auto-var-init=zero", f + ".c", "-o", f"{f}.{i}"], capture_output=True, text=True)
             if p.returncode:
                 if i < 2: said.append("GCC can't"); continue
                 return seed, f"{' '.join(way[1:])} doesn't take it: {p.stderr[:600]}", text
             said.append(subprocess.run([f"{f}.{i}"], capture_output=True, text=True).stdout)
+            # What GCC reads can be whatever was on the stack.
+            if i < 2 and subprocess.run([f"{f}.{i}"], capture_output=True, text=True).stdout != said[-1]: return seed, "", text
     if "GCC can't" in said[:2] and said[0] == said[1] or said[0] != said[1] and "GCC can't" not in said[:2]: return seed, "", text
     want = said[1] if said[0] == "GCC can't" else said[0]
     for k in (2, 3):

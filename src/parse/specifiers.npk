@@ -449,11 +449,11 @@ func:enum_specifier = QT(Session->:s) {
             if (raw fitted(s, next, ty) != next) {
                 ty = raw unqual(last);
                 if (raw fitted(s, next, ty) != next) {
-                    ty = raw plain(is (raw is_unsigned(s, ty)) : T_ULONG : T_LONG);
-                    if (raw fitted(s, next, ty) != next) { ty = raw plain(is (neg) : T_LONG : T_ULONG); }
+                    ty = raw plain(is (raw is_unsigned(s, ty)) : raw t_u64(s) : raw t_64(s));
+                    if (raw fitted(s, next, ty) != next) { ty = raw plain(is (neg) : raw t_64(s) : raw t_u64(s)); }
                 }
             }
-            if (raw fitted(s, next, raw plain(is (neg) : T_LONG : T_ULONG)) != next) { drop err(s, at_name, TYP + 73i64, "an enum's value has 64 bits at most, unless the enum says what it's stored as"); }
+            if (raw fitted(s, next, raw plain(is (neg) : raw t_64(s) : raw t_u64(s))) != next) { drop err(s, at_name, TYP + 73i64, "an enum's value has 64 bits at most, unless the enum says what it's stored as"); }
             last = ty;
         }
         else if (raw fitted(s, next, stated) != next || raw size_of(s, stated) == 16i64 && (raw is_unsigned(s, stated) && neg || !(raw is_unsigned(s, stated)) && uns && (next =>! int128) < 0i128)) { drop err(s, at_name, TYP + 73i64, `this value doesn't fit in "&{raw type_text(s, stated)}"`); }
@@ -498,7 +498,7 @@ func:enum_specifier = QT(Session->:s) {
                 ty = raw plain(is (negative_one) : T_SHORT : T_USHORT);
                 if (raw fitted(s, largest, ty) != largest || raw fitted(s, lowest, ty) != lowest && negative_one) { ty = raw plain(is (negative_one) : T_INT : T_UINT); }
             }
-            if (raw fitted(s, largest, ty) != largest || raw fitted(s, lowest, ty) != lowest && negative_one) { ty = raw plain(is (negative_one) : T_LONG : T_ULONG); }
+            if (raw fitted(s, largest, ty) != largest || raw fitted(s, lowest, ty) != lowest && negative_one) { ty = raw plain(is (negative_one) : raw t_64(s) : raw t_u64(s)); }
         }
         if (a.mode != 0i64) { ty = raw of_mode(s, ty, a.mode); }
         drop complete_enum(s, t, ty);
@@ -548,7 +548,7 @@ pub func:of_mode = QT(Session->:s, QT:ty, int64:bytes) never fails {
     if (bytes == 1i64) { t = is (uns) : T_UCHAR : T_SCHAR; }
     else if (bytes == 2i64) { t = is (uns) : T_USHORT : T_SHORT; }
     else if (bytes == 4i64) { t = is (uns) : T_UINT : T_INT; }
-    else if (bytes == 8i64) { t = is (uns) : T_ULONG : T_LONG; }
+    else if (bytes == 8i64) { t = is (uns) : raw t_u64(s) : raw t_64(s); }
     else { t = is (uns) : T_UINT128 : T_INT128; }
     pass QT{ t: t, q: ty.q };
 };
@@ -712,7 +712,11 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
             (Tok.KwFloat) { base = T_FLOAT; },
             (Tok.KwDouble) { base = T_DOUBLE; },
             (Tok.KwBool) { base = T_BOOL; drop tell_newer(s, 9i64, t.loc, SYN + 102i64, "_Bool"); },
-            (Tok.KwInt128) { base = T_INT128; drop tell_extension(s, t.loc, SYN + 103i64, "only GNU C has __int128"); },
+            (Tok.KwInt128) {
+                base = T_INT128;
+                if (s.opt.bits == 32i64) { drop err(s, t.loc, TYP + 416i64, "there's no __int128 with -m32"); }
+                else { drop tell_extension(s, t.loc, SYN + 103i64, "only GNU C has __int128"); }
+            },
             (Tok.KwBitInt) {
                 drop tell_newer(s, 23i64, t.loc, SYN + 102i64, "_BitInt");
                 if (w.bits > 0i64) { relay wrong(s, 11i64, "these words don't make a type together"); }

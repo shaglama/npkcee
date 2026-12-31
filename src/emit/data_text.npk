@@ -96,7 +96,7 @@ pub func:type_words = string(Session->:s, QT:t) never fails {
 // Is there one value of `size` bytes at `offset` in a `t`, that an address can be?
 func:takes_address = bool(Session->:s, QT:t, int64:offset, int64:size) never fails {
     int64:m = raw plain_machine(s, t);
-    if (m != M_NONE) { pass offset == 0i64 && (m == M_PTR && size == 8i64 || m == size * 8i64); }
+    if (m != M_NONE) { pass offset == 0i64 && (m == M_PTR && size == s.opt.bits / 8i64 || m == size * 8i64); }
     TypeDesc:d = raw desc(s, t);
     if (raw is_row(d.kind) && d.len > 0i64) {
         int64:each = raw size_of(s, d.elem);
@@ -150,7 +150,7 @@ func:put_scalar = NIL(Session->:s, List<uint8>->:to, Init:v, int64->:next, int64
         pass raw put_text(to, `ptrtoint (ptr &{a} to i&{m})`);
     }
     uint128:bits = 0u128;
-    int64:i = raw machine_size(m);
+    int64:i = raw machine_size(s, m);
     while (i > 0i64) decreases i {
         i -= 1i64;
         bits = (bits << 8u128) | ((raw byte_at(s, v, from + i)) => uint128);
@@ -164,9 +164,10 @@ func:put_scalar = NIL(Session->:s, List<uint8>->:to, Init:v, int64->:next, int64
     pass raw put_text(to, raw constant_text(m, bits));
 };
 
-func:machine_size = int64(int64:m) pure never fails {
+func:machine_size = int64(Session->:s, int64:m) never fails {
+    if (m == M_PTR) { pass s.opt.bits / 8i64; }
     if (m == M_F32) { pass 4i64; }
-    if (m == M_F64 || m == M_PTR) { pass 8i64; }
+    if (m == M_F64) { pass 8i64; }
     pass m / 8i64;
 };
 
@@ -290,9 +291,10 @@ func:address_text = string(Session->:s, Reloc:r) never fails {
         (Base.Nothing) { }
     }
     if (r.minus != 0i64) {
-        string:apart = `i64 sub (i64 ptrtoint (ptr &{base} to i64), i64 ptrtoint (ptr &{raw block_name(s, r, r.minus)} to i64))`;
-        if (r.add != 0i64) { apart = `i64 add (&{apart}, i64 &{r.add})`; }
-        if (r.size == 8i64) { pass raw after_type(apart); }
+        string:word = `i&{s.opt.bits}`;
+        string:apart = `&{word} sub (&{word} ptrtoint (ptr &{base} to &{word}), &{word} ptrtoint (ptr &{raw block_name(s, r, r.minus)} to &{word}))`;
+        if (r.add != 0i64) { apart = `&{word} add (&{apart}, &{word} &{r.add})`; }
+        if (r.size * 8i64 == s.opt.bits) { pass raw after_type(apart); }
         pass `trunc (&{apart} to i&{r.size * 8i64})`;
     }
     if (r.add == 0i64) { pass base; }

@@ -1,0 +1,375 @@
+// OpenACC: a #pragma acc and the statement after it.
+//
+// What's for another device is done by the processor that the program runs on, by one thread, one turn of a loop after the other, with the variables that there are:
+// that's what GCC's programs do as well where there's no such device. So data goes nowhere, nothing is waited for, and what's left is which variables a region has
+// for itself. C is made of that as for OpenMP: a region is one of OpenMP's `target`, and a loop is one of `simd`. See openmp.npk.
+//
+// In a `parallel` or `serial` region a number, or a pointer, that no clause names begins with what it was and leaves what it was. In `kernels` it's the same one.
+// Of an array, a struct, and what a `data` around the region or a `declare` names, there's one for all.
+
+mod:acc;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../pp/pp_lexer.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/warnings.npk".*;
+use "./acc_rules.npk".*;
+use "./omp_atomic.npk".*;
+use "./omp_loops.npk".*;
+use "./omp_nests.npk".*;
+use "./omp_regions.npk".*;
+use "./omp_words.npk".*;
+use "./openmp.npk".*;
+use "./tokens.npk".*;
+
+// What a clause is about: which variables are there for all, or a region has for itself, or how loops go together. Of the others only a number that's worked out is left.
+#[derive(Copy)]
+enum:About = { There; Own; Copied; Summed; Together; Tiled; Number; Default; Nothing; Unknown; };
+
+func:about = About(string:word, bool:updates) never fails {
+    string:it = " " + word + " ";
+    if (updates && raw word.eq("self") || raw holds(" copy copyin copyout create present no_create deviceptr attach detach delete device_resident link host device use_device pcopy pcopyin pcopyout pcreate present_or_copy present_or_copyin present_or_copyout present_or_create ", it)) { pass About.There; }
+    if (raw word.eq("private")) { pass About.Own; }
+    if (raw word.eq("firstprivate")) { pass About.Copied; }
+    if (raw word.eq("reduction")) { pass About.Summed; }
+    if (raw word.eq("collapse")) { pass About.Together; }
+    if (raw word.eq("tile")) { pass About.Tiled; }
+    if (raw word.eq("default")) { pass About.Default; }
+    if (raw holds(" if self async wait num_gangs num_workers vector_length default_async device_num ", it)) { pass About.Number; }
+    if (raw holds(" gang worker vector seq auto independent device_type dtype finalize if_present read write update capture bind nohost ", it)) { pass About.Nothing; }
+    pass About.Unknown;
+};
+
+// Which clauses go with which directive.
+func:goes_with = bool(string:directive, string:clause, bool:turns) never fails {
+    string:it = " " + clause + " ";
+    string:data = " copy copyin copyout create present no_create deviceptr attach pcopy pcopyin pcopyout pcreate present_or_copy present_or_copyin present_or_copyout present_or_create ";
+    string:queue = " if async wait device_type dtype ";
+    bool:region = raw holds(" parallel serial kernels ", " " + directive + " ");
+    if (turns && raw holds(" private reduction collapse tile gang worker vector seq auto independent device_type dtype ", it)) { pass true; }
+    if (region) {
+        if (raw holds(data, it) || raw holds(queue, it) || raw clause.eq("default") || raw clause.eq("self")) { pass true; }
+        if (!(raw directive.eq("kernels")) && raw holds(" private firstprivate reduction ", it)) { pass true; }
+        pass !(raw directive.eq("serial")) && raw holds(" num_gangs num_workers vector_length ", it);
+    }
+    if (raw directive.eq("data")) { pass raw holds(data, it) || raw holds(queue, it) || raw clause.eq("default"); }
+    if (raw directive.eq("enter")) { pass raw holds(" copyin create attach pcopyin pcreate present_or_copyin present_or_create if async wait ", it); }
+    if (raw directive.eq("exit")) { pass raw holds(" copyout delete detach finalize pcopyout present_or_copyout if async wait ", it); }
+    if (raw directive.eq("host_data")) { pass raw holds(" use_device if if_present ", it); }
+    if (raw directive.eq("update")) { pass raw holds(" self host device if_present if async wait device_type dtype ", it); }
+    if (raw directive.eq("wait")) { pass raw holds(" if async ", it); }
+    if (raw directive.eq("declare")) { pass raw holds(data, it) || raw holds(" device_resident link ", it); }
+    if (raw directive.eq("routine")) { pass raw holds(" gang worker vector seq bind nohost device_type dtype ", it); }
+    if (raw directive.eq("set")) { pass raw holds(" default_async device_num device_type dtype if ", it); }
+    pass raw holds(" device_num device_type dtype if ", it);                    // init and shutdown
+};
+
+// Tokens of npkcee's own among those that directives have: where they begin. They're `count` ones.
+func:kept_text = int64(Session->:s, string:text, int64->:count) never fails {
+    int64:from = s.omp_out.count;
+    drop put(s, text);
+    int64:at = s.omp_tokens.count;
+    for (int64:i in from...s.omp_out.count) { drop list_push(@s.omp_tokens, s.omp_out[i]); }
+    drop list_truncate(@s.omp_out, from);
+    <-count = s.omp_tokens.count - at;
+    pass at;
+};
+
+// `2, x + 1`: each is worked out, and has to be an integer.
+func:put_numbers = NIL(Session->:s, int64:from, int64:to) {
+    int64:k = from;
+    if (raw reads(s, k, to, "devnum") && raw is_kind(s, k + 1i64, to, Tok.Colon)) {
+        int64:colon = raw next_of(s, k + 2i64, to, Tok.Colon);
+        relay put_numbers(s, k + 2i64, colon);
+        k = colon + 1i64;
+    }
+    if (raw reads(s, k, to, "queues") && raw is_kind(s, k + 1i64, to, Tok.Colon)) { k += 2i64; }
+    while (k <= to) unbounded {                                 // the list ends
+        int64:comma = raw next_of(s, k, to, Tok.Comma);
+        if (comma == k) { relay not_this(s, s.omp_tokens[is (k < s.omp_tokens.count) : k : k - 1i64].loc, "there should be a number here"); }
+        drop put(s, "(void) __builtin_omp_whole(");
+        drop put_own(s, k, comma - k);
+        drop put(s, ");");
+        k = comma + 1i64;
+    }
+    pass NIL;
+};
+
+// The clauses from `first` on. What's to be worked out is put at once.
+func:read_acc = int64(Session->:s, Directive->:d, string:directive, bool:turns, int64:first, int64:stop) {
+    int64:together = 1i64;
+    int64:i = first;
+    while (i < stop) unbounded {                                // each turn reads a clause
+        if (raw is_kind(s, i, stop, Tok.Comma)) { i += 1i64; continue; }
+        Token:t = s.omp_tokens[i];
+        string:word = raw spelling(s, t) + "";
+        i += 1i64;
+        int64:from = i;
+        int64:to = i;
+        bool:some = raw is_kind(s, i, stop, Tok.LParen);
+        if (some) {
+            i = raw past_brackets(s, i, stop);
+            from += 1i64;
+            to = i - 1i64;
+            if (i >= stop && s.omp_tokens[stop - 1i64].kind != Tok.RParen) { relay not_this(s, t.loc, `the brackets after "&{word}" have no end`); }
+        }
+        About:a = raw about(word, raw directive.eq("update"));
+        if (a == About.Unknown || !(raw goes_with(directive, word, turns))) {
+            relay not_this(s, t.loc, is (a == About.Unknown) : `OpenACC has no clause "&{word}"` : `the clause "&{word}" isn't for "#pragma acc &{directive}"`);
+        }
+        bool:lists = a == About.There || a == About.Own || a == About.Copied || a == About.Summed;
+        if (lists && from >= to) { relay not_this(s, t.loc, `"&{word}" is about variables, so they have to be in brackets after it`); }
+        // `copyin(readonly: x)`, `copyout(zero: x)`
+        if (a == About.There && s.omp_tokens[from].kind == Tok.Ident && raw is_kind(s, from + 1i64, to, Tok.Colon)) { from += 2i64; }
+        if (a == About.There) { relay check_list(s, word, from, to); }
+        if (raw directive.eq("declare")) {
+            if (s.scope == 0i64 && !(raw is_one_of(" copyin create deviceptr device_resident link pcopyin pcreate present_or_copyin present_or_create ", word))) {
+                relay not_this(s, t.loc, `"&{word}" is about what a function has around it, and here there's none`);
+            }
+            if (raw next_of(s, from, to, Tok.LBracket) < to) { relay not_this(s, t.loc, "a \"declare\" is about variables, and not about parts of them"); }
+        }
+        pick (a) {
+            (About.There) { drop list_push(@d.clauses, Clause{ of: Of.Map, loc: t.loc, first: from, count: to - from, chosen: false }); },
+            (About.Own) { drop list_push(@d.clauses, Clause{ of: Of.Private, loc: t.loc, first: from, count: to - from, chosen: false }); },
+            (About.Copied) { drop list_push(@d.clauses, Clause{ of: Of.First, loc: t.loc, first: from, count: to - from, chosen: false }); },
+            (About.Summed) {
+                int64:colon = raw next_of(s, from, to, Tok.Colon);
+                if (colon >= to || colon == from) { relay not_this(s, t.loc, "a reduction is written like `reduction(+: x)`"); }
+                drop list_push(@d.clauses, Clause{ of: Of.Reduction, loc: t.loc, first: from, count: to - from, chosen: false });
+                if ((d.parts & TARGET) != 0i64) { drop list_push(@d.clauses, Clause{ of: Of.Map, loc: t.loc, first: colon + 1i64, count: to - colon - 1i64, chosen: true }); }
+            },
+            (About.Together) {
+                together = relay number_there(s, from, to - from);
+                if (together < 1i64 || together > 64i64) { relay not_this(s, t.loc, "how many loops go together has to be a number here"); }
+            },
+            (About.Tiled) {
+                together = 0i64;
+                int64:k = from;
+                while (k <= to) unbounded {                     // the list ends
+                    int64:comma = raw next_of(s, k, to, Tok.Comma);
+                    if (!(raw is_kind(s, k, comma, Tok.Star)) || comma != k + 1i64) {
+                        if ((relay number_for(s, k, comma - k, "how large a tile is")) < 1i64) { relay not_this(s, s.omp_tokens[k].loc, "a tile has a size of 1 or more, or a star"); }
+                    }
+                    together += 1i64;
+                    k = comma + 1i64;
+                }
+            },
+            (About.Number) {
+                // `if (x)` takes whatever an `if` does. The others are numbers, and `wait(devnum: 1 : queues: 2, 3)` has several.
+                if (raw word.eq("if") || raw word.eq("self")) {
+                    if (some) { drop put(s, "if ("); drop put_own(s, from, to - from); drop put(s, ") { }"); }
+                }
+                else if (some) { relay put_numbers(s, from, to); }
+            },
+            (About.Default) {
+                bool:none = raw reads(s, from, to, "none");
+                if (!none && !(raw reads(s, from, to, "present")) || to != from + 1i64) { relay not_this(s, t.loc, "there's `default(none)` and `default(present)`"); }
+                if (none && (d.parts & TARGET) != 0i64) { drop list_push(@d.clauses, Clause{ of: Of.Defaultmap, loc: t.loc, first: from, count: 1i64, chosen: false }); }
+            },
+            (*) { }
+        }
+    }
+    pass together;
+};
+
+func:is_named = bool(Session->:s, Directive->:d, SymId:name) never fails {
+    pass raw is_listed(s, d, Of.Map, name) || raw is_listed(s, d, Of.Private, name) || raw is_listed(s, d, Of.First, name);
+};
+
+// A `declare` says once what's to become of a variable, where that's declared.
+func:doubt_declared = NIL(Session->:s, Token:t) never fails {
+    if (t.kind != Tok.Ident) { pass NIL; }
+    DeclId:d = s.syms[t.sym.i].decl;
+    if (s.decls[d.i].depth != s.scope && s.decls[d.i].linkage != Linkage.External) { pass raw err(s, t.loc, SYN + 121i64, `a "declare" about "&{raw name_of(s, t.sym)}" has to be where that is declared`); }
+    for (int64:i in 0i64...s.acc_there.count) {
+        if (s.acc_there[i].declared && raw is_same(s, s.acc_there[i].decl, d)) { pass raw err(s, t.loc, SYN + 121i64, `there's a "declare" about "&{raw name_of(s, t.sym)}" already`); }
+    }
+    pass NIL;
+};
+
+// The variables that `clauses` say are there, for the regions inside.
+func:keep_names = NIL(Session->:s, Directive->:d, bool:declared) never fails {
+    for (int64:i in 0i64...d.clauses.count) {
+        Clause:c = d.clauses[i];
+        if (c.of != Of.Map) { continue; }
+        int64:k = c.first;
+        while (k < c.first + c.count) unbounded {               // the list ends
+            if (declared) { drop doubt_declared(s, s.omp_tokens[k]); }
+            if (s.omp_tokens[k].kind == Tok.Ident) { drop list_push(@s.acc_there, AccName{ decl: s.syms[s.omp_tokens[k].sym.i].decl, at: k, declared: declared }); }
+            k = (raw next_of(s, k, c.first + c.count, Tok.Comma)) + 1i64;
+        }
+    }
+    pass NIL;
+};
+
+// What a loop's `reduction` names is what the regions around it leave: they have no copies of it, unless their own clauses say so.
+func:reach_out = NIL(Session->:s, int64:d) never fails {
+    int64:f = s.fun.i;
+    while (f != 0i64) unbounded {                               // each is in one more
+        int64:r = s.decls[f].region;
+        f = s.decls[f].home;
+        if (r == 0i64) { continue; }
+        if (d >= s.regions[r].first_decl) { break; }
+        bool:named = false;
+        for (int64:i in 0i64...s.region_names.count) { if (s.region_names[i].region == r && s.region_names[i].decl == d) { named = true; } }
+        if (named) { break; }
+        drop list_push(@s.region_names, Named{ region: r, decl: d, copied: false });
+    }
+    pass NIL;
+};
+
+// A `#pragma acc` where a statement can be. What's made of it comes from the parser next. True if that's all, and the statement after it is another one.
+pub func:follow_acc = bool(Session->:s, Token:t) {
+    int64:i = t.at;
+    int64:stop = t.at + t.len;
+    s.omp_loc = t.loc;
+    drop list_push(@s.omp_locs, t.loc);
+    drop list_clear(@s.omp_out);
+    if (i == stop) { relay not_this(s, t.loc, "there should be a directive after #pragma acc"); }
+    string:word = raw spelling(s, s.omp_tokens[i]) + "";
+    i += 1i64;
+    if (raw word.eq("atomic")) { relay check_atomic(s, i, stop); relay put_atomic(s, i, stop); pass false; }
+    if (raw word.eq("cache")) { relay check_cache(s, i, stop); drop put(s, ";"); pass true; }
+    bool:turns = raw word.eq("loop");
+    bool:region = raw word.eq("parallel") || raw word.eq("serial") || raw word.eq("kernels");
+    if (region && raw reads(s, i, stop, "loop")) { turns = true; i += 1i64; }
+    bool:both = region && turns;
+    Directive:d = raw new_directive(s, (is (region) : TARGET : 0i64) | (is (turns) : SIMD : 0i64), t.loc);
+    d.acc = true;
+    bool:kernels = raw word.eq("kernels") || !region && raw in_kernels(s);
+    if (turns || region) {
+        int64:levels = is (turns) : raw levels_in(s, i, stop) : 0i64;
+        relay check_where(s, word, region, turns, raw has_word(s, i, stop, "reduction"), is (raw has_word(s, i, stop, "seq") || raw has_word(s, i, stop, "auto")) : 8i64 : levels);
+        if (region) { drop list_push(@s.acc_around, AccAround{ region: true, kernels: kernels, rest: 0i64, levels: 0i64, loc: t.loc }); }
+        if (turns) {
+            drop check_levels(s, t.loc, levels, NO_DECL);
+            drop list_push(@s.acc_around, AccAround{ region: false, kernels: false, rest: 0i64, levels: levels, loc: t.loc });
+        }
+        drop put(s, "{");
+        relay check_clauses(s, is (region) : word + "" : "loop", turns, i, stop, kernels);
+        int64:together = relay read_acc(s, @d, is (region) : word + "" : "loop", turns, i, stop);
+        relay check_twice(s, @d);
+        bool:named = region && !(raw has_clause(@d, Of.Defaultmap)) && raw has_to_name(s);
+        if (region && !(raw has_clause(@d, Of.Defaultmap)) && (kernels || named)) {
+            int64:count = 0i64;
+            int64:at = raw kept_text(s, is (named) : "none" : "tofrom : scalar", @count);
+            drop list_push(@d.clauses, Clause{ of: Of.Defaultmap, loc: t.loc, first: at, count: count, chosen: false });
+        }
+        if (region) {
+            for (int64:k in 0i64...s.acc_there.count) {
+                SymId:name = s.omp_tokens[s.acc_there[k].at].sym;
+                if (s.syms[name.i].decl.i != s.acc_there[k].decl.i || raw is_named(s, @d, name)) { continue; }
+                drop list_push(@d.clauses, Clause{ of: Of.Map, loc: t.loc, first: s.acc_there[k].at, count: 1i64, chosen: false });
+            }
+        }
+        for (int64:k in 0i64...d.clauses.count) {
+            Clause:c = d.clauses[k];
+            if (region || c.of != Of.Reduction) { continue; }
+            int64:at = raw next_of(s, c.first, c.first + c.count, Tok.Colon);
+            while (at < c.first + c.count) unbounded {              // the list ends
+                at += 1i64;
+                if (raw is_kind(s, at, c.first + c.count, Tok.Ident)) { drop reach_out(s, s.syms[s.omp_tokens[at].sym.i].decl.i); }
+                at = raw next_of(s, at, c.first + c.count, Tok.Comma);
+            }
+        }
+        if (region && !turns && raw has_clause(@d, Of.Reduction)) {
+            // Its own variable begins with what changes nothing, and is added at the end. OpenMP has that for threads, and here there's one.
+            int64:count = 0i64;
+            int64:at = raw kept_text(s, "1", @count);
+            drop list_push(@d.clauses, Clause{ of: Of.NumThreads, loc: t.loc, first: at, count: count, chosen: false });
+            d.parts = d.parts | PARALLEL;
+        }
+        d.whole = d.parts;
+        if (turns) {
+            List<Token>:made = raw list_init::<Token>(16i64);           // reading the loops takes the list
+            for (int64:k in 0i64...s.omp_out.count) { drop list_push(@made, s.omp_out[k]); }
+            drop list_clear(@s.omp_out);
+            d.together = together;
+            d.strict = true;
+            int64:braces = s.braces;
+            relay read_loops(s, @d, together);
+            drop give_nest(s, @d, braces);
+            for (int64:k in 0i64...made.count) { drop put_token(s, made[k]); }
+        }
+        relay put_parts(s, @d, 0i64);
+        drop put(s, "}");
+        pass false;
+    }
+    bool:enters = raw word.eq("enter") || raw word.eq("exit");
+    if (enters && !(raw reads(s, i, stop, "data"))) { relay not_this(s, t.loc, `there should be "#pragma acc &{word} data"`); }
+    if (enters) { i += 1i64; }
+    if (raw word.eq("routine") && !(raw is_kind(s, i, stop, Tok.LParen))) { relay not_this(s, t.loc, "a \"routine\" without a name belongs before a function, and outside of others"); }
+    bool:around = raw word.eq("data") || raw word.eq("host_data");
+    bool:known = raw holds(" update wait declare routine init shutdown set ", " " + word + " ");
+    if (!enters && !around && !known) {
+        drop warn_as(s, s.omp_tokens[t.at].loc, " unknown-pragmas all ", SYN + 117i64, `OpenACC has no directive "&{word}", and nothing is done with it`);
+        drop put(s, ";");
+        pass true;
+    }
+    relay check_where(s, word, false, false, false, 0i64);
+    int64:clauses = i;
+    if ((raw word.eq("wait") || raw word.eq("routine")) && raw is_kind(s, i, stop, Tok.LParen)) { clauses = raw past_brackets(s, i, stop); }
+    relay check_clauses(s, word, false, clauses, stop, false);
+    if (around) { drop list_push(@s.acc_around, AccAround{ region: false, kernels: false, rest: is (raw has_word(s, i, stop, "none")) : 1i64 : (is (raw has_word(s, i, stop, "present")) : 2i64 : 0i64), levels: 0i64, loc: t.loc }); }
+    // libgomp has nothing to do, but it has to have begun if the program calls one of its functions, and it tells those that <acc_prof.h> is for.
+    drop put(s, "{");
+    string:nothing = "(int, unsigned long, void **, unsigned long *, unsigned short *";
+    if (around) { drop put(s, `extern void GOACC_data_start&{nothing}), GOACC_data_end(void); GOACC_data_start(-2, 0, 0, 0, 0);`); }
+    else if (raw word.eq("wait")) { drop put(s, "extern void GOACC_wait(int, int, ...); GOACC_wait(-2, 0);"); }
+    else if (!(raw word.eq("declare")) && !(raw word.eq("routine"))) {
+        string:f = is (raw word.eq("update")) : "GOACC_update" : (is (raw word.eq("exit")) : "GOACC_exit_data" : "GOACC_enter_data");
+        drop put(s, `extern void &{f}&{nothing}, int, int, ...); &{f}(-2, 0, 0, 0, 0, -2, 0);`);
+    }
+    if ((raw word.eq("wait") || raw word.eq("routine")) && raw is_kind(s, i, stop, Tok.LParen)) {
+        // `wait(1, 2)` and `routine(f)`
+        int64:end_at = raw past_brackets(s, i, stop);
+        if (raw word.eq("wait")) { relay put_numbers(s, i + 1i64, end_at - 1i64); }
+        i = end_at;
+    }
+    discard(relay read_acc(s, @d, word, false, i, stop));
+    if (!(raw word.eq("update"))) { relay check_twice(s, @d); }
+    relay check_some(s, @d, word, t.loc);
+    if (around || raw word.eq("declare")) { drop keep_names(s, @d, !around); }
+    if (around) { drop put_body(s, 0i64); drop put(s, "GOACC_data_end();"); }
+    drop put(s, "}");
+    pass !around;
+};
+
+// And one outside of functions: `routine` is about the function that's declared next, and `declare` about variables that are there for the whole program.
+pub func:acc_outside = NIL(Session->:s, Token:t) {
+    int64:stop = t.at + t.len;
+    s.omp_loc = t.loc;
+    if (t.len == 0i64) { relay not_this(s, t.loc, "there should be a directive after #pragma acc"); }
+    string:word = raw spelling(s, s.omp_tokens[t.at]) + "";
+    if (!(raw word.eq("routine")) && !(raw word.eq("declare"))) {
+        if (raw holds(" parallel serial kernels loop data enter exit host_data update wait cache atomic init shutdown set ", " " + word + " ")) { relay not_this(s, t.loc, "this directive belongs in a function"); }
+        pass raw warn_as(s, t.loc, " unknown-pragmas all ", SYN + 117i64, `OpenACC has no directive "&{word}", and nothing is done with it`);
+    }
+    Directive:d = raw new_directive(s, 0i64, t.loc);
+    int64:i = t.at + 1i64;
+    if (raw word.eq("routine") && raw is_kind(s, i, stop, Tok.LParen)) { i = raw past_brackets(s, i, stop); }
+    relay check_clauses(s, word, false, i, stop, false);
+    discard(relay read_acc(s, @d, word, false, i, stop));
+    drop list_clear(@s.omp_out);
+    relay check_twice(s, @d);
+    relay check_some(s, @d, word, t.loc);
+    if (raw word.eq("declare")) { drop keep_names(s, @d, true); pass NIL; }
+    int64:levels = raw levels_in(s, i, stop);
+    int64:acc = 16i64 | (is (levels == 1i64) : 0i64 : (is (levels == 2i64) : 1i64 : (is (levels == 4i64) : 2i64 : 3i64))) | (is (raw has_word(s, i, stop, "nohost")) : 8i64 : 0i64);
+    // `routine(f) nohost`, or it's about the function that comes next.
+    if (i == t.at + 1i64) { s.acc_next = acc; s.acc_next_loc = t.loc; pass NIL; }
+    int64:at = t.at + 2i64;
+    if (!(raw is_kind(s, at, stop, Tok.Ident)) || i != at + 2i64) { relay not_this(s, t.loc, "in the brackets after \"routine\" there's the name of a function"); }
+    DeclId:f = s.syms[s.omp_tokens[at].sym.i].decl;
+    string:name = raw name_of(s, s.omp_tokens[at].sym);
+    if (f.i == 0i64) { relay not_this(s, s.omp_tokens[at].loc, `"&{name}" hasn't been declared`); }
+    if (s.decls[f.i].kind != DKind.Func) { relay not_this(s, s.omp_tokens[at].loc, `"&{name}" is no function`); }
+    if (s.decls[f.i].acc == 0i64 && (s.decls[f.i].used || s.decls[f.i].defined)) { relay not_this(s, s.omp_tokens[at].loc, `"&{name}" has been used already, and a "routine" has to come before that`); }
+    drop say_routine(s, f, acc, t.loc);
+    pass NIL;
+};

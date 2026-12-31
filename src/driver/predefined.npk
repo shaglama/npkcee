@@ -97,7 +97,9 @@ pub func:predefined = string(Session->:s) never fails {
     if (s.opt.c94) { t = t + raw def("__STDC_VERSION__", "199409L"); }
     if (!s.opt.c89) { t = t + raw def("__STDC_VERSION__", is (s.opt.std >= 26i64) : "202500L" : is (s.opt.std >= 23i64) : "202311L" : (is (s.opt.std >= 17i64) : "201710L" : (is (s.opt.std >= 11i64) : "201112L" : "199901L"))); }
     if (s.opt.nameless) { pass t; }
-    t = t + raw ones("__NPKCEE__ _LP64 __LP64__ __x86_64__ __x86_64 __amd64__ __amd64 __linux__ __linux __gnu_linux__ __unix__ __unix __ELF__ __NO_MATH_INLINES __GCC_ASM_FLAG_OUTPUTS__");
+    bool:low = s.opt.bits == 32i64;
+    t = t + raw ones(is (low) : "_ILP32 __ILP32__ __i386__ __i386" : "_LP64 __LP64__ __x86_64__ __x86_64 __amd64__ __amd64");
+    t = t + raw ones("__NPKCEE__ __linux__ __linux __gnu_linux__ __unix__ __unix __ELF__ __NO_MATH_INLINES __GCC_ASM_FLAG_OUTPUTS__");
     // __k8__ is there where no other processor is named, too.
     string:model = is (s.opt.model.len > 0i64) : s.opt.model + "" : "k8";
     int64:begun = 0i64;
@@ -114,12 +116,12 @@ pub func:predefined = string(Session->:s) never fails {
         begun = i + 1i64;
     }
     t = t + raw rarer_macros(s.opt.rarer);
-    if (!s.opt.no_sse2) { t = t + raw ones("__MMX_WITH_SSE__"); }
+    if (!s.opt.no_sse2 && !low) { t = t + raw ones("__MMX_WITH_SSE__"); }
     if (!s.opt.no_sse) { t = t + raw ones("__SSE__ __SSE_MATH__"); }
     if (!s.opt.no_sse2) { t = t + raw ones("__SSE2__ __SSE2_MATH__"); }
     if (s.opt.no_x87) { t = t + raw ones("_SOFT_FLOAT"); }
     // GNU's modes have names that a program could want for itself.
-    if (s.opt.gnu) { t = t + raw ones("linux unix"); }
+    if (s.opt.gnu) { t = t + raw ones(is (low) : "linux unix i386" : "linux unix"); }
     else { t = t + raw ones("__STRICT_ANSI__"); }
     t = t + raw claimed(s.opt.gnuc);
     t = t + raw ones(is (s.opt.gnu_inline) : "__GNUC_GNU_INLINE__" : "__GNUC_STDC_INLINE__");
@@ -136,25 +138,38 @@ pub func:predefined = string(Session->:s) never fails {
     string[4]:swap = [ "1", "2", "4", "8" ];
     for (int64:i in 0i64...4i64) { t = t + raw def(`__GCC_HAVE_SYNC_COMPARE_AND_SWAP_&{swap[i]}`, "1"); }
     // sizes
-    t = t + raw def("__SIZEOF_SHORT__", "2") + raw def("__SIZEOF_INT__", "4") + raw def("__SIZEOF_LONG__", "8") + raw def("__SIZEOF_LONG_LONG__", "8") + raw def("__SIZEOF_INT128__", "16") + raw def("__BITINT_MAXWIDTH__", "65535");
-    t = t + raw def("__SIZEOF_FLOAT__", "4") + raw def("__SIZEOF_DOUBLE__", "8") + raw def("__SIZEOF_LONG_DOUBLE__", is (s.opt.long_double == 64i64) : "8" : "16") + raw def("__SIZEOF_POINTER__", "8");
-    t = t + raw def("__SIZEOF_SIZE_T__", "8") + raw def("__SIZEOF_PTRDIFF_T__", "8") + raw def("__SIZEOF_WCHAR_T__", is (s.opt.short_wchar) : "2" : "4") + raw def("__SIZEOF_WINT_T__", "4");
-    t = t + raw def("__SCHAR_MAX__", "127") + raw def("__SHRT_MAX__", "32767") + raw def("__INT_MAX__", "2147483647") + raw def("__LONG_MAX__", "9223372036854775807L") + raw def("__LONG_LONG_MAX__", "9223372036854775807LL");
-    t = t + raw def("__SCHAR_WIDTH__", "8") + raw def("__SHRT_WIDTH__", "16") + raw def("__INT_WIDTH__", "32") + raw def("__LONG_WIDTH__", "64") + raw def("__LLONG_WIDTH__", "64") + raw def("__LONG_LONG_WIDTH__", "64") + raw def("__BOOL_WIDTH__", "8");
+    string:word = is (low) : "4" + "" : "8";
+    string:x87 = is (low) : "12" + "" : "16";
+    string:bits = is (low) : "32" + "" : "64";
+    t = t + raw def("__SIZEOF_SHORT__", "2") + raw def("__SIZEOF_INT__", "4") + raw def("__SIZEOF_LONG__", word) + raw def("__SIZEOF_LONG_LONG__", "8") + (is (low) : "" : raw def("__SIZEOF_INT128__", "16")) + raw def("__BITINT_MAXWIDTH__", "65535");
+    t = t + raw def("__SIZEOF_FLOAT__", "4") + raw def("__SIZEOF_DOUBLE__", "8") + raw def("__SIZEOF_LONG_DOUBLE__", is (s.opt.long_double == 64i64) : "8" : (is (s.opt.long_double == 128i64) : "16" : x87 + "")) + raw def("__SIZEOF_POINTER__", word);
+    t = t + raw def("__SIZEOF_SIZE_T__", word) + raw def("__SIZEOF_PTRDIFF_T__", word) + raw def("__SIZEOF_WCHAR_T__", is (s.opt.short_wchar) : "2" : "4") + raw def("__SIZEOF_WINT_T__", "4");
+    t = t + raw def("__SCHAR_MAX__", "127") + raw def("__SHRT_MAX__", "32767") + raw def("__INT_MAX__", "2147483647") + raw def("__LONG_MAX__", is (low) : "2147483647L" : "9223372036854775807L") + raw def("__LONG_LONG_MAX__", "9223372036854775807LL");
+    t = t + raw def("__SCHAR_WIDTH__", "8") + raw def("__SHRT_WIDTH__", "16") + raw def("__INT_WIDTH__", "32") + raw def("__LONG_WIDTH__", bits) + raw def("__LLONG_WIDTH__", "64") + raw def("__LONG_LONG_WIDTH__", "64") + raw def("__BOOL_WIDTH__", "8");
     // types
-    string:big = "9223372036854775807L";
-    string:huge = "18446744073709551615UL";
-    t = t + raw integer("SIZE", "long unsigned int", huge, "64") + raw integer("PTRDIFF", "long int", big, "64") + (is (s.opt.short_wchar) : raw integer("WCHAR", "short unsigned int", "0xffff", "16") : raw integer("WCHAR", "int", "2147483647", "32")) + raw integer("WINT", "unsigned int", "4294967295U", "32");
-    t = t + raw integer("INTMAX", "long int", big, "64") + raw integer("UINTMAX", "long unsigned int", huge, "64") + raw integer("INTPTR", "long int", big, "64") + raw integer("UINTPTR", "long unsigned int", huge, "64");
-    t = t + raw def("__INTMAX_C(c)", "c##L") + raw def("__UINTMAX_C(c)", "c##UL") + raw def("__WCHAR_MIN__", is (s.opt.short_wchar) : "0" : "(-__WCHAR_MAX__ - 1)") + raw def("__WINT_MIN__", "0U");
+    string:big = is (low) : "9223372036854775807LL" + "" : "9223372036854775807L";
+    string:huge = is (low) : "18446744073709551615ULL" + "" : "18446744073709551615UL";
+    string:wide = is (low) : "long long int" + "" : "long int";                     // the one of 64 bits
+    string:u_wide = is (low) : "long long unsigned int" + "" : "long unsigned int";
+    // And the one that's as large as a pointer
+    string:own = is (low) : "int" + "" : "long int";
+    string:u_own = is (low) : "unsigned int" + "" : "long unsigned int";
+    string:most = is (low) : "2147483647" + "" : big + "";
+    string:u_most = is (low) : "4294967295U" + "" : huge + "";
+    t = t + raw integer("SIZE", u_own, u_most, bits) + raw integer("PTRDIFF", own, most, bits) + (is (s.opt.short_wchar) : raw integer("WCHAR", "short unsigned int", "0xffff", "16") : raw integer("WCHAR", is (low) : "long int" : "int", is (low) : "2147483647L" : "2147483647", "32")) + raw integer("WINT", "unsigned int", "4294967295U", "32");
+    t = t + raw integer("INTMAX", wide, big, "64") + raw integer("UINTMAX", u_wide, huge, "64") + raw integer("INTPTR", own, most, bits) + raw integer("UINTPTR", u_own, u_most, bits);
+    t = t + raw def("__INTMAX_C(c)", is (low) : "c##LL" : "c##L") + raw def("__UINTMAX_C(c)", is (low) : "c##ULL" : "c##UL") + raw def("__WCHAR_MIN__", is (s.opt.short_wchar) : "0" : "(-__WCHAR_MAX__ - 1)") + raw def("__WINT_MIN__", "0U");
     t = t + raw integer("SIG_ATOMIC", "int", "2147483647", "32") + raw def("__SIG_ATOMIC_MIN__", "(-__SIG_ATOMIC_MAX__ - 1)");
     t = t + raw def("__CHAR16_TYPE__", "short unsigned int") + raw def("__CHAR32_TYPE__", "unsigned int") + raw def("__GXX_ABI_VERSION", "1020") + raw def("__HAVE_SPECULATION_SAFE_VALUE", "1");
     if (s.opt.std >= 23i64) { t = t + raw def("__CHAR8_TYPE__", "unsigned char") + raw def("__GCC_ATOMIC_CHAR8_T_LOCK_FREE", "2"); }
     t = t + raw sized("8", "signed char", "unsigned char", "127", "255", "", "") + raw sized("16", "short", "unsigned short", "32767", "65535", "", "");
-    t = t + raw sized("32", "int", "unsigned int", "2147483647", "4294967295U", "", "U") + raw sized("64", "long int", "long unsigned int", big, huge, "L", "UL");
+    t = t + raw sized("32", "int", "unsigned int", "2147483647", "4294967295U", "", "U") + raw sized("64", wide, u_wide, big, huge, is (low) : "LL" : "L", is (low) : "ULL" : "UL");
     t = t + raw integer("INT_FAST8", "signed char", "127", "8") + raw integer("UINT_FAST8", "unsigned char", "255", "");
     string[3]:fast = [ "16", "32", "64" ];
-    for (int64:i in 0i64...3i64) { t = t + raw integer(`INT_FAST&{fast[i]}`, "long int", big, "64") + raw integer(`UINT_FAST&{fast[i]}`, "long unsigned int", huge, ""); }
+    for (int64:i in 0i64...3i64) {
+        bool:less = low && i < 2i64;
+        t = t + raw integer(`INT_FAST&{fast[i]}`, is (less) : own + "" : wide + "", is (less) : most + "" : big + "", is (less) : bits + "" : "64") + raw integer(`UINT_FAST&{fast[i]}`, is (less) : u_own + "" : u_wide + "", is (less) : u_most + "" : huge + "", "");
+    }
     if (s.opt.plain_unsigned) { t = t + raw ones("__CHAR_UNSIGNED__"); }
     // floating point
     t = t + raw floating("FLT", "F", "6", "24", "(-125)", "(-37)", "128", "38", "3.40282347e+38", "1.17549435e-38", "1.19209290e-7", "1.40129846e-45") + raw def("__FLT_DECIMAL_DIG__", "9");
@@ -181,7 +196,7 @@ pub func:predefined = string(Session->:s) never fails {
     string:tiny = "0.000000000000000000000000000000001E-6143";
     t = t + raw tenfold("DEC128", "DL", "34", "6145", "(-6142)", nines, "1E-6143", "1E-33", tiny) + raw tenfold("DEC64X", "D64x", "34", "6145", "(-6142)", nines, "1E-6143", "1E-33", tiny);
     t = t + raw def("__DEC_EVAL_METHOD__", "2") + raw def("__DECIMAL_BID_FORMAT__", "1");
-    t = t + raw def("__SIZEOF_FLOAT80__", "16") + raw def("__SIZEOF_FLOAT128__", "16") + raw def("__FLT_EVAL_METHOD_TS_18661_3__", how_exact);
+    t = t + raw def("__SIZEOF_FLOAT80__", x87) + raw def("__SIZEOF_FLOAT128__", "16") + raw def("__FLT_EVAL_METHOD_TS_18661_3__", how_exact);
     if (s.opt.pic) {
         string:how = is (s.opt.small_pic) : "1" : "2";
         t = t + raw def("__pic__", how) + raw def("__PIC__", how) + (is (s.opt.pie) : raw def("__pie__", how) + raw def("__PIE__", how) : "");
@@ -189,9 +204,11 @@ pub func:predefined = string(Session->:s) never fails {
     if (s.opt.small > 0i64) { t = t + raw ones("__OPTIMIZE_SIZE__"); }
     if ((s.opt.sanitize & SAN_ADDRESS) != 0i64) { t = t + raw ones("__SANITIZE_ADDRESS__"); }
     if ((s.opt.sanitize & SAN_THREAD) != 0i64) { t = t + raw ones("__SANITIZE_THREAD__"); }
-    if (s.opt.rounding) { t = t + raw ones("__ROUNDING_MATH__"); }
+    if (s.opt.rounding && s.opt.rounds_too) { t = t + raw ones("__ROUNDING_MATH__"); }
     if (s.opt.exceptions) { t = t + raw ones("__EXCEPTIONS"); }
-    t = t + raw def("__GCC_IEC_559", is (s.opt.single) : "0" : "2") + raw def("__GCC_IEC_559_COMPLEX", is (s.opt.single) : "0" : "2") + raw ones("__FLT_IS_IEC_60559__ __DBL_IS_IEC_60559__ __LDBL_IS_IEC_60559__");
+    // The standard for floating point isn't kept with these.
+    bool:loose_sums = s.opt.single || (s.opt.fast & (FAST_NO_NAN | FAST_NO_INF | FAST_NO_SIGN | FAST_MOVED | FAST_INVERSE)) != 0i64;
+    t = t + raw def("__GCC_IEC_559", is (loose_sums) : "0" : "2") + raw def("__GCC_IEC_559_COMPLEX", is (loose_sums || s.opt.limited) : "0" : "2") + raw ones("__FLT_IS_IEC_60559__ __DBL_IS_IEC_60559__ __LDBL_IS_IEC_60559__");
     t = t + raw def("__GNUC_EXECUTION_CHARSET_NAME", `"&{s.opt.strings_named}"`) + raw def("__GNUC_WIDE_EXECUTION_CHARSET_NAME", is (s.opt.short_wchar) : `"UTF-16LE"` : `"UTF-32LE"`) + raw def("__GCC_DESTRUCTIVE_SIZE", "64") + raw def("__GCC_CONSTRUCTIVE_SIZE", "64");
     t = t + raw def("__FINITE_MATH_ONLY__", is ((s.opt.fast & FAST_FINITE) == FAST_FINITE) : "1" : "0") + raw fast_macros(s) + raw cpu_macros();            // all of them: see show_cpu in src/pp/pragmas.npk
     // Where it's there, an `asm` that moves the stack has to say so.
@@ -200,12 +217,13 @@ pub func:predefined = string(Session->:s) never fails {
     int64:cet = (is (s.opt.guards_jumps) : 1i64 : 0i64) + (is (s.opt.guards_returns) : 2i64 : 0i64);
     if (cet > 0i64) { t = t + raw def("__CET__", `&{cet}`); }
     string[4]:models = [ "small", "medium", "large", "kernel" ];
-    t = t + raw ones(`__code_model_&{models[s.opt.code_model]}__`);
+    t = t + raw ones(is (low) : "__code_model_32__" + "" : `__code_model_&{models[s.opt.code_model]}__`);
     if (s.opt.protects_asked && s.opt.protector.len == 0i64) { t = t + raw def("__SSP_EXPLICIT__", "4"); }
     if (raw s.opt.protector.eq(" ssp")) { t = t + raw def("__SSP__", "1"); }
     if (raw s.opt.protector.eq(" sspreq")) { t = t + raw def("__SSP_ALL__", "2"); }
     if (raw s.opt.protector.eq(" sspstrong")) { t = t + raw def("__SSP_STRONG__", "3"); }
     if (s.opt.openmp) { t = t + raw def("_OPENMP", "201511"); }
+    if (s.opt.openacc) { t = t + raw def("_OPENACC", "201711"); }
     if (s.opt.optimize) { t = t + raw def("__OPTIMIZE__", "1"); } else { t = t + raw def("__NO_INLINE__", "1"); }
     pass t;
 };

@@ -110,7 +110,7 @@ pub func:string_literal = ExprId(Session->:s) never fails {
         (Prefix.Utf8) { if (s.opt.std >= 23i64) { elem = T_UCHAR; } },
         (Prefix.Utf16) { elem = T_USHORT; },
         (Prefix.Utf32) { elem = T_UINT; },
-        (Prefix.Wide) { elem = T_INT; }
+        (Prefix.Wide) { elem = raw t_wchar(s); }
     }
     pass raw string_expr(s, lit, QT{ t: elem, q: is (s.opt.const_strings) : Q_CONST : 0i64 }, loc);
 };

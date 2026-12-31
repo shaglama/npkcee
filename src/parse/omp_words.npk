@@ -164,6 +164,7 @@ pub struct:Directive = {
     List<SymId>:mine;                                   // of those that a clause says something about
     bool:strict;                                        // there may be nothing between the loops
     bool:alone;                                         // no other directive is about what's made of the loops
+    bool:acc;                                           // it's one of OpenACC's
 };
 
 // --- what's made ---------------------------------------------------------------------------------------------------------

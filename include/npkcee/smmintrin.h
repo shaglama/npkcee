@@ -47,11 +47,15 @@ __NPKCEE_SSE __m128d _mm_blendv_pd(__m128d __a, __m128d __b, __m128d __m) { __v2
 
 __NPKCEE_SSE int _mm_extract_epi8(__m128i __a, int __n) { return ((__v16qu)__a)[__n & 15]; }
 __NPKCEE_SSE int _mm_extract_epi32(__m128i __a, int __n) { return ((__v4si)__a)[__n & 3]; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE long long _mm_extract_epi64(__m128i __a, int __n) { return ((__v2di)__a)[__n & 1]; }
+#endif
 __NPKCEE_SSE int _mm_extract_ps(__m128 __a, int __n) { return ((__v4si)__a)[__n & 3]; }
 __NPKCEE_SSE __m128i _mm_insert_epi8(__m128i __a, int __b, int __n) { __v16qi __r = (__v16qi)__a; __r[__n & 15] = (char)__b; return (__m128i)__r; }
 __NPKCEE_SSE __m128i _mm_insert_epi32(__m128i __a, int __b, int __n) { __v4si __r = (__v4si)__a; __r[__n & 3] = __b; return (__m128i)__r; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE __m128i _mm_insert_epi64(__m128i __a, long long __b, int __n) { __v2di __r = (__v2di)__a; __r[__n & 1] = __b; return (__m128i)__r; }
+#endif
 #define _MM_EXTRACT_FLOAT(__to, __a, __n) ((__to) = ((__v4sf)(__m128)(__a))[(__n) & 3])
 #define _MM_MK_INSERTPS_NDX(__from, __to, __zeros) ((__from) << 6 | (__to) << 4 | (__zeros))
 #define _MM_PICK_OUT_PS(__a, __n) _mm_insert_ps(_mm_setzero_ps(), (__a), _MM_MK_INSERTPS_NDX((__n), 0, 14))
@@ -96,7 +100,9 @@ __NPKCEE_SSE __m128i _mm_cmpgt_epi64(__m128i __a, __m128i __b) { __asm__("%vpcmp
 __NPKCEE_SSE unsigned _mm_crc32_u8(unsigned __c, unsigned char __v) { __asm__("crc32b %1, %0" : "+r"(__c) : "qm"(__v)); return __c; }
 __NPKCEE_SSE unsigned _mm_crc32_u16(unsigned __c, unsigned short __v) { __asm__("crc32w %1, %0" : "+r"(__c) : "r"(__v)); return __c; }
 __NPKCEE_SSE unsigned _mm_crc32_u32(unsigned __c, unsigned __v) { __asm__("crc32l %1, %0" : "+r"(__c) : "r"(__v)); return __c; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE unsigned long long _mm_crc32_u64(unsigned long long __c, unsigned long long __v) { __asm__("crc32q %1, %0" : "+r"(__c) : "r"(__v)); return __c; }
+#endif
 
 // Text: what's compared, how, and what's told of it.
 #define _SIDD_UBYTE_OPS 0

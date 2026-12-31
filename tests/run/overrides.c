@@ -15,8 +15,19 @@ struct { c16 s[2]; } a[] = { u"ff", [0].s[0] = u'x', [1] = u"\u1234\u4567", [1].
 struct { c16 s[2]; } a2[] = { [1] = {u"\u1234\u4567"} };
 #define P(x) { printf(#x ":"); for (int i=0;i<sizeof x;i++) printf(" %02x", ((unsigned char*)&x)[i]); puts(""); }
 struct { char t[12]; } s1[] = {{"abcdef"}, [0].t[3]=33, [0].t[8]=34}, s2[] = {{"abcdef"}, [0].t[1 ... 3]=33}, s3[] = {{"abcdef"}, [0].t[1]=33,33}, s5[]={{"abc"},{"def"},[0 ... 1].t[0]=33}, s4[]={{"abcdef"}, [0].t[8]=34, [0].t[2]=1};
+// What's written over isn't worked out: C leaves that open, and GCC and Clang do it so.
+static int say(int n) { printf("say %d\n", n); return n; }
+static struct A made(int n) { return (struct A){ say(n), { 1, 2 } }; }
+static void covered(void) {
+    int a1[3] = { [0] = say(1), [0] = say(2), [1] = say(3), [1] = 7 };
+    unsigned char c[] = { [2] = say(9), [0] = 1, 2, 3 };
+    struct { struct A x; int y; } t = { .y = say(4), .y = 5, .x = { .B = say(6) }, .x.B = say(8) }, u = { .x.B = say(10), .x = { .C = { 1 } } }, v = { .x = made(11), .x = made(12) };
+    int r[6] = { [0 ... 5] = say(13), [2 ... 3] = say(14), [0 ... 5] = say(15), [1] = 1 };
+    P(a1) P(c) P(t) P(u) P(v) P(r)
+}
 int main(void)
 {
+    covered();
     P(s1) P(s2) P(s3) P(s4) P(s5)
     P(g) P(f) P(j) P(k) P(n) P(k2) P(l) P(a) P(a2)
  struct H k3[] = { { { "foo" }, 1 }, [0].I[0] = 'b' }; P(k3) char big[]="hello world, this is long"; (void)big; struct { char t[30]; } v[] = {{"hello world, this is long"}, [0].t[3]=33, [0].t[28]=34, [0].t[4 ... 6] = 46}; P(v) }

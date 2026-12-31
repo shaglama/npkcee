@@ -175,7 +175,6 @@ strict-flex-array-1
 # npkcee refuses these, and Clang doesn't
 O16384
 c2x-has-c-attribute-2
-c2x-has-c-attribute-3
 c90-array-lval-2
 c90-array-lval-4
 c99-const-expr-13
@@ -316,7 +315,6 @@ parm-impl-decl-3
 pr103248
 pr105140
 pr105635
-pr14649-1
 pr19984
 pr33919
 pr34351

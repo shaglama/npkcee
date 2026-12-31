@@ -239,7 +239,7 @@ func:length_at = int64(Session->:s, ExprId:e, QT->:whole) never fails {
         // A member with the attribute `counted_by`.
         if (s.exprs[v.i].op != EOp.Member || s.members[s.exprs[v.i].n].counted.i == 0i64) { pass 0i64; }
         ExprId:count = raw value_of(s, raw find_member(s, s.exprs[v.i].a, s.members[s.exprs[v.i].n].counted, s.cir.doing));
-        int64:n = raw converted_m(s, raw value(s, count), raw type_of(s, count), raw plain(T_LONG));
+        int64:n = raw converted_m(s, raw value(s, count), raw type_of(s, count), raw plain(raw t_64(s)));
         pass raw select_m(s, raw compare_m(s, Test.Slt, n, raw number_m(s, M_I64, 0i64)), raw number_m(s, M_I64, 0i64), n);
     }
     if (raw is_variable(s, <-whole)) {
@@ -267,10 +267,10 @@ pub func:check_moved = NIL(Session->:s, Expr:x, int64:p, int64:by, bool:reached)
         int64:len = raw length_at(s, x.a, @whole);
         if (len != 0i64) {
             s.cir.doing = x.loc;
-            QT:index = raw plain(T_LONG);
+            QT:index = raw plain(raw t_64(s));
             if (s.exprs[x.b.i].op == EOp.Cast) { index = raw unqual(raw type_of(s, s.exprs[x.b.i].a)); if (s.exprs[s.exprs[x.b.i].a.i].op == EOp.Cast) { index = raw unqual(raw type_of(s, s.exprs[s.exprs[x.b.i].a.i].a)); } }
             if (raw is_int(s, x.b)) { index = raw plain(T_INT); }
-            if (!(raw is_integer(s, index)) || raw kind_of(s, index) == TKind.BitInt || raw size_of(s, index) > 8i64) { index = raw plain(T_LONG); }
+            if (!(raw is_integer(s, index)) || raw kind_of(s, index) == TKind.BitInt || raw size_of(s, index) > 8i64) { index = raw plain(raw t_64(s)); }
             int64:wrong = raw compare_m(s, is (reached) : Test.Uge : Test.Ugt, by, len);
             drop tell_if(s, wrong, SAN_BOUNDS, raw tell_of(s, Check.Index, whole, index), by, false, 0i64, false);
             pass NIL;

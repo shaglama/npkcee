@@ -60,7 +60,7 @@ pub func:slot_for = int64(Session->:s, int64:d) never fails {
         int64:slot = 0i64;
         if (raw is_variable(s, ty)) { slot = raw new_slot(s, 8i64, 8i64, M_PTR, d); }          // where the array is
         else {
-            int64:align = raw align_of(s, ty);
+            int64:align = raw best_align(s, ty);
             if (s.decls[d].align > align) { align = s.decls[d].align; }
             int64:size = raw size_of(s, ty);
             // Large arrays are aligned to 16, as the ABI has it.
@@ -77,7 +77,7 @@ pub func:slot_for = int64(Session->:s, int64:d) never fails {
 func:top_of_stack = int64(Session->:s) never fails {
     if (s.cir.top == 0i64) { int64:slot = raw new_slot(s, 8i64, 8i64, M_I64, 0i64); s.cir.top = slot; }
     int64:at = raw slot_address(s, s.cir.top);
-    Ins:i = raw step(IOp.Intrinsic, M_I64, 0i64, 0i64);
+    Ins:i = raw step(IOp.Intrinsic, s.opt.bits, 0i64, 0i64);          // which is also how that type is called: M_I64 or M_I32
     i.which = Intrin.ReadTop;
     drop store_m(s, at, raw add(s, i), 8i64, false);
     pass at;
@@ -85,7 +85,7 @@ func:top_of_stack = int64(Session->:s) never fails {
 
 func:put_back_top = NIL(Session->:s, int64:at) never fails {
     if (s.cir.top == 0i64 || s.cir.ins[at].op != IOp.SlotAddr || s.cir.ins[at].n != s.cir.top) { pass NIL; }
-    Ins:i = raw step(IOp.Intrinsic, M_NONE, raw load_m(s, M_I64, at, 8i64, false), 0i64);
+    Ins:i = raw step(IOp.Intrinsic, M_NONE, raw load_m(s, s.opt.bits, at, 8i64, false), 0i64);
     i.which = Intrin.WriteTop;
     discard(raw add(s, i));
     pass NIL;
@@ -98,7 +98,7 @@ func:variable_place = Place(Session->:s, int64:n, QT:ty) never fails {
     int64:at = 0i64;
     if (d.kind == DKind.Func) { at = raw function_address(s, n); }
     else if (d.in_rsp) { at = raw top_of_stack(s); }
-    else if (d.lasting) { at = raw global_address(s, n); }
+    else if (d.lasting) { at = is (s.regions.count > 1i64) : raw variable_slot(s, n) : raw global_address(s, n); }
     else {
         at = raw variable_slot(s, n);
         if (raw is_variable(s, d.ty)) { at = raw load_m(s, M_PTR, at, 8i64, false); }
@@ -272,7 +272,7 @@ pub func:read_place = int64(Session->:s, Place:p) never fails {
         if (raw has_q(p.ty, Q_ATOMIC)) {
             // All of it at once, as a number.
             int64:n = raw size_of(s, p.ty);
-            if (!(raw is_lock_size(n))) {
+            if (!(raw is_lock_size(s, n))) {
                 int64:copy = raw slot_address(s, raw new_slot(s, n, align, 0i64, 0i64));
                 if (n > 0i64) { discard(raw big_atomic(s, Intrin.BigLoad, n, p.at, copy, 0i64, Order.SeqCst, Order.SeqCst)); }
                 pass copy;
@@ -306,12 +306,11 @@ pub func:read_place = int64(Session->:s, Place:p) never fails {
         v = raw op2(s, IOp.AShr, n, v, raw number_m(s, n, room - p.width));
         pass raw resized(s, v, m, false);
     }
-    if (m == M_F80 && raw has_q(p.ty, Q_ATOMIC)) { pass raw from_whole(s, raw atomic_load(s, p.at, M_I128, Order.SeqCst), m); }
-    if ((m < 0i64 || raw lanes_m(m) > 0i64) && raw has_q(p.ty, Q_ATOMIC)) {
+    if (raw goes_as_bytes(s, m) && raw has_q(p.ty, Q_ATOMIC)) {
         // LLVM's steps are for one number, as the processor's are.
-        int64:n = raw m_bytes(m);
-        if (raw is_lock_size(n)) { pass raw from_whole(s, raw atomic_load(s, p.at, n * 8i64, Order.SeqCst), m); }
-        int64:copy = raw slot_address(s, raw new_slot(s, n, 16i64, m, 0i64));
+        int64:n = raw atomic_bytes(s, m);
+        if (raw is_lock_size(s, n)) { pass raw from_whole(s, raw atomic_load(s, p.at, n * 8i64, Order.SeqCst), m); }
+        int64:copy = raw slot_address(s, raw new_slot(s, raw m_bytes(m), 16i64, m, 0i64));
         discard(raw big_atomic(s, Intrin.BigLoad, n, p.at, copy, 0i64, Order.SeqCst, Order.SeqCst));
         pass raw fit_bits(s, raw load_m(s, m, copy, 16i64, false), p.ty);
     }
@@ -363,7 +362,7 @@ func:write_there = int64(Session->:s, Place:p, int64:v) never fails {
     if (m == M_NONE) {
         if (raw is_variable(s, p.ty)) { drop copy_varying(s, p.at, v, p.ty, is_volatile); pass p.at; }
         int64:size = raw size_of(s, p.ty);
-        if (raw has_q(p.ty, Q_ATOMIC) && !(raw is_lock_size(size))) {
+        if (raw has_q(p.ty, Q_ATOMIC) && !(raw is_lock_size(s, size))) {
             if (size > 0i64) { discard(raw big_atomic(s, Intrin.BigStore, size, p.at, v, 0i64, Order.SeqCst, Order.SeqCst)); }
             pass v;
         }
@@ -392,10 +391,9 @@ func:write_there = int64(Session->:s, Place:p, int64:v) never fails {
         drop store_m(s, p.at, bits, 1i64, is_volatile);
         pass raw left_of(s, v, p);
     }
-    if (m == M_F80 && raw has_q(p.ty, Q_ATOMIC)) { drop atomic_store(s, p.at, raw to_whole(s, v), Order.SeqCst); pass v; }
-    if ((m < 0i64 || raw lanes_m(m) > 0i64) && raw has_q(p.ty, Q_ATOMIC)) {
-        if (raw is_lock_size(raw m_bytes(m))) { drop atomic_store(s, p.at, raw to_whole(s, v), Order.SeqCst); pass v; }
-        discard(raw big_atomic(s, Intrin.BigStore, raw m_bytes(m), p.at, raw in_memory(s, v), 0i64, Order.SeqCst, Order.SeqCst));
+    if (raw goes_as_bytes(s, m) && raw has_q(p.ty, Q_ATOMIC)) {
+        if (raw is_lock_size(s, raw atomic_bytes(s, m))) { drop atomic_store(s, p.at, raw to_whole(s, v), Order.SeqCst); pass v; }
+        discard(raw big_atomic(s, Intrin.BigStore, raw atomic_bytes(s, m), p.at, raw in_memory(s, v), 0i64, Order.SeqCst, Order.SeqCst));
         pass v;
     }
     drop store_m(s, p.at, v, p.align, is_volatile);
@@ -462,6 +460,9 @@ func:rounded_wide = int64(Session->:s, int64:v, bool:uns, int64:to) never fails 
     pass is (to == work) : r : raw op2(s, IOp.FTrunc, to, r, 0i64);
 };
 
+// Does libgcc turn such a whole number into a floating one, and back? With -m32 LLVM takes functions for up to 128 bits that aren't there.
+func:goes_by_library = bool(Session->:s, int64:m) never fails { pass raw is_int_m(m) && raw bits_m(m) > (is (s.opt.bits == 32i64) : 64i64 : FAST_BITS); };
+
 pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
     TKind:t = raw number_kind(s, to);
     int64:a = raw type_m(s, v);
@@ -479,7 +480,7 @@ pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
     if (raw is_int_m(a)) {
         if (raw is_int_m(b)) { pass raw fit_bits(s, raw resized(s, v, b, uns), to); }
         if (b == M_PTR) { pass raw op2(s, IOp.IToP, M_PTR, raw resized(s, v, M_I64, uns), 0i64); }
-        if (a < 0i64 && raw bits_m(a) > FAST_BITS) { pass raw long_to_float(s, v, from, to); }
+        if (raw goes_by_library(s, a)) { pass raw long_to_float(s, v, from, to); }
         if (a < 0i64) { pass raw rounded_wide(s, v, uns, b); }
         pass raw op2(s, is (uns) : IOp.UToF : IOp.SToF, b, v, 0i64);
     }
@@ -492,7 +493,7 @@ pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
         pass raw op2(s, is (b < a) : IOp.FTrunc : IOp.FExt, b, v, 0i64);
     }
     if (raw wants(s, SAN_FLOAT_CAST)) { drop check_float_cast(s, v, raw unqual(from), raw unqual(to)); }
-    if (b < 0i64 && raw bits_m(b) > FAST_BITS) { pass raw float_to_long(s, v, from, to); }
+    if (raw goes_by_library(s, b)) { pass raw float_to_long(s, v, from, to); }
     if (b < 0i64) { pass raw fit_bits(s, raw op2(s, is (raw is_unsigned(s, to)) : IOp.FToU : IOp.FToS, b, v, 0i64), to); }
     // One that doesn't fit is undefined, but programs do it. The next larger type is what
     // x86 has an instruction for, and what other compilers go through.
@@ -547,6 +548,7 @@ pub func:worked_out = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never 
     if (raw is_brain(s, ty)) { pass raw down_to_brain(s, raw worked_out(s, op, raw up_to_float(s, a), raw up_to_float(s, b), raw as_floats(s, ty))); }
     if ((op == EOp.Div || op == EOp.Rem) && raw lanes_m(m) == 0i64 && raw wants(s, SAN_DIV_ZERO | SAN_SIGNED | SAN_FLOAT_ZERO)) { drop check_division(s, a, b, ty); }
     if (raw is_float_m(raw elem_m(m))) {
+        if (m == M_F128 && s.opt.bits == 32i64) { pass raw quad_sum(s, op, a, b, ty); }
         pick (op) {
             (EOp.Add) { pass raw op2(s, IOp.FAdd, m, a, b); },
             (EOp.Sub) { pass raw op2(s, IOp.FSub, m, a, b); },

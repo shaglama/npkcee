@@ -39,21 +39,26 @@ func:is_note = bool(wild uint8->:names, int64:at, int64:len) never fails {
 func:object_asks = bool(int64:file, int64:base) never fails {
     wild uint8->:head = alloc(64i64) =>! wild uint8->;
     defer { dalloc(head =>! wild int8->); }
-    if (!(raw read_from(file, head, base, 64i64)) || raw number_at(head, 0i64, 4i64) != 1179403647i64 || head[4i64] != 2u8) { pass false; }          // 0x7f, "ELF", and 64 bits
-    int64:at = raw number_at(head, 40i64, 8i64);
-    int64:count = raw number_at(head, 60i64, 2i64);
-    int64:names = raw number_at(head, 62i64, 2i64);
+    if (!(raw read_from(file, head, base, 52i64)) || raw number_at(head, 0i64, 4i64) != 1179403647i64) { pass false; }          // 0x7f, "ELF"
+    // With 64 bits or 32, which have the same in other places.
+    bool:low = head[4i64] == 1u8;
+    if (!low && !(raw read_from(file, head, base, 64i64))) { pass false; }
+    int64:row = is (low) : 40i64 : 64i64;
+    int64:word = is (low) : 4i64 : 8i64;
+    int64:at = raw number_at(head, is (low) : 32i64 : 40i64, word);
+    int64:count = raw number_at(head, is (low) : 48i64 : 60i64, 2i64);
+    int64:names = raw number_at(head, is (low) : 50i64 : 62i64, 2i64);
     if (at <= 0i64 || count <= 0i64 || names >= count) { pass false; }
-    wild uint8->:all = alloc(count * 64i64) =>! wild uint8->;
+    wild uint8->:all = alloc(count * row) =>! wild uint8->;
     defer { dalloc(all =>! wild int8->); }
-    if (!(raw read_from(file, all, base + at, count * 64i64))) { pass false; }
-    int64:len = raw number_at(all, names * 64i64 + 32i64, 8i64);
+    if (!(raw read_from(file, all, base + at, count * row))) { pass false; }
+    int64:len = raw number_at(all, names * row + (is (low) : 20i64 : 32i64), word);
     if (len <= 0i64 || len > 1073741824i64) { pass false; }
     wild uint8->:text = alloc(len) =>! wild uint8->;
     defer { dalloc(text =>! wild int8->); }
-    if (!(raw read_from(file, text, base + (raw number_at(all, names * 64i64 + 24i64, 8i64)), len))) { pass false; }
+    if (!(raw read_from(file, text, base + (raw number_at(all, names * row + (is (low) : 16i64 : 24i64), word)), len))) { pass false; }
     for (int64:i in 0i64...count) {
-        if (raw is_note(text, raw number_at(all, i * 64i64, 4i64), len)) { pass (raw number_at(all, i * 64i64 + 8i64, 8i64) & 4i64) != 0i64; }
+        if (raw is_note(text, raw number_at(all, i * row, 4i64), len)) { pass (raw number_at(all, i * row + 8i64, word) & 4i64) != 0i64; }
     }
     pass false;
 };

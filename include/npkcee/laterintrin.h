@@ -153,9 +153,11 @@ __NPKCEE_NE __m128 _mm_cvtneoph_ps(const __m128h *__p) { __m128 __r; __asm__("vc
 __NPKCEE_NE __m128bh _mm_cvtneps_avx_pbh(__m128 __a) { __m128bh __r; __asm__("%{vex%} vcvtneps2bf16 %1, %0" : "=x"(__r) : "x"(__a)); return __r; }
 
 // --- AMX: eight registers of rows and columns, each with a number from 0 to 7 that is known now -------------------------------------------
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE void _tile_loadconfig(const void *__p) { __asm__ __volatile__("ldtilecfg %0" : : "m"(*(const char (*)[64])__p)); }
 __NPKCEE_SSE void _tile_storeconfig(void *__p) { __asm__ __volatile__("sttilecfg %0" : "=m"(*(char (*)[64])__p)); }
 __NPKCEE_SSE void _tile_release(void) { __asm__ __volatile__("tilerelease"); }
+#endif
 #define _tile_zero(__a) __asm__ __volatile__("tilezero %%tmm%c0" : : "i"(__a))
 #define __NPKCEE_TILE_LOAD(__i, __a, __p, __n) __asm__ __volatile__(__i " (%0,%1,1), %%tmm%c2" : : "r"((const void *)(__p)), "r"((long)(__n)), "i"(__a) : "memory")
 #define __NPKCEE_TILE_2(__i, __a, __b) __asm__ __volatile__(__i " %%tmm%c1, %%tmm%c0" : : "i"(__a), "i"(__b))

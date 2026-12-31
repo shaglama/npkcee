@@ -4,6 +4,7 @@
 mod:halves;
 
 use "../abi/sysv.npk".*;
+use "../abi/windows.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
@@ -60,7 +61,7 @@ func:helped = Parts(Session->:s, int64:helper, Parts:a, Parts:b, QT:ty) never fa
     QT:part = raw elem_of(s, ty);
     int64:m = raw machine(s, part);
     int64:none = raw const_m(s, m, 0u128);
-    How:back = raw how(s, ty, true);
+    How:back = raw how_for(s, s.decls[helper].ty, ty, true);
     // One whose parts have 16 bytes each comes back in memory.
     bool:there = back.way == Way.Memory;
     int64:room = is (there) : raw slot_address(s, raw new_slot(s, back.size, 16i64, 0i64, 0i64)) : 0i64;
@@ -72,11 +73,17 @@ func:helped = Parts(Session->:s, int64:helper, Parts:a, Parts:b, QT:ty) never fa
     c.ty2 = is (there) : M_NONE : back.t2;
     if (there) {
         Pass:p = raw pass_of(room, M_PTR);
-        p.sret = back.size;
+        p.sret = is (back.size > 0i64) : back.size : 1i64;
         p.align = 16i64;
         drop list_push(@s.cir.args, p);
     }
-    for (int64:i in 0i64...4i64) { drop list_push(@s.cir.args, raw pass_of(given[i], m)); }
+    if (s.opt.bits == 64i64) { for (int64:i in 0i64...4i64) { drop list_push(@s.cir.args, raw pass_of(given[i], m)); } }
+    else {
+        How:h = raw how_for(s, s.decls[helper].ty, part, false);
+        List<Pass>:all = raw list_init::<Pass>(4i64);
+        for (int64:i in 0i64...4i64) { drop push_argument(s, @all, given[i], h); }
+        for (int64:i in 0i64...4i64) { drop list_push(@s.cir.args, all[i]); }
+    }
     int64:r = raw add(s, c);
     pass raw read_parts(s, is (there) : room : raw kept_pieces(s, r, back), ty);
 };

@@ -24,17 +24,25 @@ __NPKCEE_SSE unsigned long long __rdtscp(unsigned *__p) {
     unsigned __a, __d; __asm__ __volatile__("rdtscp" : "=a"(__a), "=d"(__d), "=c"(*__p)); return (unsigned long long)__d << 32 | __a;
 }
 __NPKCEE_SSE int __bswapd(int __a) { return (int)__builtin_bswap32((unsigned)__a); }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE long long __bswapq(long long __a) { return (long long)__builtin_bswap64((unsigned long long)__a); }
+#endif
 __NPKCEE_SSE int __bsfd(int __a) { return __builtin_ctz((unsigned)__a); }
 __NPKCEE_SSE int __bsrd(int __a) { return 31 - __builtin_clz((unsigned)__a); }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE int __bsfq(long long __a) { return __builtin_ctzll((unsigned long long)__a); }
 __NPKCEE_SSE int __bsrq(long long __a) { return 63 - __builtin_clzll((unsigned long long)__a); }
+#endif
 __NPKCEE_SSE int __popcntd(unsigned __a) { return __builtin_popcount(__a); }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE long long __popcntq(unsigned long long __a) { return __builtin_popcountll(__a); }
+#endif
 __NPKCEE_SSE unsigned __rold(unsigned __a, int __n) { return __a << (__n & 31) | __a >> (-__n & 31); }
 __NPKCEE_SSE unsigned __rord(unsigned __a, int __n) { return __a >> (__n & 31) | __a << (-__n & 31); }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE unsigned long long __rolq(unsigned long long __a, int __n) { return __a << (__n & 63) | __a >> (-__n & 63); }
 __NPKCEE_SSE unsigned long long __rorq(unsigned long long __a, int __n) { return __a >> (__n & 63) | __a << (-__n & 63); }
+#endif
 #define _bswap(__a) __bswapd(__a)
 #define _bswap64(__a) __bswapq(__a)
 #define _popcnt32(__a) __popcntd(__a)
@@ -53,23 +61,31 @@ __NPKCEE_SSE unsigned char _addcarry_u32(unsigned char __c, unsigned __a, unsign
 __NPKCEE_SSE unsigned char _subborrow_u32(unsigned char __c, unsigned __a, unsigned __b, unsigned *__p) {
     unsigned long long __r = (unsigned long long)__a - __b - (__c != 0); *__p = (unsigned)__r; return (unsigned char)(__r >> 32 & 1);
 }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE unsigned char _addcarry_u64(unsigned char __c, unsigned long long __a, unsigned long long __b, unsigned long long *__p) {
     unsigned __int128 __r = (unsigned __int128)__a + __b + (__c != 0); *__p = (unsigned long long)__r; return (unsigned char)(__r >> 64);
 }
 __NPKCEE_SSE unsigned char _subborrow_u64(unsigned char __c, unsigned long long __a, unsigned long long __b, unsigned long long *__p) {
     unsigned __int128 __r = (unsigned __int128)__a - __b - (__c != 0); *__p = (unsigned long long)__r; return (unsigned char)(__r >> 64 & 1);
 }
+#endif
 __NPKCEE_SSE unsigned char _addcarryx_u32(unsigned char __c, unsigned __a, unsigned __b, unsigned *__p) { return _addcarry_u32(__c, __a, __b, __p); }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE unsigned char _addcarryx_u64(unsigned char __c, unsigned long long __a, unsigned long long __b, unsigned long long *__p) { return _addcarry_u64(__c, __a, __b, __p); }
+#endif
 
 // Random numbers: 0 when there's none just now.
 #define __NPKCEE_RANDOM(__what) unsigned char __c; __asm__ __volatile__(__what " %0" : "=r"(*__p), "=@ccc"(__c)); return __c;
 __NPKCEE_SSE int _rdrand16_step(unsigned short *__p) { __NPKCEE_RANDOM("rdrand") }
 __NPKCEE_SSE int _rdrand32_step(unsigned *__p) { __NPKCEE_RANDOM("rdrand") }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE int _rdrand64_step(unsigned long long *__p) { __NPKCEE_RANDOM("rdrand") }
+#endif
 __NPKCEE_SSE int _rdseed16_step(unsigned short *__p) { __NPKCEE_RANDOM("rdseed") }
 __NPKCEE_SSE int _rdseed32_step(unsigned *__p) { __NPKCEE_RANDOM("rdseed") }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE int _rdseed64_step(unsigned long long *__p) { __NPKCEE_RANDOM("rdseed") }
+#endif
 
 // BMI, BMI2 and LZCNT.
 __NPKCEE_SSE unsigned __andn_u32(unsigned __a, unsigned __b) { return ~__a & __b; }
@@ -89,6 +105,7 @@ __NPKCEE_SSE unsigned _bextr2_u32(unsigned __a, unsigned __how) { unsigned __fro
 __NPKCEE_SSE unsigned _bzhi_u32(unsigned __a, unsigned __n) { __n &= 255; return __n >= 32 ? __a : __a & (((unsigned)1 << __n) - 1); }
 __NPKCEE_SSE unsigned _pdep_u32(unsigned __a, unsigned __m) { __asm__("pdep %2, %1, %0" : "=r"(__a) : "r"(__a), "r"(__m)); return __a; }
 __NPKCEE_SSE unsigned _pext_u32(unsigned __a, unsigned __m) { __asm__("pext %2, %1, %0" : "=r"(__a) : "r"(__a), "r"(__m)); return __a; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE unsigned long long __andn_u64(unsigned long long __a, unsigned long long __b) { return ~__a & __b; }
 __NPKCEE_SSE unsigned long long __blsi_u64(unsigned long long __a) { return __a & -__a; }
 __NPKCEE_SSE unsigned long long __blsr_u64(unsigned long long __a) { return __a & (__a - 1); }
@@ -102,16 +119,23 @@ __NPKCEE_SSE unsigned long long _blsmsk_u64(unsigned long long __a) { return __a
 __NPKCEE_SSE unsigned long long _tzcnt_u64(unsigned long long __a) { return __a ? (unsigned long long)__builtin_ctzll(__a) : 64; }
 __NPKCEE_SSE unsigned long long _lzcnt_u64(unsigned long long __a) { return __a ? (unsigned long long)__builtin_clzll(__a) : 64; }
 __NPKCEE_SSE unsigned long long __bextr_u64(unsigned long long __a, unsigned long long __how) { unsigned __from = __how & 255, __n = __how >> 8 & 255; if (__from >= 64) return 0; __a >>= __from; return __n >= 64 ? __a : __a & (((unsigned long long)1 << __n) - 1); }
+#endif
 __NPKCEE_SSE unsigned long long _bextr2_u64(unsigned long long __a, unsigned long long __how) { unsigned __from = __how & 255, __n = __how >> 8 & 255; if (__from >= 64) return 0; __a >>= __from; return __n >= 64 ? __a : __a & (((unsigned long long)1 << __n) - 1); }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE unsigned long long _bzhi_u64(unsigned long long __a, unsigned __n) { __n &= 255; return __n >= 64 ? __a : __a & (((unsigned long long)1 << __n) - 1); }
 __NPKCEE_SSE unsigned long long _pdep_u64(unsigned long long __a, unsigned long long __m) { __asm__("pdep %2, %1, %0" : "=r"(__a) : "r"(__a), "r"(__m)); return __a; }
 __NPKCEE_SSE unsigned long long _pext_u64(unsigned long long __a, unsigned long long __m) { __asm__("pext %2, %1, %0" : "=r"(__a) : "r"(__a), "r"(__m)); return __a; }
+#endif
 __NPKCEE_SSE unsigned _mulx_u32(unsigned __a, unsigned __b, unsigned *__high) { unsigned long long __r = (unsigned long long)__a * __b; *__high = (unsigned)(__r >> 32); return (unsigned)__r; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE unsigned long long _mulx_u64(unsigned long long __a, unsigned long long __b, unsigned long long *__high) {
     unsigned __int128 __r = (unsigned __int128)__a * __b; *__high = (unsigned long long)(__r >> 64); return (unsigned long long)__r;
 }
+#endif
 __NPKCEE_SSE unsigned _bextr_u32(unsigned __a, unsigned __from, unsigned __n) { return __bextr_u32(__a, (__from & 255) | (__n & 255) << 8); }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE unsigned long long _bextr_u64(unsigned long long __a, unsigned __from, unsigned __n) { return __bextr_u64(__a, (__from & 255) | (__n & 255) << 8); }
+#endif
 __NPKCEE_SSE unsigned short __tzcnt_u16(unsigned short __a) { return __a ? (unsigned short)__builtin_ctz(__a) : 16; }
 __NPKCEE_SSE unsigned short __lzcnt16(unsigned short __a) { return __a ? (unsigned short)(__builtin_clz(__a) - 16) : 16; }
 __NPKCEE_SSE unsigned short _tzcnt_u16(unsigned short __a) { return __a ? (unsigned short)__builtin_ctz(__a) : 16; }

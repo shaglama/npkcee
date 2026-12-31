@@ -545,6 +545,13 @@ pub func:use_of = Use(Session->:s, ExprId:e) never fails {
             pass is (u == Use.Idle && raw does_something(s, x.a)) : Use.Lost : u;
         },
         (EOp.Cond) { pass is (raw does_something(s, e)) : Use.Fine : Use.Idle; },
+        (EOp.Cast) {
+            // `(void *)(p = q)` is there for what it does, in macros, and GCC has nothing to say of it.
+            ExprId:of = x.a;
+            while (s.exprs[of.i].op == EOp.Cast) unbounded { of = s.exprs[of.i].a; }              // the tree ends
+            EOp:inner = s.exprs[of.i].op;
+            if (raw number_kind(s, x.ty) != TKind.Bool && (inner == EOp.Assign || inner == EOp.AssignOp || inner == EOp.Cond && raw does_something(s, of))) { pass Use.Fine; }
+        },
         (EOp.LogAnd, EOp.LogOr) {
             // `ok || (stop(), 0)` is one way to write an `if`.
             ExprId:last = x.b;
@@ -623,10 +630,10 @@ func:doubt_address = NIL(Session->:s, ExprId:a, QT:from, QT:ty, Loc:loc) never f
     bool:makes = raw is_pointer(s, ty);
     QT:number = is (makes) : from : ty;
     TKind:k = raw kind_of(s, number);
-    if (!(raw is_integer(s, number)) || k == TKind.Bool || k == TKind.Enum || raw bits_of(s, number) == 64i64 || makes && raw is_constant(s, a)) { pass NIL; }
+    if (!(raw is_integer(s, number)) || k == TKind.Bool || k == TKind.Enum || raw bits_of(s, number) == s.opt.bits || makes && raw is_constant(s, a)) { pass NIL; }
     string:text = raw type_text(s, number);
-    if (makes) { pass raw warn_as(s, loc, " int-to-pointer-cast ", TYP + 334i64, `this makes a pointer of a "&{text}", which has &{raw bits_of(s, number)} bits and not 64`); }
-    pass raw warn_as(s, loc, " pointer-to-int-cast ", TYP + 335i64, `this makes a "&{text}" of a pointer: it has &{raw bits_of(s, number)} bits and not 64`);
+    if (makes) { pass raw warn_as(s, loc, " int-to-pointer-cast ", TYP + 334i64, `this makes a pointer of a "&{text}", which has &{raw bits_of(s, number)} bits and not &{s.opt.bits}`); }
+    pass raw warn_as(s, loc, " pointer-to-int-cast ", TYP + 335i64, `this makes a "&{text}" of a pointer: it has &{raw bits_of(s, number)} bits and not &{s.opt.bits}`);
 };
 
 // A cast that's written, of `a` to a `ty`.

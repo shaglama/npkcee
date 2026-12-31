@@ -88,7 +88,7 @@ fixed string:AS_LINUX = " pni=sse3 sse4_1=sse4.1 sse4_2=sse4.2 pclmulqdq=pclmul 
 fixed string[90]:RARER = [
     "mmx", "", "fxsr", "", "3dnow", "mmx", "3dnowa", "3dnow", "sse4a", "sse3", "fma4", "sse4a avx", "xop", "fma4 avx", "tbm", "", "lwp", "", "clzero", "", "mwaitx", "",
     "wbnoinvd", "", "pconfig", "", "prefetchi", "", "sgx", "", "uintr", "", "raoint", "", "cmpccxadd", "", "kl", "", "widekl", "kl", "usermsr", "", "movrs", "", "cldemote", "",
-    "enqcmd", "", "hreset", "", "ptwrite", "", "tsxldtrk", "", "shstk", "", "sha512", "avx", "sm3", "avx", "sm4", "avx", "apxf", "", "avx10.1-256", "",
+    "enqcmd", "", "hreset", "", "ptwrite", "", "tsxldtrk", "", "shstk", "", "sha512", "avx", "sm3", "avx", "sm4", "avx", "apxf", "", "avx10.1-256", "avx2",
     "avx10.1", "avx10.1-256", "avx10.2", "avx10.1", "amx-tile", "xsave", "amx-int8", "amx-tile", "amx-bf16", "amx-tile", "amx-fp16", "amx-tile", "amx-complex", "amx-tile",
     "amx-avx512", "amx-tile avx512f", "amx-fp8", "amx-tile", "amx-movrs", "amx-tile", "amx-tf32", "amx-tile", "amx-transpose", "amx-tile" ];
 fixed int64:RARER_COUNT = 45i64;
@@ -351,9 +351,9 @@ pub func:cpu_rarer = int64(Cpu->:c, bool:no_sse) never fails {
         if (!off) { continue; }
         // Without one of the others, such as sse3, it can be gone as well.
         int64:others = is (n < 0i64) : raw with_needing(is (raw name.eq("sse4")) : "sse4.1" : name + "") : 0i64;
-        for (int64:k in 0i64...RARER_COUNT) {
-            if (n >= 0i64 && ((raw rarer_in(RARER[2i64 * k] + "", 8i64)) >> n & 1i64) != 0i64 || (raw needs_of(k) & others) != 0i64) { r = r & ~(1i64 << k); }
-        }
+        int64:gone = is (n >= 0i64) : 1i64 << n : 0i64;
+        for (int64:k in 0i64...RARER_COUNT) { if ((raw needs_of(k) & others) != 0i64) { gone = gone | 1i64 << k; } }
+        for (int64:k in 0i64...RARER_COUNT) { if ((raw rarer_in(RARER[2i64 * k] + "", 8i64) & gone) != 0i64) { r = r & ~(1i64 << k); } }
     }
     for (int64:k in 0i64...(is (no_sse) : RARER_COUNT : 0i64)) { if (raw needs_of(k) != 0i64) { r = r & ~(1i64 << k); } }
     pass r;

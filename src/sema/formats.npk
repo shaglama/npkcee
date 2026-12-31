@@ -187,13 +187,15 @@ func:size_here = Size(Session->:s, Course->:r) never fails {
 };
 
 // The whole number that such a size stands for.
-func:whole = QT(Size:z, bool:uns) pure never fails {
+func:whole = QT(Session->:s, Size:z, bool:uns) never fails {
     TypeId:t = is (uns) : T_UINT : T_INT;
     pick (z) {
         (Size.Char) { t = is (uns) : T_UCHAR : T_SCHAR; },
         (Size.Short) { t = is (uns) : T_USHORT : T_SHORT; },
         (Size.LongLong, Size.Large) { t = is (uns) : T_ULLONG : T_LLONG; },
-        (Size.Long, Size.Size, Size.Diff, Size.Max) { t = is (uns) : T_ULONG : T_LONG; },
+        (Size.Long) { t = is (uns) : T_ULONG : T_LONG; },
+        (Size.Size, Size.Diff) { t = is (uns) : raw t_size(s) : raw t_diff(s); },
+        (Size.Max) { t = is (uns) : raw t_u64(s) : raw t_64(s); },
         (*) { }
     }
     pass QT{ t: t, q: 0i64 };
@@ -310,14 +312,14 @@ func:shown = NIL(Session->:s, Course->:r, Expr:call) never fails {
     if (!(raw fits_size(c, z))) { drop say(s, r, 256i64, `the size in "&{raw as_written(s, r)}" does nothing for "&{raw letter_text(s, c)}" in a format, or nobody knows what`); z = Size.None; }
     if (c == 109i64) { pass NIL; }                              // %m
     QT:want = raw plain(T_INT);
-    if (raw one_of(c, "di")) { want = raw passed(s, raw whole(z, false)); }
-    else if (raw one_of(c, "oxXubB")) { want = raw passed(s, raw whole(z, true)); }
+    if (raw one_of(c, "di")) { want = raw passed(s, raw whole(s, z, false)); }
+    else if (raw one_of(c, "oxXubB")) { want = raw passed(s, raw whole(s, z, true)); }
     else if (raw one_of(c, "fFeEgGaA")) { want = raw plain(is (z == Size.Large) : T_LDOUBLE : T_DOUBLE); }
     else if (c == 99i64 && z == Size.Long || c == 67i64) { want = raw plain(T_UINT); }
-    else if (c == 115i64 && z == Size.Long || c == 83i64) { want = raw pointer_to(s, raw plain(is (s.opt.short_wchar) : T_USHORT : T_INT)); }
+    else if (c == 115i64 && z == Size.Long || c == 83i64) { want = raw pointer_to(s, raw plain(raw t_wchar(s))); }
     else if (c == 115i64) { want = raw pointer_to(s, raw plain(T_CHAR)); }
     else if (c == 112i64) { want = raw pointer_to(s, raw plain(T_VOID)); }
-    else if (c == 110i64) { want = raw pointer_to(s, raw whole(z, false)); }
+    else if (c == 110i64) { want = raw pointer_to(s, raw whole(s, z, false)); }
     if (number < 0i64) { r.counted = true; }
     ExprId:e = raw argument(s, r, call, number, want);
     if (c == 115i64 && e.i != 0i64) { drop check_text(s, r, call, e); }
@@ -371,10 +373,10 @@ func:scanned = NIL(Session->:s, Course->:r, Expr:call) never fails {
     if (!(raw fits_size(c, z))) { drop say(s, r, 256i64, `the size in "&{raw as_written(s, r)}" does nothing for "&{raw letter_text(s, c)}" in a format, or nobody knows what`); z = Size.None; }
     if (skips) { pass NIL; }
     QT:what = raw plain(T_CHAR);
-    if (raw one_of(c, "din")) { what = raw whole(z, false); }
-    else if (raw one_of(c, "oxXubB")) { what = raw whole(z, true); }
+    if (raw one_of(c, "din")) { what = raw whole(s, z, false); }
+    else if (raw one_of(c, "oxXubB")) { what = raw whole(s, z, true); }
     else if (raw one_of(c, "fFeEgGaA")) { what = raw plain(is (z == Size.Large) : T_LDOUBLE : (is (z == Size.Long) : T_DOUBLE : T_FLOAT)); }
-    else if (z == Size.Long || c == 67i64 || c == 83i64) { what = raw plain(is (s.opt.short_wchar) : T_USHORT : T_INT); }
+    else if (z == Size.Long || c == 67i64 || c == 83i64) { what = raw plain(raw t_wchar(s)); }
     else if (c == 112i64) { what = raw pointer_to(s, raw plain(T_VOID)); }
     if (makes) { what = raw pointer_to(s, what); }
     QT:want = raw pointer_to(s, what);

@@ -406,17 +406,17 @@ func:variable_array = QT(Session->:s, QT:elem, ExprId:length, Loc:loc) never fai
         drop err(s, loc, TYP + 84i64, "an array outside of any function has to have a constant length");
         pass raw array_of(s, elem, 1i64);
     }
-    DeclId:keeper = raw hidden_variable(s, raw plain(T_ULONG), loc);
+    DeclId:keeper = raw hidden_variable(s, raw plain(raw t_u64(s)), loc);
     ExprId:sure = length;
     if ((s.opt.sanitize & SAN_LENGTH) != 0i64) {
         List<ExprId>:one = raw list_init::<ExprId>(1i64);
         drop list_push(@one, length);
         sure = raw call_builtin(s, Builtin.SureLength, @one, raw type_of(s, length), T_VOID, loc);
     }
-    ExprId:n = raw cast_to(s, sure, raw plain(T_ULONG));
+    ExprId:n = raw cast_to(s, sure, raw plain(raw t_u64(s)));
     if (s.opt.debug || (s.opt.sanitize & SAN_BOUNDS) != 0i64) {
         // A debugger wants the length itself, and so do checks of what's in it.
-        DeclId:count = raw hidden_variable(s, raw plain(T_ULONG), loc);
+        DeclId:count = raw hidden_variable(s, raw plain(raw t_u64(s)), loc);
         s.decls[keeper.i].same = count.i;
         drop kept(s, count, n, loc);
         n = raw value_of(s, raw variable(s, count, loc));

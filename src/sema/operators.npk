@@ -166,11 +166,11 @@ pub func:variable = ExprId(Session->:s, DeclId:d, Loc:loc) never fails {
 // How many bytes a `ty` has, as an `unsigned long`: a constant, unless there's a variable length in it.
 pub func:size_expr = ExprId(Session->:s, QT:ty, Loc:loc) never fails {
     TypeDesc:d = raw desc(s, ty);
-    if (!(raw is_variable(s, ty))) { pass raw int_of(s, raw size_of(s, ty), T_ULONG, loc); }
+    if (!(raw is_variable(s, ty))) { pass raw int_of(s, raw size_of(s, ty), raw t_u64(s), loc); }
     if (d.len == VLA_LEN) { pass raw value_of(s, raw variable(s, d.vla, loc)); }
     if (d.kind == TKind.Record) { pass raw value_of(s, raw variable(s, s.records[d.rec.i].size_in, loc)); }
     ExprId:one = raw size_expr(s, d.elem, loc);
-    pass raw made(s, EOp.Mul, raw int_of(s, d.len, T_ULONG, loc), one, raw plain(T_ULONG), loc);
+    pass raw made(s, EOp.Mul, raw int_of(s, d.len, raw t_u64(s), loc), one, raw plain(raw t_u64(s)), loc);
 };
 
 // Can a pointer to `ty` move, or be told apart from another? Says so when it can't.
@@ -188,12 +188,12 @@ func:moved = ExprId(Session->:s, ExprId:p, ExprId:by, bool:back, Loc:loc) never 
     QT:ty = raw type_of(s, p);
     QT:to = raw elem_of(s, ty);
     if (!(raw steps(s, to, loc))) { pass raw bad_expr(s, loc); }
-    ExprId:n = raw cast_to(s, by, raw plain(is (raw is_unsigned(s, raw type_of(s, by)) && raw size_of(s, raw type_of(s, by)) == 8i64) : T_ULONG : T_LONG));
-    n = raw cast_to(s, n, raw plain(T_LONG));
+    ExprId:n = raw cast_to(s, by, raw plain(is (raw is_unsigned(s, raw type_of(s, by)) && raw size_of(s, raw type_of(s, by)) == 8i64) : raw t_u64(s) : raw t_64(s)));
+    n = raw cast_to(s, n, raw plain(raw t_64(s)));
     if (back) { n = raw negative(s, n, loc); }
     Expr:e = raw node(EOp.PtrAdd, ty, p, n, loc);
     e.n = raw step_size(s, to);
-    if (raw is_variable(s, to)) { e.c = raw cast_to(s, raw size_expr(s, to, loc), raw plain(T_LONG)); }
+    if (raw is_variable(s, to)) { e.c = raw cast_to(s, raw size_expr(s, to, loc), raw plain(raw t_64(s))); }
     else if (raw is_int(s, n)) {
         uint128:by_bytes = s.exprs[n.i].v *% (e.n =>! uint128);
         if (raw is_int(s, p)) { pass raw int_expr(s, s.exprs[p.i].v +% by_bytes, ty, loc); }
@@ -202,7 +202,7 @@ func:moved = ExprId(Session->:s, ExprId:p, ExprId:by, bool:back, Loc:loc) never 
         Expr:q = s.exprs[p.i];
         if (q.op == EOp.PtrAdd && raw is_int(s, q.b) && q.c.i == 0i64 && q.n == e.n) {
             e.a = q.a;
-            e.b = raw int_expr(s, s.exprs[q.b.i].v +% s.exprs[n.i].v, raw plain(T_LONG), loc);
+            e.b = raw int_expr(s, s.exprs[q.b.i].v +% s.exprs[n.i].v, raw plain(raw t_64(s)), loc);
             e.count = q.count;
         }
     }
@@ -365,15 +365,15 @@ func:difference = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
         pass raw bad_expr(s, loc);
     }
     if (!(raw steps(s, p, loc))) { pass raw bad_expr(s, loc); }
-    Expr:e = raw node(EOp.PtrDiff, raw plain(T_LONG), a, b, loc);
+    Expr:e = raw node(EOp.PtrDiff, raw plain(raw t_64(s)), a, b, loc);
     e.n = raw step_size(s, p);
-    if (raw is_variable(s, p)) { e.c = raw cast_to(s, raw size_expr(s, p, loc), raw plain(T_LONG)); }
+    if (raw is_variable(s, p)) { e.c = raw cast_to(s, raw size_expr(s, p, loc), raw plain(raw t_64(s))); }
     else if (e.n == 0i64) { e.n = 1i64; }
     else if (raw is_int(s, a) && raw is_int(s, b)) {
         int128:apart = ((s.exprs[a.i].v -% s.exprs[b.i].v) =>! int128) / (e.n => int128);
-        pass raw int_expr(s, apart =>! uint128, raw plain(T_LONG), loc);
+        pass raw int_expr(s, apart =>! uint128, raw plain(raw t_diff(s)), loc);
     }
-    pass raw add_expr(s, e);
+    pass raw cast_to(s, raw add_expr(s, e), raw plain(raw t_diff(s)));
 };
 
 func:pointers_compared = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never fails {
@@ -401,8 +401,8 @@ func:pointers_compared = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc
         if (pa) { b = raw cast_to(s, b, p); } else { a = raw cast_to(s, a, q); }
     }
     else if (raw is_null(s, a) && raw is_null(s, b)) {
-        a = raw cast_to(s, a, raw plain(T_ULONG));
-        b = raw cast_to(s, b, raw plain(T_ULONG));
+        a = raw cast_to(s, a, raw plain(raw t_u64(s)));
+        b = raw cast_to(s, b, raw plain(raw t_u64(s)));
     }
     else if (pa && raw is_integer(s, q)) {
         drop warn(s, loc, TYP + 22i64, "this compares a pointer with a number");
@@ -680,10 +680,10 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
         if (!(raw steps(s, to, loc))) { pass raw bad_expr(s, loc); }
         e.op2 = EOp.PtrAdd;
         e.ty2 = ty.t;
-        e.b = raw cast_to(s, b, raw plain(T_LONG));
+        e.b = raw cast_to(s, b, raw plain(raw t_64(s)));
         if (op == EOp.Sub) { e.b = raw negative(s, e.b, loc); }
         e.n = raw step_size(s, to);
-        if (raw is_variable(s, to)) { e.c = raw cast_to(s, raw size_expr(s, to, loc), raw plain(T_LONG)); }
+        if (raw is_variable(s, to)) { e.c = raw cast_to(s, raw size_expr(s, to, loc), raw plain(raw t_64(s))); }
         pass raw add_expr(s, e);
     }
     if (raw number_kind(s, ty) == TKind.Bool && raw is_int(s, b) && s.exprs[b.i].v == 1u128 && (op == EOp.Add || op == EOp.Sub) && s.exprs[b.i].loc.v == loc.v && raw is_asked(s, loc, " bool-operation all ")) {
@@ -739,7 +739,7 @@ func:far_member = ExprId(Session->:s, ExprId:of, MemberId:m, QT:ty, Loc:loc) nev
     // These aren't the program's own steps, so they have no place in it.
     p = raw binary(s, EOp.Add, p, raw value_of(s, raw variable(s, x.at_in, NO_LOC)), NO_LOC);
     if (!x.is_bits) {
-        p = raw binary(s, EOp.Add, p, raw int_of(s, x.offset, T_ULONG, NO_LOC), NO_LOC);
+        p = raw binary(s, EOp.Add, p, raw int_of(s, x.offset, raw t_size(s), NO_LOC), NO_LOC);
         QT:there = is (x.align < raw align_of(s, ty)) : raw aligned_as(s, ty, x.align) : ty;
         pass raw target(s, raw cast_to(s, p, raw pointer_to(s, there)), loc);
     }

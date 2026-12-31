@@ -27,7 +27,9 @@ error:Failed;                       // it has been said why
 
 fixed string:VERSION = "npkcee 0.1 (experimental), a C compiler written in Nitpick\nTarget: x86_64-linux-gnu";
 // Configure scripts look for a compiler they know in what -v says. It's the version that __GNUC__ gives.
-fixed string:LIKE_GCC = "Compatible with gcc version 4.2.1";
+fixed string:LIKE_GCC = "Compatible with gcc version 15.2.0";
+// Meson looks for the name of GCC's publisher in what `--version` says, and doesn't know what to do with a compiler that hasn't got it.
+fixed string:LIKE_WHOSE = "It takes what GCC 15.2.0 takes, the compiler of the Free Software Foundation, Inc., and has no code of it.";
 fixed string:USAGE = "usage: npkcee [options] file...        (-x c - reads a program from standard input)\n\n  -c               compile, and don't link\n  -S               stop at assembly\n  -E               only preprocess (with -dM: list the macros there are at the end)\n  -emit-llvm       with -S or -c: LLVM's text or bitcode instead\n  -fsyntax-only    only look for mistakes\n  -o FILE          where the result goes\n  -O0 -O1 -O2 -O3 -Os -Oz\n  -g               with names and lines for a debugger\n  -gsplit-dwarf    most of that in a .dwo file beside the result\n  -std=c17|gnu17|c23|gnu23|...\n  -I DIR  -iquote DIR  -isystem DIR  -idirafter DIR  -include FILE  -D NAME[=VALUE]  -U NAME\n  -L DIR  -l NAME  -Wl,ARG,...  -shared  -static  -pie  -no-pie  -pthread  -fopenmp  -nostdlib\n  -fPIC -fPIE -fno-pic -fwrapv -ffreestanding -fno-builtin -w -Werror\n  -fpermissive     only warn of old mistakes, such as a call of a function that isn't declared\n  --nikos-verify   what NIKOS, a static analyser, finds in the program, without running it\n  --nikos-entry F,...  the functions it starts from, when that isn't main\n  --sarif FILE     what it finds as SARIF in FILE\n  -v               show the commands\n  -###             show them, and don't run them\n  --ld-path=FILE  -fuse-ld=NAME   the linker\n  --as-path=FILE   the assembler, for .s and .S files, and with -fno-integrated-as for C too\n  -Wa,ARG,...  -Xassembler ARG   for the assembler, in the words of GNU's\n  -B DIR           where to look first for ld, as, and the C library's files\n  -print-programs  which programs npkcee runs, and where they are\n  -ffile-prefix-map=OLD=NEW   write NEW for OLD where paths start with it (-fdebug-... -fmacro-...)\n  -MD -MMD -M -MM -MF FILE -MT NAME -MP -MG   what the file is made from, for make\n  --target=x86_64-linux-musl   with musl's headers and library\n  --sysroot=DIR    the system in DIR, and its C library (-isysroot DIR: only for headers)\n  $CPATH $C_INCLUDE_PATH $LIBRARY_PATH $COMPILER_PATH   more folders, as with GCC\n  -save-temps      leave each file's .i and .s beside the result, and its .o too (=cwd: in this folder)\n  --keep DIR       leave what's in between in DIR\n  --version  --help";
 
 // --- text ------------------------------------------------------------------------------------------
@@ -92,6 +94,7 @@ struct:Work = {
     bool:by_hand;                   // the command says itself what kind of program it is
     bool:no_libraries;
     bool:openmp;
+    bool:openacc;
     bool:no_start;
     string:output;
     string:level;                   // 0, 1, 2, 3, s or z
@@ -110,6 +113,7 @@ struct:Work = {
     bool:deps_missing;              // -MG
     string:deps_file;               // -MF
     string:deps_for;                // -MT and -MQ
+    bool:low;                       // -m32, or -m16: for the i386
     bool:musl;
     bool:no_headers;                // -nostdinc
     string:sysroot;                 // --sysroot: the folder that has the system which it's all for, or "" for this one
@@ -131,6 +135,7 @@ struct:Work = {
     bool:fastest;                   // -Ofast itself, which does that whatever is said of its parts
     bool:hushed;                    // -w itself. `quiet` is also what keeps away npkcee's own warnings, and nobody else's
     bool:counted;                   // -pg
+    bool:for_linker;                // there's something for the linker itself, which it's given even if there's no file: `-Wl,--version`
     Sanitize:checks;                // -fsanitize= and its like
     Machine:machine;                // what -mno-sse and its like say
     Profile:profile;                // --coverage, -fprofile-generate and -fprofile-use
@@ -579,6 +584,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             string:problem = raw param_wrong(given);
             if (problem.len > 0i64) { drop say(problem); fail Failed; }
             if (raw starts(given, "ssp-buffer-size=")) { drop list_push(@w.core, "--param=" + given); }
+            drop read_asan_param(@w.checks, given);
         }
         // About how GCC goes about it, or what npkcee does anyway.
         else if (raw a.eq("-pass-exit-codes") || raw a.eq("-no-canonical-prefixes") || raw a.eq("-canonical-prefixes") || raw a.eq("-no-integrated-cpp") || raw a.eq("-dynamic")) { }
@@ -610,6 +616,8 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("-nodefaultlibs") || raw a.eq("-nolibc")) { w.no_libraries = true; }
         else if (raw a.eq("-nostartfiles")) { w.no_start = true; }
         else if (raw a.eq("-fopenmp")) { drop list_push(@w.core, "-fopenmp"); drop list_push(@w.core, "-D_REENTRANT"); w.openmp = true; }
+        else if (raw a.eq("-fopenacc")) { drop list_push(@w.core, "-fopenacc"); drop list_push(@w.core, "-D_REENTRANT"); w.openacc = true; }
+        else if (raw a.eq("-fno-openacc")) { drop list_push(@w.core, "-fno-openacc"); w.openacc = false; }
         else if (raw a.eq("-fno-openmp")) { drop list_push(@w.core, "-fno-openmp"); w.openmp = false; }
         else if (raw a.eq("-pthread")) { drop list_push(@w.core, "-D_REENTRANT"); drop list_push(@w.link, "-lpthread"); }
         else if (raw a.eq("-rdynamic") || raw a.eq("-export-dynamic")) { drop list_push(@w.link, "--export-dynamic"); }
@@ -623,10 +631,11 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("-L") || raw a.eq("-l")) { drop list_push(@w.link, a + relay next_word(argv, @i, a)); }
         else if (raw starts(a, "-L") || raw starts(a, "-l")) { drop list_push(@w.link, move(a)); }
         else if (raw starts(a, "-Wl,")) {
+            w.for_linker = true;
             int64:from = 4i64;
             for (int64:k in 4i64..a.len) { if (k == a.len || a.ptr[k] == 44u8) { drop list_push(@w.link, raw part(a, from, k)); from = k + 1i64; } }
         }
-        else if (raw a.eq("-Xlinker")) { drop list_push(@w.link, relay next_word(argv, @i, a)); }
+        else if (raw a.eq("-Xlinker")) { w.for_linker = true; drop list_push(@w.link, relay next_word(argv, @i, a)); }
         else if (raw starts(a, "-O")) {
             w.level = is (a.len == 2i64) : "1" : raw part(a, 2i64, a.len);
             if (raw w.level.eq("g")) { w.level = "1"; }
@@ -652,6 +661,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             if (raw a.eq("-ffunction-sections") || raw a.eq("-fno-function-sections")) { w.functions_apart = raw a.eq("-ffunction-sections"); }
             if (raw a.eq("-fdata-sections") || raw a.eq("-fno-data-sections")) { w.data_apart = raw a.eq("-fdata-sections"); }
             if (raw a.eq("-finstrument-functions") || raw a.eq("-fno-instrument-functions")) { w.traced = raw a.eq("-finstrument-functions"); }
+            if (raw a.eq("-m64") || raw a.eq("-m32") || raw a.eq("-m16")) { w.low = !(raw a.eq("-m64")); }
             if (raw starts(a, "-mcmodel=")) { w.code_model = raw part(a, 9i64, a.len); }
             if (raw starts(a, "-mlarge-data-threshold=")) { w.large = raw part(a, 23i64, a.len); }
             if (raw starts(a, "-masm=")) { w.intel = raw a.eq("-masm=intel"); }
@@ -788,18 +798,18 @@ func:include_words = NIL(Work->:w, List<string>->:words) never fails {
     string:root = is (w.header_root.len > 0i64) : w.header_root + "" : w.sysroot + "";
     if (root.len > 0i64) { drop list_push(words, "-isysroot"); drop list_push(words, root + ""); }
     if (w.no_headers) { pass NIL; }
-    string[5]:folders = [ w.home + "/../include/npkcee", w.home + "/include/npkcee", raw inside(root, "/usr/local/include"), raw inside(root, "/usr/include/x86_64-linux-gnu"), raw inside(root, "/usr/include") ];
+    string[5]:folders = [ w.home + "/../include/npkcee", w.home + "/include/npkcee", raw inside(root, "/usr/local/include"), raw inside(root, "/usr/include/" + raw machine_name(w)), raw inside(root, "/usr/include") ];
     // On a machine with both, the last of them is the other library's. Where musl is all there is, it's musl's.
-    string:own = raw inside(root, "/usr/include/x86_64-linux-musl");
+    string:own = is (w.musl) : raw inside(root, "/usr/include/" + raw machine_name(w)) : "";
     bool:both = w.musl && (root.len == 0i64 || raw exists(own));
     if (both) { folders[2] = move(own); }
     for (int64:i in 0i64...(is (both) : 3i64 : 5i64)) {
-        if (i < 2i64 && !(raw exists(folders[i] + "/stddef.h"))) { continue; }
+        if (i < 2i64 && !(raw exists(folders[i] + "/stddef.h")) || i == 3i64 && w.low && !(raw exists(folders[i]))) { continue; }
         drop list_push(words, "-isystem");
         drop list_push(words, folders[i] + "");
     }
     // <sanitizer/asan_interface.h> and <gcov.h> come with the libraries that they're about. Everything else there is looked for last.
-    string:theirs = raw gcc_folder(w) + "/include";
+    string:theirs = raw gcc_folder(w, false) + "/include";
     if ((w.checks.asked != 0i64 || w.checks.watch.len > 0i64 || w.profile.arcs) && raw exists(theirs)) { drop list_push(words, "-idirafter"); drop list_push(words, move(theirs)); }
     pass NIL;
 };
@@ -960,6 +970,7 @@ func:core_words = NIL(Work->:w, string:path, List<string>->:words) never fails {
     drop add(words, @w.for_core);
     drop list_push(words, "-fdebug-compilation-dir=" + (is (w.folder.len > 0i64) : w.folder + "" : raw here(w)));
     drop include_words(w, words);
+    if (w.show && !w.only_told) { drop list_push(words, "--show-folders"); }
     if (raw path.eq("-")) { drop list_push(words, "--called=<stdin>"); }
     if (raw is_set(w, "SOURCE_DATE_EPOCH")) { drop list_push(words, "--told-time=" + raw setting(w, "SOURCE_DATE_EPOCH")); }
     else {
@@ -992,9 +1003,9 @@ func:save_text = NIL(Work->:w, string:path, string:from, string:to) {
 // npkcee_core on one file, which is at `from`. Assembly is only preprocessed, however far it goes after that.
 // --coverage: what's for npkcee_core. The files are called as with GCC, `x/a.gcno` for `-c -o x/a.o` and `prog-a.gcno` for `a.c -o prog`.
 func:ask_to_count = NIL(Work->:w, string:path, List<string>->:words) {
-    string:library = raw gcc_folder(w) + "/libgcov.a";
+    string:library = raw start_file(w, raw gcc_folder(w, true) + "/", "libgcov.a");
     string:version = is (raw exists(library)) : raw gcov_version(raw whole_file(library)) : "";
-    if (version.len == 0i64) { drop say(`npkcee: --coverage needs the library libgcov of GCC 12, 13, 14 or 15, and there's none in "&{raw gcc_folder(w)}"`); fail Failed; }
+    if (version.len == 0i64) { drop say(`npkcee: --coverage needs the library libgcov of GCC 12, 13, 14 or 15, and there's none in "&{raw gcc_folder(w, true)}"`); fail Failed; }
     drop list_push(words, "--gcov=" + version);
     if (w.profile.notes) {
         string:notes = raw saved_name(w, path, ".gcno");
@@ -1233,7 +1244,7 @@ func:assemble = NIL(Work->:w, string:from, string:to, bool:by_hand) {
     if (raw is_llvms(raw named_after(exe, ""))) {
         Asked:asked = raw in_llvms_words(@said);
         drop list_push(@words, "-filetype=obj");
-        drop list_push(@words, "-triple=x86_64-linux-gnu");
+        drop list_push(@words, is (w.low) : "-triple=i386-linux-gnu" : "-triple=x86_64-linux-gnu");
         drop add(@words, @asked.both);
         drop add(@words, @asked.apart);
         if (asked.dwarf.len > 0i64) { drop list_push(@words, "--dwarf-version=" + asked.dwarf); }
@@ -1247,7 +1258,7 @@ func:assemble = NIL(Work->:w, string:from, string:to, bool:by_hand) {
         drop list_push(@words, to + "");
     }
     else {
-        drop list_push(@words, "--64");
+        drop list_push(@words, is (w.low) : "--32" : "--64");
         drop add(@words, @said);
         drop list_push(@words, "-o");
         string:whole = is (w.dwo.len > 0i64) : raw between(w, from, ".o") : to + "";
@@ -1332,13 +1343,16 @@ func:compile = string(Work->:w, int64:i) {
     pass object;
 };
 
-// The newest of the GCCs whose start-up files are here.
-func:gcc_folder = string(Work->:w) never fails {
+// What the machine that it's for is called.
+func:machine_name = string(Work->:w) never fails { pass (is (w.low) : "i386" + "" : "x86_64") + (is (w.musl) : "-linux-musl" : "-linux-gnu"); };
+
+// The newest of the GCCs whose start-up files are here. Those for -m32 are in a folder of their own in there, which `own` asks for.
+func:gcc_folder = string(Work->:w, bool:own) never fails {
     // The one with --sysroot goes with the C library that's there. GCC's own files do for another one too, as with GCC.
     string[2]:roots = [ w.sysroot + "", "" ];
     for (int64:k in (is (w.sysroot.len > 0i64) : 0i64 : 1i64)...2i64) {
         for (int64:i in 0i64...40i64) {
-            string:folder = raw inside(roots[k], `/usr/lib/gcc/x86_64-linux-gnu/&{40i64 - i}`);
+            string:folder = raw inside(roots[k], `/usr/lib/gcc/x86_64-linux-gnu/&{40i64 - i}`) + (is (w.low && own) : "/32" : "");
             if (raw exists(folder + "/crtbeginS.o")) { pass folder; }
         }
     }
@@ -1348,6 +1362,14 @@ func:gcc_folder = string(Work->:w) never fails {
 // The folders for the C library's own files. With --sysroot it can be another system's, which has other names for them.
 func:library_folders = List<string>(Work->:w) never fails {
     List<string>:r = raw list_init::<string>(6i64);
+    if (w.low) {
+        string[4]:low = [ "/usr/lib32", "/lib32", "/usr/lib/" + raw machine_name(w), "/lib/" + raw machine_name(w) ];
+        for (int64:i in (is (w.musl) : 2i64 : 0i64)...4i64) {
+            string:folder = raw inside(w.sysroot, low[i]);
+            if (raw exists(folder)) { drop list_push(@r, move(folder)); }
+        }
+        pass move(r);
+    }
     if (w.sysroot.len == 0i64) {
         drop list_push(@r, is (w.musl) : "/usr/lib/x86_64-linux-musl" : "/usr/lib/x86_64-linux-gnu");
         if (!w.musl) { drop list_push(@r, "/lib/x86_64-linux-gnu"); }
@@ -1386,12 +1408,13 @@ func:harden = NIL(Work->:w, List<string>->:words) never fails {
 
 // LLVM's library `libclang_rt.NAME` for programs, with its ending, or nothing. Where it is depends on who has packed LLVM.
 func:runtime_file = string(Work->:w, string:name, string:ending) never fails {
-    string:own = raw in_places(w, `libclang_rt.&{name}-x86_64&{ending}`);
+    string:own = raw in_places(w, `libclang_rt.&{name}-&{is (w.low) : "i386" : "x86_64"}&{ending}`);
     if (own.len > 0i64) { pass own; }
     string:given = raw setting(w, "NPKCEE_LLVM");
     string[5]:roots = [ (is (raw starts(given, "/")) : "" : raw here(w) + "/") + given + "/../lib", "/usr/lib/llvm-20/lib", "/usr/lib", "/usr/lib64", "/usr/local/lib" ];
     for (int64:i in (is (given.len > 0i64) : 0i64 : 1i64)...5i64) {
         string:folder = roots[i] + "/clang/20/lib/";
+        if (w.low) { string:it = `&{folder}linux/libclang_rt.&{name}-i386&{ending}`; if (raw exists(it)) { pass it; } continue; }
         string[4]:files = [ `&{folder}linux/libclang_rt.&{name}-x86_64&{ending}`, `&{folder}x86_64-unknown-linux-gnu/libclang_rt.&{name}&{ending}`,
             `&{folder}x86_64-pc-linux-gnu/libclang_rt.&{name}&{ending}`, `&{folder}x86_64-linux-gnu/libclang_rt.&{name}&{ending}` ];
         for (int64:k in 0i64...4i64) { if (raw exists(files[k])) { pass files[k] + ""; } }
@@ -1456,18 +1479,19 @@ func:choose_stack = NIL(Work->:w, List<string>->:made, List<string>->:words) nev
 
 func:link = NIL(Work->:w, List<string>->:made) {
     string:exe = relay linker(w);
-    string:gcc = raw gcc_folder(w);
-    if (gcc.len == 0i64 && !(w.no_libraries && w.no_start)) { drop say("npkcee: the C library's start-up files aren't here (they come with gcc or libgcc-dev, and libc6-dev)"); fail Failed; }
+    string:gcc = raw gcc_folder(w, true);
+    if (gcc.len == 0i64 && w.low && !(w.no_libraries && w.no_start) && (raw in_places(w, "crtbeginS.o")).len == 0i64) { drop say("npkcee: the start-up files for -m32 aren't here (gcc-multilib and libc6-dev-i386 have them)"); fail Failed; }
+    if (gcc.len == 0i64 && !w.low && !(w.no_libraries && w.no_start)) { drop say("npkcee: the C library's start-up files aren't here (they come with gcc or libgcc-dev, and libc6-dev)"); fail Failed; }
     List<string>:folders = raw library_folders(w);
     string:lib = is (w.musl) : "/usr/lib/x86_64-linux-musl/" : "/usr/lib/x86_64-linux-gnu/";
-    if (w.sysroot.len > 0i64) {
+    if (w.sysroot.len > 0i64 || w.low) {
         lib = "";
         for (int64:i in 0i64...folders.count) { if (lib.len == 0i64 && raw exists(folders[i] + "/crti.o")) { lib = folders[i] + "/"; } }
-        if (lib.len == 0i64 && !w.no_start) { drop say(`npkcee: there's no C library to link with in "&{w.sysroot}": none of its usual folders has a crti.o`); fail Failed; }
+        if (lib.len == 0i64 && !w.no_start && !w.low) { drop say(`npkcee: there's no C library to link with in "&{w.sysroot}": none of its usual folders has a crti.o`); fail Failed; }
     }
     else if (w.musl && !(raw exists(lib + "crti.o"))) { drop say("npkcee: musl isn't on this machine (musl-tools has it)"); fail Failed; }
     List<string>:words = raw list_init::<string>(32i64);
-    string[5]:always = [ "--undefined-version", "--hash-style=gnu", "--eh-frame-hdr", "-m", "elf_x86_64" ];
+    string[5]:always = [ "--undefined-version", "--hash-style=gnu", "--eh-frame-hdr", "-m", is (w.low) : "elf_i386" : "elf_x86_64" ];
     // The first is only for LLVM's linker, which takes it for a mistake when a version script names what isn't there.
     bool:is_lld = raw starts(raw part(exe, (raw last_of(exe, 47u8)) + 1i64, exe.len), "ld.lld");
     // Where the file is a piece of its memory, as it usually is there, a full disk kills it. Written like any other, it says why.
@@ -1483,7 +1507,7 @@ func:link = NIL(Work->:w, List<string>->:made) {
     else {
         if (w.pie) { drop list_push(@words, "-pie"); }
         drop list_push(@words, "-dynamic-linker");
-        drop list_push(@words, is (w.musl) : "/lib/ld-musl-x86_64.so.1" : "/lib64/ld-linux-x86-64.so.2");
+        drop list_push(@words, is (w.low) : (is (w.musl) : "/lib/ld-musl-i386.so.1" + "" : "/lib/ld-linux.so.2") : (is (w.musl) : "/lib/ld-musl-x86_64.so.1" + "" : "/lib64/ld-linux-x86-64.so.2"));
     }
     if (w.hardened && !w.only_joined) { drop harden(w, @words); }
     if (is_lld && !w.only_joined) { drop choose_stack(w, made, @words); }
@@ -1510,7 +1534,7 @@ func:link = NIL(Work->:w, List<string>->:made) {
     }
     // The program's own folders are looked in before the system's.
     for (int64:i in 0i64...w.places.count) { if (raw exists(w.places[i])) { drop list_push(@words, "-L" + w.places[i]); } }
-    drop list_push(@words, "-L" + gcc);
+    if (gcc.len > 0i64) { drop list_push(@words, "-L" + gcc); }
     for (int64:i in 0i64...folders.count) { drop list_push(@words, "-L" + folders[i]); }
     // GCC and Clang have these after the system's too.
     List<string>:more = raw folders_named(w, "LIBRARY_PATH");
@@ -1528,7 +1552,7 @@ func:link = NIL(Work->:w, List<string>->:made) {
         drop list_push(@words, "--pop-state");
     }
     // GCC's library runs the threads and tasks of OpenMP.
-    if (w.openmp && !w.only_joined && !w.no_libraries) { drop list_push(@words, "-lgomp"); drop list_push(@words, "-lpthread"); }
+    if ((w.openmp || w.openacc) && !w.only_joined && !w.no_libraries) { drop list_push(@words, "-lgomp"); drop list_push(@words, "-lpthread"); }
     if (!w.no_libraries) {
         string[7]:group = [ "--start-group", "-lgcc", "-lgcc_eh", "-lc", "--end-group", "", "" ];
         string[7]:plain = [ "-lgcc", "--as-needed", "-lgcc_s", "--no-as-needed", "-lc", "-lgcc", "" ];
@@ -1680,10 +1704,12 @@ func:answer = string(Work->:w, string:q) never fails {
     List<string>:libraries = raw library_folders(w);
     List<string>:more = raw folders_named(w, "LIBRARY_PATH");
     for (int64:i in 0i64...more.count) { drop list_push(@libraries, more[i] + ""); }
-    string:gcc = raw gcc_folder(w);
-    if (raw q.eq("-dumpmachine") || raw q.eq("-print-multiarch")) { pass is (w.musl) : "x86_64-linux-musl" : "x86_64-linux-gnu"; }
-    if (raw q.eq("--version")) { pass VERSION + ""; }
-    if (raw q.eq("-dumpversion") || raw q.eq("-dumpfullversion")) { pass "4.2.1"; }
+    string:gcc = raw gcc_folder(w, true);
+    if (raw q.eq("-dumpmachine")) { pass is (w.musl) : "x86_64-linux-musl" : "x86_64-linux-gnu"; }
+    if (raw q.eq("-print-multiarch")) { pass raw machine_name(w); }
+    if (raw q.eq("--version")) { pass VERSION + "\n" + LIKE_WHOSE; }
+    if (raw q.eq("-dumpversion")) { pass "15"; }
+    if (raw q.eq("-dumpfullversion")) { pass "15.2.0"; }
     if (raw q.eq("-print-libgcc-file-name")) { pass gcc + "/libgcc.a"; }
     string:all = "";
     for (int64:i in 0i64...libraries.count) { all = all + ":" + libraries[i] + "/"; }
@@ -1691,9 +1717,9 @@ func:answer = string(Work->:w, string:q) never fails {
     List<string>:theirs = raw folders_in(w, "COMPILER_PATH");
     for (int64:i in 0i64...theirs.count) { if (theirs[i].len > 0i64) { programs = programs + ":" + theirs[i]; } }
     if (raw q.eq("-print-search-dirs")) { pass `install: &{gcc}/` + "\n" + "programs: =" + programs + ":/usr/bin\n" + `libraries: =&{gcc}/` + all; }
-    if (raw q.eq("-print-multi-directory")) { pass "."; }
-    if (raw q.eq("-print-multi-lib")) { pass ".;"; }
-    if (raw q.eq("-print-multi-os-directory")) { pass "../lib"; }
+    if (raw q.eq("-print-multi-directory")) { pass is (w.low) : "32" + "" : "."; }
+    if (raw q.eq("-print-multi-lib")) { pass ".;\n32;@m32"; }
+    if (raw q.eq("-print-multi-os-directory")) { pass is (w.low) : "../lib32" + "" : "../lib"; }
     if (raw q.eq("-print-sysroot")) { pass w.sysroot + ""; }
     if (raw starts(q, "-print-file-name=")) {
         string:name = raw part(q, 17i64, q.len);
@@ -1755,6 +1781,7 @@ func:all_of_it = NIL(Work->:w) {
     if (w.show) { drop say(VERSION); drop say(LIKE_GCC); }
     if (w.files.count == 0i64) {
         relay know_options(w);
+        if (w.for_linker && raw links(w)) { List<string>:none = raw list_init::<string>(1i64); pass relay link(w, @none); }
         if (w.show) { pass NIL; }
         drop say("npkcee: which file?");
         fail Failed;
@@ -1797,8 +1824,8 @@ func:all_of_it = NIL(Work->:w) {
 
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
-        stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, openmp: false, no_start: false,
-        output: "", level: "0", intel: false, keep: "", counted: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, stack_usage: false, limits: raw no_limits(), measures: false, functions_apart: false, data_apart: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, openmp: false, openacc: false, no_start: false,
+        output: "", level: "0", intel: false, keep: "", counted: false, for_linker: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, stack_usage: false, limits: raw no_limits(), measures: false, functions_apart: false, data_apart: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", low: false, musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }
@@ -1809,7 +1836,7 @@ async func:main = int32(cstring[]:argv) {
         exit 127i32;
     }
     if (raw first.eq("--version") || raw first.eq("--help")) {
-        Result<NIL>:told = put_in("-", is (raw first.eq("--version")) : VERSION + "\n" : USAGE + "\n");
+        Result<NIL>:told = put_in("-", is (raw first.eq("--version")) : VERSION + "\n" + LIKE_WHOSE + "\n" : USAGE + "\n");
         exit is (told.is_error) : 1i32 : 0i32;
     }
     drop read_settings(@w, argv);

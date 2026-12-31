@@ -267,7 +267,7 @@ func:look = string(Session->:s, Decl:d, bool:here) never fails {
 };
 
 pub func:object_align = int64(Session->:s, Decl:d) never fails {
-    int64:a = raw align_of(s, d.ty);
+    int64:a = raw best_align(s, d.ty);
     if (d.align > a) { a = d.align; }
     if (raw is_array(s, d.ty) && raw is_complete(s, d.ty) && raw size_of(s, d.ty) >= 16i64 && a < 16i64 && d.align == 0i64) { a = 16i64; }
     pass is (a < 1i64) : 1i64 : a;
@@ -315,17 +315,19 @@ func:signature = string(Session->:s, int64:n, string:name, bool:named, string:mo
     How:back = raw how_for(s, fty, d.elem, true);
     string:t = "(";
     int64:count = 0i64;
-    if (back.way == Way.Memory) { t = t + raw one_more(@count, named, `ptr sret([&{back.size} x i8]) align &{back.align}`); }
-    Left:left = raw all_registers(back.way == Way.Memory);
+    if (back.way == Way.Memory) { t = t + raw one_more(@count, named, (is (raw pointer_given(s, fty)) : "ptr inreg " : "ptr ") + `sret([&{is (back.size > 0i64) : back.size : 1i64} x i8]) align &{back.align}`); }
+    Left:left = raw all_registers(s, fty, back.way == Way.Memory);
     if (d.proto != Proto.Open) {
         for (int64:i in 0i64...d.count) {
-            How:h = raw take(@left, raw how_for(s, fty, s.params[d.first + i], false));
+            How:h = raw take(s, @left, raw how_for(s, fty, s.params[d.first + i], false));
+            if (h.skips) { t = t + raw one_more(@count, named, "i32 inreg"); }
             if (h.way == Way.Nothing) { continue; }
             Pass:p = raw plain_pass(h.t1);
             p.ext = h.ext;
-            if (h.way == Way.Memory) { p.ty = M_PTR; p.byval = h.size; p.align = is (h.align < 8i64) : 8i64 : h.align; }
+            p.given = h.given;
+            if (h.way == Way.Memory) { p.ty = M_PTR; p.byval = h.size; p.align = h.footing; }
             t = t + raw one_more(@count, named, raw pass_text(p));
-            if (h.way == Way.Pieces && h.t2 != M_NONE) { t = t + raw one_more(@count, named, raw machine_name(h.t2)); }
+            if (h.way == Way.Pieces && h.t2 != M_NONE) { t = t + raw one_more(@count, named, raw machine_name(h.t2) + (is (h.given) : " inreg" : "")); }
         }
     }
     if (d.proto != Proto.Fixed) { t = t + (is (count > 0i64) : ", ..." : "..."); }
@@ -347,7 +349,7 @@ func:passed_on = string(Session->:s, int64:n, string:own) never fails {
     pass t + `  ret &{ret}&{is (nothing) : "" : " %r"}` + "\n}\n";
 };
 
-func:plain_pass = Pass(int64:ty) never fails { pass Pass{ val: 0i64, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false, chain: false }; };
+func:plain_pass = Pass(int64:ty) never fails { pass Pass{ val: 0i64, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false, given: false, chain: false }; };
 
 func:write_pool = NIL(NioW->:out, List<uint8>->:pool, int64:from, int64:len) {
     int64:at = from;
@@ -366,9 +368,55 @@ func:renamed_since = int64(Session->:s, Body:b, string:name) never fails {
     for (int64:i in 0i64...s.renamed.count) {
         Renamed:r = s.renamed[i];
         if (b.at >= r.before || !(raw (raw quoted(raw name_of(s, r.was))).eq(name))) { continue; }
+        Decl:d = s.decls[r.decl.i];
+        if (d.body != 0i64 && s.bodies[d.body].at == b.at) { pass r.decl.i; }                           // it's its own
         for (int64:k in b.first...b.first + b.count) { if (!s.refs[k].is_str && s.refs[k].n == r.decl.i) { pass r.decl.i; } }
     }
     pass 0i64;
+};
+
+// One of those that `target_clones` makes: the same text, under its own name and for its own processor. Only the usual one is for a debugger, as LLVM lets one function
+// have what's said of it.
+func:write_version = NIL(Session->:s, NioW->:out, int64:n) {
+    Decl:d = s.decls[n];
+    Body:b = s.bodies[d.body];
+    string:was = raw global_name(s, d.version_of);
+    uint8[]:view = s.code[b.at...b.at + b.len];
+    string:t = string_from_bytes(view.ptr, view.len) + "";
+    int64:at = 0i64;
+    while (at + was.len < t.len && !(raw was.eq(string_slice(t, at, at + was.len) ?| ""))) decreases t.len - at { at += 1i64; }
+    relay nio_put(out, "\ndefine internal " + (string_slice(t, 0i64, at) ?| "") + raw global_name(s, n));
+    int64:i = at + was.len;
+    // ` #0`, or ` #1` where the rounding can be changed
+    int64:from = i;
+    while (i + 2i64 < t.len && !(t.ptr[i] == 32u8 && t.ptr[i + 1i64] == 35u8 && t.ptr[i + 2i64] >= 48u8 && t.ptr[i + 2i64] <= 57u8)) decreases t.len - i { i += 1i64; }
+    relay nio_put(out, string_slice(t, from, i) ?| "");
+    int64:stop = i + 2i64;
+    while (stop < t.len && t.ptr[stop] >= 48u8 && t.ptr[stop] <= 57u8) decreases t.len - stop { stop += 1i64; }
+    relay nio_put(out, " " + raw group_of(s, d, ((t.ptr[stop - 1i64] - 48u8) & 1u8) == 1u8));
+    from = stop;
+    if (d.version == 1i64 || !s.opt.debug) { pass relay nio_put(out, string_slice(t, from, t.len) ?| ""); }
+    i = from;
+    while (i < t.len) unbounded {                               // each turn goes on
+        // `, !dbg !12`, `!dbg !12`, and a line that begins with #dbg_
+        bool:comma = t.ptr[i] == 44u8 && i + 2i64 < t.len && t.ptr[i + 2i64] == 33u8;
+        int64:mark = is (comma) : i + 2i64 : i;
+        if (t.ptr[mark] == 33u8 && raw (string_slice(t, mark, is (mark + 6i64 < t.len) : mark + 6i64 : t.len) ?| "").eq("!dbg !")) {
+            relay nio_put(out, string_slice(t, from, i) ?| "");
+            i = mark + 6i64;
+            while (i < t.len && t.ptr[i] >= 48u8 && t.ptr[i] <= 57u8) decreases t.len - i { i += 1i64; }
+            from = i;
+            continue;
+        }
+        if (t.ptr[i] == 35u8 && raw (string_slice(t, i, is (i + 5i64 < t.len) : i + 5i64 : t.len) ?| "").eq("#dbg_")) {
+            relay nio_put(out, string_slice(t, from, i) ?| "");
+            while (i < t.len && t.ptr[i] != 10u8) decreases t.len - i { i += 1i64; }
+            from = i;
+            continue;
+        }
+        i += 1i64;
+    }
+    pass relay nio_put(out, string_slice(t, from, t.len) ?| "");
 };
 
 func:write_code = NIL(Session->:s, NioW->:out, Body:b) {
@@ -459,8 +507,14 @@ func:covered_functions = List<int64>(Session->:s) never fails {
 pub func:write_module = NIL(Session->:s, NioW->:out) {
     s.cpu_here = s.base_cpu;
     relay nio_put(out, `source_filename = "&{raw quoted(raw mapped(@s.opt.debug_paths, raw name_of(s, s.files[s.main_file.i].name)))}"` + "\n");
-    relay nio_put(out, `target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"` + "\n");
-    relay nio_put(out, `target triple = "x86_64-unknown-linux-gnu"` + "\n\n");
+    if (s.opt.bits == 32i64) {
+        relay nio_put(out, `target datalayout = "e-m:e-p:32:32-p270:32:32-p271:32:32-p272:64:64-i128:128-f64:32:64-f80:32-n8:16:32-S128"` + "\n");
+        relay nio_put(out, `target triple = "i386-unknown-linux-&{is (s.opt.code16) : "code16" : "gnu"}"` + "\n\n");
+    }
+    else {
+        relay nio_put(out, `target datalayout = "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"` + "\n");
+        relay nio_put(out, `target triple = "x86_64-unknown-linux-gnu"` + "\n\n");
+    }
     if (s.runs_stack) { relay nio_put(out, `module asm "&{raw quoted(".section .note.GNU-stack,\"x\",@progbits")}"` + "\n"); }
     // What LLVM's functions go back by with -mfunction-return=: a processor that guesses where to waits in a loop. LLVM leaves it to somebody else.
     string[12]:thunk = [ ".pushsection .text.__x86_return_thunk,\\22axG\\22,@progbits,__x86_return_thunk,comdat", ".globl __x86_return_thunk", ".hidden __x86_return_thunk", ".type __x86_return_thunk, @function",
@@ -508,6 +562,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         Decl:d = s.decls[n];
         if (!d.needed || d.kind != DKind.Func || d.alias.i != 0i64) { continue; }
         if (raw has_text(s, d)) {
+            if (d.version != 0i64) { relay write_version(s, out, n); continue; }
             string:own = `&{raw global_name(s, n)}`;
             if (d.beside != 0i64) { own = (string_slice(own, 0i64, own.len - 1i64) ?| "") + `.inline"`; }
             if (raw stands_beside(s, d)) {
@@ -534,8 +589,9 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         relay nio_put(out, "\n" + `declare &{is (d.weak || !d.strongly) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n, raw global_name(s, n), false, "")}&{is (d.nothrow && s.opt.exceptions) : " nounwind" : ""}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}&{raw room_words(s, d)}&{raw hint_words(s, d, false)}&{raw not_called_words(s, d)}` + "\n");
     }
     if (s.big_atomics) {
-        relay nio_put(out, "\ndeclare void @__atomic_load(i64, ptr, ptr, i32)\ndeclare void @__atomic_store(i64, ptr, ptr, i32)\n");
-        relay nio_put(out, "declare void @__atomic_exchange(i64, ptr, ptr, ptr, i32)\ndeclare zeroext i1 @__atomic_compare_exchange(i64, ptr, ptr, ptr, i32, i32)\n");
+        string:size = `i&{s.opt.bits}`;
+        relay nio_put(out, "\n" + `declare void @__atomic_load(&{size}, ptr, ptr, i32)` + "\n" + `declare void @__atomic_store(&{size}, ptr, ptr, i32)` + "\n");
+        relay nio_put(out, `declare void @__atomic_exchange(&{size}, ptr, ptr, ptr, i32)` + "\n" + `declare zeroext i1 @__atomic_compare_exchange(&{size}, ptr, ptr, ptr, i32, i32)` + "\n");
     }
     if (s.opt.gcov.len > 0i64) {
         int64:stamp = 0i64;
@@ -554,13 +610,15 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     asks = `&{is (raw s.opt.frames.eq("none")) : "" : ` "frame-pointer"="&{s.opt.frames}"`}&{asks} }` + "\n";
     string:same = `= {&{is (s.opt.exceptions) : "" : " nounwind"}&{is (s.opt.no_tables) : "" : " uwtable"}&{is (s.opt.no_red_zone) : " noredzone" : ""} `;
     for (int64:i in 0i64..s.cpu_groups.count) {
-        string:cpu = `"target-cpu"="x86-64"&{raw cpu_words(is (i == 0i64) : s.base_cpu : s.cpu_groups[i - 1i64], s.opt.features)}`;
+        string:cpu = `"target-cpu"="&{s.opt.llvm_cpu}"&{raw cpu_words(is (i == 0i64) : s.base_cpu : s.cpu_groups[i - 1i64], s.opt.features)}`;
         int64:n = is (i == 0i64) : 0i64 : 8i64 + 2i64 * i;
         relay nio_put(out, "\n" + `attributes #&{n} &{same}"no-trapping-math"="true" &{cpu}&{asks}` + `attributes #&{n + 1i64} &{same}&{cpu}&{asks}`);
     }
     string:flags = `!0 = !{i32 1, !"wchar_size", i32 &{is (s.opt.short_wchar) : 2i64 : 4i64}}` + "\n" + `!1 = !{i32 7, !"uwtable", i32 2}` + "\n";
     string:list = is (s.opt.no_tables) : "!0" : "!0, !1";
     if (s.opt.pic) { flags = flags + `!2 = !{i32 8, !"PIC Level", i32 2}` + "\n"; list = list + ", !2"; }
+    // What LLVM calls of its own accord, such as memcpy, is called like all the program's functions.
+    if (s.opt.calls >= CALLS_REGPARM) { flags = flags + `!12 = !{i32 1, !"NumRegisterParameters", i32 &{(s.opt.calls - CALLS_REGPARM) % 4i64}}` + "\n"; list = list + ", !12"; }
     if (s.opt.pie) { flags = flags + `!3 = !{i32 7, !"PIE Level", i32 2}` + "\n"; list = list + ", !3"; }
     if (s.opt.interposed) { flags = flags + `!11 = !{i32 1, !"SemanticInterposition", i32 1}` + "\n"; list = list + ", !11"; }
     if (s.opt.guards_jumps) { flags = flags + `!7 = !{i32 8, !"cf-protection-branch", i32 1}` + "\n"; list = list + ", !7"; }
@@ -581,7 +639,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         relay write_pool(out, @s.dbg.shared, 0i64, s.dbg.shared.count);
         for (int64:i in 0i64...s.globals.count) {
             Decl:d = s.decls[s.globals[i].i];
-            if (!d.needed || d.kind != DKind.Func || d.alias.i != 0i64 || !(raw has_text(s, d))) { continue; }
+            if (!d.needed || d.kind != DKind.Func || d.alias.i != 0i64 || !(raw has_text(s, d)) || d.version == 2i64) { continue; }
             relay write_pool(out, @s.dbg.own, s.bodies[d.body].notes, s.bodies[d.body].notes_len);
         }
         relay nio_put(out, whole);

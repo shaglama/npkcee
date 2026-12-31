@@ -1149,7 +1149,7 @@ with concurrent.futures.ThreadPoolExecutor(8) as pool:
     for options, mine, theirs in zip(WRONG + RIGHT, *(pool.map(lambda o, c=c: made_by(c, o), WRONG + RIGHT) for c in (NPKCEE, "gcc"))):
         check(options, mine[:2] == theirs[:2] == ((False, []) if options in WRONG else (True, mine[1])) and mine[3].count("error:") == (options in WRONG), f"\n  npkcee  {mine}\n  GCC     {theirs}")
     # What npkcee knows and can't do is refused too. When only a program was put together it was passed over.
-    for options, (fine, new, out, err) in zip(LACKS := ["-fopenacc main.o -o x", "-m32 -c a.s", "-mx32 -c a.s"], pool.map(lambda o: made_by(NPKCEE, o), LACKS)):
+    for options, (fine, new, out, err) in zip(LACKS := ["-fsplit-stack main.o -o x", "-mx32 -c a.s"], pool.map(lambda o: made_by(NPKCEE, o), LACKS)):
         check(options, not fine and not new and f'"{options.split()[0]}" asks for' in err, err)
     # Clang's. To GCC it's -d with some letters after it.
     check("-dynamic", all(made_by(NPKCEE, f"-dynamic {name} -o x")[:2] == (True, ["x"]) for name in ("main.c", "main.o")))
@@ -1621,7 +1621,7 @@ for more in [], ["-fvisibility=hidden"], ["-fvisibility=default"]:
         told.append(sorted((r[7], r[5]) for r in rows if len(r) == 8 and r[4] == "GLOBAL"))
     check("who sees what " + " ".join(more), len(told[0]) >= 11 and told[0] == told[1], str(told))
 # What npkcee can't do is refused, and not left out without a word.
-for option in ("-m32", "-fexec-charset=EBCDIC", "-fsplit-stack", "-fsanitize=hwaddress", "-fsanitize-trap=nothing", "-fsanitize-coverage=some", "-fprofile-instr-generate", "-fgnuc-version=x", "-mx32", "-ftrivial-auto-var-init=one", "-fzero-call-used-regs=some", "-march=pentium", "-mtune=foo", "-mcmodel=tiny", "-fpack-struct=3"):
+for option in ("-fexec-charset=EBCDIC", "-fsplit-stack", "-fsanitize=hwaddress", "-fsanitize-trap=nothing", "-fsanitize-coverage=some", "-fprofile-instr-generate", "-fgnuc-version=x", "-mx32", "-ftrivial-auto-var-init=one", "-fzero-call-used-regs=some", "-march=pentium", "-mtune=foo", "-mcmodel=tiny", "-fpack-struct=3"):
     code, _, err = typed("int x;\n", NPKCEE, option, "-x", "c", "-c", "-", "-o", "no.o")
     check(option + " is refused", code != 0 and option in err and not os.path.exists(folder + "/no.o"), err)
 for option in ("-fexec-charset=UTF-8", "-mlong-double-64", "-mlong-double-128", "-mabi=ms", "-mms-bitfields", "-masm=intel", "-fgnuc-version=15.2.0", "-ftrampoline-impl=heap", "-fexec-charset=latin1", "-mno-sse", "-fno-rtti", "-mcmodel=small", "-mcmodel=large", "-march=native", "-mtune=znver4", "-fstack-protector-strong", "-ffunction-sections", "-O9", "-fshort-enums", "-fpack-struct=4", "-pg", "-fsanitize=undefined", "-fsanitize=address,undefined", "-fno-sanitize=all", "-fsanitize-recover=all", "-finstrument-functions", "-fprofile-update=atomic"):
@@ -1639,7 +1639,7 @@ check("how likely each way is", len(told[0]) == 4 and told[0] == told[1], str(to
 check("--version", run(folder, NPKCEE, "--version")[1].startswith("npkcee"))
 check("-dumpmachine", run(folder, NPKCEE, "-dumpmachine")[1] == "x86_64-linux-gnu\n")
 # What makefiles and configure scripts ask, wherever it stands among the other options.
-for words, wanted in ((["-w", "-dumpmachine", "-O2"], "x86_64-linux-gnu"), (["-O2", "-dumpversion"], "4.2.1"), (["-print-multiarch"], "x86_64-linux-gnu"), (["-print-multi-os-directory"], "../lib"),
+for words, wanted in ((["-w", "-dumpmachine", "-O2"], "x86_64-linux-gnu"), (["-O2", "-dumpversion"], "15"), (["-print-multiarch"], "x86_64-linux-gnu"), (["-print-multi-os-directory"], "../lib"),
                       (["-print-file-name=libc.a"], "/usr/lib/x86_64-linux-gnu/libc.a"), (["-print-file-name=nothing.a"], "nothing.a"), (["-print-prog-name=nothing"], "nothing"), (["-print-sysroot"], "")):
     check(" ".join(words), run(folder, NPKCEE, *words)[:2] == (0, wanted + "\n"), str(run(folder, NPKCEE, *words)))
 check("-print-libgcc-file-name", os.path.exists(run(folder, NPKCEE, "-print-libgcc-file-name")[1].strip()))
@@ -1904,7 +1904,7 @@ for line, *told in each({"x.c": "#include <stdio.h>\nint main(void) { char a[4];
 # It's one of npkcee's headers, beside the system's. A folder with no C library has none, by whatever header it's asked for. Where only the system's own is there, it's level 2.
 HEADER = {"f.c": "#include <features.h>\nint level = __USE_FORTIFY_LEVEL;\n", "s.c": "#include <sys/cdefs.h>\n#include <stddef.h>\n#include <stdio.h>\nint level = __USE_FORTIFY_LEVEL;\nunsigned long f(char *p) { return __glibc_objsize(p); }\n", "h.c": "#if __has_include(<features.h>)\nint yes;\n#endif\n", "n.c": '#include "features.h"\n', "root/usr/include/x.h": "", "with/usr/include/features.h": "#define __USE_FORTIFY_LEVEL 7\n"}
 for line, wanted in (("-E -P f.c", "int level = 3;"), ("-E -P s.c", "int level = 3;\nunsigned long f(char *p) { return __builtin_dynamic_object_size (p, 1); }"), ("-E -P h.c", "int yes;"), ("--sysroot=root -E -P h.c", ""), ("--sysroot=with -E -P h.c", "int yes;"),
-                     ("--sysroot=with -E -P f.c", "int level = 7;"), ("--sysroot=root -c f.c", None), ("--sysroot=root -c n.c", None), ("-nostdinc -E -P h.c", ""), ("-nostdinc -c f.c", None), ("-nostdinc -isystem /usr/include/x86_64-linux-gnu -isystem /usr/include -w -E -P f.c", "int level = 2;")):
+                     ("--sysroot=with -E -P f.c", "int level = 7;"), ("--sysroot=root -c f.c", None), ("--sysroot=root -c n.c", None), ("-nostdinc -E -P h.c", ""), ("-nostdinc -c f.c", None), ("-nostdinc -isystem /usr/include/x86_64-linux-gnu -isystem /usr/include -w -E -P f.c", "int level = 3;")):
     code, out, err, found = comes_of(HEADER, NPKCEE, f"$CC -O2 -D_FORTIFY_SOURCE=3 {line}")
     check(line, (code, "\n".join(l for l in out.splitlines() if l.startswith(("int", "unsigned"))), err.count("there's no file \"features.h\"")) == ((0, wanted, 0) if wanted is not None else (1, "", 1)), f"{code} {out[-300:]!r} {err!r}")
 check("features.h in a rule", [len(re.findall(r"\S*/features\.h", comes_of(HEADER, NPKCEE, f"$CC {how} f.c")[1])) for how in ("-M", "-MM", "-M -nostdinc -isystem /usr/include/x86_64-linux-gnu -isystem /usr/include")] == [2, 0, 1])
@@ -2375,7 +2375,7 @@ check("-###", code == 0 and not out and [os.path.basename(w[0]) for w in lines] 
       and "-DX=a \"b\"" in lines[0] and lines[0][-1] == "odd $name.c" and files_in(folder) == before, err)
 check("-### and -c", len([line for line in run(folder, NPKCEE, "-###", "-c", "both.c")[2].splitlines() if line.startswith(" ")]) == 3)
 check("-### of a program from standard input", run(folder, NPKCEE, "-###", "-xc", "-")[0] == 0 and files_in(folder) == before)
-check("-v says who it's like", "gcc version 4.2.1" in run(folder, NPKCEE, "-v")[2] and run(folder, NPKCEE, "-dumpversion")[1] == "4.2.1\n")
+check("-v says who it's like", "gcc version 15.2.0" in run(folder, NPKCEE, "-v")[2] and run(folder, NPKCEE, "-dumpfullversion")[1] == "15.2.0\n")
 # What the -W options ask for: a warning's own name counts for more than a group that it's in, and of a parameter that nobody uses it takes two groups.
 ASK = r"""#include <stdio.h>
 static int never(void) { return 1; }
@@ -2447,6 +2447,50 @@ for size, many in (("4", 2), ("8", 1), ("16", 0)):
 for words, fine in ((["--param=align-loop-iterations=3"], True), (["--param", "parloops-schedule=static"], True), (["--param=allow-store-data-races=0"], False), (["--param=foo=1"], False),
                     (["--param", "ssp-buffer-size"], False), (["--param=max-inline-insns-single=x"], False)):
     check(" ".join(words), (run(folder, NPKCEE, *words, "-c", "room.c", "-o", "x.o")[0] == 0) == fine)
+
+# Checks of addresses for a kernel, and what they leave out.
+with open(folder + "/kasan.c", "w") as f: f.write("void g(char *);\nint z[4];\nint f(int *p, int n) { char a[33]; g(a); z[n & 3] = *p; return a[n]; }\n")
+for words, wanted, unwanted in ((["-fsanitize=kernel-address"], "__asan_load4_noabort __asan_store4_noabort", "__asan_register_globals __asan_init"),
+                                (["-fsanitize=kernel-address", "-fasan-shadow-offset=0xdffffc0000000000", "--param", "asan-globals=1", "--param", "asan-instrumentation-with-call-threshold=10000"], "__asan_report_load4_noabort __asan_register_globals", "__asan_load4_noabort"),
+                                (["-fsanitize=address", "--param=asan-globals=0"], "__asan_init __asan_report_load4", "__asan_register_elf_globals"),
+                                (["-fsanitize-coverage=trace-pc,trace-cmp"], "__sanitizer_cov_trace_pc __sanitizer_cov_trace_const_cmp4", "__asan_init")):
+    code, _, said = run(folder, NPKCEE, "-O2", *words, "-c", "kasan.c", "-o", "kasan.o")
+    names = run(folder, "nm", "kasan.o")[1].split()
+    if "trace-cmp" in words[0]: wanted = wanted.split()[0]
+    check(" ".join(words), code == 0 and all(n in names for n in wanted.split()) and not any(n in names for n in unwanted.split()), said + " ".join(names))
+for word in "trace-pc-guard trace-pc trace-cmp trace-div trace-gep trace-loads trace-stores inline-8bit-counters inline-bool-flag pc-table no-prune stack-depth func bb edge".split():
+    check("-fsanitize-coverage=" + word, run(folder, NPKCEE, "-O2", "-fsanitize-coverage=" + word, "-c", "kasan.c", "-o", "kasan.o")[0] == 0)
+check("pairs of pointers need the rest", run(folder, NPKCEE, "-fsanitize=pointer-compare", "-c", "kasan.c")[0] != 0 and run(folder, NPKCEE, "-fsanitize=address,pointer-compare,pointer-subtract", "-c", "kasan.c", "-o", "kasan.o")[0] == 0)
+
+# What Meson and CMake look at to know what a compiler is, how it links and where its headers are.
+os.makedirs(folder + "/heads", exist_ok=True)
+code, out, _ = run(folder, NPKCEE, "--version")
+check("--version names GCC's publisher", code == 0 and out.startswith("npkcee ") and "Free Software Foundation" in out and "clang" not in out)
+code, out, _ = run(folder, NPKCEE, "-Wl,--version")
+check("-Wl,--version with no file", code == 0 and "LLD" in out)
+check("-c -Wl,--version", run(folder, NPKCEE, "-c", "-Wl,--version")[0] != 0)
+for cc in (NPKCEE, "gcc"):
+    said = run(folder, cc, "-v", "-Iheads", "-iquote", ".", "-Inothere", "-fsyntax-only", "room.c")[2]
+    shown = re.search(r'ignoring nonexistent directory "nothere"\n(?:.*\n)*?#include "\.\.\." search starts here:\n (\.)\n#include <\.\.\.> search starts here:\n heads\n((?: /.*\n)+)End of search list\.\n', said)
+    check("the folders that -v shows, with " + os.path.basename(cc), bool(shown) and " /usr/include\n" in shown[2], said)
+
+# Of these the last one counts, too, and each kind of processor has a version of its own.
+with open(folder + "/ways.c", "w") as f: f.write("void (*g)(void);\nvoid f(void) { g(); }\nint h(void) { g(); return 1; }\n")
+for words, many in (("-mindirect-branch=thunk-extern -mfunction-return=thunk-extern", 2), ("-mindirect-branch=thunk-extern -mfunction-return=thunk-extern -mindirect-branch=keep -mfunction-return=keep", 0)):
+    run(folder, NPKCEE, "-O2", *words.split(), "-c", "ways.c", "-o", "ways.o")
+    check(words, run(folder, "nm", "ways.o")[1].count("thunk") == many)
+with open(folder + "/clones.c", "w") as f: f.write('__attribute__((target_clones("default", "sse4.2", "arch=haswell"))) int sum(int *p, int n) { int s = 0; for (int i = 0; i < n; i++) s += p[i]; return s; }\n')
+run(folder, NPKCEE, "-O2", "-c", "clones.c", "-o", "clones.o")
+names = re.findall(r" (\w) (sum\S*)", run(folder, "nm", "clones.o")[1])
+check("target_clones", sorted(names) == [("i", "sum"), ("t", "sum.arch_haswell"), ("t", "sum.default"), ("t", "sum.resolver"), ("t", "sum.sse4_2")], str(names))
+check("one of them is for AVX2", "ymm" in run(folder, "objdump", "-d", "--disassemble=sum.arch_haswell", "clones.o")[1] and "ymm" not in run(folder, "objdump", "-d", "--disassemble=sum.default", "clones.o")[1])
+# A division that nobody needs isn't done in advance where that could stop the program.
+with open(folder + "/trap.c", "w") as f: f.write("""#define _GNU_SOURCE
+#include <fenv.h>
+__attribute__((noinline)) void f(float *restrict r, const float *restrict a, const float *restrict b, int n) { for (int i = 0; i < n; i++) { float x = a[i], y = b[i]; r[i] = y == 0.0f ? 1.0f : (1.0f - x) / y; } }
+int main(void) { float a[64], b[64], r[64]; for (int i = 0; i < 64; i++) { a[i] = i; b[i] = i % 4; } feenableexcept(FE_DIVBYZERO | FE_INVALID); f(r, a, b, 64); return r[4] != 1.0f; }
+""")
+check("-ftrapping-math", run(folder, NPKCEE, "-O3", "-ftrapping-math", "trap.c", "-o", "trap", "-lm")[0] == 0 and run(folder, "./trap")[0] == 0)
 
 check("-fdirectives-only", run(folder, NPKCEE, "-fdirectives-only", "-c", "room.c", "-o", "x.o")[0] == 0 and run(folder, NPKCEE, "-fdirectives-only", "-E", "room.c")[0] != 0)
 

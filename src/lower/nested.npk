@@ -76,6 +76,7 @@ pub func:variable_slot = int64(Session->:s, int64:of) never fails {
 
 // The same for one that no region has a copy of.
 pub func:outer_slot = int64(Session->:s, int64:d) never fails {
+    if (s.decls[d].lasting) { pass raw global_address(s, d); }
     if (s.decls[d].placed_by != 0i64) {
         int64:at = raw outer_slot(s, s.decls[d].placed_by);
         pass is (raw is_variable(s, s.decls[d].ty)) : at : raw load_m(s, M_PTR, at, 8i64, false);
@@ -153,7 +154,7 @@ pub func:note_top = NIL(Session->:s) never fails {
     int64:top = raw op2(s, IOp.StackSave, M_PTR, 0i64, 0i64);
     for (int64:i in 0i64...s.links.count) {
         Link:l = s.links[i];
-        if (l.home == s.fun.i && l.kind == LinkKind.Label) { drop store_m(s, raw offset_m(s, raw slot_address(s, s.labels[l.n].words), 16i64), top, 8i64, false); }
+        if (l.home == s.fun.i && l.kind == LinkKind.Label) { drop store_m(s, raw offset_m(s, raw slot_address(s, s.labels[l.n].words), s.opt.bits / 4i64), top, 8i64, false); }
     }
     pass NIL;
 };

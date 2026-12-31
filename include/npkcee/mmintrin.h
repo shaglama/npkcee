@@ -23,8 +23,10 @@ typedef unsigned char __v8qu __attribute__((__vector_size__(8)));
 __NPKCEE_SSE void _mm_empty(void) { }
 __NPKCEE_SSE __m64 _mm_cvtsi32_si64(int __a) { return (__m64)(__v2si){ __a, 0 }; }
 __NPKCEE_SSE int _mm_cvtsi64_si32(__m64 __a) { return ((__v2si)__a)[0]; }
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_SSE __m64 _mm_cvtsi64_m64(long long __a) { return (__m64)(__v1di){ __a }; }
 __NPKCEE_SSE long long _mm_cvtm64_si64(__m64 __a) { return ((__v1di)__a)[0]; }
+#endif
 __NPKCEE_SSE __m64 _mm_setzero_si64(void) { return (__m64){ 0 }; }
 __NPKCEE_SSE __m64 _mm_set_pi32(int __b, int __a) { return (__m64)(__v2si){ __a, __b }; }
 __NPKCEE_SSE __m64 _mm_set_pi16(short __d, short __c, short __b, short __a) { return (__m64)(__v4hi){ __a, __b, __c, __d }; }
