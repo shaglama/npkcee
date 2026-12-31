@@ -145,7 +145,7 @@ pub func:warn_as = NIL(Session->:s, Loc:loc, string:names, int64:code, string:me
     s.said = false;
     Said:how = raw warning_at(s, loc, names);
     // -w has no say in that.
-    bool:strictly = s.opt.pedantic_errors && !s.stopped && raw is_asked_for(code, names) && (loc.v == 0i64 || s.opt.of_system || !((raw place_of(s, loc)).system));
+    bool:strictly = s.opt.pedantic_errors && !s.stopped && (s.breaks_rule || raw is_asked_for(code, names)) && (loc.v == 0i64 || s.opt.of_system || !((raw place_of(s, loc)).system));
     if (strictly) { how = is ((raw said_of(s, loc, names, Said.Warning)) == Said.Off) : Said.Off : Said.Error; }
     if (how == Said.Error) { s.strict_errors += 1i64; }
     pass raw say_as(s, how, loc, names, code, message);
@@ -181,6 +181,14 @@ pub func:warn = NIL(Session->:s, Loc:loc, int64:code, string:message) never fail
     pass raw warn_as(s, loc, raw names_of(code), code, message);
 };
 
+// The same for what breaks one of the standard's rules.
+pub func:warn_rule = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
+    s.breaks_rule = true;
+    drop warn(s, loc, code, message);
+    s.breaks_rule = false;
+    pass NIL;
+};
+
 // What a #warning says is for whoever compiles the program, and so it's told when it stands in one of the system's headers too,
 // as with GCC and Clang: glibc has it for macros that no longer do anything.
 // Only there it's no error with -Werror alone: some of it is for old compilers, and by its __GNUC__ npkcee is one. So what GCC
@@ -194,11 +202,11 @@ pub func:tell = NIL(Session->:s, Loc:loc, int64:code, string:message) never fail
 };
 
 // A mistake that C had room for once: `names` is one of warnings.npk's OLD_ ones. It's an error, and -w doesn't keep it away, but for
-// C89, with -fpermissive, or where an option or a #pragma makes a warning of it.
+// C89 without -pedantic-errors, with -fpermissive, or where an option or a #pragma makes a warning of it.
 pub func:old_mistake = NIL(Session->:s, Loc:loc, string:names, int64:code, string:message) never fails {
     s.said = false;
     if (s.stopped || loc.v != 0i64 && (raw place_of(s, loc)).system) { pass NIL; }
-    bool:allowed = (s.opt.c89 || s.opt.permissive) && !(s.opt.strict && !s.opt.quiet);
+    bool:allowed = (s.opt.c89 && !s.opt.pedantic_errors || s.opt.permissive) && !(s.opt.strict && !s.opt.quiet);
     pass raw say_as(s, raw said_of(s, loc, names, is (allowed) : Said.Warning : Said.Error), loc, names, code, message);
 };
 

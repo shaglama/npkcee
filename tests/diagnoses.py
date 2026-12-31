@@ -7,7 +7,7 @@ A test with a `dg-error` in it has to be refused. Any other has to compile, and 
 runs, or something else with a `dg-shouldfail`. Those in tests/diagnoses_known.txt go another way, for the reasons given there, and one of them that
 doesn't is a mistake in the list. --list shows what goes another way and why, whether it's known or not.
 
-They're from GCC 13, which only warned of what -fpermissive is for, so npkcee is given that. What the tests
+They're from GCC 13, which only warned of what -fpermissive is for, so npkcee is given that, but for those that want an error of -pedantic-errors. What the tests
 expect of warnings and of optimizing isn't looked at. Tests that ask for something npkcee's targets don't have
 (another processor, decimal floating point, LTO and the like) are left out.
 """
@@ -43,7 +43,8 @@ def one(name, folder):
     others = [re.search(r"\{ target (?!!)([^}{]*)\}", e) for e in re.findall(r"dg-error[^\n]*", text) if "target default_packed" not in e]
     wrong = any(not m or HERE.search(m.group(1)) or "-*" not in m.group(1) for m in others)
     exe = f"{folder}/{name}"
-    words = [NPKCEE, "-w", "-fpermissive", *options(text), path, "-o", exe] + (["-lm"] if runs else ["-E" if m and m.group(1) == "preprocess" else "-c"])
+    asked = options(text)
+    words = [NPKCEE, "-w", *([] if wrong and "-pedantic-errors" in asked else ["-fpermissive"]), *asked, path, "-o", exe] + (["-lm"] if runs else ["-E" if m and m.group(1) == "preprocess" else "-c"])
     try:
         r = subprocess.run(words, cwd=folder, stdin=subprocess.DEVNULL, capture_output=True, text=True, errors="replace", timeout=60)
     except subprocess.TimeoutExpired:

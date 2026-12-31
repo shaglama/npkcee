@@ -842,6 +842,9 @@ func:file_variable = NIL(Session->:s, Spec->:p, Decl:given, ExprId:ready) {
     if (p.storage == Storage.Register) { pass relay register_variable(s, v, has_value); }
     if (p.storage == Storage.Auto && !p.infer) { drop err(s, v.loc, SYN + 62i64, "only a function has variables like this"); }
     v.tentative = defines && !has_value;
+    if (v.tentative && v.linkage == Linkage.Internal && raw is_array(s, v.ty) && !(raw is_complete(s, v.ty))) {
+        drop tell_extension(s, v.loc, TYP + 160i64, `nothing says here how long "&{raw name_of(s, v.name)}" is, and only GNU C has a static array that a later line says it of`);
+    }
     drop doubt_library(s, v);
     if (has_value && p.storage == Storage.Extern) {
         drop warn(s, v.loc, TYP + 197i64, `"&{raw name_of(s, v.name)}" has a value here, so it isn't only declared: "extern" says nothing`);
@@ -1038,7 +1041,11 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     if (op.names_only && was.i != 0i64) { drop doubt_promoted(s, s.decls[was.i].ty, op); }
     if (!inside && raw sym_reads(s, v.name, "main") && !s.opt.freestanding && (p.is_inline || p.is_noreturn)) { drop warn(s, v.loc, TYP + 276i64, `"main" isn't called like others, so it can't be &{is (p.is_inline) : "\"inline\"" : "\"_Noreturn\""}`); }
     if (!op.names_only && op.proto == Proto.Open && raw is_asked(s, v.loc, " old-style-definition ")) { drop warn_as(s, v.loc, " old-style-definition ", TYP + 278i64, `"()" is the old way to write that "&{raw name_of(s, v.name)}" takes nothing, and "(void)" the new one`); }
-    if (op.names_only && op.count > 0i64 && (s.opt.std >= 23i64 || raw is_asked(s, v.loc, " old-style-definition "))) { drop warn_as(s, v.loc, " old-style-definition ", TYP + 278i64, `the parameters of "&{raw name_of(s, v.name)}" are written the old way, so nothing is checked where it's called`); }
+    if (op.names_only && op.count > 0i64 && (s.opt.std >= 23i64 || raw is_asked(s, v.loc, " old-style-definition "))) {
+        s.breaks_rule = s.opt.std >= 23i64;
+        drop warn_as(s, v.loc, " old-style-definition ", TYP + 278i64, `the parameters of "&{raw name_of(s, v.name)}" are written the old way, so nothing is checked where it's called`);
+        s.breaks_rule = false;
+    }
     if (was.i != 0i64) { drop doubt_lengths(s, s.decls[was.i], v); }
     if (!op.names_only && op.proto != Proto.Open) { drop tell_older(s, v.loc, TYP + 447i64, "traditional C has the types of a function's parameters after the brackets, and not in them"); }
     s.with_body = true;
@@ -1183,6 +1190,7 @@ func:external_declaration = NIL(Session->:s) {
             if (was.i != 0i64 && written_out) { drop doubt_lengths(s, o, v); }             // and not `typeof(f) f;`
         }
         else { relay file_variable(s, @p, v, ready); }
+        if (first && p.bare) { drop warn_rule(s, v.loc, SYN + 15i64, `nothing says what "&{raw name_of(s, v.name)}" is, and only a function that's written out can do without`); }
         first = false;
         if (!(raw accept(s, Tok.Comma))) { break; }
         drop one_only(s, @p);

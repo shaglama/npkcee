@@ -414,7 +414,10 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
             if ((from.op == EOp.Var || from.op == EOp.Compound) && (given && s.decls[from.n].given || s.decls[from.n].known)) {
                 pass raw number_of(s, s.decls[from.n].v, x.ty, x.loc);
             }
-            if (given && from.op == EOp.Compound && raw is_scalar(s, from.ty) && from.count > 0i64) { pass raw settled(s, s.items[from.count].e, given); }
+            if (given && from.op == EOp.Compound && raw is_scalar(s, from.ty) && from.count > 0i64) {
+                if (!s.decls[from.n].is_constexpr) { s.liberties += 1i64; }
+                pass raw settled(s, s.items[from.count].e, given);
+            }
             Known:k = raw known_at(s, x.a, x.ty, given);
             if (k.fine) { pass raw number_of(s, k.v, x.ty, x.loc); }
             if (k.wide.i != 0i64) { pass k.wide; }

@@ -5,6 +5,8 @@
 
 Each line of PROGRAMS has one such thing. It's compiled as every version of C with -pedantic, and with all of -Wc90-c99-compat and its like. Where one of
 the two compilers has a warning, or an error, the other has to have one too, but for what's in DIFFERENT.
+
+Each line of tests/pedantic_lines.txt, where \\n starts a new one, is right or wrong C. With -pedantic-errors both have to take it or refuse it, but for those in TAKEN.
 """
 import os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -233,6 +235,30 @@ int a$b;
 TOGETHER = {"#define F(a) 1":1,"#if 1 == 1L && 0x7fffffffffffffff":1,"#if 0":2,"#if __has_include(<x.h>)":1,"int f(void) { // x":1}
 
 
+# Lines that only one of the two takes with -pedantic-errors.
+TAKEN = {
+    "int é;": "GCC knows no such letters in C89's names. npkcee takes them there, as Clang does",
+    "#pragma STDC FP_CONTRACT ON": "a file with nothing in it but this: to GCC it's empty",
+    "void v;": "GCC takes a variable that nothing can be in, and Clang doesn't either",
+    "int a[1 << 33 ? 1 : 2];": "npkcee and Clang tell of the shift",
+    "int a = (int) 1e20;": "it's too large for an int, and whoever writes a cast knows that",
+    "enum { A = 1 ? 2 : (3, 4) };": "C89 has no comma in a constant, not even where nobody works it out",
+    'int a = *"abc";': 'GCC takes `"abc"[1]` for a constant, and not this',
+    'int a = "a" == "b";': "nobody knows whether two strings are one, and GCC says no",
+}
+
+
+def lines_taken():
+    with open(os.path.dirname(os.path.abspath(__file__)) + "/pedantic_lines.txt") as f: lines = f.read().splitlines()
+    tries = [(l, m) for l in lines for m in ("c89", "c99", "c11", "c17", "c23")]
+    def takes(compiler, line, mode): return subprocess.run([compiler, "-std=" + mode, "-pedantic-errors", "-fsyntax-only", "-xc", "-"], input=line.replace("\\n", "\n") + "\n", capture_output=True, text=True).returncode == 0
+    def differ(t): return takes("gcc", *t) != takes(NPKCEE, *t)
+    with ThreadPoolExecutor(os.cpu_count()) as pool: wrong = [f"{l}  with -std={m}" for (l, m), d in zip(tries, pool.map(differ, tries)) if d and l not in TAKEN]
+    print("%d lines with -pedantic-errors in 5 ways: %d differ from GCC" % (len(lines), len(wrong)))
+    print("".join(f"    {w}\n" for w in wrong[:12]), end="")
+    return len(wrong)
+
+
 def programs():
     lines, out, i = PROGRAMS.split("\n"), [], 0
     while i < len(lines):
@@ -267,6 +293,7 @@ def main():
             bad += 1
             print(text.replace("\n", " | ")[:110] + "\n    " + "\n    ".join(wrong[:4]))
     print("%d small programs in %d ways: %d differ from GCC" % (len(chosen), len(MODES), bad))
+    if not sys.argv[1:]: bad += lines_taken()
     sys.exit(1 if bad else 0)
 
 

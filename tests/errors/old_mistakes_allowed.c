@@ -3,7 +3,7 @@
 void number(int);
 void calls(int (*)(int));
 int other(long);
-x;                                          //~ error SYN-015
+x;                                          //~ error SYN-015 warning SYN-015
 int bare(a, b);                             //~ warning SYN-095
 int *five = 5;                              //~ warning TYP-005
 int nothing(void) { return; }

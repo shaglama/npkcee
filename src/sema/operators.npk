@@ -44,6 +44,7 @@ pub func:yes_no = ExprId(Session->:s, bool:v, Loc:loc) never fails { pass raw in
 
 func:warn_of_shift = NIL(Session->:s, bool:negative, int64:bits, Loc:loc) never fails {
     if (s.aside > 0i64) { pass NIL; }
+    s.liberties += 1i64;
     pass raw warn_as(s, loc, is (negative) : " shift-count-negative " : " shift-count-overflow ", TYP + 11i64, `this shifts by a number that isn't from 0 to &{bits - 1i64}`);
 };
 
@@ -93,6 +94,7 @@ func:fold_integers = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:
     }
     // In 128 bits nothing up to 64 can overflow, so what doesn't fit went round.
     if (!uns && bits <= 64i64 && raw extended(r, bits, false) != r && s.aside == 0i64) {
+        s.liberties += 1i64;
         drop warn(s, loc, TYP + 12i64, `this is too large for "&{raw type_text(s, ty)}"`);
     }
     if (!uns && bits > 64i64 && (op == EOp.Add || op == EOp.Sub || op == EOp.Mul || op == EOp.Div)) { pass raw fold_wide(s, op, a, b, ty, loc); }
@@ -353,7 +355,8 @@ pub func:address = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
         drop err(s, loc, TYP + 396i64, "a number in a struct with the other storage order has no address: a pointer to it wouldn't say how its bytes are stored");
         pass raw bad_expr(s, loc);
     }
-    if (raw is_void(s, e.ty) && e.op != EOp.Deref) { drop warn(s, loc, TYP + 429i64, "this is \"void\", so there's nothing at its address"); }
+    // `extern const void end;` is something that has an address, and until C99 so was `*p`.
+    if (raw is_void(s, e.ty) && (e.ty.q & (Q_CONST | Q_VOLATILE)) == 0i64 && (e.op != EOp.Deref || s.opt.c89)) { drop warn(s, loc, TYP + 429i64, "this is \"void\", so there's nothing at its address"); }
     drop doubt_address(s, e.ty, loc);
     // Neither has a part of what's in a register.
     int64:whole = raw whole_of(s, x);
@@ -636,7 +639,10 @@ pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) nev
     QT:ty = NO_QT;
     if (raw is_number(s, p) && raw is_number(s, q)) { ty = raw common_type(s, is (y.i == 0i64) : c : a, b); }      // a Held one doesn't know what it was
     else if (raw is_arithmetic(s, p) && raw is_arithmetic(s, q)) { if (raw goes_with_complex(s, p, q)) { ty = raw complex_common(s, a, b); } }
-    else if (raw is_void(s, p) || raw is_void(s, q)) { ty = raw plain(T_VOID); }
+    else if (raw is_void(s, p) || raw is_void(s, q)) {
+        if (raw is_void(s, p) != raw is_void(s, q)) { drop tell_extension(s, loc, TYP + 453i64, "only GNU C lets one side of a `?:` be nothing and the other one something"); }
+        ty = raw plain(T_VOID);
+    }
     else if (raw is_record(s, p) && p.t.i == q.t.i) { ty = raw unqual(p); }
     else if (raw is_record(s, p) && raw is_record(s, q) && raw compatible(s, raw unqual(p), raw unqual(q))) { ty = raw unqual(p); b = raw as_twin(s, b, ty); }
     else if (raw is_vector(s, p) && raw is_vector(s, q) && raw size_of(s, p) == raw size_of(s, q)) { ty = raw unqual(p); b = raw vector_as(s, b, ty, loc); }

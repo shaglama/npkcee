@@ -537,6 +537,7 @@ pub struct:Session = {
     List<Filling>:fillings;     // calls of them in the function that's being lowered
     List<Loc>:told_order;       // in this expression, for sema/sequence.npk
     bool:only_named;            // a type's name is being read, and nothing is declared
+    bool:breaks_rule;           // what's told of now breaks one of the standard's rules: with -pedantic-errors it's an error
     int64:liberties;            // how often something was taken for a constant that C calls none, though its operands are
     int64:lists;                // how many lists of parameters are being read, one in another
     List<OddUse>:odd_uses;      // what an inline function has to do with things that are only this file's
@@ -621,7 +622,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, tail_wanted: false, in_list: false, switches: 0i64, loops: 0i64, breaks: 0i64,
         dops: raw list_init::<DOp>(32i64), pdecls: raw list_init::<DeclId>(64i64), sizes: raw list_init::<StmtId>(4i64), param_sizes: raw list_init::<StmtId>(4i64),
         passes_on: false, promises: raw list_init::<Promised>(4i64), packs: 0i64, pack_loc: NO_LOC, trees: raw list_init::<Tree>(16i64), copies: raw list_init::<TreeCopy>(16i64), known_args: raw list_init::<KnownArg>(16i64), copy_calls: raw list_init::<CopyCall>(8i64), copying: -1i64, asked_at: NO_LOC, limbs: raw list_init::<uint64>(8i64), base_cpu: 0i64, cpu_here: 0i64, lent: false, speed: 0i64, speed_before: raw list_init::<int64>(1i64), speed_ids: [ 0i64, 0i64 ], cpu_before: raw list_init::<int64>(2i64), cpu_ids: raw list_init::<int64>(24i64), judged_here: 0i64, asks_twice: false, enters_once: false, traces_here: false, traced: raw list_init::<int64>(1i64), graph: raw list_init::<string>(1i64), graph_has: raw list_init::<int64>(1i64), told_functions: raw list_init::<string>(1i64), cpu_groups: raw list_init::<int64>(2i64), jump_groups: raw list_init::<int64>(2i64), covered: raw list_init::<Covered>(4i64), notes: raw list_init::<uint8>(64i64), notes_file: raw list_init::<uint8>(64i64), tells: raw list_init::<Tell>(4i64), markers: 0i64,
-        fillers: raw list_init::<Filler>(64i64), fillings: raw list_init::<Filling>(8i64), told_order: raw list_init::<Loc>(4i64), only_named: false, liberties: 0i64, lists: 0i64, odd_uses: raw list_init::<OddUse>(1i64), told_there: raw list_init::<Loc>(4i64), told: raw list_init::<Loc>(4i64),
+        fillers: raw list_init::<Filler>(64i64), fillings: raw list_init::<Filling>(8i64), told_order: raw list_init::<Loc>(4i64), only_named: false, breaks_rule: false, liberties: 0i64, lists: 0i64, odd_uses: raw list_init::<OddUse>(1i64), told_there: raw list_init::<Loc>(4i64), told: raw list_init::<Loc>(4i64),
         bytes: raw list_init::<uint8>(4096i64), strs: raw list_init::<StrLit>(64i64), inits: raw list_init::<Init>(64i64),
         relocs: raw list_init::<Reloc>(64i64), globals: raw list_init::<DeclId>(256i64), unnamed: 0i64,
         file_asm: raw list_init::<SymId>(4i64), library: raw list_init::<Library>(64i64), va_tag: NO_TYPE,
