@@ -360,7 +360,7 @@ pub func:own_align = int64(Session->:s, QT:ty) never fails {
     while (raw is_array(s, e)) unbounded { e = raw elem_of(s, e); }             // a type has only so many levels
     if (s.opt.double_eight) { pass n; }
     if (raw is_vector(s, e)) { pass is (raw vector_held_as(s, e) == HeldAs.Number) : 4i64 : n; }
-    if (!(raw is_record(s, e))) { pass n; }
+    if (!(raw is_record(s, e)) || raw has_q(e, Q_ATOMIC)) { pass n; }
     Record:r = s.records[(raw desc(s, e)).rec.i];
     pass is (r.held_as == HeldAs.Number && !r.asks) : 4i64 : n;
 };

@@ -75,11 +75,11 @@ def program(r, count, ms):
 
 
 BASE = """long long|double|_Complex double|_Complex float|_Complex long long|_Complex int|v8|v16|vs8|vl8|vf8|vf4|vs4|_Atomic long long|_Atomic double|ll4|ll8|ll16|d8|char|int|short|__float128|_Decimal64
-long double|void *|_Atomic int|_BitInt(40)|char3|enum big|aligned""".replace("\n", "|").split("|")
+long double|void *|_Atomic int|_BitInt(40)|char3|enum big|aligned|whole|_Atomic v8|_Atomic _BitInt(40)""".replace("\n", "|").split("|")
 NAMED = """typedef int v8 __attribute__((vector_size(8))); typedef int v16 __attribute__((vector_size(16))); typedef short vs8 __attribute__((vector_size(8))); typedef long long vl8 __attribute__((vector_size(8)));
 typedef float vf8 __attribute__((vector_size(8))); typedef float vf4 __attribute__((vector_size(4))); typedef short vs4 __attribute__((vector_size(4))); typedef char char3[3]; enum big { B = 1LL << 40 };
 typedef long long ll4 __attribute__((aligned(4))); typedef long long ll8 __attribute__((aligned(8))); typedef long long ll16 __attribute__((aligned(16))); typedef double d8 __attribute__((aligned(8)));
-typedef struct { long long x; } __attribute__((aligned(8))) aligned;"""
+typedef struct { long long x; } __attribute__((aligned(8))) aligned; typedef _Atomic struct { int a, b; } whole;"""
 
 
 def inside(r, count, ms):
