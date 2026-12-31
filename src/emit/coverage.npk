@@ -73,7 +73,7 @@ func:edge_to = int64(Session->:s, int64:to) never fails {
     i.loc = s.cir.here;
     i.scope = s.cir.scope;
     drop list_push(@s.cir.ins, i);
-    drop list_push(@s.cir.blocks, Block{ first: first, stop: first + 1i64, placed: true, reached: true, taken: false });
+    drop list_push(@s.cir.blocks, Block{ first: first, stop: first + 1i64, placed: true, reached: true, taken: false, reach: s.cir.blocks[to].reach });
     drop list_push(@s.cir.order, s.cir.blocks.count - 1i64);
     pass s.cir.blocks.count - 1i64;
 };

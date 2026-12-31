@@ -730,7 +730,7 @@ func:chosen = int64(Session->:s, Expr:x) never fails {
     bool:none = raw is_void(s, x.ty);
     if (m == M_NONE) { m = M_PTR; }
     int64:slot = is (none) : 0i64 : raw scratch(s, m);
-    int64:align = is (none) : 1i64 : (is (raw m_bytes(m) > 16i64) : 16i64 : raw m_bytes(m));
+    int64:align = is (none) : 1i64 : raw even_m(m);
     int64:yes = raw new_block(s);
     int64:no = raw new_block(s);
     int64:done = raw new_block(s);

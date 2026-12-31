@@ -33,7 +33,7 @@ use "./ways.npk".*;
 
 func:fresh_code = NIL(Session->:s) never fails {
     drop list_clear(@s.cir.ins); drop list_push(@s.cir.ins, BLANK_INS);
-    drop list_clear(@s.cir.blocks); drop list_push(@s.cir.blocks, Block{ first: 0i64, stop: 0i64, placed: false, reached: false, taken: false });
+    drop list_clear(@s.cir.blocks); drop list_push(@s.cir.blocks, Block{ first: 0i64, stop: 0i64, placed: false, reached: false, taken: false, reach: 0i64 });
     drop list_clear(@s.cir.slots); drop list_push(@s.cir.slots, Slot{ size: 0i64, align: 1i64, ty: 0i64, decl: 0i64 });
     drop list_clear(@s.cir.args); drop list_clear(@s.cir.params); drop list_clear(@s.cir.arms); drop list_clear(@s.cir.texts);
     drop list_clear(@s.cir.order); drop list_clear(@s.cir.leaves);

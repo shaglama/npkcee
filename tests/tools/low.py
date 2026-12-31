@@ -5,6 +5,8 @@ environment variable NPKCEE_ROOT32 is the path of that folder.
 """
 import os, subprocess, tempfile
 
+if os.environ.get("NPKCEE_ROOT32"): os.environ["LD_LIBRARY_PATH"] = os.environ["NPKCEE_ROOT32"] + "/usr/lib32"        # for libatomic; a program for 64 bits takes nothing from there
+
 
 def words():
     root = os.environ.get("NPKCEE_ROOT32", "")

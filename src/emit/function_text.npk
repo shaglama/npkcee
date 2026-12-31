@@ -21,6 +21,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../driver/machine.npk".*;
 use "../driver/sanitizers.npk".*;
+use "../lower/ways.npk".goes_to;
 use "../sema/softfloat.npk".*;
 use "../sema/type_keys.npk".*;
 use "../sema/types.npk".*;
@@ -477,7 +478,7 @@ func:end_text = string(Session->:s, Ins:x) never fails {
             drop put_code(s, `indirectbr ptr &{raw operand(s, x.a)}, [`);
             bool:first = true;
             for (int64:i in 1i64...s.cir.blocks.count) {
-                if (!s.cir.blocks[i].taken || !s.cir.blocks[i].reached) { continue; }
+                if (!s.cir.blocks[i].reached || !(raw goes_to(s, x.n, i))) { continue; }
                 drop put_code(s, (is (first) : "" : ", ") + `label %b&{i}`);
                 first = false;
             }
@@ -568,7 +569,7 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         (IOp.Alloca) { t = `alloca i8, &{raw typed(s, x.a)}, align &{x.n}`; },
         (IOp.Judge) { pass raw put_code(s, raw judge_text(s, n, x, s.judged_here)); },
         (IOp.StackSave) { t = "call ptr @llvm.stacksave.p0()"; },
-        (IOp.StackRestore) { t = `call void @llvm.stackrestore.p0(&{raw typed(s, x.a)})`; },
+        (IOp.StackRestore) { if (s.opt.optimize) { drop put_code(s, STAYS); } t = `call void @llvm.stackrestore.p0(&{raw typed(s, x.a)})`; },
         (IOp.Add, IOp.Sub, IOp.Mul) { t = `&{raw two_name(x.op)} &{is (x.wraps) : "" : "nsw "}&{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
         (IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr) {
             t = `&{raw two_name(x.op)} &{raw typed(s, x.a)}, &{raw operand(s, x.b)}`;
@@ -628,6 +629,8 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
                 drop put_code(s, `  %r&{n}.1 = insertvalue &{both} %r&{n}.0, &{raw typed(s, x.b)}, 1` + "\n");
                 pass raw put_code(s, `  ret &{both} %r&{n}.1` + "\n");
             }
+            // When it's put in place somewhere, LLVM gives the stack back there.
+            if (s.cir.grows && s.opt.optimize && x.n == 0i64) { drop put_code(s, STAYS); }
             drop put_code(s, "  ");
             made = "";
             t = raw end_text(s, x);
@@ -780,6 +783,11 @@ func:mark_lines = NIL(Session->:s, int64:from, string:words) never fails {
     pass NIL;
 };
 
+// What's read from an array of variable length is read before its place on the stack is given back. LLVM's code generator doesn't look at that, and
+// moves such a read past it when that saves a register, to where another array is in the place. This tells it to stay, and makes no code. (A `fence`
+// of this thread doesn't: its pass "machine-sink" asks whether something writes.)
+fixed string:STAYS = "  call void asm sideeffect \"\", \"~{memory}\"()\n";
+
 func:grows = bool(Session->:s) never fails {
     for (int64:i in 0i64...s.cir.ins.count) { if (s.cir.ins[i].op == IOp.Alloca) { pass true; } }
     pass false;
@@ -803,6 +811,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     string:counts = is (counters > 0i64 && s.opt.counts_to.len > 0i64) : raw counters_name(s, f.i) : "";
     int64:at = s.code.count;
     int64:first = s.refs.count;
+    s.cir.grows = raw grows(s);
     s.traces_here = s.opt.watched_once && !d.unwatched && !d.naked && !(raw is_left_out(s, d));
     drop put_code(s, `&{raw return_words(s, d)}&{raw ext_name(s.cir.ret_ext)}&{raw pair_name(s.cir.ret, s.cir.ret2)} &{raw body_name(s, f.i)}(`);
     bool:some = false;
@@ -883,7 +892,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
         }
         r -= 1i64;
     }
-    drop list_push(@s.bodies, Body{ at: at, len: s.code.count - at, notes: notes, notes_len: s.dbg.own.count - notes, first: first, count: s.refs.count - first, decl: f.i, covered: covered, grows: raw grows(s) });
+    drop list_push(@s.bodies, Body{ at: at, len: s.code.count - at, notes: notes, notes_len: s.dbg.own.count - notes, first: first, count: s.refs.count - first, decl: f.i, covered: covered, grows: s.cir.grows });
     s.decls[f.i].body = s.bodies.count - 1i64;
     pass NIL;
 };

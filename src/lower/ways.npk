@@ -87,6 +87,22 @@ pub func:tell_of_strays = NIL(Session->:s) never fails {
 
 // --- variables without a value ---------------------------------------------------------------------------------
 
+// Can the `goto *` that's in the reach `from` go to the block `b`? Not to one in a `({ })` that it isn't in itself: with that way LLVM would find a
+// value missing that was worked out on the way to there.
+pub func:goes_to = bool(Session->:s, int64:from, int64:b) never fails {
+    if (!s.cir.blocks[b].taken) { pass false; }
+    int64:to = s.cir.blocks[b].reach;
+    while (to != 0i64) decreases to {
+        if (s.reaches[to].in_expression) {
+            int64:r = from;
+            while (r != to && r != 0i64) decreases r { r = s.reaches[r].outer; }
+            if (r != to) { pass false; }
+        }
+        to = s.reaches[to].outer;
+    }
+    pass true;
+};
+
 // The blocks after `b`, onto the list.
 pub func:successors = NIL(Session->:s, int64:b, List<int64>->:to) never fails {
     if (s.cir.blocks[b].stop == 0i64) { pass NIL; }
@@ -99,7 +115,7 @@ pub func:successors = NIL(Session->:s, int64:b, List<int64>->:to) never fails {
         for (int64:i in 0i64..(s.cir.arms[from].low =>! int64)) { drop list_push(to, s.cir.arms[from + i].block); }
     }
     if (e.op == IOp.Switch) { for (int64:i in 0i64...e.count) { drop list_push(to, s.cir.arms[e.n + i].block); } }
-    if (e.op == IOp.IndirectBr) { for (int64:i in 1i64...s.cir.blocks.count) { if (s.cir.blocks[i].taken) { drop list_push(to, i); } } }
+    if (e.op == IOp.IndirectBr) { for (int64:i in 1i64...s.cir.blocks.count) { if (raw goes_to(s, e.n, i)) { drop list_push(to, i); } } }
     pass NIL;
 };
 

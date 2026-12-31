@@ -106,6 +106,8 @@ step "what variables hold, against Clang" tests/data.py $(pick 200 5000)
 if python3 -c "import z3" 2> /dev/null; then step "proofs, for all values" tests/proofs.py $(pick operators "operators bits floats"); else echo "== no proofs without z3's Python package"; fi
 step "random programs" tests/random_c.py $(pick 100 3000)
 step "random structs, unions and arrays, against Clang and GCC" tests/shapes.py $(pick 60 2000)
+step "the rarer parts of C inside each other, against GCC and Clang" tests/together.py $(pick 150 3000)
+step "the same with -m32" tests/together.py $(pick 80 1500) 1 low
 step "designators, against Clang and GCC" tests/designators.py $(pick 200 5000)
 step "large tables, against GCC and Clang" tests/tables.py $(pick 60 2000)
 step "what time it is, in time zones and by rules, against the C library" tests/clock.py $(pick 300 9999)
