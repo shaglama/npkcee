@@ -438,8 +438,8 @@ pub func:length_line = string(Session->:s, int64:d, int64:slot, int64:function) 
     pass "";
 };
 
-// The words after a variable that isn't on the stack.
-pub func:lasting_words = string(Session->:s, int64:d) never fails {
+// A variable that isn't on the stack.
+pub func:lasting_node = int64(Session->:s, int64:d) never fails {
     Decl:v = s.decls[d];
     s.dbg.for_all = true;
     int64:ty = raw written_node(s, v.written, v.ty);
@@ -451,7 +451,7 @@ pub func:lasting_words = string(Session->:s, int64:d) never fails {
     drop shared(s, m, `distinct !DIGlobalVariable(&{raw name_word(s, v.name)}scope: !&{scope}&{raw at_words(s, v.loc)}, type: &{raw node(ty)}, isLocal: &{local}, isDefinition: true)`);
     drop shared(s, n, `!DIGlobalVariableExpression(var: !&{m}, expr: !DIExpression())`);
     drop list_push(@s.dbg.variables, n);
-    pass `, !dbg !&{n}`;
+    pass n;
 };
 
 // At the end: what the rest hangs from.

@@ -1,0 +1,554 @@
+// Clang's built-in functions that GCC doesn't have: for every element of a vector, for what a vector's elements are together, for turning bits
+// round, for addresses that have to be a multiple of something, for atomic work, and others.
+
+mod:clang_builtins;
+
+use "../contracts/builtin_list.npk".*;
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/operators.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+use "./builtins.npk".*;
+use "./declarator.npk".*;
+use "./expression.npk".*;
+use "./scope.npk".*;
+use "./strings.npk".*;
+use "./tokens.npk".*;
+
+// __builtin_elementwise_...: how many it's given, and what LLVM calls that for whole numbers and for others, or nothing where it isn't for those.
+// Instead of the * there's an s for numbers with a sign, and a u for those without. `abs` is for those with one.
+fixed string[33]:EACH = [ "abs", "add_sat", "sub_sat", "bitreverse", "popcount", "max", "min", "maximum", "minimum", "copysign", "fmod", "pow", "atan2", "fma",
+    "acos", "asin", "atan", "canonicalize", "ceil", "cos", "cosh", "exp", "exp2", "floor", "log", "log10", "log2", "nearbyint", "rint", "round", "roundeven", "sin", "sinh" ];
+fixed int64[33]:TAKES = [ 1i64, 2i64, 2i64, 1i64, 1i64, 2i64, 2i64, 2i64, 2i64, 2i64, 2i64, 2i64, 2i64, 3i64,
+    1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64 ];
+fixed string[33]:FOR_WHOLE = [ "abs", "*add.sat", "*sub.sat", "bitreverse", "ctpop", "*max", "*min", "", "", "", "", "", "", "",
+    "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "" ];
+fixed string[33]:FOR_REAL = [ "fabs", "", "", "", "", "maxnum", "minnum", "maximum", "minimum", "copysign", "frem", "pow", "atan2", "fma",
+    "acos", "asin", "atan", "canonicalize", "ceil", "cos", "cosh", "exp", "exp2", "floor", "log", "log10", "log2", "nearbyint", "rint", "round", "roundeven", "sin", "sinh" ];
+fixed string[4]:MORE_EACH = [ "sqrt", "tan", "tanh", "trunc" ];             // of one number that isn't whole, under the same name
+
+// __builtin_reduce_...
+fixed string[9]:ALL = [ "add", "mul", "and", "or", "xor", "max", "min", "maximum", "minimum" ];
+fixed string[9]:ALL_WHOLE = [ "add", "mul", "and", "or", "xor", "*max", "*min", "", "" ];
+fixed string[9]:ALL_REAL = [ "", "", "", "", "", "fmax", "fmin", "fmaximum", "fminimum" ];
+
+// The rest, after __builtin_.
+fixed string[52]:PLAIN = [ "rotateleft8", "rotateleft16", "rotateleft32", "rotateleft64", "rotateright8", "rotateright16", "rotateright32", "rotateright64",
+    "bitreverse8", "bitreverse16", "bitreverse32", "bitreverse64", "align_up", "align_down", "is_aligned", "readcyclecounter", "readsteadycounter", "unpredictable", "addressof", "launder",
+    "bit_cast", "vectorelements", "preserve_access_index", "canonicalize", "canonicalizef", "canonicalizel", "canonicalizef16", "isfpclass", "nondeterministic_value", "flt_rounds",
+    "set_flt_rounds", "memcpy_inline", "memset_inline", "char_memchr", "COLUMN", "FILE_NAME", "assume_separate_storage", "alloca_uninitialized", "alloca_with_align_uninitialized",
+    "allow_runtime_check", "annotation", "clzs", "ctzs", "function_start", "nontemporal_load", "nontemporal_store", "verbose_trap", "dump_struct", "stdarg_start", "addcb", "subcb", "addcs" ];
+fixed string[31]:WHOLE_NAMES = [ "__arithmetic_fence", "__atomic_fetch_max", "__atomic_fetch_min", "__atomic_max_fetch", "__atomic_min_fetch", "__sync_swap", "__sync_fetch_and_max",
+    "__sync_fetch_and_min", "__sync_fetch_and_umax", "__sync_fetch_and_umin", "__c11_atomic_init", "__c11_atomic_load", "__c11_atomic_store", "__c11_atomic_exchange",
+    "__c11_atomic_compare_exchange_strong", "__c11_atomic_compare_exchange_weak", "__c11_atomic_fetch_add", "__c11_atomic_fetch_sub", "__c11_atomic_fetch_and", "__c11_atomic_fetch_or",
+    "__c11_atomic_fetch_xor", "__c11_atomic_fetch_nand", "__c11_atomic_fetch_max", "__c11_atomic_fetch_min", "__c11_atomic_thread_fence", "__c11_atomic_signal_fence",
+    "__c11_atomic_is_lock_free", "__builtin_subcs", "__builtin_elementwise_", "__builtin_reduce_", "" ];
+
+func:mine = NIL(Session->:s, string:name) never fails {
+    SymId:sym = raw intern(s, name);
+    s.syms[sym.i].builtin = Builtin.Clangs;
+    pass NIL;
+};
+
+pub func:fill_clangs = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...33i64) { drop mine(s, "__builtin_elementwise_" + EACH[i]); }
+    for (int64:i in 0i64...4i64) { drop mine(s, "__builtin_elementwise_" + MORE_EACH[i]); }
+    for (int64:i in 0i64...9i64) { drop mine(s, "__builtin_reduce_" + ALL[i]); }
+    for (int64:i in 0i64...52i64) { drop mine(s, "__builtin_" + PLAIN[i]); }
+    for (int64:i in 0i64...28i64) { drop mine(s, WHOLE_NAMES[i] + ""); }
+    string[5]:sizes = [ "1", "2", "4", "8", "16" ];
+    for (int64:i in 0i64...5i64) { drop mine(s, "__sync_swap_" + sizes[i]); }
+    pass NIL;
+};
+
+func:after = string(string:text, int64:n) never fails { pass (string_slice(text, n, text.len) ?| "") + ""; };
+func:starts_with = bool(string:text, string:how) never fails { pass text.len >= how.len && raw (string_slice(text, 0i64, how.len) ?| "").eq(how); };
+
+// A call of LLVM's function `word`, with an s or a u for its *.
+func:by_name = ExprId(Session->:s, string:word, QT:elem, List<ExprId>->:args, QT:ty, Loc:loc) never fails {
+    string:all = "";
+    for (int64:i in 0i64...word.len) {
+        if (word.ptr[i] == 42u8) { all = all + (is (raw is_unsigned(s, elem)) : "u" : "s"); }
+        else { all = all + (string_slice(word, i, i + 1i64) ?| ""); }
+    }
+    ExprId:e = raw call_builtin(s, Builtin.Named, args, ty, ty.t, loc);
+    SymId:which = raw intern(s, all);
+    s.exprs[e.i].v = which.i =>! uint128;
+    pass e;
+};
+
+func:one_argument = List<ExprId>(ExprId:e) never fails {
+    List<ExprId>:list = raw list_init::<ExprId>(4i64);
+    drop list_push(@list, e);
+    pass list;
+};
+
+// The value of `e`, for more than one use. What puts it aside goes in front of `first`, if it has to be put aside.
+func:held = ExprId(Session->:s, ExprId:e, ExprId->:first, Loc:loc) never fails {
+    if (raw is_constant(s, e)) { pass e; }
+    QT:ty = raw unqual(raw type_of(s, e));
+    DeclId:keeper = raw hidden_variable(s, ty, loc);
+    ExprId:set = raw assign(s, raw variable(s, keeper, loc), e, loc);
+    <-first = is ((<-first).i == 0i64) : set : raw comma(s, <-first, set, loc);
+    pass raw value_of(s, raw variable(s, keeper, loc));
+};
+
+func:behind = ExprId(Session->:s, ExprId:first, ExprId:e, Loc:loc) never fails { pass is (first.i == 0i64) : e : raw comma(s, first, e, loc); };
+
+func:void_of = ExprId(Session->:s, ExprId:e) never fails { pass raw cast_to(s, e, raw plain(T_VOID)); };
+
+func:refused = ExprId(Session->:s, SymId:name, ExprId:e, string:want) {
+    drop err(s, s.exprs[e.i].loc, TYP + 450i64, `"&{raw name_of(s, name)}" is for &{want}, and not for a "&{raw type_text(s, raw type_of(s, e))}"`);
+    fail BadArguments;
+};
+
+// --- vectors --------------------------------------------------------------------------------------------------------
+
+// `n` bits of `v` the other way round.
+func:reversed = uint128(uint128:v, int64:n) pure never fails {
+    uint128:r = 0u128;
+    for (int64:i in 0i64...n) { r = r | (((v >> (i =>! uint128)) & 1u128) << ((n - 1i64 - i) =>! uint128)); }
+    pass r;
+};
+
+// What comes out, where the numbers are known. A none if that isn't worked out here.
+func:known_now = ExprId(Session->:s, string:word, List<ExprId>->:args, QT:ty, Loc:loc) never fails {
+    int64:bits = raw bits_of(s, ty);
+    if (bits > 64i64) { pass NO_EXPR; }
+    for (int64:i in 0i64...args.count) { if (!(raw is_int(s, (<-args)[i]))) { pass NO_EXPR; } }
+    bool:uns = raw is_unsigned(s, ty);
+    int128:a = s.exprs[(<-args)[0i64].i].v =>! int128;
+    int128:b = is (args.count > 1i64) : s.exprs[(<-args)[1i64].i].v =>! int128 : 0i128;
+    int128:most = ((1u128 << ((is (uns) : bits : bits - 1i64) =>! uint128)) - 1u128) =>! int128;
+    int128:least = is (uns) : 0i128 : 0i128 - most - 1i128;
+    int128:r = 0i128;
+    if (raw word.eq("abs")) { r = is (a < 0i128) : 0i128 - a : a; }
+    else if (raw word.eq("max")) { r = is (a > b) : a : b; }
+    else if (raw word.eq("min")) { r = is (a < b) : a : b; }
+    else if (raw word.eq("add_sat") || raw word.eq("sub_sat")) {
+        r = is (raw word.eq("add_sat")) : a + b : a - b;
+        r = is (r > most) : most : (is (r < least) : least : r);
+    }
+    else if (raw word.eq("bitreverse")) { r = (raw reversed(a =>! uint128, bits)) =>! int128; }
+    else if (raw word.eq("popcount")) { for (int64:i in 0i64...bits) { if (((a =>! uint128) >> (i =>! uint128) & 1u128) != 0u128) { r += 1i128; } } }
+    else { pass NO_EXPR; }
+    pass raw int_expr(s, raw extended(r =>! uint128, bits, uns), ty, loc);
+};
+
+func:each = ExprId(Session->:s, SymId:name, string:word, List<ExprId>->:args, Loc:loc) {
+    int64:which = -1i64;
+    for (int64:i in 0i64...33i64) { if (raw word.eq(EACH[i])) { which = i; } }
+    int64:count = is (which < 0i64) : 1i64 : TAKES[which];
+    relay count_args(s, args, count, count, loc);
+    QT:ty = raw unqual(raw type_of(s, (<-args)[0i64]));
+    if (!(raw is_vector(s, ty))) {
+        // One number is like a vector of one, but that it's what it is in a sum.
+        for (int64:i in 0i64...count) {
+            if (!(raw is_integer(s, raw type_of(s, (<-args)[i]))) && !(raw is_float(s, raw type_of(s, (<-args)[i])))) { pass relay refused(s, name, (<-args)[i], "numbers and vectors of them"); }
+            (<-args)[i] = raw promoted(s, (<-args)[i]);
+        }
+        ty = raw unqual(raw type_of(s, (<-args)[0i64]));
+        for (int64:i in 1i64...count) { ty = raw joined_type(s, ty, raw unqual(raw type_of(s, (<-args)[i]))); }
+        for (int64:i in 0i64...count) { drop converted(s, args, i, ty); }
+    }
+    else {
+        for (int64:i in 1i64...count) {
+            QT:other = raw unqual(raw type_of(s, (<-args)[i]));
+            if (raw same(other, ty)) { continue; }
+            drop err(s, loc, TYP + 450i64, `"&{raw name_of(s, name)}" takes &{count} of one type, and not a "&{raw type_text(s, ty)}" and a "&{raw type_text(s, other)}"`);
+            fail BadArguments;
+        }
+    }
+    QT:elem = is (raw is_vector(s, ty)) : raw elem_of(s, ty) : ty;
+    bool:real = raw is_float(s, elem) && !(raw is_decimal(s, elem));
+    string:mine = is (which < 0i64) : (is (real) : word + "" : "") : (is (real) : FOR_REAL[which] + "" : (is (raw is_integer(s, elem)) : FOR_WHOLE[which] + "" : ""));
+    if (mine.len == 0i64 || raw word.eq("abs") && !real && raw is_unsigned(s, elem)) {
+        pass relay refused(s, name, (<-args)[0i64], is (real) : "whole numbers" : (is (raw word.eq("abs")) : "numbers with a sign" : "floating-point numbers"));
+    }
+    if (!real && !(raw is_vector(s, ty))) {
+        ExprId:now = raw known_now(s, word, args, ty, loc);
+        if (now.i != 0i64) { pass now; }
+    }
+    pass raw by_name(s, mine, elem, args, ty, loc);
+};
+
+func:together = ExprId(Session->:s, SymId:name, string:word, List<ExprId>->:args, Loc:loc) {
+    relay count_args(s, args, 1i64, 1i64, loc);
+    QT:ty = raw unqual(raw type_of(s, (<-args)[0i64]));
+    if (!(raw is_vector(s, ty))) { pass relay refused(s, name, (<-args)[0i64], "vectors"); }
+    QT:elem = raw unqual(raw elem_of(s, ty));
+    bool:real = raw is_float(s, elem);
+    string:mine = "";
+    for (int64:i in 0i64...9i64) { if (raw word.eq(ALL[i])) { mine = is (real) : ALL_REAL[i] + "" : ALL_WHOLE[i] + ""; } }
+    if (mine.len == 0i64) { pass relay refused(s, name, (<-args)[0i64], is (real) : "vectors of whole numbers" : "vectors of floating-point numbers"); }
+    pass raw by_name(s, "vector.reduce." + mine, elem, args, elem, loc);
+};
+
+// --- addresses and whole numbers ------------------------------------------------------------------------------------
+
+// align_up(X, N), align_down(X, N) and is_aligned(X, N), of a pointer or a whole number.
+func:to_multiple = ExprId(Session->:s, SymId:name, string:word, List<ExprId>->:args, Loc:loc) {
+    relay count_args(s, args, 2i64, 2i64, loc);
+    ExprId:x = (<-args)[0i64];
+    ExprId:n = (<-args)[1i64];
+    QT:ty = raw unqual(raw type_of(s, x));
+    bool:pointer = raw is_pointer(s, ty);
+    if (!pointer && (!(raw is_integer(s, ty)) || raw number_kind(s, ty) == TKind.Bool || raw kind_of(s, ty) == TKind.Enum)) { pass relay refused(s, name, x, "pointers and whole numbers"); }
+    if (!(raw is_integer(s, raw type_of(s, n)))) { pass relay refused(s, name, n, "a power of 2"); }
+    QT:whole = raw plain(is (raw size_of(s, ty) > 8i64) : T_UINT128 : raw t_u64(s));
+    if (raw is_int(s, n)) {
+        uint128:by = s.exprs[n.i].v;
+        if ((by =>! int128) < 1i128 || (by & (by - 1u128)) != 0u128) { drop err(s, s.exprs[n.i].loc, TYP + 450i64, `"&{raw name_of(s, name)}" is for a power of 2, and this isn't one`); fail BadArguments; }
+    }
+    ExprId:first = NO_EXPR;
+    x = raw held(s, x, @first, loc);
+    n = raw held(s, raw cast_to(s, n, whole), @first, loc);
+    ExprId:mask = raw binary(s, EOp.Sub, n, raw int_of(s, 1i64, T_INT, loc), loc);
+    ExprId:v = raw cast_to(s, x, whole);
+    if (raw word.eq("is_aligned")) {
+        pass raw behind(s, first, raw cast_to(s, raw binary(s, EOp.Eq, raw binary(s, EOp.BitAnd, v, mask, loc), raw int_of(s, 0i64, T_INT, loc), loc), raw plain(T_BOOL)), loc);
+    }
+    bool:up = raw word.eq("align_up");
+    if (!pointer) {
+        if (up) { v = raw binary(s, EOp.Add, v, mask, loc); }
+        pass raw behind(s, first, raw cast_to(s, raw binary(s, EOp.BitAnd, v, raw inverted(s, mask, loc), loc), ty), loc);
+    }
+    ExprId:bytes = raw cast_to(s, x, raw pointer_to(s, raw plain(T_CHAR)));
+    if (up) { v = raw minus(s, v, loc); }
+    ExprId:far = raw binary(s, EOp.BitAnd, v, mask, loc);
+    pass raw behind(s, first, raw cast_to(s, raw binary(s, is (up) : EOp.Add : EOp.Sub, bytes, far, loc), ty), loc);
+};
+
+// --- atomic work ----------------------------------------------------------------------------------------------------
+
+func:order = ExprId(Session->:s, Loc:loc) never fails { pass raw int_of(s, 5i64, T_INT, loc); };             // __ATOMIC_SEQ_CST
+
+// Clang's are on what's _Atomic. A struct goes by way of a variable, and so does what the processor has no step for.
+func:atomic_one = ExprId(Session->:s, SymId:name, string:word, List<ExprId>->:args, Loc:loc) {
+    if (raw word.eq("thread_fence")) { pass relay built(s, Builtin.AtomicThreadFence, name, args, loc); }
+    if (raw word.eq("signal_fence")) { pass relay built(s, Builtin.AtomicSignalFence, name, args, loc); }
+    if (raw word.eq("is_lock_free")) {
+        relay count_args(s, args, 1i64, 1i64, loc);
+        drop list_push(args, raw int_of(s, 0i64, T_INT, loc));
+        pass relay built(s, Builtin.AtomicLockFree, name, args, loc);
+    }
+    int64:count = is (raw word.eq("load") || raw word.eq("init")) : 2i64 : (is (raw starts_with(word, "compare")) : 5i64 : 3i64);
+    relay count_args(s, args, count, count, loc);
+    QT:to = raw type_of(s, (<-args)[0i64]);
+    if (!(raw is_pointer(s, to)) || !(raw has_q(raw elem_of(s, to), Q_ATOMIC))) { pass relay refused(s, name, (<-args)[0i64], "a pointer to something _Atomic"); }
+    QT:ty = raw unqual(raw elem_of(s, to));
+    int64:size = is (raw is_complete(s, ty)) : raw size_of(s, ty) : 0i64;
+    bool:simple = raw is_scalar(s, ty) && (size == 1i64 || size == 2i64 || size == 4i64 || size == 8i64 || size == 16i64);
+    if (raw word.eq("init")) { drop list_push(args, raw int_of(s, 0i64, T_INT, loc)); }
+    if (raw starts_with(word, "compare")) {
+        ExprId:weak = raw int_of(s, is (raw word.eq("compare_exchange_weak")) : 1i64 : 0i64, T_INT, loc);
+        List<ExprId>:six = raw list_init::<ExprId>(6i64);
+        for (int64:i in 0i64...3i64) { drop list_push(@six, (<-args)[i]); }
+        drop list_push(@six, weak);
+        for (int64:i in 3i64...5i64) { drop list_push(@six, (<-args)[i]); }
+        if (simple) { pass relay built(s, Builtin.AtomicCasN, name, @six, loc); }
+        ExprId:first = NO_EXPR;
+        six[2i64] = raw address(s, raw put_aside(s, raw assign_to(s, six[2i64], ty, "argument 3"), ty, @first, loc), loc);
+        pass raw behind(s, first, relay built(s, Builtin.AtomicCas, name, @six, loc), loc);
+    }
+    if (raw starts_with(word, "fetch_")) {
+        string[8]:does = [ "add", "sub", "and", "or", "xor", "nand", "max", "min" ];
+        Builtin[8]:by = [ Builtin.AtomicFetchAdd, Builtin.AtomicFetchSub, Builtin.AtomicFetchAnd, Builtin.AtomicFetchOr, Builtin.AtomicFetchXor, Builtin.AtomicFetchNand, Builtin.AtomicFetchMax, Builtin.AtomicFetchMin ];
+        // A pointer goes on by whole things, as in a sum.
+        if (raw is_pointer(s, ty) && (raw word.eq("fetch_add") || raw word.eq("fetch_sub")) && raw is_complete(s, raw elem_of(s, ty))) {
+            (<-args)[1i64] = raw binary(s, EOp.Mul, raw cast_to(s, (<-args)[1i64], raw plain(raw t_64(s))), raw int_of(s, raw size_of(s, raw elem_of(s, ty)), raw t_64(s), loc), loc);
+        }
+        for (int64:i in 0i64...8i64) { if (raw (raw after(word, 6i64)).eq(does[i])) { pass relay built(s, by[i], name, args, loc); } }
+    }
+    bool:load = raw word.eq("load");
+    bool:swap = raw word.eq("exchange");
+    if (simple) { pass relay built(s, is (load) : Builtin.AtomicLoadN : (is (swap) : Builtin.AtomicExchangeN : Builtin.AtomicStoreN), name, args, loc); }
+    ExprId:first = NO_EXPR;
+    List<ExprId>:list = raw one_argument((<-args)[0i64]);
+    if (!load) { drop list_push(@list, raw address(s, raw put_aside(s, raw assign_to(s, (<-args)[1i64], ty, "argument 2"), ty, @first, loc), loc)); }
+    DeclId:was = raw hidden_variable(s, ty, loc);
+    if (load || swap) { drop list_push(@list, raw address(s, raw variable(s, was, loc), loc)); }
+    drop list_push(@list, (<-args)[args.count - 1i64]);
+    ExprId:done = raw behind(s, first, relay built(s, is (load) : Builtin.AtomicLoad : (is (swap) : Builtin.AtomicExchange : Builtin.AtomicStore), name, @list, loc), loc);
+    pass is (load || swap) : raw comma(s, done, raw value_of(s, raw variable(s, was, loc)), loc) : done;
+};
+
+// A variable with `e` in it.
+func:put_aside = ExprId(Session->:s, ExprId:e, QT:ty, ExprId->:first, Loc:loc) never fails {
+    DeclId:keeper = raw hidden_variable(s, ty, loc);
+    ExprId:set = raw assign(s, raw variable(s, keeper, loc), e, loc);
+    <-first = is ((<-first).i == 0i64) : set : raw comma(s, <-first, set, loc);
+    pass raw variable(s, keeper, loc);
+};
+
+// --- a struct, written out ------------------------------------------------------------------------------------------
+
+struct:Dump = { ExprId:callee; int64:first_arg; int64:args; ExprId:all; Loc:loc; };
+
+func:text_value = ExprId(Session->:s, string:t, Loc:loc) never fails {
+    int64:at = s.bytes.count;
+    for (int64:i in 0i64...t.len) { drop list_push(@s.bytes, t.ptr[i]); }
+    drop list_push(@s.bytes, 0u8);
+    pass raw value_of(s, raw string_expr(s, StrLit{ at: at, len: t.len + 1i64, width: 1i64, used: false }, QT{ t: T_CHAR, q: Q_CONST }, loc));
+};
+
+// One more call, with what the program gave, the format, and `e` if there is one.
+func:write_line = NIL(Session->:s, Dump->:d, string:format, ExprId:e) never fails {
+    List<ExprId>:list = raw list_init::<ExprId>(4i64);
+    for (int64:i in 0i64...d.args) { drop list_push(@list, s.elist[d.first_arg + i]); }
+    drop list_push(@list, raw text_value(s, format, d.loc));
+    if (e.i != 0i64) { drop list_push(@list, e); }
+    ExprId:call = raw call_with(s, d.callee, @list, d.loc);
+    d.all = is (d.all.i == 0i64) : call : raw comma(s, d.all, call, d.loc);
+    pass NIL;
+};
+
+// How printf writes a number of this type, or nothing if it doesn't.
+func:format_for = string(Session->:s, QT:ty) never fails {
+    if (raw is_pointer(s, ty)) { pass is ((raw unqual(raw elem_of(s, ty))).t.i == T_CHAR.i) : "\"%.32s\"" + "" : "%p"; }
+    pick (raw number_kind(s, ty)) {
+        (TKind.Bool, TKind.Int) { pass "%d"; }, (TKind.Char, TKind.SChar) { pass "%hhd"; }, (TKind.UChar) { pass "%hhu"; }, (TKind.Short) { pass "%hd"; }, (TKind.UShort) { pass "%hu"; },
+        (TKind.UInt) { pass "%u"; }, (TKind.Long) { pass "%ld"; }, (TKind.ULong) { pass "%lu"; }, (TKind.LLong) { pass "%lld"; }, (TKind.ULLong) { pass "%llu"; },
+        (TKind.Float, TKind.Double) { pass "%f"; }, (TKind.LDouble) { pass "%Lf"; },
+        (*) { pass ""; }
+    }
+};
+
+func:write_members = NIL(Session->:s, Dump->:d, ExprId:of, string:indent, int64:depth) never fails {
+    if (depth > 50i64) { pass NIL; }
+    Record:r = s.records[(raw desc(s, raw type_of(s, of))).rec.i];
+    for (int64:i in r.first...r.first + r.count) {
+        Member:m = s.members[i];
+        ExprId:e = raw member_node(s, of, MemberId{ i: i }, d.loc);
+        if (m.name.i == 0i64) {
+            if (!m.is_bits) { drop write_members(s, d, e, indent, depth + 1i64); }
+            continue;
+        }
+        string:start = indent + raw type_text(s, m.ty) + " " + raw name_of(s, m.name) + (is (m.is_bits) : ` : &{m.width}` : "") + " = ";
+        if (raw is_record(s, m.ty)) {
+            drop write_line(s, d, start + "{\n", NO_EXPR);
+            drop write_members(s, d, e, indent + "  ", depth + 1i64);
+            drop write_line(s, d, indent + "}\n", NO_EXPR);
+            continue;
+        }
+        string:format = is (raw is_scalar(s, m.ty)) : raw format_for(s, m.ty) : "";
+        if (format.len > 0i64) { drop write_line(s, d, start + format + "\n", raw value_of(s, e)); }
+        else { drop write_line(s, d, start + "*%p\n", raw cast_to(s, raw address(s, e, d.loc), raw pointer_to(s, raw plain(T_VOID)))); }
+    }
+    pass NIL;
+};
+
+// __builtin_dump_struct(P, WRITE, ...) calls WRITE(..., FORMAT, VALUE) for each member of *P, for somebody who looks for a mistake.
+func:dump = ExprId(Session->:s, SymId:name, List<ExprId>->:args, Loc:loc) {
+    relay count_args(s, args, 2i64, 64i64, loc);
+    ExprId:p = (<-args)[0i64];
+    QT:to = raw type_of(s, p);
+    if (!(raw is_pointer(s, to)) || !(raw is_record(s, raw elem_of(s, to))) || !(raw is_complete(s, raw elem_of(s, to)))) { pass relay refused(s, name, p, "a pointer to a struct or union"); }
+    QT:f = raw type_of(s, (<-args)[1i64]);
+    if (!(raw is_pointer(s, f)) || !(raw is_function(s, raw elem_of(s, f)))) { pass relay refused(s, name, (<-args)[1i64], "a function that writes, such as printf"); }
+    ExprId:first = NO_EXPR;
+    p = raw held(s, p, @first, loc);
+    ExprId:callee = raw held(s, (<-args)[1i64], @first, loc);
+    List<ExprId>:before = raw list_init::<ExprId>(4i64);
+    for (int64:i in 2i64...args.count) { drop list_push(@before, raw held(s, raw argument_promoted(s, (<-args)[i]), @first, loc)); }
+    int64:at = raw keep_arguments(s, @before);
+    Dump:d = Dump{ callee: callee, first_arg: at, args: before.count, all: first, loc: loc };
+    drop write_line(s, @d, raw type_text(s, raw unqual(raw elem_of(s, to))) + " {\n", NO_EXPR);
+    drop write_members(s, @d, raw target(s, p, loc), "  ", 0i64);
+    drop write_line(s, @d, "}\n", NO_EXPR);
+    pass raw void_of(s, d.all);
+};
+
+// --- the rest -------------------------------------------------------------------------------------------------------
+
+// What isn't a call like others: it has a type in it, or what's in brackets isn't used for its value. A none for any other name.
+pub func:clang_word = ExprId(Session->:s, SymId:name, Loc:loc) {
+    if (raw sym_reads(s, name, "__builtin_addressof")) {
+        ExprId:x = relay assignment(s);
+        relay expect(s, Tok.RParen, `")"`);
+        pass raw address(s, x, loc);
+    }
+    if (raw sym_reads(s, name, "__builtin_preserve_access_index")) {
+        ExprId:x = relay assignment(s);
+        relay expect(s, Tok.RParen, `")"`);
+        pass raw value_of(s, x);
+    }
+    if (raw sym_reads(s, name, "__builtin_vectorelements")) {
+        QT:ty = is (raw starts_type(s, s.tok)) : relay type_name(s) : raw type_of(s, relay assignment(s));
+        relay expect(s, Tok.RParen, `")"`);
+        if (!(raw is_vector(s, ty))) { drop err(s, loc, TYP + 450i64, `"__builtin_vectorelements" is for vectors, and not for a "&{raw type_text(s, ty)}"`); fail BadArguments; }
+        pass raw int_of(s, (raw desc(s, ty)).len, raw t_size(s), loc);
+    }
+    if (raw sym_reads(s, name, "__builtin_bit_cast")) {
+        QT:ty = raw unqual(relay type_name(s));
+        relay expect(s, Tok.Comma, `","`);
+        ExprId:x = raw value_of(s, relay assignment(s));
+        relay expect(s, Tok.RParen, `")"`);
+        if (raw is_bad_expr(s, x)) { pass x; }
+        QT:from = raw unqual(raw type_of(s, x));
+        if (!(raw is_complete(s, ty)) || !(raw is_complete(s, from)) || raw is_array(s, ty) || raw is_function(s, ty) || raw size_of(s, ty) != raw size_of(s, from)) {
+            drop err(s, loc, TYP + 450i64, `"__builtin_bit_cast" is for two types of one size, and not for a "&{raw type_text(s, from)}" and a "&{raw type_text(s, ty)}"`);
+            fail BadArguments;
+        }
+        ExprId:first = NO_EXPR;
+        ExprId:at = raw address(s, raw put_aside(s, x, from, @first, loc), loc);
+        pass raw behind(s, first, raw value_of(s, raw target(s, raw cast_to(s, at, raw pointer_to(s, ty)), loc)), loc);
+    }
+    pass NO_EXPR;
+};
+
+func:number_at_end = int64(string:word) never fails {
+    int64:n = 0i64;
+    for (int64:i in 0i64...word.len) { uint8:c = word.ptr[i]; if (c >= 48u8 && c <= 57u8) { n = n * 10i64 + ((c - 48u8) =>! int64); } }
+    pass n;
+};
+
+// The type without a sign that has so many bits.
+func:of_bits = QT(Session->:s, int64:n) never fails { pass raw plain(is (n == 8i64) : T_UCHAR : (is (n == 16i64) : T_USHORT : (is (n == 32i64) : T_UINT : raw t_u64(s)))); };
+
+pub func:clang_call = ExprId(Session->:s, SymId:name, List<ExprId>->:args, Loc:loc) {
+    string:t = raw name_of(s, name) + "";
+    for (int64:i in 0i64...args.count) { if (raw is_bad_expr(s, (<-args)[i])) { fail BadArguments; } }
+    if (raw starts_with(t, "__builtin_elementwise_")) { pass relay each(s, name, raw after(t, 22i64), args, loc); }
+    if (raw starts_with(t, "__builtin_reduce_")) { pass relay together(s, name, raw after(t, 17i64), args, loc); }
+    if (raw starts_with(t, "__c11_atomic_")) { pass relay atomic_one(s, name, raw after(t, 13i64), args, loc); }
+    if (raw t.eq("__arithmetic_fence")) { pass relay built(s, Builtin.KeptApart, name, args, loc); }
+    if (raw starts_with(t, "__atomic_")) {
+        string[4]:names = [ "__atomic_fetch_max", "__atomic_fetch_min", "__atomic_max_fetch", "__atomic_min_fetch" ];
+        Builtin[4]:does = [ Builtin.AtomicFetchMax, Builtin.AtomicFetchMin, Builtin.AtomicMaxFetch, Builtin.AtomicMinFetch ];
+        for (int64:i in 0i64...4i64) { if (raw t.eq(names[i])) { pass relay built(s, does[i], name, args, loc); } }
+    }
+    if (raw starts_with(t, "__sync_")) {
+        relay count_args(s, args, 2i64, 2i64, loc);
+        bool:uns = raw starts_with(t, "__sync_fetch_and_u");
+        bool:swap = raw starts_with(t, "__sync_swap");
+        if (swap && t.len > 11i64 && raw is_pointer(s, raw type_of(s, (<-args)[0i64]))) {
+            // __sync_swap_4 is on four bytes, whatever they are.
+            int64:bytes = raw number_at_end(t);
+            (<-args)[0i64] = raw cast_to(s, (<-args)[0i64], raw pointer_to(s, QT{ t: is (bytes == 16i64) : T_UINT128 : (raw of_bits(s, bytes * 8i64)).t, q: Q_VOLATILE }));
+        }
+        if (!swap) { drop converted(s, args, 0i64, raw pointer_to(s, QT{ t: is (uns) : T_UINT : T_INT, q: Q_VOLATILE })); }
+        drop list_push(args, raw order(s, loc));
+        bool:most = raw t.eq("__sync_fetch_and_max") || raw t.eq("__sync_fetch_and_umax");
+        pass relay built(s, is (swap) : Builtin.AtomicExchangeN : (is (most) : Builtin.AtomicFetchMax : Builtin.AtomicFetchMin), name, args, loc);
+    }
+    string:word = raw after(t, 10i64);
+    QT:p = raw pointer_to(s, raw plain(T_VOID));
+    if (raw starts_with(word, "rotate")) {
+        relay count_args(s, args, 2i64, 2i64, loc);
+        QT:ty = raw of_bits(s, raw number_at_end(word));
+        drop converted(s, args, 0i64, ty);
+        drop converted(s, args, 1i64, ty);
+        pass relay built(s, is (raw starts_with(word, "rotateleft")) : Builtin.RotateLeft : Builtin.RotateRight, name, args, loc);
+    }
+    if (raw starts_with(word, "bitreverse")) {
+        relay count_args(s, args, 1i64, 1i64, loc);
+        QT:ty = raw of_bits(s, raw number_at_end(word));
+        drop converted(s, args, 0i64, ty);
+        ExprId:now = raw known_now(s, "bitreverse", args, ty, loc);
+        pass is (now.i != 0i64) : now : raw by_name(s, "bitreverse", ty, args, ty, loc);
+    }
+    if (raw starts_with(word, "align_") || raw word.eq("is_aligned")) { pass relay to_multiple(s, name, word, args, loc); }
+    if (raw starts_with(word, "addc") || raw starts_with(word, "subc")) {
+        relay count_args(s, args, 4i64, 4i64, loc);
+        QT:ty = raw plain(is (word.ptr[4i64] == 98u8) : T_UCHAR : T_USHORT);
+        for (int64:i in 0i64...3i64) { drop converted(s, args, i, ty); }
+        drop converted(s, args, 3i64, raw pointer_to(s, ty));
+        pass raw call_builtin(s, is (raw starts_with(word, "addc")) : Builtin.AddCarry : Builtin.SubCarry, args, ty, ty.t, loc);
+    }
+    if (raw starts_with(word, "canonicalize")) {
+        relay count_args(s, args, 1i64, 1i64, loc);
+        QT:ty = raw plain(is (word.len == 12i64) : T_DOUBLE : (is (word.len == 15i64) : T_HALF : (is (word.ptr[12i64] == 102u8) : T_FLOAT : T_LDOUBLE)));
+        drop converted(s, args, 0i64, ty);
+        pass raw by_name(s, "canonicalize", ty, args, ty, loc);
+    }
+    if (raw word.eq("readcyclecounter")) { relay count_args(s, args, 0i64, 0i64, loc); pass raw call_builtin(s, Builtin.TimeStamp, args, raw plain(T_ULLONG), T_VOID, loc); }
+    if (raw word.eq("readsteadycounter")) { relay count_args(s, args, 0i64, 0i64, loc); pass raw int_of(s, 0i64, T_ULLONG, loc); }               // LLVM has none for x86-64
+    if (raw word.eq("flt_rounds")) { relay count_args(s, args, 0i64, 0i64, loc); pass raw by_name(s, "get.rounding", raw plain(T_INT), args, raw plain(T_INT), loc); }
+    if (raw word.eq("COLUMN")) { relay count_args(s, args, 0i64, 0i64, loc); pass raw int_of(s, (raw place_of(s, loc)).column, T_UINT, loc); }
+    if (raw word.eq("FILE_NAME")) {
+        relay count_args(s, args, 0i64, 0i64, loc);
+        string:path = raw name_of(s, (raw place_of(s, loc)).name) + "";
+        int64:from = 0i64;
+        for (int64:i in 0i64...path.len) { if (path.ptr[i] == 47u8) { from = i + 1i64; } }
+        pass raw text_value(s, raw after(path, from), loc);
+    }
+    if (raw word.eq("dump_struct")) { pass relay dump(s, name, args, loc); }
+    if (raw word.eq("isfpclass")) {
+        relay count_args(s, args, 2i64, 2i64, loc);
+        if (!(raw is_float(s, raw type_of(s, (<-args)[0i64]))) || raw is_decimal(s, raw type_of(s, (<-args)[0i64]))) { pass relay refused(s, name, (<-args)[0i64], "floating-point numbers"); }
+        drop converted(s, args, 1i64, raw plain(T_INT));
+        int64:which = raw small_value(s, (<-args)[1i64]);
+        if (!(raw is_int(s, (<-args)[1i64])) || which < 0i64 || which > 1023i64) { drop err(s, loc, TYP + 337i64, "this has to be a number that's known now, from 0 to 1023"); fail BadArguments; }
+        pass raw call_builtin(s, Builtin.FpClass, args, raw plain(T_INT), T_VOID, loc);
+    }
+    if (raw word.eq("memcpy_inline") || raw word.eq("memset_inline")) {
+        relay count_args(s, args, 3i64, 3i64, loc);
+        bool:copy = raw word.eq("memcpy_inline");
+        drop converted(s, args, 0i64, p);
+        drop converted(s, args, 1i64, is (copy) : raw pointer_to(s, QT{ t: T_VOID, q: Q_CONST }) : raw plain(T_INT));
+        drop converted(s, args, 2i64, raw plain(raw t_size(s)));
+        if (!(raw is_int(s, (<-args)[2i64]))) { drop err(s, loc, TYP + 337i64, "how many bytes has to be a number that's known now"); fail BadArguments; }
+        pass raw call_builtin(s, is (copy) : Builtin.CopyHere : Builtin.FillHere, args, raw plain(T_VOID), T_VOID, loc);
+    }
+    if (raw word.eq("char_memchr")) {
+        ExprId:call = raw call_with(s, raw library_node(s, raw intern(s, "__builtin_memchr"), loc), args, loc);
+        pass raw cast_to(s, call, raw pointer_to(s, raw plain(T_CHAR)));
+    }
+    if (raw word.eq("assume_separate_storage")) {
+        relay count_args(s, args, 2i64, 2i64, loc);
+        pass raw void_of(s, raw comma(s, raw void_of(s, (<-args)[0i64]), raw void_of(s, (<-args)[1i64]), loc));
+    }
+    if (raw starts_with(word, "alloca_")) {
+        ExprId:e = relay built(s, is (raw word.eq("alloca_uninitialized")) : Builtin.Alloca : Builtin.AllocaAligned, name, args, loc);
+        if (s.exprs[e.i].op == EOp.BuiltinCall) { s.exprs[e.i].v = 1u128; }
+        pass e;
+    }
+    if (raw word.eq("allow_runtime_check")) { relay count_args(s, args, 1i64, 1i64, loc); pass raw int_of(s, 1i64, T_BOOL, loc); }
+    if (raw word.eq("annotation")) { relay count_args(s, args, 2i64, 2i64, loc); pass (<-args)[0i64]; }
+    if (raw word.eq("clzs") || raw word.eq("ctzs")) {
+        relay count_args(s, args, 1i64, 1i64, loc);
+        drop converted(s, args, 0i64, raw plain(T_USHORT));
+        pass relay built(s, is (raw word.eq("clzs")) : Builtin.ClzG : Builtin.CtzG, name, args, loc);
+    }
+    if (raw word.eq("verbose_trap")) { relay count_args(s, args, 2i64, 2i64, loc); drop list_truncate(args, 0i64); pass relay built(s, Builtin.Trap, name, args, loc); }
+    if (raw word.eq("stdarg_start")) { pass relay built(s, Builtin.VaStart, name, args, loc); }
+    if (raw word.eq("nontemporal_store")) {
+        relay count_args(s, args, 2i64, 2i64, loc);
+        QT:to = raw type_of(s, (<-args)[1i64]);
+        if (!(raw is_pointer(s, to))) { pass relay refused(s, name, (<-args)[1i64], "a pointer"); }
+        QT:ty = raw unqual(raw elem_of(s, to));
+        if (!(raw is_scalar(s, ty)) && !(raw is_vector(s, ty)) || raw kind_of(s, ty) == TKind.BitInt) { pass relay refused(s, name, (<-args)[1i64], "a pointer to a number, a pointer or a vector"); }
+        (<-args)[0i64] = raw assign_to(s, (<-args)[0i64], ty, "argument 1");
+        pass raw call_builtin(s, Builtin.PastCache, args, raw plain(T_VOID), ty.t, loc);
+    }
+    relay count_args(s, args, 1i64, 1i64, loc);
+    ExprId:e = (<-args)[0i64];
+    if (raw word.eq("nontemporal_load")) {
+        QT:to = raw type_of(s, e);
+        if (!(raw is_pointer(s, to))) { pass relay refused(s, name, e, "a pointer"); }
+        QT:ty = raw unqual(raw elem_of(s, to));
+        if (!(raw is_scalar(s, ty)) && !(raw is_vector(s, ty)) || raw kind_of(s, ty) == TKind.BitInt) { pass relay refused(s, name, e, "a pointer to a number, a pointer or a vector"); }
+        pass raw call_builtin(s, Builtin.PastCache, args, ty, ty.t, loc);
+    }
+    if (raw word.eq("set_flt_rounds")) { drop converted(s, args, 0i64, raw plain(T_INT)); pass raw by_name(s, "set.rounding", raw plain(T_INT), args, raw plain(T_VOID), loc); }
+    if (raw word.eq("unpredictable")) { pass raw cast_to(s, e, raw plain(T_LONG)); }
+    if (raw word.eq("launder")) {
+        if (!(raw is_pointer(s, raw type_of(s, e))) || raw is_void(s, raw elem_of(s, raw type_of(s, e))) || raw is_function(s, raw elem_of(s, raw type_of(s, e)))) { pass relay refused(s, name, e, "a pointer to something"); }
+        pass e;
+    }
+    if (raw word.eq("function_start")) {
+        if (!(raw is_pointer(s, raw type_of(s, e))) || !(raw is_function(s, raw elem_of(s, raw type_of(s, e))))) { pass relay refused(s, name, e, "a function"); }
+        pass raw cast_to(s, e, p);
+    }
+    pass e;                                 // of `nondeterministic_value` any value is right, and so this one is
+};

@@ -32,6 +32,7 @@ func:named = string(Promise:p) never fails {
         (Promise.Changes) { pass "access(read_write)"; },
         (Promise.Ignores) { pass "access(none)"; },
         (Promise.NotNull) { pass "nonnull"; },
+        (Promise.NotNullIf) { pass "nonnull_if_nonzero"; },
         (Promise.Aligns) { pass "alloc_align"; },
         (Promise.Ends) { pass "null_terminated_string_arg"; },
         (Promise.Descriptor) { pass "fd_arg"; },
@@ -105,6 +106,16 @@ pub func:numbers_attribute = NIL(Session->:s, Attrs->:a, Promise:says, Loc:loc) 
     pass relay expect(s, Tok.RParen, `")"`);
 };
 
+// nonnull_if_nonzero(P, N): parameter P can be a null pointer only when parameter N is 0.
+pub func:unless_none = NIL(Session->:s, Attrs->:a, Loc:loc) {
+    relay expect(s, Tok.LParen, `"("`);
+    int64:which = relay constant_value(s, "an attribute's argument");
+    relay expect(s, Tok.Comma, `","`);
+    int64:by = relay constant_value(s, "an attribute's argument");
+    drop remember(s, a, Promise.NotNullIf, which, by, loc);
+    pass relay expect(s, Tok.RParen, `")"`);
+};
+
 // malloc(NAME) and malloc(NAME, N): the function NAME gives back what this one returns, as its parameter N. free() is no way to do that then.
 pub func:freeing_attribute = NIL(Session->:s, Attrs->:a, Loc:loc) {
     relay expect(s, Tok.LParen, `"("`);
@@ -165,6 +176,11 @@ pub func:check_promises = NIL(Session->:s, Attrs->:a, QT:ty, SymId:name) never f
                 }
             },
             (Promise.NotNull, Promise.Ends) { if (!(raw is_pointer(s, one))) { drop tell_number(s, p, kind + ", which isn't a pointer", false); } },
+            (Promise.NotNullIf) {
+                if (!(raw is_pointer(s, one))) { drop tell_number(s, p, kind + ", which isn't a pointer", false); }
+                else if (p.m < 1i64 || p.m > d.count) { drop tell_number(s, p, `"&{raw name_of(s, name)}" has no parameter &{p.m}`, false); }
+                else if (!(raw is_integer(s, s.params[d.first + p.m - 1i64]))) { drop tell_number(s, p, `parameter &{p.m} is a "&{raw type_text(s, s.params[d.first + p.m - 1i64])}", which isn't an integer`, false); }
+            },
             (Promise.Aligns, Promise.Descriptor) { if (!(raw is_integer(s, one))) { drop tell_number(s, p, kind + ", which isn't an integer", false); } },
             (Promise.Passes) {
                 if (!(raw is_text(s, one))) { drop tell_number(s, p, kind + ", which isn't a string", true); }

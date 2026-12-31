@@ -147,7 +147,9 @@ pub enum:Intrin = {
     LifeStart; LifeEnd;         // of the `n` bytes at `a`, which are a slot's
     SAddO; SSubO; SMulO; UAddO; USubO; UMulO;
     // what a Rmw does
-    Xchg; FetchAdd; FetchSub; FetchAnd; FetchOr; FetchXor; FetchNand;
+    Xchg; FetchAdd; FetchSub; FetchAnd; FetchOr; FetchXor; FetchNand; FetchMax; FetchMin; FetchUMax; FetchUMin;
+    Named;                      // LLVM's own one whose name is the symbol `m`
+    CopyHere; FillHere;         // `n` bytes, by no call, as in __builtin_memcpy_inline
 };
 
 #[derive(Copy)]

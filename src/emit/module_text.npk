@@ -319,7 +319,7 @@ func:write_variable = NIL(Session->:s, NioW->:out, int64:n) {
     }
     relay nio_put(out, `&{raw global_name(s, n)} = &{weak}&{raw look(s, d, true)}&{tls}&{kind}`);
     relay write_data(s, out, d);
-    pass relay nio_put(out, `&{place}, align &{raw object_align(s, d)}&{is (s.opt.variables) : raw lasting_words(s, n) : ""}` + "\n");
+    pass relay nio_put(out, `&{place}, align &{raw object_align(s, d)}&{is (s.opt.variables) : `, !dbg !&{raw lasting_node(s, n)}` : ""}` + "\n");
 };
 
 // --- functions ---------------------------------------------------------------------------------------------------
@@ -584,6 +584,14 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
             relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}&{raw thread_words(s, d)}&{is (d.chosen) : "ifunc" : "alias"} &{ty}, ptr &{raw global_name(s, raw stands_for(s, d.slot))}` + "\n");
         }
         else if (d.kind == DKind.Var) { relay write_variable(s, out, n); }
+    }
+    // A static variable that its function never needs isn't there, but a debugger hears of it, as with GCC and Clang.
+    for (int64:i in 0i64...(is (s.opt.variables) : s.globals.count : 0i64)) {
+        int64:n = s.globals[i].i;
+        Decl:d = s.decls[n];
+        if (d.kind != DKind.Var || d.needed || !d.defined || d.scope == 0i64 || d.owner == 0i64 || d.linkage != Linkage.Internal) { continue; }
+        Decl:in_it = s.decls[d.owner];
+        if (in_it.needed && raw has_text(s, in_it) && !(raw only_here_too(s, in_it))) { discard(raw lasting_node(s, n)); }
     }
     List<int64>:covered = raw covered_functions(s);
     relay write_callers(s, out, "llvm.global_ctors", true);

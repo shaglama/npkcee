@@ -140,7 +140,7 @@ pub func:room_for = Room(Session->:s, ExprId:e, bool:warn) never fails {
                 if (!in_member) {
                     in_member = true;
                     if (raw is_complete(s, x.ty) && !(raw is_variable(s, x.ty)) && !(warn && r.is_union)) { least = raw left_in(raw size_of(s, x.ty), offset); }
-                    open = raw is_array(s, x.ty) && last && raw may_be_longer(s, x.ty, strict);
+                    open = raw is_array(s, x.ty) && last && raw may_be_longer(s, x.ty, is (s.members[x.n].ends > 0i64) : s.members[x.n].ends - 1i64 : strict);
                     early = row > 0i64 && offset + row < raw size_of(s, x.ty);
                 }
                 else {

@@ -798,7 +798,8 @@ pub func:may_go_on = bool(Session->:s, ExprId:e) never fails {
     if ((raw desc(s, x.ty)).len <= 1i64) { pass true; }
     ExprId:root = x.a;
     while (s.exprs[root.i].op == EOp.Member) unbounded { root = s.exprs[root.i].a; }        // the tree ends
-    pass s.exprs[root.i].op != EOp.Var && s.opt.strict_ends < 3i64;
+    int64:own = s.members[x.n].ends;
+    pass s.exprs[root.i].op != EOp.Var && (is (own > 0i64) : own - 1i64 : s.opt.strict_ends) < 3i64;
 };
 
 // The variable that `e` is, or is a part of: a member, or an element of an array. None for what a pointer leads to.

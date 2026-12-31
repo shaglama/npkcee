@@ -631,7 +631,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         tag: NO_SYM, ty: NO_TYPE, is_union: false, is_enum: false, complete: false, packed: false, squeezed: false, swapped: false, anywhere: false, inside: false, flexible: false, transparent: false, as_number: false,
         first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, attrs: 0i64, attrs_too: 0i64, varies: false, modified: false, stated: false, size_in: NO_DECL });
     drop list_push(@s.members, Member{
-        name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
+        name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL, ends: 0i64 });
     drop list_push(@s.decls, BLANK_DECL);
     drop list_push(@s.foretold, Foretold{ name: NO_SYM, weak: false, alias: NO_SYM, link_name: NO_SYM, loc: NO_LOC });
     drop list_push(@s.laters, Later{ file: NO_FILE, at: 0i64, stop: 0i64, cpu: 0i64 });

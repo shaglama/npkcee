@@ -185,7 +185,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         if (raw is_record(s, p.ty) && (p.unnamed || s.opt.ms)) {
             if (p.unnamed) { drop tell_newer(s, 11i64, p.loc, SYN + 102i64, "a struct or union in another one, without a name,"); }
             Field:f = Field{
-                m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL },
+                m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL, ends: 0i64 },
                 asked: p.at.d.align, packed: p.at.packed, loc: p.loc };
             drop check_member(s, @f, false);
             if (raw is_record(s, f.m.ty) && raw clashes(s, fields, f.m.ty)) { drop err(s, p.loc, TYP + 66i64, "one of these members has a name that's here already"); }
@@ -203,7 +203,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         Declared:d = Declared{ name: NO_SYM, ty: p.ty, loc: loc, first_op: 0i64, op_count: 0i64, written: p.written };
         if (!(raw at(s, Tok.Colon))) { d = relay declarator(s, p.ty, p.written, true, @a); drop no_words(s, d.first_op, d.op_count); drop list_truncate(@s.dops, d.first_op); }
         Field:f = Field{
-            m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL },
+            m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL, ends: 0i64 },
             asked: 0i64, packed: false, loc: d.loc };
         if (raw accept(s, Tok.Colon)) {
             relay bit_width(s, @f, p.at.d.says_signed);
@@ -221,6 +221,8 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         if (a.d.nonnull != 0i64 || a.d.must_use || a.d.sentinel != 0i64) { Decl:of = a.d; of.name = d.name; of.ty = d.ty; of.loc = d.loc; f.m.said = raw add_decl(s, of); }
         f.m.counted = a.counted;
         f.m.counted_at = a.counted_at;
+        f.m.ends = a.ends;
+        if (a.ends != 0i64 && !(raw is_array(s, d.ty))) { drop err(s, d.loc, TYP + 52i64, `"strict_flex_array" is for an array, and not for a "&{raw type_text(s, d.ty)}"`); }
         drop tell_shunned(s, @p, a.d);
         drop check_stated(s, @p, d.ty, d.loc);
         f.packed = a.packed;
