@@ -323,12 +323,12 @@ func:variable_pieces = List<Piece>(Session->:s, Decl:d) never fails {
     pass p;
 };
 
+// Can it be where nothing is written? A `const volatile` can too, as with GCC and Clang: it's read each time all the same.
 pub func:is_fixed = bool(Session->:s, QT:ty) never fails {
     QT:t = ty;
     while (raw is_array(s, t)) unbounded {              // a type is no deeper than it was written
-        if (raw has_q(t, Q_VOLATILE)) { pass false; }
         if (raw has_q(t, Q_CONST)) { pass true; }
         t = raw elem_of(s, t);
     }
-    pass raw has_q(t, Q_CONST) && !(raw has_q(t, Q_VOLATILE));
+    pass raw has_q(t, Q_CONST);
 };

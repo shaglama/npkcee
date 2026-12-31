@@ -114,7 +114,7 @@ def run(command, room, limit):
 
 
 def build(room):
-    return run("ulimit -v 12000000; .nitpick/build/npkc src/npkcee_core.npk -o build/c.ll --extra-picky=no-wildx && llc-20 -O1 -filetype=obj -relocation-model=static build/c.ll -o build/c.o"
+    return run("ulimit -v 12000000; .nitpick/build/npkc.fast src/npkcee_core.npk -o build/c.ll --extra-picky=no-wildx && llc-20 -O1 -filetype=obj -relocation-model=static build/c.ll -o build/c.o"
                " && ld.lld-20 -static -o build/npkcee_core build/c.o .nitpick/build/npkrt.o", room, 400)
 
 

@@ -649,3 +649,16 @@ The documents in [research/](../research) are the plan as it was written, and st
 218. **Building npkcee takes half as long.** Once it's optimized, `llc` translates eight parts of it side by side: 34 seconds for more than three minutes. There are eight on every machine, so the same program comes out everywhere.
 219. **What the built-in functions give** (`tests/values.py`): 595 of them, with numbers and strings from the ends of what there is, as constants and as variables, at `-O0` and `-O2`. 60,000 calls gave what GCC's or Clang's give.
 220. **A debugger hears of static variables that a function has and never needs**, as with GCC and Clang: `print sizeof(f::table)` works, and its value is `<optimized out>`.
+221. **Mixes of options** (`tests/mixes.py`): programs whose result is known, with up to seven options at once about position, sections, profiles, stacks, checks and rounding that mustn't change it. 5,800 of them found these, each of them corrected:
+    - `printf` with `_FORTIFY_SOURCE` in a function inside another one, in a region of OpenMP's or in a `_Defer` stopped npkcee or had it go round for ever: such a call is worked out once the outermost function is read. `tests/run/fortified_inside.c`.
+    - `-Os` with a function that says `optimize(0)` was refused by LLVM. `tests/run/small_code.c`.
+    - With `-frounding-math` or `-ftrapping-math` numbers of more than 128 bits stopped LLVM, and a `double` that was made into a `__bf16` was wrong. *Quiet until now*, and with Clang still. `tests/run/strict_kinds.c`.
+222. **What an object file says of each name** (`tests/objects.py`): its kind, size, binding, visibility, alignment and section, for random variables and functions with attributes and options. 5,800 names have what GCC or Clang has. What wasn't:
+    - A `const volatile` went where the program writes, and it's as constant as others.
+    - `noinit` and `persistent` have the sections `.noinit` and `.persistent`, with GCC's rules for which variables can have them. `section(".noinit")`, which is how most programs say it, takes no room in the file any more. `tests/run/left_as_it_was.c`.
+    - A constructor that's `inline` or `static` and not in the file was still called for.
+    - `-fno-zero-initialized-in-bss` did nothing, without a word.
+    - A first value in `.bss.x` was told of by the assembler, without a line, and a const variable in one section with another one not at all.
+223. **19 more attributes** are looked at for whether they fit what they're on, as GCC does it, and `simd("x")` and `warn_if_not_aligned(3)` are refused.
+224. **Building npkcee takes two minutes.** The pinned Nitpick compiler is built a second time, with LLVM's optimizer (`.nitpick/build/npkc.fast`). It writes the same to the byte, in 21 seconds for 110.
+225. `__builtin_nansf16b` and `__builtin_nextafterf16b`, which only newer versions of GCC have, are there.

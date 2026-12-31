@@ -260,17 +260,19 @@ func:look_who_calls = NIL(Session->:s, int64:from) never fails {
     pass NIL;
 };
 
-// Makes the copies that a function needs, once that's written, and the ones that they need.
-pub func:lower_copies = NIL(Session->:s) never fails {
+// Makes the copies that a function needs, once that's written, and the ones that they need. Its own calls are those from `from` on. If it's inside another
+// function, `inner`, its copies wait until that one is done: a copy takes the place of the tree, and the other one's isn't all there yet.
+pub func:lower_copies = NIL(Session->:s, int64:from, bool:inner) never fails {
     int64:i = 0i64;
-    if (!s.stopped) { drop look_who_calls(s, 0i64); }
+    if (!s.stopped) { drop look_who_calls(s, from); }
+    if (inner) { pass NIL; }
     while (i < s.copy_calls.count && !s.stopped) unbounded {            // each copy is made once
         CopyCall:c = s.copy_calls[i];
         i += 1i64;
         if (!c.reached || s.copies[c.copy].made) { continue; }
-        int64:from = s.copy_calls.count;
+        int64:next = s.copy_calls.count;
         drop make_copy(s, c);
-        if (!s.stopped) { drop look_who_calls(s, from); }
+        if (!s.stopped) { drop look_who_calls(s, next); }
     }
     pass raw list_clear(@s.copy_calls);
 };

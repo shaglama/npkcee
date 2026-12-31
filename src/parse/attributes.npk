@@ -638,7 +638,21 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
         },
         (Word.CopyFrom) { pass relay copy_attribute(s, a, name.loc); },
         (Word.MayAlias) { a.anywhere = true; },
-        (Word.Const, Word.Artificial, Word.KnownAttribute) { if (w == Word.Const) { a.d.hints = a.d.hints | HINT_CONST; } },
+        (Word.Const, Word.Artificial, Word.KnownAttribute) {
+            if (w == Word.Const) { a.d.hints = a.d.hints | HINT_CONST; }
+            // What these two ask for isn't done, but they can be wrong.
+            if (raw sym_reads(s, name.sym, "warn_if_not_aligned") || raw sym_reads(s, name.sym, "__warn_if_not_aligned__")) {
+                Loc:loc = s.tok.loc;
+                int64:v = relay number_argument(s, 16i64);
+                discard(raw check_align(s, v, loc));
+                pass NIL;
+            }
+            if ((raw sym_reads(s, name.sym, "simd") || raw sym_reads(s, name.sym, "__simd__")) && raw at(s, Tok.LParen) && (raw peek(s)).kind == Tok.Str) {
+                string:which = raw name_of(s, relay string_argument(s)) + "";
+                if (!(raw which.eq("inbranch")) && !(raw which.eq("notinbranch"))) { drop err(s, name.loc, TYP + 52i64, `the attribute "simd" can have "inbranch" or "notinbranch", and not "&{which}"`); }
+                pass NIL;
+            }
+        },
         (*) {
             if (name.kind == Tok.KwConst) { a.d.hints = a.d.hints | HINT_CONST; }
             if (name.kind == Tok.KwVolatile) { a.d.noreturn = true; }               // which GCC had before it had `noreturn`

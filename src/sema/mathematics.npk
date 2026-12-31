@@ -655,6 +655,6 @@ pub func:next_after = Answer(Real:a, Real:b, FKind:k) pure never fails {
     if (k == FKind.Extended && grows && sig == ((1u128 << 64u128) - 1u128)) { next = ((bits >> 64u128) + 1u128) << 64u128 | (1u128 << 63u128); }
     Real:r = raw unpack(next, k);
     // The one beyond the last is infinite, and errno has something to say of those near 0.
-    int64:least = is (k == FKind.Single) : -126i64 : (is (k == FKind.Double) : -1022i64 : (is (k == FKind.Half) : -14i64 : -16382i64));
+    int64:least = is (k == FKind.Single || k == FKind.Brain) : -126i64 : (is (k == FKind.Double) : -1022i64 : (is (k == FKind.Half) : -14i64 : -16382i64));
     pass is (r.class == Class.Finite && r.exp > least) : raw known_as(r) : UNKNOWN;
 };

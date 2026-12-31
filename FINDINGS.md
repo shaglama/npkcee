@@ -2,7 +2,7 @@
 
 ## About Nitpick
 
-npkcee is a test of the language it's written in: 47,000 lines in 146 files, and programs of a quarter of a million lines to read. The compiler is the pinned one in [WORKSPACE.md](WORKSPACE.md).
+npkcee is a test of the language it's written in: 52,000 lines in 157 files, and programs of a quarter of a million lines to read. The compiler is the pinned one in [WORKSPACE.md](WORKSPACE.md).
 
 **No wrong code has turned up.** Every wrong answer so far was npkcee's own mistake. When npkcee did go wrong inside, Nitpick's checks stopped it: 55,000 damaged C files ended in a message or a program, except for four, where the stack or the memory ran out, and there Nitpick's `failsafe` gave the exit code that says so.
 
@@ -10,7 +10,7 @@ npkcee is a test of the language it's written in: 47,000 lines in 146 files, and
 2. **A template takes `\n` as it stands.** In `` `…\n` `` the backslash and the n are two characters, and in `"…\n"` they're one. Nothing is said about it. npkcee writes `` `…` + "\n" ``. Every new writer of Nitpick is likely to meet this once, so a note from the compiler would save them the search.
 3. **`is (c) : a : b` can't stand after an operator, or in a `for`'s range, without brackets.** nitsm83 found the same (its finding 2).
 4. **A bare `break` in a `pick` arm is refused**, and the message says to name the loop. That's the opposite of C, where it would leave the switch without a word. It cost nothing, and saved at least one mistake.
-5. **`raw f()` for functions that never fail.** Nearly all of npkcee's are `never fails`, so nearly every call has a `raw`, a `drop` or a `discard` in front: about 18,000 of them. It's clear and it's checked, but it's the largest part of the noise in the code.
+5. **`raw f()` for functions that never fail.** Nearly all of npkcee's are `never fails`, so nearly every call has a `raw`, a `drop` or a `discard` in front: about 24,000 of them. It's clear and it's checked, but it's the largest part of the noise in the code.
 6. **`nio_create` makes files that only their owner can write to**, whatever the umask: it asks for 0644, where C's `fopen` asks for 0666. So the group couldn't write to what npkcee made, even with a umask of 002. `nio_writer`, which would take a file that's opened in another way, isn't `pub`. npkcee takes the writer for standard output and gives it a file of its own (`src/driver/writing.npk`).
 7. **An error of the system's can't be asked for its number.** Five of them have a name in the language, and "No space left on device" isn't one, so a program can only say that something can't be written, and not why. npkcee reads the number from the four bytes that such an `Error` is, through a `wild` pointer (`number_of` in `src/driver/writing.npk`). A cast, or a function in the library that gives the number or the words, would spare a program that.
 8. **A writer whose last write failed keeps its memory**, and `nio` has nothing to let go of it. When the program then ends, the check for lost memory turns its exit code into 3. npkcee frees the buffer itself (`give_up`, in the same file).
@@ -33,6 +33,10 @@ What fitted well: `pick` over an enum that has to name every case, when a new ki
 **The root of the wrong number.** [findings/masked_root.c](findings/masked_root.c). `_mm_mask_sqrt_ss(w, k, a, b)` is the root of `b`'s first element, with `a`'s others beside it. From `-O1` on LLVM 20.1.8 takes the masked `vsqrtss` for something whose operands can change places, as a sum's can, and gives the root of `a`'s element with `b`'s others. So do the functions with `maskz`, `_sd` and `_sh`. npkcee's headers name the instruction, so its programs are right.
 
 **A `__bf16` that's lost between two calls.** [findings/lost_brain.c](findings/lost_brain.c). At `-O0`, for a processor without instructions for it, LLVM 20.1.8 rounds the `bfloat` that a call gives once more on its way into the next call, as if it were a `float`, and next to nothing is left. npkcee passes one as a `half` with the same bits, in the same register.
+
+**A `__bf16` from the wrong register.** [findings/strict_brain.c](findings/strict_brain.c). With `FENV_ACCESS` on or `-frounding-math`, LLVM 20.1.8 has a `double` made into a `__bf16` by libgcc's `__truncdfbf2`, looks for the result in `eax`, and it's in `xmm0`. So 1.1 comes out as `000d` for `3f8d`, at every level and with Clang 20 too. From a `float` it's right. npkcee calls the function itself there.
+
+**Numbers of more than 128 bits stop `llc` where the rounding can change.** `double f(_BitInt(200) x) { return x; }` with `FENV_ACCESS` on is "Unsupported library call operation!" with Clang 20.1.8, at every level, and so is the way back. npkcee has functions of its own for the first, and LLVM's plain instruction for the second, which only cuts off.
 
 **Whether bits are zero.** [findings/zero_of_bits.c](findings/zero_of_bits.c). LLVM 20.1.8's optimizer takes the bits of one 16-bit type for the other, asks if that's zero, and makes an `and` of a floating-point number, which its code generator can't do. npkcee shifts such a number's bits into those of a `float`.
 

@@ -114,6 +114,8 @@ step "what -fsanitize= finds, against Clang and GCC" tests/checks.py
 step "how often each part of a program runs, against GCC" tests/coverage.py
 step "options that make a program safer" tests/safer.py $(pick 50 1000)
 step "options about processors, macros, sizes and profiles, against GCC" tests/options.py $(pick 400 5000)
+step "programs with mixes of options that change nothing, against GCC" tests/mixes.py $(pick 250 5000)
+step "what an object file says of each name, against GCC and Clang" tests/objects.py $(pick 60 2000)
 step "a compiler that builds itself" tests/bootstrap.sh
 if [ $long = yes ]; then
     step "real programs" tests/projects.sh

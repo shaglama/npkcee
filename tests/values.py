@@ -16,7 +16,7 @@ ROOT = effects.ROOT
 NOT_THESE = re.compile(r"alloc|free|print|scanf|put|write|exit|abort|trap|unreach|_chk$|strfmon|strftime|gettext|dup|cpy|cat$|memset|memmove|bzero|bcopy|swab|clear_cache|address|return|prefetch|"
                        r"setjmp|fork|exec|fe[a-z]*except|fe[gsu]et|fe[a-z]*env|feround|fegetround|fetestexcept|feholdexcept|fesetround|sync|atomic|random|stack|thread|"
                        r"gamma(_r|f_r|l_r)$|sincos|frexp|modf|remquo|overflow|addc|subc|carry|posix|cpu_|__sync|assume|clear_padding|speculation|error|"
-                       r"rtx|classify_type|object_size|constant_p|expect|eh_|frame|FILE|LINE|extend_pointer|_fp$|nans|cexpi|issignaling|f16b|pow10|bcmp|^__builtin_j|^__builtin_y|significand|"
+                       r"rtx|classify_type|object_size|constant_p|expect|eh_|frame|FILE|LINE|extend_pointer|_fp$|nans|cexpi|issignaling|f16b$|pow10|bcmp|^__builtin_j|^__builtin_y|significand|"
                        r"gamma|drem$|memcmp_eq|strn?cmp_eq")
 TO_INTEGER = re.compile(r"^__builtin_(i|l|ll)(ceil|floor|rint|round)")         # what's too large for the integer isn't said in C
 INTS = {"int": 32, "unsigned int": 32, "long int": 64, "long unsigned int": 64, "long long int": 64, "long long unsigned int": 64, "short unsigned int": 16, "unsigned char": 8, "short int": 16,

@@ -23,6 +23,21 @@ llvm() {
     die "LLVM 20's $1 is needed. Nitpick's INSTALL.md says where to get it."
 }
 
+# in_parts BITCODE PROGRAM MORE.o -- what llc and the linker make of optimized bitcode. Each function is translated by itself now, and llc is
+# several times as fast with parts of the program side by side. There are eight on every machine, so that the same program comes out.
+in_parts() {
+    rm -f "$2".part*
+    "$(llvm llvm-split)" -j 8 "$1" -o "$2.part"
+    running=
+    for i in 0 1 2 3 4 5 6 7; do
+        "$(llvm llc)" -O2 -filetype=obj -relocation-model=static "$2.part$i" -o "$2.part$i.o" &
+        running="$running $!"
+    done
+    for one in $running; do wait "$one" || die "llc couldn't translate a part of $1"; done
+    "$(llvm ld.lld)" -static -o "$2" "$2".part?.o "$3"
+    rm -f "$2".part*
+}
+
 # fetch_commit REPO COMMIT DIRECTORY -- just that commit, and check it's the one there.
 fetch_commit() {
     if [ ! -d "$3/.git" ]; then

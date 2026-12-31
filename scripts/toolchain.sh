@@ -1,6 +1,7 @@
 #!/bin/sh
-# Get the pinned Nitpick compiler into .nitpick/ and build it: about a minute,
-# once. To use a checkout you already have and have built, by the steps in its
+# Get the pinned Nitpick compiler into .nitpick/ and build it: about two minutes,
+# once. build/npkc is the pinned one, as Nitpick itself builds it. build/npkc.fast
+# is the same IR, optimized: it writes the same, and five times as fast. To use a checkout you already have and have built, by the steps in its
 # INSTALL.md, name it:
 #
 #   NITPICK=/path/to/nitpick scripts/toolchain.sh
@@ -19,22 +20,33 @@ fi
 
 [ ! -L .nitpick ] || { [ -x .nitpick/build/npkc ] && exit 0; die ".nitpick points at a checkout that isn't built"; }
 # build/pinned says which commit the tools in build/ were made from, and is written last.
-if [ "$(cat .nitpick/build/pinned 2>/dev/null)" = "$NITPICK_COMMIT" ]; then exit 0; fi
+if [ "$(cat .nitpick/build/pinned 2>/dev/null)" != "$NITPICK_COMMIT" ]; then
+    LLC=$(llvm llc)
+    LLD=$(llvm ld.lld)
+    say "building the Nitpick compiler at $NITPICK_COMMIT"
+    fetch_commit "$NITPICK_REPO" "$NITPICK_COMMIT" .nitpick
+    cd .nitpick
+    mkdir -p build
+    rm -f build/pinned build/npkc.fast
+    asm="$LLC -O0 -filetype=obj -relocation-model=static"
+    $asm runtime/npkrt.ll -o build/npkrt.o
+    $asm bootstrap/seed/stage1.ll -o build/builder.o
+    $LLD -static -o build/builder build/builder.o build/npkrt.o
+    ./build/builder src/npkc.npk -o build/npkc.ll
+    printf '%s  build/npkc.ll\n' "$NITPICK_IR_SHA256" | sha256sum -c --quiet ||
+        die "the compiler's IR isn't the pinned one. Is every file of that commit here? Without nitpick.toml the paths in it are other ones."
+    $asm build/npkc.ll -o build/npkc.o
+    $LLD -static -o build/npkc build/npkc.o build/npkrt.o
+    printf '%s\n' "$NITPICK_COMMIT" > build/pinned
+    cd ..
+fi
 
-LLC=$(llvm llc)
-LLD=$(llvm ld.lld)
-say "building the Nitpick compiler at $NITPICK_COMMIT"
-fetch_commit "$NITPICK_REPO" "$NITPICK_COMMIT" .nitpick
-cd .nitpick
-mkdir -p build
-rm -f build/pinned
-asm="$LLC -O0 -filetype=obj -relocation-model=static"
-$asm runtime/npkrt.ll -o build/npkrt.o
-$asm bootstrap/seed/stage1.ll -o build/builder.o
-$LLD -static -o build/builder build/builder.o build/npkrt.o
-./build/builder src/npkc.npk -o build/npkc.ll
-printf '%s  build/npkc.ll\n' "$NITPICK_IR_SHA256" | sha256sum -c --quiet ||
-    die "the compiler's IR isn't the pinned one. Is every file of that commit here? Without nitpick.toml the paths in it are other ones."
-$asm build/npkc.ll -o build/npkc.o
-$LLD -static -o build/npkc build/npkc.o build/npkrt.o
-printf '%s\n' "$NITPICK_COMMIT" > build/pinned
+if [ ! -x .nitpick/build/npkc.fast ]; then
+    cd .nitpick/build
+    printf '%s  npkc.ll\n' "$NITPICK_IR_SHA256" | sha256sum -c --quiet || die "the compiler's IR isn't the pinned one"
+    say "optimizing the Nitpick compiler"
+    "$(llvm opt)" -O2 npkc.ll -o npkc.bc
+    in_parts npkc.bc npkc.new npkrt.o
+    mv npkc.new npkc.fast
+    rm npkc.bc
+fi

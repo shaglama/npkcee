@@ -269,8 +269,8 @@ pub func:text_length = int64(Session->:s, ExprId:e) never fails {
 func:is_kind_of = bool(string:name, string:of) never fails {
     if (name.len < of.len || !(raw of.eq(string_slice(name, 0i64, of.len) ?| ""))) { pass false; }
     string:end_of = (string_slice(name, of.len, name.len) ?| "") + "";
-    string[10]:ends = [ "", "f", "l", "f16", "f32", "f64", "f128", "f32x", "f64x", "q" ];
-    for (int64:i in 0i64...10i64) { if (raw end_of.eq(ends[i])) { pass true; } }
+    string[11]:ends = [ "", "f", "l", "f16", "f32", "f64", "f128", "f32x", "f64x", "q", "f16b" ];
+    for (int64:i in 0i64...11i64) { if (raw end_of.eq(ends[i])) { pass true; } }
     pass false;
 };
 

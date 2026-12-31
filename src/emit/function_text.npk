@@ -485,7 +485,10 @@ func:rounded_text = string(Session->:s, Ins:x) never fails {
     pick (x.op) {
         (IOp.FAdd, IOp.FSub, IOp.FMul, IOp.FDiv) { pass call + `&{raw two_name(x.op)}.&{raw suffix_m(x.ty)}(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, ` + rounding; },
         (IOp.FTrunc, IOp.SToF, IOp.UToF) { pass call + `&{raw two_name(x.op)}.&{raw suffix_m(x.ty)}.&{raw suffix_m(s.cir.ins[x.a].ty)}(&{raw typed(s, x.a)}, ` + rounding; },
-        (IOp.FExt, IOp.FToS, IOp.FToU) { pass call + `&{raw two_name(x.op)}.&{raw suffix_m(x.ty)}.&{raw suffix_m(s.cir.ins[x.a].ty)}(&{raw typed(s, x.a)}, ` + errors; },
+        (IOp.FExt, IOp.FToS, IOp.FToU) {
+            if (x.op != IOp.FExt && x.ty < 0i64) { pass ""; }         // LLVM has only the plain one for these, and it never rounds
+            pass call + `&{raw two_name(x.op)}.&{raw suffix_m(x.ty)}.&{raw suffix_m(s.cir.ins[x.a].ty)}(&{raw typed(s, x.a)}, ` + errors;
+        },
         (IOp.FCmp) {
             pass call + (is (x.wraps) : "fcmps" : "fcmp") + `.&{raw suffix_m(s.cir.ins[x.a].ty)}(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, metadata !"&{raw test_name(x.test)}", ` + errors;
         },
@@ -674,6 +677,8 @@ func:memory_word = string(Session->:s, Decl:d) never fails {
 // What's known of a function by its attributes, or asked for it. `here` is whether this is its body.
 pub func:hint_words = string(Session->:s, Decl:d, bool:here) never fails {
     string:t = is ((s.opt.no_plt || (d.hints & HINT_NO_PLT) != 0i64) && !here) : " nonlazybind" : "" + "";
+    bool:as_written = (d.hints & HINT_NO_OPT) != 0i64 && !d.inline_always;              // optimize(0): then it isn't made smaller either
+    if (here && !as_written && s.opt.small > 0i64) { t = t + (is (s.opt.small == 2i64) : " minsize optsize" : " optsize"); }
     if (d.hints == 0i64) { pass t; }
     if (!d.noreturn && !d.returns_twice) {
         if ((d.hints & (HINT_CONST | HINT_PURE)) != 0i64) { t = t + raw memory_word(s, d) + " willreturn nounwind"; }
@@ -684,7 +689,7 @@ pub func:hint_words = string(Session->:s, Decl:d, bool:here) never fails {
     if ((d.hints & HINT_REALIGN) != 0i64 && here) { t = t + ` "stackrealign"`; }
     if ((d.hints & HINT_SAVES) != 0i64) { t = t + ` "no_caller_saved_registers"`; }
     if ((d.hints & HINT_SAVES_NONE) != 0i64) { t = t + ` "no_callee_saved_registers"`; }
-    if ((d.hints & HINT_NO_OPT) != 0i64 && here && !d.inline_always) { t = t + " optnone"; }
+    if (here && as_written) { t = t + " optnone"; }
     pass t;
 };
 

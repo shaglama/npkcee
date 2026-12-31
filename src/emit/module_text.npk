@@ -168,7 +168,7 @@ pub func:end_of_file = NIL(Session->:s) never fails {
             drop err(s, s.decls[n].loc, TYP + 184i64, `"&{raw name_of(s, s.decls[n].name)}" stands for itself in the end, and nothing says what it is`);
         }
     }
-    if (s.errors == 0i64) { drop mark_needed(s); }
+    if (s.errors == 0i64) { drop mark_needed(s); drop check_sections(s); }
     for (int64:i in 0i64...s.globals.count) {
         Decl:v = s.decls[s.globals[i].i];
         if (v.tree == 0i64 || raw only_here_too(s, v) || !v.needed && v.linkage == Linkage.Internal) { continue; }
@@ -225,6 +225,60 @@ func:need = NIL(Session->:s, List<int64>->:left, int64:given) never fails {
     if (s.decls[d].needed) { pass NIL; }
     s.decls[d].needed = true;
     pass raw list_push(left, d);
+};
+
+// Is it for what's all zeros, which takes no room in the file? The assembler knows these sections by their names.
+func:empty_section = bool(string:t) never fails {
+    string[5]:words = [ ".bss", ".sbss", ".tbss", ".gnu.linkonce.b", ".gnu.linkonce.tb" ];
+    for (int64:i in 0i64...5i64) {
+        if (raw t.eq(words[i]) && i < 3i64) { pass true; }
+        if (t.len > words[i].len && raw (string_slice(t, 0i64, words[i].len + 1i64) ?| "").eq(words[i] + ".")) { pass true; }
+    }
+    pass false;
+};
+
+// The first variable in a section that has been given by name, and whether that's one that nothing is written to.
+#[derive(Copy)]
+struct:Placed = { SymId:section; int64:n; bool:fixed_one; };
+
+// What it holds before the program starts is nothing but zeros.
+func:all_zeros = bool(Session->:s, Decl:d) never fails {
+    if (d.init == 0i64) { pass true; }
+    Init:v = s.inits[d.init];
+    if (v.count > 0i64) { pass false; }                 // an address
+    for (int64:i in 0i64...v.len) { if (s.bytes[v.at + i] != 0u8) { pass false; } }
+    pass true;
+};
+
+// What two variables ask of the section they share, or one of a section that has no room for it.
+func:check_sections = NIL(Session->:s) never fails {
+    List<Placed>:all = raw list_init::<Placed>(8i64);
+    for (int64:i in 0i64...s.globals.count) {
+        int64:n = s.globals[i].i;
+        Decl:d = s.decls[n];
+        if (!d.needed || d.kind != DKind.Var || !d.defined || d.section.i == 0i64) { continue; }
+        bool:addresses = d.init != 0i64 && s.inits[d.init].count > 0i64;
+        string:where_to = raw name_of(s, d.section);
+        if (raw where_to.eq(".noinit") || raw where_to.eq(".persistent")) { continue; }         // these are written to, whatever is in them
+        if (raw empty_section(where_to) && !(raw all_zeros(s, d))) {
+            drop err(s, d.loc, TYP + 451i64, `the section "&{where_to}" is for what's all zeros, and "&{raw name_of(s, d.name)}" isn't`);
+            continue;
+        }
+        bool:is_const = raw is_fixed(s, d.ty);
+        if (is_const && addresses && s.opt.pic) { continue; }           // the loader writes to it
+        bool:known = false;
+        for (int64:k in 0i64...all.count) {
+            if (all[k].section.i != d.section.i) { continue; }
+            known = true;
+            if (all[k].fixed_one == is_const) { break; }
+            Decl:o = s.decls[all[k].n];
+            drop err(s, d.loc, TYP + 452i64, `"&{raw name_of(s, d.name)}" and "&{raw name_of(s, o.name)}" can't both be in the section "&{where_to}": one of them is const and the other isn't`);
+            drop note(s, o.loc, "here");
+            break;
+        }
+        if (!known) { drop list_push(@all, Placed{ section: d.section, n: n, fixed_one: is_const }); }
+    }
+    pass NIL;
 };
 
 func:mark_needed = NIL(Session->:s) never fails {
@@ -300,9 +354,25 @@ pub func:object_align = int64(Session->:s, Decl:d) never fails {
     pass is (a < 1i64) : 1i64 : a;
 };
 
+// `noinit` and `persistent` have a section each, that whoever starts the program leaves as it was. Which one it is for this variable, or "": GCC has rules for that.
+func:own_section = string(Session->:s, int64:n) never fails {
+    Decl:d = s.decls[n];
+    // Programs also ask for that one by its name. LLVM would have it take room in the file.
+    if (d.section.i != 0i64 && !d.tls && !(raw is_fixed(s, d.ty)) && raw (raw name_of(s, d.section)).eq(".noinit") && raw all_zeros(s, d)) { pass ".noinit"; }
+    if (d.section.i != 0i64 || d.tls || (d.hints & (HINT_NO_INIT | HINT_PERSISTENT)) == 0i64) { pass ""; }
+    bool:empty = (d.hints & HINT_NO_INIT) != 0i64;
+    string:word = is (empty) : "noinit" + "" : "persistent" + "";
+    string:why = is (raw is_fixed(s, d.ty)) : "it's const" + "" : (is (empty && d.init != 0i64) : "it has a value to start with" + "" : (is (!empty && d.init == 0i64) : "it has no value to start with" + "" : ""));
+    if (why.len == 0i64) { pass "." + word + (is (s.opt.data_apart) : "." + raw quoted(raw name_of(s, is (d.link_name.i != 0i64) : d.link_name : d.name)) : ""); }
+    drop warn_as(s, d.loc, " attributes ", TYP + 52i64, `"&{word}" does nothing for "&{raw name_of(s, d.name)}": &{why}`);
+    pass "";
+};
+
 func:write_variable = NIL(Session->:s, NioW->:out, int64:n) {
     Decl:d = s.decls[n];
-    string:place = is (d.section.i != 0i64) : `, section "&{raw quoted(raw name_of(s, d.section))}"` : is ((d.hints & HINT_NO_INIT) != 0i64) : `, section ".noinit"` : is ((d.hints & HINT_PERSISTENT) != 0i64) : `, section ".persistent"` : "" + "";
+    string:own = is (d.defined) : raw own_section(s, n) : "" + "";
+    bool:empty = own.len > 0i64 && !s.opt.zeros_written && ((d.hints & HINT_NO_INIT) != 0i64 || d.section.i != 0i64);           // it takes no room in the file, for which LLVM has another word
+    string:place = is (d.section.i != 0i64 && !empty) : `, section "&{raw quoted(raw name_of(s, d.section))}"` : (is (own.len > 0i64 && !empty) : `, section "&{own}"` : "" + "");
     string:tls = raw thread_words(s, d);
     if (!d.defined) {
         string:weak = is (d.weak || !d.strongly) : "extern_weak " : "external ";
@@ -319,7 +389,7 @@ func:write_variable = NIL(Session->:s, NioW->:out, int64:n) {
     }
     relay nio_put(out, `&{raw global_name(s, n)} = &{weak}&{raw look(s, d, true)}&{tls}&{kind}`);
     relay write_data(s, out, d);
-    pass relay nio_put(out, `&{place}, align &{raw object_align(s, d)}&{is (s.opt.variables) : `, !dbg !&{raw lasting_node(s, n)}` : ""}` + "\n");
+    pass relay nio_put(out, `&{place}, align &{raw object_align(s, d)}&{is (s.opt.variables) : `, !dbg !&{raw lasting_node(s, n)}` : ""}&{is (empty) : ` "bss-section"="&{own}"` : ""}` + "\n");
 };
 
 // --- functions ---------------------------------------------------------------------------------------------------
@@ -476,7 +546,7 @@ func:write_callers = NIL(Session->:s, NioW->:out, string:name, bool:at_start) {
     for (int64:i in 0i64...s.globals.count) {
         Decl:d = s.decls[s.globals[i].i];
         int64:turn = is (at_start) : d.ctor : d.dtor;
-        if (turn == 0i64 || d.body == 0i64) { continue; }
+        if (turn == 0i64 || d.body == 0i64 || !d.needed || raw only_here_too(s, d)) { continue; }           // an inline one can be another file's to call
         t = t + (is (count > 0i64) : ", " : "") + `{ i32, ptr, ptr } { i32 &{turn}, ptr &{raw global_name(s, s.globals[i].i)}, ptr null }`;
         count += 1i64;
     }
@@ -643,7 +713,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     relay nio_put(out, raw harden_text(s));
     if (s.uses_heap) { relay nio_put(out, "\ndeclare void @__gcc_nested_func_ptr_created(ptr, ptr, ptr)\ndeclare void @__gcc_nested_func_ptr_deleted()\n"); }
     if (s.unwinds) { relay nio_put(out, "\ndeclare i32 @__gcc_personality_v0(...)\n"); }
-    string:asks = (is (s.opt.null_is_place) : " null_pointer_is_valid" : "") + (is (s.opt.small == 2i64) : " minsize optsize" : (is (s.opt.small == 1i64) : " optsize" : ""));
+    string:asks = (is (s.opt.null_is_place) : " null_pointer_is_valid" : "");
     if (s.opt.realigns) { asks = asks + ` "stackrealign"`; }
     if (s.opt.no_x87) { asks = asks + ` "use-soft-float"="true"`; }
     asks = asks + s.opt.more_words;

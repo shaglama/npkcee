@@ -11,12 +11,14 @@ BARE = """packed noreturn unused used weak common nocommon always_inline noinlin
     pure const leaf nothrow returns_nonnull no_instrument_function stack_protect no_stack_protector nonstring no_profile_instrument_function musttail naked
     ms_abi sysv_abi ms_struct gcc_struct interrupt no_caller_saved_registers flatten noclone noipa no_icf no_reorder uninitialized externally_visible designated_init
     retain returns_twice no_split_stack unsequenced reproducible flag_enum nocf_check force_align_arg_pointer noplt no_sanitize_address no_sanitize_thread
-    no_sanitize_undefined no_address_safety_analysis no_sanitize_coverage tainted_args nodirect_extern_access cf_check indirect_return expected_throw maybe_unused""".split()
+    no_sanitize_undefined no_address_safety_analysis no_sanitize_coverage tainted_args nodirect_extern_access cf_check indirect_return expected_throw maybe_unused
+    noinit persistent no_callee_saved_registers volatile transaction_callable transaction_safe transaction_pure transaction_unsafe transaction_may_cancel_outer""".split()
 WITH = {"aligned": "8", "section": '"x"', "visibility": '"hidden"', "constructor": "", "destructor": "", "cleanup": "clean", "tls_model": '"local-exec"',
     "format": "printf, 1, 2", "format_arg": "1", "nonnull": "", "sentinel": "", "optimize": '"O2"', "assume_aligned": "16", "alloc_size": "1", "alloc_align": "1",
     "access": "read_only, 1", "counted_by": "n", "patchable_function_entry": "1", "no_sanitize": '"address"', "zero_call_used_regs": '"used"', "error": '"x"',
     "warning": '"x"', "target": '"avx"', "symver": '"a@b"', "warn_if_not_aligned": "8", "null_terminated_string_arg": "1", "target_clones": '"avx", "default"',
-    "simd": "", "malloc": "", "function_return": '"keep"', "indirect_branch": '"keep"'}
+    "simd": "", "malloc": "", "function_return": '"keep"', "indirect_branch": '"keep"', "nonnull_if_nonzero": "1, 2", "strict_flex_array": "1", "fd_arg": "2", "fd_arg_read": "2", "fd_arg_write": "2",
+    "scalar_storage_order": '"big-endian"', "regparm": "2", "alias": '"clean"', "ifunc": '"clean"', "weakref": '"clean"'}
 START = "void clean(int *p) { }\n"
 # In the order of their bits: see `Sort` in src/parse/attributes.npk
 SORTS = ["@ void f(char *p, int n);", "@ void f(char *p, int n) { }", "@ int v;", "void f(void) { @ int v; v = 0; }", "void f(void) { @ static int v; v = 0; }",
@@ -25,9 +27,11 @@ SORTS = ["@ void f(char *p, int n);", "@ void f(char *p, int n) { }", "@ int v;"
     "void f(void (*p)(char *p, int n) @);", "void f(void) { void (*v)(char *p, int n) @ = 0; v = 0; }", "void f(void) { goto l; l: @; }"]
 # What GCC says here is about the type in the example, or about something besides, so npkcee has a look for itself.
 OWN = {name: {0, 1} for name in "gnu_inline warn_unused_result artificial pure const malloc returns_nonnull interrupt no_caller_saved_registers format format_arg alloc_size alloc_align assume_aligned sentinel".split()}
-OWN |= {"maybe_unused": set(range(19)), "cleanup": {17}, "nonstring": {2, 3, 4, 5, 6, 7}, "transparent_union": {7, 10}, "designated_init": {7}, "flag_enum": {7}, "counted_by": {6, 14}, "tls_model": {2, 4, 13}, "packed": {7},
+OWN |= {"maybe_unused": set(range(19)), "cleanup": {17}, "nonstring": {2, 3, 4, 5, 6, 7, 13, 17}, "transparent_union": {7, 9, 10}, "designated_init": {7}, "flag_enum": {7}, "counted_by": {6, 14}, "tls_model": {2, 3, 4, 13, 17}, "visibility": {4}, "packed": {7},
     "interrupt": {0, 1, 8, 13, 14, 15, 16, 17}, "format": {0, 1, 8, 13, 14, 15, 16, 17}, "format_arg": {0, 1, 8, 13, 14, 15, 16, 17}, "returns_nonnull": {0, 1, 8, 13, 14, 15, 16, 17},
-    "warn_unused_result": {0, 1, 8, 13, 14, 15, 16, 17}, "common": {0, 1}, "nocommon": {0, 1}}
+    "warn_unused_result": {0, 1, 8, 13, 14, 15, 16, 17}, "common": {0, 1}, "nocommon": {0, 1}, "strict_flex_array": {6, 14},
+    "scalar_storage_order": {0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 13, 14, 15, 17}}
+OWN |= {name: {0, 1, 2, 3, 4, 13, 17} for name in ("alias", "ifunc", "weakref")}
 OWN |= {name: {0, 1, 8, 13, 14, 15, 16, 17} for name in ("alloc_size", "alloc_align", "assume_aligned", "sentinel")}
 
 def says(name, args, sort):

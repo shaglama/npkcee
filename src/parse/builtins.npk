@@ -188,6 +188,7 @@ func:rest_of_them = NIL(Session->:s) never fails {
     drop name_it(s, "call_with_static_chain", Builtin.WithChain); drop name_it(s, "thread_pointer", Builtin.ThreadPointer); drop name_it(s, "dwarf_cfa", Builtin.FrameEnd); drop name_it(s, "unwind_init", Builtin.UnwindInit); drop name_it(s, "eh_return", Builtin.EhReturn);
     drop name_it(s, "eh_return_data_regno", Builtin.EhRegister); drop name_it(s, "dwarf_sp_column", Builtin.StackColumn); drop name_it(s, "init_dwarf_reg_size_table", Builtin.RegisterSizes);
     drop name_it(s, "extend_pointer", Builtin.ExtendPointer);
+    drop name_it(s, "nansf16b", Builtin.NansOf); drop library(s, "nextafterf16b", "BBB");              // what GCC has for a __bf16
     pass NIL;
 };
 
@@ -217,9 +218,9 @@ func:sized_library = NIL(Session->:s) never fails {
 
 // The type that the end of such a name says.
 func:type_at_end = TypeId(Session->:s, string:name) never fails {
-    string[11]:ends = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q", "d32", "d64", "d128", "d64x" ];
-    TypeId[11]:types = [ T_HALF, T_F32, T_F64, T_QUAD, T_F32X, T_F64X, T_QUAD, T_DEC32, T_DEC64, T_DEC128, T_D64X ];
-    for (int64:i in 0i64...11i64) {
+    string[12]:ends = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q", "d32", "d64", "d128", "d64x", "f16b" ];
+    TypeId[12]:types = [ T_HALF, T_F32, T_F64, T_QUAD, T_F32X, T_F64X, T_QUAD, T_DEC32, T_DEC64, T_DEC128, T_D64X, T_BRAIN ];
+    for (int64:i in 0i64...12i64) {
         if (name.len > ends[i].len && raw (string_slice(name, name.len - ends[i].len, name.len) ?| "").eq(ends[i])) { pass raw as_told(s, types[i]); }
     }
     pass T_DOUBLE;
@@ -432,7 +433,7 @@ func:type_for = QT(Session->:s, uint8:c) never fails {
     pick (c) {
         (118u8) { pass raw plain(T_VOID); }, (105u8) { pass raw plain(T_INT); }, (108u8) { pass raw plain(T_LONG); }, (87u8) { pass raw plain(T_LLONG); },
         (122u8) { pass raw plain(raw t_size(s)); }, (85u8) { pass raw plain(T_ULONG); }, (117u8) { pass raw plain(T_UINT); }, (100u8) { pass raw plain(T_DOUBLE); },
-        (102u8) { pass raw plain(T_FLOAT); }, (72u8) { pass raw plain(T_HALF); }, (81u8) { pass raw plain(T_QUAD); }, (76u8) { pass raw plain(T_LDOUBLE); },
+        (102u8) { pass raw plain(T_FLOAT); }, (72u8) { pass raw plain(T_HALF); }, (66u8) { pass raw plain(T_BRAIN); }, (81u8) { pass raw plain(T_QUAD); }, (76u8) { pass raw plain(T_LDOUBLE); },
         (112u8) { pass raw pointer_to(s, raw plain(T_VOID)); }, (80u8) { pass raw pointer_to(s, QT{ t: T_VOID, q: Q_CONST }); },
         (86u8) { pass raw pointer_to(s, raw plain(is (raw list_is_pointer(s)) : T_CHAR : s.va_tag)); },
         (67u8) { pass raw complex_of(s, raw plain(T_DOUBLE)); }, (71u8) { pass raw complex_of(s, raw plain(T_FLOAT)); }, (88u8) { pass raw complex_of(s, raw plain(T_LDOUBLE)); },

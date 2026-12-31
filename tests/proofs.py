@@ -315,7 +315,7 @@ def part_of_bits(k, n):
 
 def floats_module():
     with tempfile.TemporaryDirectory() as tmp:
-        for words in ([ROOT + "/.nitpick/build/npkc", ROOT + "/tests/tools/softfloat_proofs.npk", "-o", tmp + "/s.ll", "--extra-picky=no-wildx"], [OPT, "-O2", "-S", tmp + "/s.ll", "-o", tmp + "/o.ll"]):
+        for words in ([ROOT + "/.nitpick/build/npkc.fast", ROOT + "/tests/tools/softfloat_proofs.npk", "-o", tmp + "/s.ll", "--extra-picky=no-wildx"], [OPT, "-O2", "-S", tmp + "/s.ll", "-o", tmp + "/o.ll"]):
             r = subprocess.run(words, capture_output=True, text=True, cwd=ROOT)
             if r.returncode:
                 raise SystemExit("the functions to prove don't compile: " + (r.stdout + r.stderr)[:1000])
