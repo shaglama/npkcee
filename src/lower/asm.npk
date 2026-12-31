@@ -554,7 +554,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     if (x.label_count == 0i64) { pass raw keep_results(s, raw add(s, a), to, kinds); }
     if (s.cir.now == 0i64) { pass NIL; }
     // It ends the block. Each way on begins with one of its own that keeps the results.
-    if (result_count > 1i64) { s.careful_registers = true; }
+    if (result_count > 1i64 && !s.opt.optimize) { s.careful = true; }
     a.v = s.cir.arms.count =>! uint128;
     for (int64:i in 0i64..x.label_count) { drop list_push(@s.cir.arms, Arm{ low: x.label_count =>! uint128, high: 0u128, block: raw new_block(s) }); }
     int64:r = s.cir.ins.count;

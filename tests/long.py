@@ -5,7 +5,7 @@ the square of their length. That's so with -g and warnings too, for as long as i
 
     long.py [how many [seconds each]]
 """
-import os, random, subprocess, sys, tempfile, time
+import os, random, resource, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -53,8 +53,19 @@ def programs(n):
     out["records"] = '\n'.join(f'struct s{i}{{int a; struct s{i} *n;}};' for i in range(n))+'struct s5 x; int main(void){return x.a;}'
     out["calls"] = 'int g(int x){return x;} int main(void){int s=0;'+'\n'.join(f's+=g({i%3});' for i in range(n))+f'return s-{sum(i%3 for i in range(n))};}}'
     out["params"] = 'int f('+',\n'.join(f'int p{i}' for i in range(n))+'){return p5;} int main(void){return f(0'+''.join(f',{i%5}' for i in range(1,n))+');}'
+    # An interpreter, at -O2: `goto *` in every one of its parts, to any other.
+    k = min(n, 250)
+    out["jumps -O2"] = 'long stack[99]; long f(const int *p){long a=0,b=1,*s=stack; const int *from=p; static void *const t[]={'+','.join(f'&&l{i}' for i in range(k))+'}; goto *t[*p++];\n'+'\n'.join(
+        f'l{i}: ' + (f'a+=b*{i}; *s++=a; if(s>stack+90) s=stack;', f'b=*--s; if(s<stack+2) s=stack+9; a^=p-from;', f'if(a>{i}000) {{ a-=s[-1]; p+=*p&1; }}', f'{{ long c=a; a=b; b=c+{i}; }}')[i%4]+(' return a+b;' if i==k-1 else ' goto *t[*p++];') for i in range(k))
+    out["jumps -O2"] += '}\nint main(void){static int p[1000]; for(int i=0;i<900;i++) p[i]=i*7%%%d; for(int i=900;i<1000;i++) p[i]=%d; long was=f(p), now=0; for(int i=0;i<9;i++){for(int k=0;k<99;k++) stack[k]=0; now=f(p); if(i==0) was=now;} return was!=now;}' % (k-1, k-1)
     out["lines"] = 'int main(void){int x=0;\n'+''.join(f'#line {i%90+1} "m{i%9}.y"\nx++;\n' for i in range(n))+f'return x-{n};}}'
     return out
+
+
+def worked():
+    """How long the programs that were run have worked, whatever else the machine does."""
+    all_of_them = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return all_of_them.ru_utime + all_of_them.ru_stime
 
 
 def main():
@@ -64,15 +75,16 @@ def main():
     with tempfile.TemporaryDirectory() as room:
         all_of_them = programs(n)
         for name, text in all_of_them.items():
+            name, *options = name.split()
             path = f"{room}/{name}.c"
             open(path, "w").write(text)
-            begin = time.time()
-            r = subprocess.run([f"{ROOT}/build/npkcee", "-w", path, "-o", f"{room}/{name}"], capture_output=True, text=True)
-            took = time.time() - begin
+            begin = worked()
+            r = subprocess.run([f"{ROOT}/build/npkcee", "-w", *options, path, "-o", f"{room}/{name}"], capture_output=True, text=True)
+            took = worked() - begin
             if r.returncode == 0:
-                begin = time.time()
-                r = subprocess.run([f"{ROOT}/build/npkcee", "-g", "-Wall", "-Wextra", "-S", "-emit-llvm", path, "-o", f"{room}/{name}.ll"], capture_output=True, text=True)
-                took = max(took, time.time() - begin)
+                begin = worked()
+                r = subprocess.run([f"{ROOT}/build/npkcee", "-g", "-Wall", "-Wextra", "-S", "-emit-llvm", *options, path, "-o", f"{room}/{name}.ll"], capture_output=True, text=True)
+                took = max(took, worked() - begin)
             if r.returncode != 0:
                 said = r.stderr[:300]
             else:

@@ -100,7 +100,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         jobs = [pool.submit(one_talk, tmp, n, o) for n in names for o in TALKS]
         jobs += [pool.submit(one_check, tmp, s, l) for s in sources for l in LEVELS]
-        jobs += [pool.submit(one_list, tmp, s) for s in sources if s.endswith(".c")]
+        jobs += [pool.submit(one_list, tmp, s) for s in sources if s.endswith(".c") and not s.endswith("/jump_first.c")]          # Clang never gets done with that one
         bad = [j.result() for j in jobs if j.result()]
     for b in bad:
         print(b)

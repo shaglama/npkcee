@@ -89,6 +89,13 @@ pub func:global_name = string(Session->:s, int64:d) never fails {
     pass `@"&{raw quoted(raw name_of(s, name))}"`;
 };
 
+// The function that `f` is in, and that isn't in any itself.
+func:outermost = int64(Session->:s, int64:f) never fails {
+    int64:n = f;
+    while (s.decls[n].home != 0i64) unbounded { n = s.decls[n].home; }
+    pass n;
+};
+
 // What a function's body is called: see is_beside.
 pub func:body_name = string(Session->:s, int64:d) never fails {
     string:t = raw global_name(s, d);
@@ -881,10 +888,11 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (s.opt.debug) { drop close_function(s); }
     drop draw_function(s, f);
     drop put_code(s, "}\n");
-    // The labels in what the function keeps between calls are known by their blocks now.
+    // The labels in what the function keeps between calls are known by their blocks now. Those of functions inside it, or around it, are among them.
     int64:r = s.relocs.count - 1i64;
-    while (r >= 0i64 && s.relocs[r].fun.i == f.i) decreases r + 1i64 {
-        if (s.relocs[r].base == Base.Label) {
+    int64:nest = raw outermost(s, f.i);
+    while (r >= 0i64 && (s.relocs[r].fun.i == f.i || raw outermost(s, s.relocs[r].fun.i) == nest)) decreases r + 1i64 {
+        if (s.relocs[r].base == Base.Label && s.relocs[r].fun.i == f.i) {
             int64:b = s.labels[s.relocs[r].n].block;
             int64:minus = is (s.relocs[r].minus != 0i64) : s.labels[s.relocs[r].minus].block : 0i64;
             s.relocs[r].n = b;

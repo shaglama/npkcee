@@ -62,7 +62,7 @@ struct:Job = {
     string:graph;               // the file for the graph of calls, and the one for what's declared
     string:prototypes;
     string:inlines;             // the file to make when a function has to become a part of others
-    string:careful;             // the file to make when registers have to be given out with care
+    string:careful;             // the file to make when llc needs another option
     string:outside;             // and the one when there's `asm` outside of functions
     string:deps_for;            // and what it says that of
     bool:deps_own;              // without the system's headers
@@ -408,7 +408,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("--callgraph-objects")) { s.opt.graph_objects = true; }
         else if (raw starts(a, "--prototypes=")) { job.prototypes = raw part(a, 13i64, a.len); s.opt.prototypes = true; }
         else if (raw starts(a, "--inlines=")) { job.inlines = raw part(a, 10i64, a.len); }
-        else if (raw starts(a, "--careful-registers=")) { job.careful = raw part(a, 20i64, a.len); }
+        else if (raw starts(a, "--careful=")) { job.careful = raw part(a, 10i64, a.len); }
         else if (raw starts(a, "--asm-outside=")) { job.outside = raw part(a, 14i64, a.len); }
         else if (raw starts(a, "--deps=")) { job.deps = raw part(a, 7i64, a.len); }
         else if (raw starts(a, "--deps-for=")) { job.deps_for = raw part(a, 11i64, a.len); }
@@ -861,7 +861,7 @@ func:make_files = NIL(Session->:s, Job->:job) {
     if (job.prototypes.len > 0i64 && !job.only_pp) { relay put_in(s, job.prototypes, raw prototypes_text(s), false); }
     // These are empty: that they're there says it.
     if (job.inlines.len > 0i64 && s.inlines && s.errors == 0i64) { relay put_in(s, job.inlines, "", false); }
-    if (job.careful.len > 0i64 && s.careful_registers && s.errors == 0i64) { relay put_in(s, job.careful, "", false); }
+    if (job.careful.len > 0i64 && s.careful && s.errors == 0i64) { relay put_in(s, job.careful, "", false); }
     if (job.outside.len > 0i64 && s.file_asm.count > 0i64 && s.errors == 0i64) { relay put_in(s, job.outside, "", false); }
     if (job.deps.len == 0i64) { pass NIL; }
     // What comes after the last error that's shown hasn't been read yet, and it can have headers too.

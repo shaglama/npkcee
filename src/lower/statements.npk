@@ -203,10 +203,53 @@ func:gotos_in = int64(Session->:s, StmtId:first) never fails {
 
 pub func:prepare_labels = NIL(Session->:s, StmtId:body) never fails {
     drop choose_ends(s, body);
+    s.cir.shares = raw has_many_ways(s);
     // Most functions have nothing to undo.
     bool:some = false;
     for (int64:i in 1i64...s.stmts.count) { if (s.stmts[i].op == SOp.Local && raw needs_undo(s, s.stmts[i].n)) { some = true; } }
     if (some) { drop place_labels(s, body, 0i64); }
+    pass NIL;
+};
+
+// --- `goto *` ---------------------------------------------------------------------------------------------
+
+// An interpreter can have hundreds of these, each with a way to every one of hundreds of labels, and LLVM's work grows with the product: Python's took minutes.
+// So from here on they go by one block, as Clang's always do, and LLVM's code generator makes many of it again. Below, it's better if they stay as they are.
+fixed int64:MANY_WAYS = 8000i64;
+
+func:has_many_ways = bool(Session->:s) never fails {
+    if (!s.opt.optimize || s.opt.gcov.len > 0i64) { pass false; }
+    int64:jumps = 0i64;
+    for (int64:i in 1i64...s.stmts.count) { if (s.stmts[i].op == SOp.GotoValue) { jumps += 1i64; } }
+    if (jumps < 2i64) { pass false; }
+    int64:labels = 0i64;
+    for (int64:i in 1i64...s.labels.count) { if (s.labels[i].taken) { labels += 1i64; } }
+    pass jumps * labels > MANY_WAYS;
+};
+
+func:go_shared = NIL(Session->:s, int64:from, int64:to) never fails {
+    // What counts of where it is, is which `({ })` that's in: see goes_to.
+    int64:reach = from;
+    while (reach != 0i64 && !s.reaches[reach].in_expression) decreases reach { reach = s.reaches[reach].outer; }
+    int64:k = 0i64;
+    while (k < s.cir.shared.count && s.cir.shared[k].reach != reach) decreases s.cir.shared.count - k { k += 1i64; }
+    if (k == s.cir.shared.count) {
+        int64:b = raw new_block(s);
+        int64:slot = raw new_slot(s, 8i64, 8i64, M_PTR, 0i64);
+        drop list_push(@s.cir.shared, Shared{ reach: reach, block: b, slot: slot });
+    }
+    drop store_m(s, raw slot_address(s, s.cir.shared[k].slot), to, 8i64, false);
+    pass raw go_to(s, s.cir.shared[k].block);
+};
+
+pub func:place_shared = NIL(Session->:s) never fails {
+    for (int64:k in 0i64...s.cir.shared.count) {
+        Shared:one = s.cir.shared[k];
+        drop start_block(s, one.block);
+        Ins:go = raw step(IOp.IndirectBr, M_NONE, raw load_m(s, M_PTR, raw slot_address(s, one.slot), 8i64, false), 0i64);
+        go.n = one.reach;
+        drop end_with(s, go);
+    }
     pass NIL;
 };
 
@@ -517,7 +560,11 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
             drop it_is_meant(s);
         },
         (SOp.GotoValue) {
-            Ins:go = raw step(IOp.IndirectBr, M_NONE, raw value(s, st.a), 0i64);
+            int64:to = raw value(s, st.a);
+            if (s.cir.now == 0i64) { pass NIL; }
+            if (s.opt.optimize) { s.careful = true; }
+            if (s.cir.shares) { pass raw go_shared(s, st.n, to); }
+            Ins:go = raw step(IOp.IndirectBr, M_NONE, to, 0i64);
             go.n = st.n;
             drop end_with(s, go);
         },

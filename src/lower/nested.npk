@@ -176,16 +176,22 @@ func:make_way = NIL(Session->:s, int64:f, int64:frame, int64:to) never fails {
         pass NIL;
     }
     int64:room = 0i64;
+    // -fsanitize=function looks at the eight bytes before a function: see check_called.
+    int64:before = is ((s.opt.sanitize & SAN_FUNCTION) != 0i64) : 16i64 : 0i64;
     if ((s.opt.sanitize & SAN_ADDRESS) != 0i64) {
         // What AddressSanitizer watches isn't on the stack at all. But it leaves what's taken from the stack later where it is, and so does LLVM
         // when it can't see how much that is.
         int64:size = raw scratch(s, M_I64);
-        drop store_m(s, size, raw number_m(s, M_I64, 32i64), 8i64, true);
+        drop store_m(s, size, raw number_m(s, M_I64, 32i64 + before), 8i64, true);
         Ins:some = raw step(IOp.Alloca, M_PTR, raw load_m(s, M_I64, size, 8i64, true), 0i64);
         some.n = 16i64;
         room = raw add(s, some);
     }
-    else { room = raw slot_address(s, raw new_slot(s, 32i64, 16i64, 0i64, 0i64)); }
+    else { room = raw slot_address(s, raw new_slot(s, 32i64 + before, 16i64, 0i64, 0i64)); }
+    if (before > 0i64) {
+        drop store_m(s, raw offset_m(s, room, 8i64), raw load_m(s, M_I64, raw offset_m(s, make.b, -8i64), 1i64, false), 8i64, false);
+        room = raw offset_m(s, room, before);
+    }
     make.a = room;
     discard(raw add(s, make));
     Ins:way = raw step(IOp.Intrinsic, M_PTR, room, 0i64);

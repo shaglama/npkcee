@@ -311,7 +311,7 @@ pub struct:Session = {
     bool:runs_stack;            // instructions on the stack are run: see lower/nested.npk
     bool:unwinds;               // a function has something to undo when a call in it doesn't come back
     bool:inlines;               // a function has to become a part of others at -O0 too
-    bool:careful_registers;     // LLVM has to give them out with care at -O0 too: see lower/asm.npk
+    bool:careful;               // llc needs another option: for registers at -O0 (lower/asm.npk), and for `goto *` with the others (lower/statements.npk)
     Loc:first_bad;              // the first expression that has no meaning
 
     // text and names
@@ -600,7 +600,7 @@ pub func:blank_tree = Tree(int64:of, StmtId:body) never fails {
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
-        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, has_names: false, own_names: raw list_init::<int64>(1i64), alone: -1i64, endless: false, broken_output: false, defect: false, inlines: false, careful_registers: false, big_atomics: false, unwinds: false, runs_stack: false, idents: raw list_init::<string>(1i64), uses_heap: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, stopped: false, cut_short: false, has_names: false, own_names: raw list_init::<int64>(1i64), alone: -1i64, endless: false, broken_output: false, defect: false, inlines: false, careful: false, big_atomics: false, unwinds: false, runs_stack: false, idents: raw list_init::<string>(1i64), uses_heap: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64), embedded: raw list_init::<Embedded>(4i64),
         lines: raw list_init::<int64>(16384i64), trigraphs: raw list_init::<Trigraph>(4i64), roots: raw list_init::<Root>(8i64),
