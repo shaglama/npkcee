@@ -69,6 +69,9 @@ pub func:make_versions = NIL(Session->:s, DeclId:f) never fails {
         from = i + 1i64;
         if (item.len == 0i64) { continue; }
         if (raw item.eq("default")) { usual = true; }
+        bool:there = false;
+        for (int64:k in 0i64...items.count) { if (raw items[k].eq(item)) { there = true; } }
+        if (there) { drop warn_as(s, d.loc, " attributes function-multiversion ", TYP + 52i64, `"&{item}" is in this "target_clones" twice`); continue; }
         int64:r = raw rank(item);
         int64:to = items.count;
         while (to > 0i64 && ranks[to - 1i64] < r) decreases to { to -= 1i64; }
@@ -131,7 +134,7 @@ pub func:make_versions = NIL(Session->:s, DeclId:f) never fails {
         // Three have a newer name for who asks the processor.
         if (raw asks.eq("core-avx2")) { asks = "haswell"; } else if (raw asks.eq("core-avx-i")) { asks = "ivybridge"; } else if (raw asks.eq("corei7-avx")) { asks = "sandybridge"; }
         if (!last) { drop put(s, `if (__builtin_cpu_&{is (model && !level) : "is" : "supports"}("&{asks}")) `); }
-        drop put(s, `return (void *) __npkcee_clone_&{n}_&{i};`);
+        drop put(s, `return __extension__ (void *) __npkcee_clone_&{n}_&{i};`);
         if (last) { break; }
     }
     drop put(s, "}");

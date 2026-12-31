@@ -13,6 +13,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../source/diag.npk".*;
+use "../source/warnings.npk".*;
 use "./convert.npk".*;
 use "./operators.npk".*;
 use "./softfloat.npk".*;
@@ -116,6 +117,13 @@ pub func:vector_side = ExprId(Session->:s, EOp:op, ExprId:e, QT:ty, Loc:loc) nev
         drop err(s, loc, TYP + 172i64, `not every "&{raw type_text(s, from)}" is a "&{raw type_text(s, raw elem_of(s, ty))}", so this can't be spread over a "&{raw type_text(s, ty)}"`);
         pass NO_EXPR;
     }
+    if (!shift && raw is_int(s, e) && raw is_integer(s, raw elem_of(s, ty)) && !(raw is_unsigned(s, raw elem_of(s, ty)))) {
+        int64:bits = raw bits_of(s, raw elem_of(s, ty));
+        bool:as_wide = raw is_unsigned(s, from) && raw bits_of(s, from) == bits;               // 0x80000000u for an int is the same bits
+        if (raw extended(s.exprs[e.i].v, bits, false) != s.exprs[e.i].v && !as_wide) {
+            drop warn(s, loc, TYP + 445i64, `this doesn't fit in a "&{raw type_text(s, raw elem_of(s, ty))}", so it's another number in the vector`);
+        }
+    }
     pass raw spread(s, e, ty, loc);
 };
 
@@ -143,6 +151,16 @@ pub func:vector_binary = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc
     ExprId:x = raw vector_side(s, op, a, ty, loc);
     ExprId:y = is (x.i == 0i64) : NO_EXPR : raw vector_side(s, op, b, ty, loc);
     if (y.i == 0i64) { pass raw bad_expr(s, loc); }
+    if ((op == EOp.Shl || op == EOp.Shr) && raw is_int(s, b) && s.aside == 0i64) {
+        int64:by = raw small_value(s, b);
+        int64:bits = raw bits_of(s, raw elem_of(s, ty));
+        if (by < 0i64 || by >= bits) { drop warn_as(s, loc, is (by < 0i64) : " shift-count-negative " : " shift-count-overflow ", TYP + 11i64, `this shifts by a number that isn't from 0 to &{bits - 1i64}`); }
+    }
+    QT:p = raw type_of(s, a);
+    QT:q = raw type_of(s, b);
+    if (raw is_compare(op) && raw is_vector(s, p) && raw is_vector(s, q) && raw is_integer(s, raw elem_of(s, p)) && raw is_unsigned(s, raw elem_of(s, p)) != raw is_unsigned(s, raw elem_of(s, q)) && raw is_asked(s, loc, " sign-compare extra ")) {
+        drop warn_as(s, loc, " sign-compare extra ", TYP + 441i64, `this compares a "&{raw type_text(s, p)}" with a "&{raw type_text(s, q)}", and only one of them has a sign`);
+    }
     pass raw add_expr(s, raw node(op, is (raw is_compare(op)) : raw answer_type(s, ty) : ty, x, y, loc));
 };
 

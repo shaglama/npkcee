@@ -63,6 +63,41 @@ pub func:usage_text = string(string:notes, string:functions) never fails {
 
 // --- too much of it -----------------------------------------------------------------------------------------------
 
+// Is `what` one of the words of `t`, which can have commas between them?
+pub func:asks_for = bool(string:t, string:what) never fails {
+    for (int64:i in 0i64...t.len) { if (i + what.len <= t.len && raw what.eq(raw part(t, i, i + what.len))) { pass true; } }
+    pass false;
+};
+
+// The graph of -fcallgraph-info=su: how many bytes a function takes stands after where it is. `lines` is what usage_text gives.
+pub func:with_usage = string(string:graph, string:lines) never fails {
+    string:t = graph + "";
+    int64:at = 0i64;
+    while (at < lines.len) decreases lines.len - at {
+        int64:stop = raw line_end(lines, at);
+        string:line = raw part(lines, at, stop);
+        at = stop + 1i64;
+        int64[2]:tabs = [ line.len, line.len ];
+        int64:n = 0i64;
+        int64:colon = 0i64;
+        for (int64:i in 0i64...line.len) {
+            if (line.ptr[i] == 9u8 && n < 2i64) { tabs[n] = i; n += 1i64; }
+            if (line.ptr[i] == 58u8 && n == 0i64) { colon = i; }
+        }
+        if (n < 2i64) { continue; }
+        string:wanted = raw part(line, colon + 1i64, tabs[0i64]) + "\\n" + raw part(line, 0i64, colon);
+        string:said = "\\n" + raw part(line, tabs[0i64] + 1i64, tabs[1i64]) + " bytes (" + raw part(line, tabs[1i64] + 1i64, line.len) + ")";
+        int64:len = wanted.len;
+        for (int64:i in 0i64...t.len - len) {
+            uint8:after = t.ptr[i + len];
+            if (t.ptr[i] != wanted.ptr[0i64] || after != 34u8 && after != 92u8 || !(raw wanted.eq(raw part(t, i, i + len)))) { continue; }
+            t = raw part(t, 0i64, i + len) + said + raw part(t, i + len, t.len);
+            break;
+        }
+    }
+    pass t;
+};
+
 // What -Wframe-larger-than=N and -Wstack-usage=N ask for: N, or -1. A function that's over it is an error with -Werror, or with -Werror= and the name.
 pub struct:Limits = { int64:frame; int64:whole; bool:strict; int64:frame_strict; int64:whole_strict; };
 

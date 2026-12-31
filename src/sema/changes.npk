@@ -123,21 +123,60 @@ func:span = Span(Session->:s, ExprId:e) never fails {
 // Does the expression show that it's never below 0?
 pub func:is_above = bool(Session->:s, ExprId:e) never fails { pass raw is_integer(s, raw type_of(s, e)) && (raw span(s, e)).low >= 0i128; };
 
-// Does nobody expect a warning when `e` becomes a `to`? As with GCC, `c + 1` is fine for a char if `c` is.
+// Is `e` narrow enough for work to go on with? As with GCC, `c + 1` is fine for a char, and `c + 1 + c` isn't.
+func:stays_narrow = bool(Session->:s, ExprId:e, QT:to, Span:room) never fails {
+    if (raw is_in(raw span(s, e), room)) { pass true; }
+    Expr:x = s.exprs[e.i];
+    pick (x.op) {
+        (EOp.Cast) { pass raw is_integer(s, raw type_of(s, x.a)) && x.written != EOp.Cast && raw stays_narrow(s, x.a, to, room); },
+        (EOp.BitAnd, EOp.BitOr, EOp.BitXor) { pass raw stays_narrow(s, x.a, to, room) && raw stays_narrow(s, x.b, to, room); },
+        (EOp.Shr) { pass raw stays_narrow(s, x.a, to, room); },
+        (*) { pass false; }
+    }
+};
+
+// Does nobody expect a warning when `e` becomes a `to`?
 func:goes_in = bool(Session->:s, ExprId:e, QT:to, Span:room) never fails {
     if (raw is_in(raw span(s, e), room)) { pass true; }
     Expr:x = s.exprs[e.i];
     if (x.op == EOp.Sub && raw is_int(s, x.b)) {        // `c - 128` is `c + -128`
         int128:less = 0i128 - (s.exprs[x.b.i].v =>! int128);
-        if (less >= room.low && less <= room.high) { pass raw goes_in(s, x.a, to, room); }
+        if (less >= room.low && less <= room.high) { pass raw stays_narrow(s, x.a, to, room); }
     }
     pick (x.op) {
         (EOp.Cast) { pass raw is_integer(s, raw type_of(s, x.a)) && x.written != EOp.Cast && raw goes_in(s, x.a, to, room); },
-        (EOp.Add, EOp.Sub, EOp.Mul, EOp.Div, EOp.Rem, EOp.BitAnd, EOp.BitOr, EOp.BitXor) { pass raw goes_in(s, x.a, to, room) && raw goes_in(s, x.b, to, room); },
-        (EOp.Shl, EOp.Shr, EOp.Neg, EOp.BitNot) { pass raw goes_in(s, x.a, to, room); },
+        (EOp.Add, EOp.Sub, EOp.Mul, EOp.Div, EOp.Rem) { pass raw stays_narrow(s, x.a, to, room) && raw stays_narrow(s, x.b, to, room); },
+        (EOp.BitAnd, EOp.BitOr, EOp.BitXor) { pass raw goes_in(s, x.a, to, room) && raw goes_in(s, x.b, to, room); },
+        (EOp.Shl) { pass raw goes_in(s, x.a, to, room); },
+        (EOp.Shr, EOp.Neg, EOp.BitNot) { pass raw stays_narrow(s, x.a, to, room); },
         (EOp.Cond) { pass raw goes_in(s, x.b, to, room) && raw goes_in(s, x.c, to, room); },
         (*) { pass false; }
     }
+};
+
+// -Wtraditional-conversion: argument `n` becomes a `to` since the function's prototype says so, and would have been something else without one.
+pub func:doubt_prototype = NIL(Session->:s, ExprId:a, QT:to, int64:n) never fails {
+    QT:from = raw type_of(s, a);
+    if (!(raw is_arithmetic(s, from)) || !(raw is_arithmetic(s, to))) { pass NIL; }
+    string[3]:sorts = [ "a whole number", "one with a fraction", "a complex one" ];
+    int64:x = is (raw is_complex(s, from)) : 2i64 : (is (raw is_float(s, from)) : 1i64 : 0i64);
+    int64:y = is (raw is_complex(s, to)) : 2i64 : (is (raw is_float(s, to)) : 1i64 : 0i64);
+    string:why = "";
+    if (x != y) { why = `&{sorts[y]}, and not &{sorts[x]}`; }
+    else if (y == 1i64 && raw kind_of(s, to) == TKind.Float) { why = "a \"float\", and not a \"double\"" + ""; }
+    else if (y == 0i64) {
+        QT:without = raw default_promoted(s, from);
+        if (raw kind_of(s, to) == TKind.Enum && to.t.i == from.t.i) { pass NIL; }
+        int64:bits = raw bits_of(s, without);
+        if ((is (raw number_kind(s, to) == TKind.Bool) : 1i64 : raw bits_of(s, to)) != bits) { why = `one with &{raw bits_of(s, to)} bits, and not &{bits}`; }
+        else if (raw is_unsigned(s, to) != raw is_unsigned(s, without) && raw kind_of(s, to) != TKind.Enum) {
+            if (raw is_int(s, a) && raw fitted(s, s.exprs[a.i].v, to) == s.exprs[a.i].v) { pass NIL; }
+            if (raw bits_of(s, from) < raw bits_of(s, to) && raw is_unsigned(s, from)) { pass NIL; }
+            why = is (raw is_unsigned(s, to)) : "one without a sign" + "" : "one with a sign" + "";
+        }
+    }
+    if (why.len == 0i64) { pass NIL; }
+    pass raw warn_as(s, s.exprs[a.i].loc, " traditional-conversion ", TYP + 448i64, `argument &{n} is passed as &{why}, because of the function's prototype`);
 };
 
 func:exponent_room = int64(TKind:k) pure never fails { pass is (k == TKind.Float) : 24i64 : (is (k == TKind.Double) : 53i64 : 64i64); };
@@ -201,6 +240,17 @@ func:change_of = NIL(Session->:s, ExprId:e, QT:to, Loc:loc, bool:side) never fai
         pass NIL;
     }
     if (raw is_decimal_kind(p) || raw is_decimal_kind(q)) { pass NIL; }
+    if (raw is_complex(s, from)) {
+        if (!(raw is_complex(s, to))) {
+            if (raw is_asked(s, loc, CHANGES)) { drop warn_as(s, loc, CHANGES, TYP + 440i64, `this goes &{raw both(s, from, to)}, and its imaginary part is lost`); }
+            pass NIL;
+        }
+        QT:a = raw elem_of(s, from);
+        QT:b = raw elem_of(s, to);
+        bool:fewer = raw is_float(s, a) && (raw is_integer(s, b) || raw exponent_room(raw kind_of(s, b)) < raw exponent_room(raw kind_of(s, a)));
+        if (fewer && raw is_asked(s, loc, FRACTION)) { drop warn_as(s, loc, FRACTION, TYP + 313i64, `this goes &{raw both(s, from, to)}, which has fewer digits`); }
+        pass NIL;
+    }
     if (raw is_float_kind(p) && raw is_integer(s, to)) {
         if (!(raw is_asked(s, loc, FRACTION))) { pass NIL; }
         if (x.op == EOp.Flt) {

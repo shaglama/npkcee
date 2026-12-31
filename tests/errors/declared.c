@@ -17,7 +17,7 @@ int static osd1; const static int osd2 = 1; int extern osd3; int typedef osd4; c
 mpt(a, b) int a; { return a; } //~ error SYN-015 SYN-015 warning TYP-275 TYP-278
 long long ll1 = 1LL; char *ws1 = "abc"; const char *ws2 = "abc"; void ws(char *p) { ws("abc"); p = "x"; ws(p); }  //~ warning TYP-003 TYP-275 TYP-003 TYP-003
 int main(int argc, char *argv) { return argc + !argv; } //~ warning TYP-276
-void ps(unsigned char *u, signed char *s, char *c, unsigned *ui, int *i) { c = u; s = c; ui = i; i = ui; strlen(u); (void)c; (void)s; (void)ui; (void)i; } //~ warning TYP-275 TYP-293 TYP-293 TYP-293 TYP-293 TYP-293
+void ps(unsigned char *u, signed char *s, char *c, unsigned *ui, int *i) { c = u; s = c; ui = i; i = ui; strlen(u); (void)c; (void)s; (void)ui; (void)i; } //~ warning TYP-275 TYP-293 TYP-293 TYP-293 TYP-293 TYP-293 TYP-223
 void pa(void *v, void (*f)(void)) { v++; v = v + 1; (void)sizeof(void); (void)sizeof(*v); (void)sizeof(f); (void)(v - v); f++; (void)sizeof(*f); v += 2; } //~ warning TYP-275 TYP-290 TYP-290 TYP-290 TYP-290 TYP-290 TYP-290 TYP-290 TYP-290
 void cq(const char *c, const int *i, volatile int *v, char **cc) { char *p = (char *)c; int *q = (int *)i; int *r = (int *)v; const char **d = (const char **)cc; (void)p; (void)q; (void)r; (void)d; } //~ warning TYP-275 TYP-295 TYP-295 TYP-295 TYP-295
 void ca(char *c, short *s) { int *i = (int *)c; int *j = (int *)s; char *k = (char *)i; (void)i; (void)j; (void)k; } //~ warning TYP-275 TYP-296 TYP-296
@@ -26,5 +26,5 @@ void cs(int *a, char c, unsigned char uc, signed char sc) { a[c] = 1; a[uc] = 1;
 void sz(int a[10], int *p, int n) { int b[10]; char buf[20]; (void)sizeof(a); (void)(sizeof(p) / sizeof(p[0])); (void)(sizeof(b) / sizeof(p)); (void)(sizeof(b) / sizeof(char)); (void)(sizeof(p) / sizeof(*p)); (void)(sizeof(buf) / sizeof(int)); //~ warning TYP-275 TYP-291 TYP-292 TYP-292 TYP-292 TYP-292
   memset(p, 0, sizeof(p)); memset(buf, sizeof buf, 0); memset(b, 0, 10); memset(p, n, 0); memcpy(p, b, sizeof(p)); memset(&p, 0, sizeof(&p)); strncpy(buf, "abcdef", sizeof("abcdef")); memset(buf, 0, sizeof(buf)); memset(b, 1, 10); memcpy(&b, p, sizeof(&b)); } //~ warning TYP-300 TYP-301 TYP-301 TYP-301 TYP-300 TYP-300 TYP-301 TYP-300
 int *rl1(void) { int x = 1; return &x; } char *rl2(void) { char b[3] = "ab"; return b; } int *rl3(int p) { return &p; } int *rl4(void) { static int s; return &s; } int *rl5(int c) { int x[2]; return c ? &x[1] : 0; } struct S *rl6(void) { return &(struct S){1, 2}; } int *rl7(void) { int x; int *p = &x; return p; } //~ warning TYP-275 TYP-307 TYP-275 TYP-307 TYP-275 TYP-307 TYP-275 TYP-275 TYP-307 TYP-275 TYP-307 TYP-275
-int main2(void) { abs(1.5); abs(3u); labs(3); long l = 1; abs(l); fabs(1); return 0; } //~ warning TYP-275 TYP-281 TYP-303 error TYP-100
+int main2(void) { abs(1.5); abs(3u); labs(3); long l = 1; abs(l); fabs(1); return 0; } //~ warning TYP-223 TYP-223 TYP-223 TYP-223 TYP-275 TYP-281 TYP-303 error TYP-100
 int last = ; //~ error SYN-032

@@ -1,0 +1,570 @@
+// -traditional-cpp: a preprocessor as there were before C89, which works on text and not on tokens. Nobody writes C for it any more, but there are
+// Haskell and Fortran programs, configuration files and pages of manuals that go through one. Rules from the manual of GNU cpp, "Traditional Mode":
+// a directive's # is the first character of its line; a comment goes and leaves nothing, so `a/**/b` is `ab`; a parameter is replaced inside quotes
+// too, and there's no # or ##; what's between quotes in the text stays, and quotes needn't be closed.
+//
+// A macro is in the session's list like any other. Only that `first` and `count` say where its text is, in the session's text. In there a parameter
+// is a byte 1 and its number and 2, or a byte 2 and that where it's between double quotes: a " in an argument gets a \ there.
+
+mod:traditional;
+
+use "../../.nitpick/lib/nio.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
+use "../contracts/words.npk".*;
+use "../source/diag.npk".*;
+use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
+use "../source/warnings.npk".*;
+use "./directives.npk".*;
+use "./emit_e.npk".mark_line;
+use "./if_eval.npk".evaluate;
+use "./macro_expand.npk".*;
+use "./pp_lexer.npk".*;
+
+// What's worked on: text of the file, which can go on in its next lines, or an argument or directive, which can't.
+#[derive(Copy)]
+enum:Kind = { Text; Part; Condition; };
+
+// A macro that stands in the text that's left, but for the last `left` characters.
+#[derive(Copy)]
+struct:Inside = { int64:macro_id; int64:left; };
+
+func:put = NIL(List<uint8>->:out, string:t) never fails { for (int64:i in 0i64...t.len) { drop list_push(out, t.ptr[i]); } pass NIL; };
+
+func:taken = string(List<uint8>->:b) never fails {
+    if (b.count == 0i64) { pass ""; }
+    uint8[]:view = (<-b)[0i64...b.count];
+    string:lent = string_from_bytes(view.ptr, view.len);
+    pass lent + "";
+};
+
+func:part = string(string:t, int64:from, int64:stop) never fails { pass is (from >= stop) : "" : (string_slice(t, from, stop) ?| "") + ""; };
+func:is_blank = bool(uint8:c) pure never fails { pass c == 32u8 || c == 9u8 || c == 11u8 || c == 12u8 || c == 13u8; };
+
+// Where the name that starts at `i` ends.
+func:name_end = int64(string:t, int64:i) never fails {
+    int64:j = i;
+    while (j < t.len && raw in_name(t.ptr[j])) decreases t.len - j { j += 1i64; }
+    pass j;
+};
+
+// Where the quote that starts at `i` ends: after its other end, or where the line does.
+func:quote_end = int64(string:t, int64:i) never fails {
+    int64:j = i + 1i64;
+    while (j < t.len && t.ptr[j] != 10u8) decreases t.len - j {
+        if (t.ptr[j] == t.ptr[i]) { pass j + 1i64; }
+        j += is (t.ptr[j] == 92u8 && j + 1i64 < t.len) : 2i64 : 1i64;
+    }
+    pass j;
+};
+
+func:trimmed = string(string:t) never fails {
+    int64:from = 0i64;
+    int64:stop = t.len;
+    while (from < stop && raw is_blank(t.ptr[from])) decreases stop - from { from += 1i64; }
+    while (stop > from && raw is_blank(t.ptr[stop - 1i64])) decreases stop - from { stop -= 1i64; }
+    pass raw part(t, from, stop);
+};
+
+// --- lines ------------------------------------------------------------------------------------------------
+
+func:has_line = bool(Session->:s) never fails { pass s.now.pos < s.now.stop; };
+
+// The next line without its end. A \ at the end of one joins it with the one after.
+func:next_line = string(Session->:s) never fails {
+    List<uint8>:b = raw list_init::<uint8>(80i64);
+    while (s.now.pos < s.now.stop && s.text[s.now.pos] != 10u8) decreases s.now.stop - s.now.pos {
+        if (s.text[s.now.pos] == 92u8 && s.now.pos + 1i64 < s.now.stop && s.text[s.now.pos + 1i64] == 10u8) { s.now.pos += 2i64; continue; }
+        drop list_push(@b, s.text[s.now.pos]);
+        s.now.pos += 1i64;
+    }
+    if (s.now.pos < s.now.stop) { s.now.pos += 1i64; }
+    pass raw taken(@b);
+};
+
+// Does a ( come next in the file, after blanks and ends of lines?
+func:opens_later = bool(Session->:s) never fails {
+    int64:p = s.now.pos;
+    while (p < s.now.stop && (raw is_blank(s.text[p]) || s.text[p] == 10u8)) decreases s.now.stop - p { p += 1i64; }
+    pass p < s.now.stop && s.text[p] == 40u8;
+};
+
+// `t` without the comment at `i`. In the file's text it can go on in the lines after this one.
+func:past_comment = string(Session->:s, string:given, int64:i, bool:goes_on, Loc:loc) never fails {
+    string:t = given + "";
+    int64:from = i + 2i64;
+    while (true) unbounded {                    // each turn reads a line of the file, or it's the last
+        for (int64:j in from...t.len - 1i64) {
+            if (t.ptr[j] == 42u8 && t.ptr[j + 1i64] == 47u8) { pass raw part(t, 0i64, i) + raw part(t, j + 2i64, t.len); }
+        }
+        if (!goes_on || !(raw has_line(s))) { break; }
+        t = raw part(t, 0i64, i + 2i64) + raw next_line(s);
+    }
+    drop err(s, loc, LEX + 2i64, "this comment is never closed");
+    pass raw part(t, 0i64, i);
+};
+
+// A directive's line without its comments.
+func:uncommented = string(Session->:s, string:given, Loc:loc) never fails {
+    string:t = given + "";
+    int64:i = 0i64;
+    while (i < t.len) unbounded {               // the line gets shorter, or this comes further
+        if (t.ptr[i] == 34u8 || t.ptr[i] == 39u8) { i = raw quote_end(t, i); continue; }
+        if (t.ptr[i] == 47u8 && i + 1i64 < t.len && t.ptr[i + 1i64] == 42u8) { t = raw past_comment(s, t, i, true, loc); continue; }
+        i += 1i64;
+    }
+    pass t;
+};
+
+// --- macros --------------------------------------------------------------------------------------------------
+
+func:body_of = string(Session->:s, Macro:m) never fails { pass raw text_of(s, m.first, m.count); };
+
+// The same as it was written, for -dM.
+pub func:shown_body = string(Session->:s, Macro:m) never fails {
+    List<string>:names = raw list_init::<string>(4i64);
+    for (int64:k in 0i64...m.params) { drop list_push(@names, raw name_of(s, s.macro_params[m.first_param + k]) + ""); }
+    pass raw filled(s, m, @names);
+};
+
+// The macro's text with `args` in the places of its parameters, wherever their names are.
+func:filled = string(Session->:s, Macro:m, List<string>->:args) never fails {
+    string:body = raw body_of(s, m);
+    List<uint8>:b = raw list_init::<uint8>(body.len + 16i64);
+    int64:i = 0i64;
+    while (i < body.len) decreases body.len - i {
+        if (body.ptr[i] != 1u8 && body.ptr[i] != 2u8 || i + 1i64 >= body.len) { drop list_push(@b, body.ptr[i]); i += 1i64; continue; }
+        int64:which = (body.ptr[i + 1i64] => int64) - 2i64;
+        string:arg = is (which < args.count) : (<-args)[which] + "" : "";
+        for (int64:k in 0i64...arg.len) {
+            if (arg.ptr[k] == 34u8 && body.ptr[i] == 2u8) { drop list_push(@b, 92u8); }
+            drop list_push(@b, arg.ptr[k]);
+        }
+        i += 2i64;
+    }
+    pass raw taken(@b);
+};
+
+// What's behind `#define name(...)`, without its comments, and with the parameters as numbers. `a/**/b` are two of them.
+func:numbered = string(Session->:s, Macro:m, string:given, Loc:loc) never fails {
+    string:t = given + "";
+    List<uint8>:b = raw list_init::<uint8>(t.len + 16i64);
+    int64:i = 0i64;
+    bool:in_string = false;
+    while (i < t.len) unbounded {               // the text gets shorter, or this comes further
+        uint8:c = t.ptr[i];
+        if (c == 47u8 && i + 1i64 < t.len && t.ptr[i + 1i64] == 42u8) { t = raw past_comment(s, t, i, true, loc); continue; }
+        bool:quoted = c == 34u8 || c == 39u8;
+        int64:stop = is (quoted) : raw quote_end(t, i) : (is (raw starts_name(c)) : raw name_end(t, i) : i + 1i64);
+        // A parameter is replaced between quotes too.
+        while (i < stop) decreases stop - i {
+            if (t.ptr[i] == 34u8) { in_string = !in_string; }
+            if (!(raw starts_name(t.ptr[i]))) { drop list_push(@b, t.ptr[i]); i += 1i64; continue; }
+            int64:j = raw name_end(t, i);
+            string:name = raw part(t, i, j);
+            int64:which = -1i64;
+            for (int64:k in 0i64...m.params) { if (raw (raw name_of(s, s.macro_params[m.first_param + k])).eq(name)) { which = k; } }
+            if (which >= 0i64) { drop list_push(@b, is (in_string) : 2u8 : 1u8); drop list_push(@b, (which + 2i64) =>! uint8); } else { drop put(@b, name); }
+            i = j;
+        }
+    }
+    pass raw trimmed(raw taken(@b));
+};
+
+struct:Call = { bool:fine; int64:next; List<string>:args; string:text; };
+
+// The arguments from the ( at `open` in `t` on, each as it's written. `text` is `t`, with the lines that they went on in.
+func:arguments = Call(Session->:s, string:given, int64:open, Kind:kind) never fails {
+    string:t = given + "";
+    List<string>:args = raw list_init::<string>(4i64);
+    int64:depth = 1i64;
+    int64:from = open + 1i64;
+    int64:i = open + 1i64;
+    while (true) unbounded {                    // to the ), or to the end of the file
+        if (i >= t.len) {
+            if (kind != Kind.Text || !(raw has_line(s))) { break; }
+            t = t + " " + raw next_line(s);
+            continue;
+        }
+        uint8:c = t.ptr[i];
+        if (c == 34u8 || c == 39u8) { i = raw quote_end(t, i); continue; }
+        if (c == 47u8 && i + 1i64 < t.len && t.ptr[i + 1i64] == 42u8) { t = raw past_comment(s, t, i, kind == Kind.Text, raw here(s, s.now.pos)); continue; }
+        if (c == 40u8) { depth += 1i64; }
+        if (c == 41u8) {
+            depth -= 1i64;
+            if (depth == 0i64) { drop list_push(@args, raw part(t, from, i)); pass Call{ fine: true, next: i + 1i64, args: move(args), text: move(t) }; }
+        }
+        if (c == 44u8 && depth == 1i64) { drop list_push(@args, raw part(t, from, i)); from = i + 1i64; }
+        i += 1i64;
+    }
+    pass Call{ fine: false, next: 0i64, args: move(args), text: move(t) };
+};
+
+// `defined X` or `defined(X)` at `i`, behind the word: where it ends, and 0 if there's no name. `there` is the answer.
+func:past_defined = int64(Session->:s, string:t, int64:i, bool->:there) never fails {
+    int64:j = i;
+    while (j < t.len && raw is_blank(t.ptr[j])) decreases t.len - j { j += 1i64; }
+    bool:open = j < t.len && t.ptr[j] == 40u8;
+    if (open) { j += 1i64; while (j < t.len && raw is_blank(t.ptr[j])) decreases t.len - j { j += 1i64; } }
+    if (j >= t.len || !(raw starts_name(t.ptr[j]))) { pass 0i64; }
+    int64:stop = raw name_end(t, j);
+    <-there = raw is_defined(s, raw intern(s, raw part(t, j, stop)));
+    if (open) {
+        while (stop < t.len && raw is_blank(t.ptr[stop])) decreases t.len - stop { stop += 1i64; }
+        if (stop >= t.len || t.ptr[stop] != 41u8) { pass 0i64; }
+        stop += 1i64;
+    }
+    pass stop;
+};
+
+fixed int64:MANY = 20i64;           // a macro with parameters can be in its own text that often
+
+// `given` with all its macros replaced, onto `out`. `loc` is where it is.
+func:replace = NIL(Session->:s, string:given, Kind:kind, Loc:loc, List<uint8>->:out) never fails {
+    string:t = given + "";
+    int64:i = 0i64;
+    List<Inside>:inside = raw list_init::<Inside>(4i64);
+    while (i < t.len) unbounded {               // what's left gets shorter, but for macros in macros, which MANY ends
+        while (inside.count > 0i64 && t.len - i <= inside[inside.count - 1i64].left) decreases inside.count { drop list_truncate(@inside, inside.count - 1i64); }
+        uint8:c = t.ptr[i];
+        if (c == 34u8 || c == 39u8) { int64:j = raw quote_end(t, i); drop put(out, raw part(t, i, j)); i = j; continue; }
+        if (c == 47u8 && i + 1i64 < t.len && t.ptr[i + 1i64] == 42u8) { t = raw past_comment(s, t, i, kind == Kind.Text, loc); continue; }
+        if (!(raw starts_name(c))) { drop list_push(out, c); i += 1i64; continue; }
+        int64:j = raw name_end(t, i);
+        string:name = raw part(t, i, j);
+        if (kind == Kind.Condition && raw name.eq("defined")) {
+            bool:there = false;
+            int64:stop = raw past_defined(s, t, j, @there);
+            if (stop > 0i64) { drop list_push(out, is (there) : 49u8 : 48u8); i = stop; continue; }
+        }
+        if (kind == Kind.Condition && name.len > 6i64 && raw (raw part(name, 0i64, 6i64)).eq("__has_")) {
+            // __has_include(<x.h>) is for the ordinary way
+            int64:stop = j;
+            while (stop < t.len && t.ptr[stop] != 41u8) decreases t.len - stop { stop += 1i64; }
+            drop put(out, raw part(t, i, stop));
+            i = stop;
+            continue;
+        }
+        SymId:sym = raw intern(s, name);
+        MacroId:id = s.syms[sym.i].macro_id;
+        if (id.i == 0i64) { drop put(out, name); i = j; continue; }
+        Macro:m = s.macros[id.i];
+        if (m.special != Special.Ordinary) {
+            Token:of = NO_TOKEN;
+            of.sym = sym; of.loc = loc;
+            Token:made = raw special_token(s, m.special, of);
+            drop put(out, raw text_of(s, made.at, made.len));
+            i = j;
+            continue;
+        }
+        int64:open = j;
+        if (m.is_function) {
+            while (open < t.len && (raw is_blank(t.ptr[open]) || t.ptr[open] == 10u8)) decreases t.len - open { open += 1i64; }
+            while (open >= t.len && kind == Kind.Text && raw opens_later(s)) unbounded {         // each turn reads a line
+                t = t + "\n" + raw next_line(s);
+                while (open < t.len && (raw is_blank(t.ptr[open]) || t.ptr[open] == 10u8)) decreases t.len - open { open += 1i64; }
+            }
+            if (open >= t.len || t.ptr[open] != 40u8) { drop put(out, name); i = j; continue; }
+        }
+        int64:times = 0i64;
+        for (int64:k in 0i64...inside.count) { if (inside[k].macro_id == id.i) { times += 1i64; } }
+        if (times >= (is (m.is_function) : MANY : 1i64)) {
+            drop err(s, loc, PP + 81i64, `"&{name}" stands for something with "&{name}" in it, and there's no end to that`);
+            drop put(out, name);
+            i = j;
+            continue;
+        }
+        s.macros[id.i].used = true;
+        string:made = "";
+        int64:next = j;
+        if (m.is_function) {
+            Call:call = raw arguments(s, t, open, kind);
+            t = call.text + "";
+            if (!call.fine) { drop err(s, loc, PP + 82i64, `the arguments of "&{name}" have no ) at their end`); drop put(out, raw part(t, i, t.len)); break; }
+            next = call.next;
+            int64:many = call.args.count;
+            if (many == 1i64 && m.params == 0i64 && (raw trimmed(call.args[0i64])).len == 0i64) { many = 0i64; }
+            if (many != m.params && !(m.variadic && many >= m.params - 1i64)) {
+                drop err(s, loc, PP + 83i64, `"&{name}" takes &{m.params} argument&{is (m.params == 1i64) : "" : "s"}, and here it has &{many}`);
+                drop put(out, raw part(t, i, next));
+                i = next;
+                continue;
+            }
+            List<string>:ready = raw list_init::<string>(4i64);
+            for (int64:k in 0i64...many) {
+                // The last one of a macro with `...` is all that's left.
+                string:one = call.args[k] + "";
+                if (m.variadic && k == m.params - 1i64) { for (int64:l in k + 1i64...many) { one = one + "," + call.args[l]; } }
+                drop list_push(@ready, move(one));
+                if (m.variadic && k == m.params - 1i64) { break; }
+            }
+            if (m.variadic && ready.count < m.params) { drop list_push(@ready, ""); }
+            made = raw filled(s, m, @ready);
+        }
+        else { made = raw body_of(s, m); }
+        drop list_push(@inside, Inside{ macro_id: id.i, left: t.len - next });
+        t = made + raw part(t, next, t.len);
+        i = 0i64;
+    }
+    pass NIL;
+};
+
+// --- directives ---------------------------------------------------------------------------------------------------
+
+func:kept_text = int64(Session->:s, string:t) never fails {
+    int64:at = s.text.count;
+    for (int64:i in 0i64...t.len) { drop list_push(@s.text, t.ptr[i]); }
+    pass at;
+};
+
+func:define = NIL(Session->:s, string:rest, Loc:loc) never fails {
+    if (rest.len == 0i64 || !(raw starts_name(rest.ptr[0i64]))) { pass raw err(s, loc, PP + 6i64, "#define needs a name"); }
+    int64:j = raw name_end(rest, 0i64);
+    string:name = raw part(rest, 0i64, j);
+    SymId:sym = raw intern(s, name);
+    if (raw name.eq("defined")) { pass raw err(s, loc, PP + 7i64, "\"defined\" can't be a macro"); }
+    Macro:m = Macro{
+        name: sym, is_function: false, variadic: false, gnu_rest: false, params: 0i64, first_param: s.macro_params.count,
+        first: 0i64, count: 0i64, plain: true, active: false, used: false, special: Special.Ordinary, loc: loc };
+    if (j < rest.len && rest.ptr[j] == 40u8) {
+        m.is_function = true;
+        int64:stop = j + 1i64;
+        while (stop < rest.len && rest.ptr[stop] != 41u8) decreases rest.len - stop { stop += 1i64; }
+        if (stop >= rest.len) { pass raw err(s, loc, PP + 21i64, "there's no ) after these parameters"); }
+        string:list = raw part(rest, j + 1i64, stop) + ",";
+        int64:from = 0i64;
+        for (int64:i in 0i64...list.len) {
+            if (list.ptr[i] != 44u8) { continue; }
+            string:one = raw trimmed(raw part(list, from, i));
+            from = i + 1i64;
+            if (one.len == 0i64 && m.params == 0i64 && i == list.len - 1i64) { break; }
+            if (raw one.eq("...")) { one = "__VA_ARGS__"; m.variadic = true; }
+            else if (one.len == 0i64 || !(raw starts_name(one.ptr[0i64])) || raw name_end(one, 0i64) != one.len) { pass raw err(s, loc, PP + 21i64, `a parameter belongs here, not "&{one}"`); }
+            drop list_push(@s.macro_params, raw intern(s, one));
+            m.params += 1i64;
+        }
+        j = stop + 1i64;
+    }
+    if (m.params > 250i64) { pass raw err(s, loc, PP + 21i64, "this macro has too many parameters"); }
+    string:body = raw numbered(s, m, raw part(rest, j, rest.len), loc);
+    m.first = raw kept_text(s, body);
+    m.count = body.len;
+    MacroId:was = s.syms[sym.i].macro_id;
+    if (was.i != 0i64) {
+        Macro:o = s.macros[was.i];
+        bool:same = o.special == Special.Ordinary && o.is_function == m.is_function && o.params == m.params && raw (raw body_of(s, o)).eq(body);
+        if (!same) { drop warn(s, loc, PP + 8i64, `"&{name}" was defined as something else`); }
+    }
+    s.syms[sym.i].macro_id = MacroId{ i: s.macros.count };
+    drop list_push(@s.macros, m);
+    pass NIL;
+};
+
+// The numbers of an #if are worked out the ordinary way: the macros are gone by then.
+func:is_so = bool(Session->:s, string:rest, Loc:loc) never fails {
+    List<uint8>:b = raw list_init::<uint8>(rest.len + 16i64);
+    drop replace(s, rest, Kind.Condition, loc, @b);
+    int64:at = raw kept_text(s, raw taken(@b) + "\n");
+    drop list_push(@s.text, 0u8);
+    Input:was = s.now;
+    Loc:end_was = s.outer_end;
+    s.now.pos = at;
+    s.now.stop = s.text.count - 1i64;
+    s.now.file = NO_FILE;
+    s.outer_end = loc;
+    s.in_directive = true;
+    s.unexpanded = true;
+    bool:v = raw evaluate(s, NO_TOKEN);
+    s.unexpanded = false;
+    s.has_unread = false;
+    s.in_directive = false;
+    s.outer_end = end_was;
+    s.now = was;
+    pass v;
+};
+
+// The word after a # and what's behind it. `rest` begins there.
+func:directive_word = string(string:t, int64->:rest) never fails {
+    int64:i = 1i64;
+    while (i < t.len && raw is_blank(t.ptr[i])) decreases t.len - i { i += 1i64; }
+    int64:j = raw name_end(t, i);
+    int64:k = j;
+    while (k < t.len && raw is_blank(t.ptr[k])) decreases t.len - k { k += 1i64; }
+    <-rest = k;
+    pass raw part(t, i, j);
+};
+
+func:named_there = bool(Session->:s, string:rest, Loc:loc) never fails {
+    if (rest.len == 0i64 || !(raw starts_name(rest.ptr[0i64]))) { drop err(s, loc, PP + 6i64, "this directive needs a name"); pass false; }
+    pass raw is_defined(s, raw intern(s, raw part(rest, 0i64, raw name_end(rest, 0i64))));
+};
+
+func:holds = bool(Session->:s, string:word, string:rest, Loc:loc) never fails {
+    if (raw word.eq("ifdef")) { pass raw named_there(s, rest, loc); }
+    if (raw word.eq("ifndef")) { pass !(raw named_there(s, rest, loc)); }
+    pass raw is_so(s, rest, loc);
+};
+
+// To the group that's to be read, or to the #endif.
+func:skip = NIL(Session->:s) never fails {
+    int64:nested = 0i64;
+    int64:top = s.conds.count - 1i64;
+    while (raw has_line(s)) unbounded {         // each turn reads a line
+        Loc:loc = raw here(s, s.now.pos);
+        string:t = raw next_line(s);
+        if (t.len == 0i64 || t.ptr[0i64] != 35u8) { continue; }
+        int64:at = 0i64;
+        string:word = raw directive_word(t, @at);
+        if (raw word.eq("if") || raw word.eq("ifdef") || raw word.eq("ifndef")) { nested += 1i64; }
+        else if (raw word.eq("endif")) {
+            if (nested == 0i64) { discard(raw list_pop(@s.conds)); pass NIL; }
+            nested -= 1i64;
+        }
+        else if (nested == 0i64 && raw word.eq("else")) {
+            if (s.conds[top].had_else) { drop err(s, loc, PP + 10i64, "this comes after the #else of the same #if"); }
+            s.conds[top].had_else = true;
+            if (!s.conds[top].taken) { s.conds[top].taken = true; pass NIL; }
+        }
+        else if (nested == 0i64 && raw word.eq("elif")) {
+            if (s.conds[top].had_else) { drop err(s, loc, PP + 10i64, "this comes after the #else of the same #if"); }
+            string:rest = raw uncommented(s, raw part(t, at, t.len), loc);
+            if (!s.conds[top].taken && raw is_so(s, rest, loc)) { s.conds[top].taken = true; pass NIL; }
+        }
+    }
+    pass NIL;
+};
+
+func:include = NIL(Session->:s, string:given, bool:next, bool:once, Loc:loc) never fails {
+    string:rest = raw trimmed(given);
+    if (rest.len > 0i64 && rest.ptr[0i64] != 34u8 && rest.ptr[0i64] != 60u8) {
+        List<uint8>:b = raw list_init::<uint8>(64i64);
+        drop replace(s, given, Kind.Part, loc, @b);
+        rest = raw trimmed(raw taken(@b));
+    }
+    int64:stop = 1i64;
+    uint8:end_of = is (rest.len > 0i64 && rest.ptr[0i64] == 34u8) : 34u8 : 62u8;
+    while (stop < rest.len && rest.ptr[stop] != end_of) decreases rest.len - stop { stop += 1i64; }
+    if (rest.len < 2i64 || rest.ptr[0i64] != 34u8 && rest.ptr[0i64] != 60u8 || stop >= rest.len) { pass raw err(s, loc, PP + 3i64, "#include needs a \"file\" or a <file>"); }
+    pass raw include_named(s, raw part(rest, 1i64, stop), end_of == 34u8, next, once, loc);
+};
+
+// `#line 5 "x"`, or `# 5 "x" 1` as a preprocessor writes it.
+func:number_line = NIL(Session->:s, string:rest, Loc:loc) never fails {
+    int64:i = 0i64;
+    int64:n = 0i64;
+    while (i < rest.len && i < 10i64 && raw is_digit(rest.ptr[i])) decreases rest.len - i { n = n * 10i64 + (rest.ptr[i] => int64) - 48i64; i += 1i64; }
+    if (i == 0i64) { pass raw err(s, loc, PP + 9i64, `#line needs a line number, not "&{rest}"`); }
+    while (i < rest.len && raw is_blank(rest.ptr[i])) decreases rest.len - i { i += 1i64; }
+    int64:next = s.now.pos - s.files[s.now.file.i].at;
+    Place:p = raw place_of(s, raw loc_in_file(s.now.file, next));
+    SymId:file = p.name;
+    if (i < rest.len && rest.ptr[i] == 34u8) { file = raw intern(s, raw part(rest, i + 1i64, raw greater_of(i + 1i64, raw quote_end(rest, i) - 1i64))); }
+    pass raw add_note(s, s.now.file, LineNote{ offset: next, physical: p.physical, line: n, name: file, system: p.system });
+};
+
+func:greater_of = int64(int64:a, int64:b) pure never fails { pass is (a > b) : a : b; };
+
+// The directive `t`, whose # is at `loc`. What it gives back is a line that's passed on, or "".
+func:directive = string(Session->:s, string:t, Loc:loc) never fails {
+    int64:at = 0i64;
+    string:word = raw directive_word(t, @at);
+    if (raw word.eq("define")) { drop define(s, raw part(t, at, t.len), loc); pass ""; }
+    string:rest = raw trimmed(raw uncommented(s, raw part(t, at, t.len), loc));
+    if (raw word.eq("undef")) {
+        if (rest.len == 0i64 || !(raw starts_name(rest.ptr[0i64]))) { drop err(s, loc, PP + 6i64, "#undef needs a name"); pass ""; }
+        s.syms[(raw intern(s, raw part(rest, 0i64, raw name_end(rest, 0i64)))).i].macro_id = MacroId{ i: 0i64 };
+        pass "";
+    }
+    if (raw word.eq("if") || raw word.eq("ifdef") || raw word.eq("ifndef")) {
+        bool:v = raw holds(s, word, rest, loc);
+        drop list_push(@s.conds, Cond{ taken: v, had_else: false, loc: loc });
+        if (!v) { drop skip(s); }
+        pass "";
+    }
+    if (raw word.eq("else") || raw word.eq("elif") || raw word.eq("endif")) {
+        if (s.conds.count <= s.now.conds) { drop err(s, loc, PP + 11i64, `there's no #if for this #&{word}`); pass ""; }
+        int64:top = s.conds.count - 1i64;
+        if (raw word.eq("endif")) { discard(raw list_pop(@s.conds)); pass ""; }
+        if (s.conds[top].had_else) { drop err(s, loc, PP + 10i64, "this comes after the #else of the same #if"); }
+        if (raw word.eq("else")) { s.conds[top].had_else = true; }
+        drop skip(s);
+        pass "";
+    }
+    if (raw word.eq("include") || raw word.eq("include_next") || raw word.eq("import")) { drop include(s, rest, raw word.eq("include_next"), raw word.eq("import"), loc); pass ""; }
+    if (raw word.eq("line")) { drop number_line(s, rest, loc); pass ""; }
+    if (word.len > 0i64 && raw is_digit(word.ptr[0i64])) { drop number_line(s, word + " " + rest, loc); pass ""; }
+    if (raw word.eq("error")) { drop err(s, loc, PP + 17i64, "#error " + rest); pass ""; }
+    if (raw word.eq("warning")) { drop tell(s, loc, PP + 19i64, "#warning " + rest); pass ""; }
+    if (raw word.eq("pragma") || raw word.eq("ident")) { pass t + ""; }
+    if (word.len > 0i64 || rest.len > 0i64) { drop err(s, loc, PP + 29i64, `there's no directive "#&{word}&{is (word.len > 0i64) : "" : rest + ""}"`); }
+    pass "";
+};
+
+// --- all of it --------------------------------------------------------------------------------------------------------
+
+// The macros that were there before the first line have tokens, and here they're text.
+func:as_text = NIL(Session->:s) never fails {
+    for (int64:id in 1i64...s.macros.count) {
+        Macro:m = s.macros[id];
+        if (m.special != Special.Ordinary) { continue; }
+        List<uint8>:b = raw list_init::<uint8>(16i64);
+        for (int64:k in 0i64...m.count) {
+            Token:t = s.macro_body[m.first + k];
+            if (k > 0i64 && (t.flags & AFTER_WS) != 0i64) { drop list_push(@b, 32u8); }
+            if (t.kind == Tok.MacroArg) { drop list_push(@b, 1u8); drop list_push(@b, ((t.flags >> 8i64) + 2i64) =>! uint8); } else { drop put(@b, raw text_of(s, t.at, t.len)); }
+        }
+        string:body = raw taken(@b);
+        int64:at = raw kept_text(s, body);
+        s.macros[id].first = at;
+        s.macros[id].count = body.len;
+    }
+    pass NIL;
+};
+
+// With `quiet` nothing is written: only the macros are wanted that there are at the end.
+pub func:emit_traditional = NIL(Session->:s, NioW->:out, bool:marks, bool:quiet) {
+    drop as_text(s);
+    SymId:name = NO_SYM;            // which file a reader takes this line to be from, and which line of it
+    int64:line = 0i64;
+    bool:system = false;
+    while (true) unbounded {                    // each turn reads a line, or leaves a file
+        for (int64:i in 0i64...(is (marks && !quiet) : s.passages.count : 0i64)) {
+            Passage:way = s.passages[i];
+            Place:p = raw place_of(s, way.loc);
+            relay mark_line(s, out, p, is (way.which == 0i64) : "" : ` &{way.which}`);
+            name = p.name; line = p.line; system = p.system;
+        }
+        drop list_clear(@s.passages);
+        if (s.stopped) { break; }
+        if (!(raw has_line(s))) {
+            bool:last = s.outer.count == 0i64;
+            drop leave_file(s);
+            if (last) { break; }
+            continue;
+        }
+        Loc:loc = raw here(s, s.now.pos);
+        string:t = raw next_line(s);
+        string:made = "";
+        if (t.len > 0i64 && t.ptr[0i64] == 35u8) { made = raw directive(s, t, loc); }
+        else {
+            List<uint8>:b = raw list_init::<uint8>(t.len + 16i64);
+            drop replace(s, t, Kind.Text, loc, @b);
+            made = raw taken(@b);
+        }
+        if (made.len == 0i64 || quiet) { continue; }
+        Place:p = raw place_of(s, loc);
+        if (p.name.i != name.i || p.line < line || p.line > line + 8i64 || p.system != system) {
+            if (marks) { relay mark_line(s, out, p, ""); }
+            name = p.name; line = p.line; system = p.system;
+        }
+        while (line < p.line) decreases p.line - line { relay nio_put(out, "\n"); line += 1i64; }
+        relay nio_put(out, made + "\n");
+        line += 1i64;
+        for (int64:i in 0i64...made.len) { if (made.ptr[i] == 10u8) { line += 1i64; } }
+    }
+    pass NIL;
+};

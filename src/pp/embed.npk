@@ -90,10 +90,10 @@ pub func:embed = Token(Session->:s, Token:hash) never fails {
     if (!h.fine) { drop err(s, hash.loc, PP + 62i64, "#embed needs a \"file\" or a <file>"); drop finish_embed(s); pass none; }
     Wanted:w = raw parameters(s, Tok.Newline);
     if (!w.fine) { drop finish_embed(s); drop list_truncate(@s.out, out); pass none; }
-    FoundFile:f = raw find_header(s, h.name, h.quoted, false);
+    FoundFile:f = raw find_embed(s, h.name, h.quoted);
     if (!f.found) {
         if (raw can_miss(s, h)) { pass none; }
-        drop unreadable(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" in the folders for headers`);
+        drop unreadable(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" &{is (h.quoted) : "beside this one or " : ""}in the folders that --embed-dir= names`);
         pass none;
     }
     drop list_push(@s.embedded, Embedded{ path: raw intern(s, f.path), before: s.files.count });
@@ -130,7 +130,7 @@ pub func:look_for_embed = int64(Session->:s, string:name, bool:quoted) never fai
     Wanted:w = raw parameters(s, Tok.RParen);
     drop list_truncate(@s.out, out);
     if (!w.fine) { pass 0i64; }
-    FoundFile:f = raw find_header(s, name, quoted, false);
+    FoundFile:f = raw find_embed(s, name, quoted);
     if (!f.found) { pass 0i64; }
     pass is (f.content.len == 0i64 || w.limited && w.most == 0u64) : 2i64 : 1i64;
 };

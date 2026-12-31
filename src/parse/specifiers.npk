@@ -137,6 +137,15 @@ func:bit_width = NIL(Session->:s, Field->:f, bool:says_signed) {
         drop err(s, loc, TYP + 64i64, `this bit-field can have from 0 to &{most} bits`);
         f.m.width = most;
     }
+    if (raw kind_of(s, f.m.ty) == TKind.Enum && f.m.width > 0i64) {
+        RecordId:r = (raw desc(s, f.m.ty)).rec;
+        bool:fits = true;
+        for (int64:i in s.records[r.i].first...s.records[r.i].first + s.records[r.i].count) {
+            Decl:d = s.decls[i];
+            if (d.kind == DKind.EnumConst && d.same == r.i && raw extended(d.v, f.m.width, true) != d.v && raw extended(d.v, f.m.width, false) != d.v) { fits = false; }
+        }
+        if (!fits) { drop warn(s, loc, TYP + 439i64, `&{f.m.width} bit&{is (f.m.width == 1i64) : "" : "s"} can't hold all of the constants of "&{raw type_text(s, raw unqual(f.m.ty))}"`); }
+    }
     if (width == 0i64 && f.m.name.i != 0i64) {
         drop err(s, loc, TYP + 65i64, "a bit-field with no bits can't have a name");
         f.m.width = 1i64;
@@ -176,7 +185,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         if (raw is_record(s, p.ty) && (p.unnamed || s.opt.ms)) {
             if (p.unnamed) { drop tell_newer(s, 11i64, p.loc, SYN + 102i64, "a struct or union in another one, without a name,"); }
             Field:f = Field{
-                m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL },
+                m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL },
                 asked: p.at.d.align, packed: p.at.packed, loc: p.loc };
             drop check_member(s, @f, false);
             if (raw is_record(s, f.m.ty) && raw clashes(s, fields, f.m.ty)) { drop err(s, p.loc, TYP + 66i64, "one of these members has a name that's here already"); }
@@ -194,20 +203,22 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         Declared:d = Declared{ name: NO_SYM, ty: p.ty, loc: loc, first_op: 0i64, op_count: 0i64, written: p.written };
         if (!(raw at(s, Tok.Colon))) { d = relay declarator(s, p.ty, p.written, true, @a); drop no_words(s, d.first_op, d.op_count); drop list_truncate(@s.dops, d.first_op); }
         Field:f = Field{
-            m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL },
+            m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL },
             asked: 0i64, packed: false, loc: d.loc };
         if (raw accept(s, Tok.Colon)) {
             relay bit_width(s, @f, p.at.d.says_signed);
             if (p.stated != 0i64) { drop err(s, d.loc, TYP + 55i64, "_Alignas is for variables and members, and not for a bit-field"); }
         }
         relay attributes(s, @a);
-        int64:lanes = a.vector;
+        f.m.ty = raw sized_as(s, @a, @p.at, f.m.ty, d.loc);
         drop merge_attrs(s, @a, @p.at, d.loc);
         drop check_places(s, @a, raw sort_for(s, d.ty, Sort.Member, Sort.MemberFuncPointer), d.loc);
         f.asked = a.d.align;
         f.m.format = a.d.format;
         f.m.shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
         f.m.advice = a.d.advice;
+        // What is said of the functions that it points at is with a Decl of its own.
+        if (a.d.nonnull != 0i64 || a.d.must_use || a.d.sentinel != 0i64) { Decl:of = a.d; of.name = d.name; of.ty = d.ty; of.loc = d.loc; f.m.said = raw add_decl(s, of); }
         f.m.counted = a.counted;
         f.m.counted_at = a.counted_at;
         drop tell_shunned(s, @p, a.d);
@@ -218,8 +229,6 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         }
         drop check_member(s, @f, false);
         drop check_promises(s, @a, f.m.ty, d.name);
-        if (a.mode != 0i64) { drop check_mode(s, @a, f.m.ty, d.loc); f.m.ty = raw of_mode(s, f.m.ty, a.mode); }
-        if (lanes != 0i64) { f.m.ty = raw vector_over(s, f.m.ty, lanes, d.loc); }
         f.m.ty = raw with_calls(s, raw with_order(s, f.m.ty, a.order, d.loc), a.calls);
         if (d.name.i != 0i64 && raw has_name_in(s, fields, d.name)) {
             drop err(s, d.loc, TYP + 68i64, `there's a member called "&{raw name_of(s, d.name)}" already`);
@@ -282,7 +291,7 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     int64:pack = s.pack;                // before the next token, which can be a #pragma's
     bool:swapped = s.swapped && !(raw is_later(s, s.records[r.i].loc));
     drop advance(s);
-    relay attributes(s, a);
+    relay old_attributes(s, a);
     drop check_places(s, a, is (s.records[r.i].is_union) : Sort.Union : Sort.Struct, s.records[r.i].loc);
     drop doubt_members(s, r, @fields);
     // An array of no length can only be at the end of a struct that has something else.
@@ -336,10 +345,17 @@ func:tagged = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_enum, bool
     pass made;
 };
 
+// `struct [[deprecated]] s { ... }` and `struct [[deprecated]] s;` say something of the struct. Where it's only used nothing can: C23 6.7.3.2p5.
+func:only_new = NIL(Session->:s, bool:has_body, Loc:loc) never fails {
+    if (!has_body && !(raw at(s, Tok.Semi))) { drop err(s, loc, SYN + 122i64, "attributes in [[ ]] can stand here where a struct, union or enum is declared, and not where it's used"); }
+    pass NIL;
+};
+
 func:record_specifier = QT(Session->:s, Attrs->:_~outer) {
     bool:is_union = raw at(s, Tok.KwUnion);
     drop advance(s);
     Attrs:a = raw no_attrs();
+    bool:in_brackets = raw at(s, Tok.LBracket);
     relay attributes(s, @a);
     Loc:loc = s.tok.loc;
     if (a.mode != 0i64) { drop err(s, loc, TYP + 51i64, "a mode is for numbers, and not for a struct or union"); }
@@ -347,7 +363,9 @@ func:record_specifier = QT(Session->:s, Attrs->:_~outer) {
     if (raw at(s, Tok.Ident)) { tag = s.tok.sym; drop advance(s); }
     bool:has_body = raw at(s, Tok.LBrace);
     if (!has_body && tag.i == 0i64) { relay wrong(s, 5i64, `there should be a tag or "{" here, and not "&{raw spelling(s, s.tok)}"`); }
+    if (in_brackets) { drop only_new(s, has_body, loc); }
     RecordId:r = raw tagged(s, tag, is_union, false, has_body || raw at(s, Tok.Semi), loc);
+    if (!has_body && raw at(s, Tok.Semi) && (a.d.deprecated || a.d.unavailable)) { s.records[r.i].shunned = is (a.d.unavailable) : 2i64 : 1i64; s.records[r.i].advice = a.d.advice; }
     if (has_body) {
         RecordId:was = r;
         bool:again = s.records[r.i].complete;
@@ -383,6 +401,7 @@ func:record_specifier = QT(Session->:s, Attrs->:_~outer) {
 func:enum_specifier = QT(Session->:s) {
     drop advance(s);
     Attrs:a = raw no_attrs();
+    bool:in_brackets = raw at(s, Tok.LBracket);
     relay attributes(s, @a);
     Loc:loc = s.tok.loc;
     SymId:tag = NO_SYM;
@@ -401,6 +420,7 @@ func:enum_specifier = QT(Session->:s) {
     bool:has_body = raw at(s, Tok.LBrace);
     if (stated.t.i != 0i64 && !has_body && !(raw at(s, Tok.Semi))) { drop err(s, loc, TYP + 74i64, "what an enum is stored as can be said with its constants, or in a declaration of nothing but the enum"); }
     if (!has_body && tag.i == 0i64) { relay wrong(s, 5i64, `there should be a tag or "{" here, and not "&{raw spelling(s, s.tok)}"`); }
+    if (in_brackets) { drop only_new(s, has_body, loc); }
     int64:had = s.records.count;
     RecordId:r = raw tagged(s, tag, false, true, has_body || stated.t.i != 0i64 && raw at(s, Tok.Semi), loc);
     int64:t = s.records[r.i].ty.i;
@@ -500,7 +520,7 @@ func:enum_specifier = QT(Session->:s) {
     relay expect(s, Tok.RBrace, `"," or "}"`);
     s.records[r.i].count = s.decls.count - s.records[r.i].first;
     s.records[r.i].inside = s.members_here != 0i64;
-    relay attributes(s, @a);
+    relay old_attributes(s, @a);
     drop check_places(s, @a, Sort.Enum, loc);
     if (stated.t.i == 0i64 && negative_one && largest >= (1u128 << 63u128)) { drop tell_extension(s, loc, TYP + 358i64, "one of these is below 0 and another too large for a \"long\", so no type of C has them all"); }
     if (stated.t.i == 0i64) {
@@ -514,7 +534,10 @@ func:enum_specifier = QT(Session->:s) {
             }
             if (raw fitted(s, largest, ty) != largest || raw fitted(s, lowest, ty) != lowest && negative_one) { ty = raw plain(is (negative_one) : raw t_64(s) : raw t_u64(s)); }
         }
-        if (a.mode != 0i64) { ty = raw of_mode(s, ty, a.mode); }
+        if (a.mode != 0i64) {
+            ty = raw of_mode(s, ty, a.mode);
+            if (raw fitted(s, largest, ty) != largest || negative_one && raw fitted(s, lowest, ty) != lowest) { drop err(s, loc, TYP + 73i64, `a "&{raw type_text(s, ty)}", which this mode is, doesn't hold all of these constants`); }
+        }
         drop complete_enum(s, t, ty);
         QT:plain_int = raw plain(T_INT);
         if (raw fitted(s, largest, plain_int) != largest || raw fitted(s, lowest, plain_int) != lowest && negative_one) {
@@ -551,11 +574,22 @@ func:complete_enum = NIL(Session->:s, int64:t, QT:as_type) never fails {
 
 // --- all of them ----------------------------------------------------------------------------------------------
 
+// What something is by its attributes `mode` and `vector_size`. The mode is about the whole of it, wherever it stands: a
+// `__attribute__((mode(DI))) int *p` points at an int. A vector_size that comes before the declarator has been seen to.
+pub func:sized_as = QT(Session->:s, Attrs->:a, Attrs->:before, QT:given, Loc:loc) never fails {
+    QT:ty = given;
+    if (a.mode == 0i64) { a.mode = before.mode; a.mode_floats = before.mode_floats; a.mode_complex = before.mode_complex; }
+    if (a.mode != 0i64) { drop check_mode(s, a, ty, loc); ty = raw of_mode(s, ty, a.mode); }
+    if (a.vector != 0i64) { ty = raw vector_over(s, ty, a.vector, loc); }
+    pass ty;
+};
+
 // The type with the size that a mode asks for, of the same sort.
 pub func:of_mode = QT(Session->:s, QT:ty, int64:bytes) never fails {
     if (raw is_complex(s, ty)) { pass raw complex_of(s, raw of_mode(s, raw elem_of(s, ty), bytes)); }
-    if (bytes > 100i64) { pass raw plain(is (bytes == 104i64) : T_DEC32 : (is (bytes == 108i64) : T_DEC64 : T_DEC128)); }
-    if (raw is_float(s, ty)) { pass raw plain(is (bytes == 4i64) : T_FLOAT : (is (bytes == 8i64) : T_DOUBLE : (is (bytes == 2i64) : T_HALF : (is (bytes == 17i64) : T_QUAD : T_LDOUBLE)))); }
+    if (bytes == 102i64) { pass QT{ t: T_BRAIN, q: ty.q }; }
+    if (bytes > 100i64) { pass QT{ t: is (bytes == 104i64) : T_DEC32 : (is (bytes == 108i64) : T_DEC64 : T_DEC128), q: ty.q }; }
+    if (raw is_float(s, ty)) { pass QT{ t: is (bytes == 4i64) : T_FLOAT : (is (bytes == 8i64) : T_DOUBLE : (is (bytes == 2i64) : T_HALF : (is (bytes == 17i64) : T_QUAD : T_LDOUBLE))), q: ty.q }; }
     if (!(raw is_integer(s, ty))) { pass ty; }
     bool:uns = raw is_unsigned(s, ty);
     TypeId:t = T_INT;
@@ -669,6 +703,10 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 drop again(s, p.tls);
                 if (p.storage != Storage.None && p.storage != Storage.Static && p.storage != Storage.Extern && !(p.with_auto && p.storage == Storage.Auto)) { drop err(s, t.loc, SYN + 10i64, `only "static" and "extern" go with "&{raw spelling(s, t)}"`); }
                 p.tls = true;
+                Tok:after = is (s.tok.loc.v == t.loc.v) : (raw peek(s)).kind : s.tok.kind;
+                if ((after == Tok.KwExtern || after == Tok.KwStatic) && raw (raw spelling(s, t)).eq("__thread")) {
+                    drop warn(s, t.loc, SYN + 124i64, "with GCC `__thread` comes right before the type, and so after `extern` or `static`");
+                }
                 if (!(raw starts_low(s, t))) { drop tell_newer(s, 11i64, t.loc, SYN + 102i64, "_Thread_local"); } },
             (Tok.KwInline) { p.is_inline = true; },
             (Tok.KwNoreturn) { p.at.d.noreturn = true; p.is_noreturn = true; drop tell_newer(s, 11i64, t.loc, SYN + 102i64, "_Noreturn"); },
@@ -691,7 +729,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 // After a type these are the type's, and not of what's declared.
                 int64:promises = p.at.d.promises;
                 bool:of_type = worded || p.ty.t.i != 0i64;
-                if (of_type) { relay type_attributes(s, @p.at); } else { relay attributes(s, @p.at); }
+                if (of_type) { relay type_attributes(s, @p.at, false); } else { relay attributes(s, @p.at); }
                 if (of_type) { p.at.d.promises = promises; }
                 if (t.loc.v != start.v) { ended = true; }
                 continue;
@@ -848,7 +886,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
         else { drop once_fine(s, p.loc, OLD_INT, SYN + 15i64, `there's no type here, so it's "int"`); }
         p.ty = raw plain(T_INT);
     }
-    if (p.at.mode != 0i64) { drop check_mode(s, @p.at, p.ty, p.loc); p.ty = raw of_mode(s, p.ty, p.at.mode); }
+    if (p.at.vector != 0i64 && p.at.mode != 0i64) { drop check_mode(s, @p.at, p.ty, p.loc); p.ty = raw of_mode(s, p.ty, p.at.mode); p.at.mode = 0i64; }
     if (p.at.vector != 0i64) { p.ty = raw vector_over(s, p.ty, p.at.vector, p.at.loc); }
     if (!storage && (p.storage != Storage.None || p.is_inline || p.is_noreturn || p.tls)) {
         drop err(s, p.loc, SYN + 17i64, "only a type belongs here");

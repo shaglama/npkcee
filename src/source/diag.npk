@@ -135,8 +135,8 @@ pub func:warning_at = Said(Session->:s, Loc:loc, string:names) never fails {
 
 // Is it one that the standard asks for, as it does for what breaks a constraint? npkcee goes on after those like GCC, and with -pedantic-errors it doesn't.
 func:is_asked_for = bool(int64:code, string:names) never fails {
-    int64[13]:all = [ TYP + 3i64, TYP + 4i64, TYP + 21i64, TYP + 22i64, TYP + 23i64, TYP + 67i64, TYP + 276i64, TYP + 363i64, TYP + 425i64, TYP + 427i64, TYP + 429i64, SYN + 63i64, LEX + 79i64 ];
-    for (int64:i in 0i64...13i64) { if (code == all[i]) { pass true; } }
+    int64[15]:all = [ TYP + 3i64, TYP + 4i64, TYP + 21i64, TYP + 22i64, TYP + 23i64, TYP + 67i64, TYP + 276i64, TYP + 363i64, TYP + 425i64, TYP + 427i64, TYP + 429i64, SYN + 63i64, LEX + 79i64, PP + 77i64, PP + 79i64 ];
+    for (int64:i in 0i64...15i64) { if (code == all[i]) { pass true; } }
     pass code == SYN + 66i64 && names.len == 0i64;
 };
 
@@ -168,6 +168,12 @@ pub func:tell_newer_as = NIL(Session->:s, int64:since, Loc:loc, int64:code, stri
 // What no C has, and GNU's does.
 pub func:tell_extension = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
     if (raw is_asked(s, loc, " pedantic ")) { drop warn_as(s, loc, " pedantic ", code, message); }
+    pass NIL;
+};
+
+// -Wtraditional: what a compiler from before 1989 didn't have, or had in another way.
+pub func:tell_older = NIL(Session->:s, Loc:loc, int64:code, string:message) never fails {
+    if (raw is_asked(s, loc, " traditional ")) { drop warn_as(s, loc, " traditional ", code, message); }
     pass NIL;
 };
 

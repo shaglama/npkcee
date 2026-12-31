@@ -43,6 +43,7 @@ func:joined = int64(string:from, int64:i) never fails {
 // about either. `lines` gets an entry for each line as it is in the file, so a place's
 // line is still known: the offset in the joined text at which it starts.
 func:take_in = NIL(Session->:s, string:from) never fails {
+    s.ragged = false;
     int64:start = s.text.count;
     int64:i = 0i64;
     if (from.len >= 3i64 && from.ptr[0i64] == 239u8 && from.ptr[1i64] == 187u8 && from.ptr[2i64] == 191u8) { i = 3i64; }    // a byte order mark
@@ -58,6 +59,7 @@ func:take_in = NIL(Session->:s, string:from) never fails {
         if (c == BACKSLASH) {
             int64:next = raw joined(from, i + used - 1i64);
             if (next > 0i64) {
+                if (i + used < from.len && (from.ptr[i + used] == 32u8 || from.ptr[i + used] == 9u8)) { s.ragged = true; }
                 if (used == 3i64) { drop list_push(@s.trigraphs, Trigraph{ at: s.text.count, last: 47u8, line: s.lines.count }); }
                 drop list_push(@s.lines, s.text.count - start);
                 i = next;

@@ -178,7 +178,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     QT:ret = raw unqual(d.elem);
     How:back = raw how_for(s, fty, ret, true);
     drop check_registers(s, back, x.loc);
-    if (n != 0i64 && s.decls[n].inline_always && s.decls[n].cpu != 0i64 && ((s.decls[n].cpu - 1i64) & ~s.cpu_here) != 0i64) { drop not_here(s, x.loc, `"&{raw name_of(s, s.decls[n].name)}"`, (s.decls[n].cpu - 1i64) & ~s.cpu_here); }
+    if (n != 0i64 && s.decls[n].inline_always && s.decls[n].cpu != 0i64 && ((s.decls[n].cpu - 1i64) & ~CPU_PLAIN & ~s.cpu_here) != 0i64) { drop not_here(s, x.loc, `"&{raw name_of(s, s.decls[n].name)}"`, (s.decls[n].cpu - 1i64) & ~s.cpu_here); }
     int64:f = is (to != n || s.decls[n].home != 0i64) : raw global_address(s, to) : raw value(s, x.a);
     if (n == 0i64 && raw wants(s, SAN_FUNCTION)) { drop check_called(s, f, fty, x.loc); }
     List<Pass>:args = raw list_init::<Pass>(x.count + 2i64);

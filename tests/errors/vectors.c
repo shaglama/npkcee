@@ -28,7 +28,7 @@ int f(v4si a, v4sf f, v2si h, v16qi c, v2di l, int i, long n, double d, float r,
     f = f * 0.5;
     f = f * d;                  //~ error TYP-172
     f = f * i;                  //~ error TYP-172
-    c = c + 200;
+    c = c + 200;             //~ warning TYP-445
     c = c + 300;                //~ error TYP-172
     c = c + i;                  //~ error TYP-172
     a = a + n;                  //~ error TYP-172

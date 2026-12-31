@@ -144,8 +144,51 @@ func:doubt_start = NIL(Session->:s, string:t, int64:start, int64:stop, Loc:loc) 
     pass NIL;
 };
 
+// A backslash with blanks after it still joins its line to the next, though it can't be seen that anything is wrong. In a comment nobody minds.
+func:doubt_joined = NIL(Session->:s, FileId:f, string:t) never fails {
+    int64:first = s.files[f.i].first_line;
+    int64:line = 0i64;
+    int64:start = 0i64;
+    In:inside = In.Code;
+    int64:i = 0i64;
+    while (i < t.len) unbounded {               // each turn takes a letter or more
+        uint8:c = t.ptr[i];
+        uint8:after = is (i + 1i64 < t.len) : t.ptr[i + 1i64] : NEWLINE;
+        if (c == 92u8) {
+            int64:k = i + 1i64;
+            while (k < t.len && (raw is_blank(t.ptr[k]) || t.ptr[k] == 13u8)) decreases t.len - k { k += 1i64; }
+            if (k < t.len && t.ptr[k] != NEWLINE) { i += is (inside == In.Line || inside == In.Block) : 1i64 : 2i64; continue; }
+            if (raw is_blank(after) && inside != In.Line && inside != In.Block) {
+                drop warn(s, raw loc_in_file(f, s.lines[first + line] + (i - start)), LEX + 81i64, "there are blanks after this \\, and it joins the line to the next one all the same");
+            }
+            line += 1i64; i = k + 1i64; start = i;
+            continue;
+        }
+        if (c == NEWLINE) {
+            if (inside != In.Block) { inside = In.Code; }
+            line += 1i64; i += 1i64; start = i;
+            continue;
+        }
+        pick (inside) {
+            (In.Code) {
+                if (c == 47u8 && after == 47u8) { inside = In.Line; i += 1i64; }
+                else if (c == 47u8 && after == 42u8) { inside = In.Block; i += 1i64; }
+                else if (c == 34u8) { inside = In.Quotes; }
+                else if (c == 39u8 && !(i > start && raw is_of_number(t.ptr[i - 1i64]))) { inside = In.Quote; }
+            },
+            (In.Line) { },
+            (In.Block) { if (c == 42u8 && after == 47u8) { inside = In.Code; i += 1i64; } },
+            (In.Quotes) { if (c == 34u8) { inside = In.Code; } },
+            (In.Quote) { if (c == 39u8) { inside = In.Code; } }
+        }
+        i += 1i64;
+    }
+    pass NIL;
+};
+
 // The text of the file `f`, as it was read.
 pub func:doubt_text = NIL(Session->:s, FileId:f, string:t) never fails {
+    if (s.ragged && !s.files[f.i].system) { drop doubt_joined(s, f, t); }
     if (s.opt.wishes.count == 0i64 || s.files[f.i].system && !s.opt.of_system) { pass NIL; }
     if ((raw said_by_options(s, SIGNS, Said.Off)) != Said.Off) {
         bool:some = false;                  // hardly any file has one

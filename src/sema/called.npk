@@ -35,7 +35,7 @@ func:nulls = NIL(Session->:s, Decl:d, Expr:call) never fails {
 
 func:end_mark = NIL(Session->:s, Decl:d, Expr:call) never fails {
     if (d.sentinel == 0i64) { pass NIL; }
-    int64:named = (raw desc(s, d.ty)).count;
+    int64:named = (raw desc(s, is (raw is_pointer(s, d.ty)) : raw elem_of(s, d.ty) : d.ty)).count;
     int64:at = call.count - d.sentinel;
     if (at < named) { pass raw warn_as(s, call.loc, " format sentinel all ", TYP + 268i64, `"&{raw name_of(s, d.name)}" wants a null pointer after the last argument, and there are too few for that`); }
     ExprId:e = s.elist[call.n + at];
@@ -101,19 +101,38 @@ func:set_memory = NIL(Session->:s, Expr:call) never fails {
 
 fixed string:SIZES = " absolute-value extra ";
 
+// What sort of number that is: whole, real, complex or decimal.
+func:sort_of_number = int64(Session->:s, QT:ty) never fails {
+    if (raw is_complex(s, ty)) { pass 2i64; }
+    if (raw is_decimal(s, ty)) { pass 3i64; }
+    pass is (raw is_float(s, ty)) : 1i64 : (is (raw is_integer(s, ty)) : 0i64 : 4i64);
+};
+
+// `name`, which is a function for the size of a `want`, is given a `have`.
+pub func:doubt_absolute = NIL(Session->:s, string:name, QT:have, QT:want, Loc:loc) never fails {
+    int64:one = raw sort_of_number(s, have);
+    int64:other = raw sort_of_number(s, want);
+    if (one == 4i64 || other == 4i64 || !(raw is_asked(s, loc, SIZES))) { pass NIL; }
+    if (one != other) { pass raw warn_as(s, loc, SIZES, TYP + 303i64, `"&{name}" is for a "&{raw type_text(s, want)}", and this is a "&{raw type_text(s, have)}"`); }
+    if (one == 0i64 && raw is_unsigned(s, have)) { pass raw warn_as(s, loc, SIZES, TYP + 303i64, `a "&{raw type_text(s, have)}" is never below 0, so "&{name}" does nothing here`); }
+    if (raw size_of(s, have) <= raw size_of(s, want)) { pass NIL; }
+    pass raw warn_as(s, loc, SIZES, TYP + 303i64, `"&{name}" is for a "&{raw type_text(s, want)}", and this is a "&{raw type_text(s, have)}", which may not fit`);
+};
+
 func:absolute = NIL(Session->:s, string:name, Expr:call) never fails {
-    bool:whole = raw name.eq("abs") || raw name.eq("labs") || raw name.eq("llabs");
-    bool:real = raw name.eq("fabs") || raw name.eq("fabsf") || raw name.eq("fabsl");
-    if (!whole && !real || call.count != 1i64) { pass NIL; }
+    string[9]:names = [ "abs", "labs", "llabs", "fabs", "fabsf", "fabsl", "cabs", "cabsf", "cabsl" ];
+    bool:is_one = false;
+    for (int64:i in 0i64...9i64) { if (raw name.eq(names[i])) { is_one = true; } }
+    if (!is_one || call.count != 1i64) { pass NIL; }
     ExprId:e = s.elist[call.n];
     QT:want = raw type_of(s, e);
     // What was given, before it became what the function takes.
-    if (s.exprs[e.i].op == EOp.Cast && s.exprs[e.i].written != EOp.Cast) { e = s.exprs[e.i].a; } else { pass NIL; }
-    QT:have = raw type_of(s, e);
-    if (!(raw is_asked(s, call.loc, SIZES))) { pass NIL; }
-    if (whole && raw is_float(s, have) || real && raw is_integer(s, have)) { pass raw warn_as(s, call.loc, SIZES, TYP + 303i64, `"&{name}" is for a "&{raw type_text(s, want)}", and this is a "&{raw type_text(s, have)}"`); }
-    if (whole && raw is_unsigned(s, have) && raw size_of(s, have) >= 4i64) { pass raw warn_as(s, call.loc, SIZES, TYP + 303i64, `a "&{raw type_text(s, have)}" is never below 0, so "&{name}" does nothing here`); }
-    if (raw size_of(s, have) > raw size_of(s, want)) { drop warn_as(s, call.loc, SIZES, TYP + 303i64, `"&{name}" is for a "&{raw type_text(s, want)}", and this is a "&{raw type_text(s, have)}", which may not fit`); }
+    if (s.exprs[e.i].op == EOp.Pair) {
+        bool:real = raw is_constant(s, s.exprs[e.i].b) && raw truth_of(s, s.exprs[e.i].b) == Truth.No;
+        e = s.exprs[e.i].a;
+        if (real && s.exprs[e.i].op != EOp.Cast) { pass raw doubt_absolute(s, name, raw type_of(s, e), want, call.loc); }
+    }
+    if (s.exprs[e.i].op == EOp.Cast && s.exprs[e.i].written != EOp.Cast) { pass raw doubt_absolute(s, name, raw type_of(s, s.exprs[e.i].a), want, call.loc); }
     pass NIL;
 };
 
@@ -211,6 +230,8 @@ pub func:doubt_call = NIL(Session->:s, ExprId:c) never fails {
         pass raw end_mark(s, d, call);
     }
     // By a pointer that says it of itself.
+    DeclId:by = raw told_by(s, c);
+    if (by.i != 0i64) { drop nulls(s, s.decls[by.i], call); drop end_mark(s, s.decls[by.i], call); }
     Expr:p = s.exprs[call.a.i];
     if (p.op != EOp.Load) { pass NIL; }
     Expr:from = s.exprs[p.a.i];

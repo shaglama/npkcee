@@ -36,7 +36,8 @@ pub struct:Attrs = {
     bool:weakref;
     int64:mode;         // the bytes that mode(QI) and its like ask for, or 0
     bool:pointer_mode;
-    bool:mode_floats;   // it's one of the floating-point ones
+    bool:mode_floats;   // it's one of the floating-point ones,
+    bool:mode_complex;  // or for a complex number
     int64:vector;       // the bytes of a vector_size, or 0
     SymId:cleanup;
     bool:falls;         // `fallthrough`, which is a statement's
@@ -48,14 +49,15 @@ pub struct:Attrs = {
     int64:calls;        // how the function is called: 1 more than its type has, so 1 for `sysv_abi` and `cdecl`, and 2 for `ms_abi`; or 0
     SymId:standard;     // the first of C23's own that's here
     bool:functions_only; // C23's `noreturn` is here, which has nothing to say of a pointer to a function, as GNU's has
-    bool:of_type;       // those that are read now stand where a type's do, and C23's own say nothing of one
+    int64:of_type;      // those in [[ ]] that are read now stand where a type's do: 1 for one, 2 for a function's, and 0 where they're about what's declared
+    bool:old_way;       // only __attribute__ is read now: after a struct's `}` the others are about this use of it
     SymId:counted;      // counted_by(NAME)
     Loc:counted_at;
     Loc:loc;
 };
 
 pub func:no_attrs = Attrs() never fails {
-    pass Attrs{ functions_only: false, standard: NO_SYM, of_type: false, mode_floats: false, d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, anywhere: false, order: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
+    pass Attrs{ functions_only: false, standard: NO_SYM, of_type: 0i64, old_way: false, mode_floats: false, mode_complex: false, d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, anywhere: false, order: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
 };
 
 // The sorts of things that attributes are given to, in the order of the bits in the table.
@@ -119,14 +121,43 @@ pub func:check_statement = NIL(Session->:s, Attrs->:a, bool:falls, bool:returns,
     pass NIL;
 };
 
+// These say the opposite of each other.
+fixed int64:OPPOSED = 19i64;
+fixed string[19]:FIRST = [ "const", "const", "const", "const", "const", "pure", "pure", "pure", "pure", "noreturn", "noreturn", "noreturn", "noreturn",
+    "noreturn", "always_inline", "always_inline", "hot", "common", "target" ];
+fixed string[19]:SECOND = [ "pure", "malloc", "noreturn", "alloc_align", "alloc_size", "malloc", "noreturn", "alloc_align", "alloc_size", "malloc", "alloc_align", "alloc_size", "returns_twice",
+    "warn_unused_result", "noinline", "target_clones", "cold", "nocommon", "target_clones" ];
+
+func:attribute_of = int64(Session->:s, string:name) never fails { pass s.syms[(raw intern(s, name)).i].attribute; };
+func:has_it = bool(Decl:d, int64:which) never fails {
+    pass which > 0i64 && (((is (which > 63i64) : d.attrs_too >> (which - 64i64) : d.attrs >> (which - 1i64)) & 1i64) != 0i64);
+};
+
 // Two that say the opposite of each other: the first one counts, as with GCC. And some are only for variables of a certain sort.
 pub func:check_conflicts = NIL(Session->:s, Attrs->:a, Decl->:v) never fails {
     if (a.d.attrs == 0i64 && a.d.attrs_too == 0i64) { pass NIL; }
-    string:both = "";
-    if (v.inline_always && v.inline_never) { both = `"always_inline" and "noinline"`; }
-    if ((v.hints & HINT_HOT) != 0i64 && (v.hints & HINT_COLD) != 0i64) { both = `"hot" and "cold"`; }
-    if (v.common && v.nocommon) { both = `"common" and "nocommon"`; }
-    if (both.len > 0i64) { drop warn(s, v.loc, TYP + 52i64, `&{both} can't both be so, and here they are for "&{raw name_of(s, v.name)}"`); }
+    // What an earlier declaration has said counts too.
+    DeclId:was = is (v.kind == DKind.Func || s.scope == 0i64) : s.syms[v.name.i].shared : NO_DECL;
+    for (int64:i in 0i64...OPPOSED) {
+        int64:one = raw attribute_of(s, FIRST[i]);
+        int64:other = raw attribute_of(s, SECOND[i]);
+        bool:has_one = raw has_it(a.d, one);
+        bool:has_other = raw has_it(a.d, other);
+        bool:had_one = raw has_it(s.decls[was.i], one);
+        bool:had_other = raw has_it(s.decls[was.i], other);
+        if ((has_one || had_one) && (has_other || had_other) && !(had_one && had_other)) {
+            drop warn(s, v.loc, TYP + 52i64, `"&{FIRST[i]}" and "&{SECOND[i]}" can't both be so, and here they are for "&{raw name_of(s, v.name)}"`);
+        }
+    }
+    if (v.is_inline && (v.inline_never || s.decls[was.i].inline_never) || v.inline_never && s.decls[was.i].is_inline) {
+        drop warn(s, v.loc, TYP + 52i64, `"&{raw name_of(s, v.name)}" is "inline", and "noinline" as well`);
+    }
+    if (v.kind == DKind.Func && !v.is_inline && !s.decls[was.i].is_inline && raw has_it(a.d, raw attribute_of(s, "artificial"))) {
+        drop warn(s, v.loc, TYP + 52i64, `"artificial" is about functions that are inline, and "&{raw name_of(s, v.name)}" isn't`);
+    }
+    if (v.kind == DKind.Func && v.sentinel != 0i64 && (raw desc(s, v.ty)).proto == Proto.Open) {
+        drop warn(s, v.loc, TYP + 52i64, `"sentinel" is about functions with a "..." among their parameters, and "&{raw name_of(s, v.name)}" has none`);
+    }
     if (v.kind == DKind.Func) {
         QT:out = (raw desc(s, v.ty)).elem;
         bool:nothing = raw is_void(s, out);
@@ -156,8 +187,8 @@ pub func:check_conflicts = NIL(Session->:s, Attrs->:a, Decl->:v) never fails {
 // `mode(SF)` is a way to say how large a floating-point number is, and `mode(SI)` how large an integer.
 pub func:check_mode = NIL(Session->:s, Attrs->:a, QT:ty, Loc:loc) never fails {
     QT:one = is (raw is_complex(s, ty)) : raw elem_of(s, ty) : ty;
-    if (raw is_bad(one) || raw is_pointer(s, one) && !a.mode_floats && a.mode == 8i64) { pass NIL; }
-    if (raw is_float(s, one) != a.mode_floats || !(raw is_number(s, one))) { drop err(s, loc, TYP + 51i64, `this mode isn't one for a "&{raw type_text(s, ty)}"`); }
+    if (raw is_bad(one) || raw is_pointer(s, one) && !a.mode_floats && !a.mode_complex && a.mode == s.opt.bits / 8i64) { pass NIL; }
+    if (raw is_float(s, one) != a.mode_floats || raw is_complex(s, ty) != a.mode_complex || !(raw is_number(s, one)) || raw kind_of(s, one) == TKind.Bool) { drop err(s, loc, TYP + 51i64, `this mode isn't one for a "&{raw type_text(s, ty)}"`); }
     pass NIL;
 };
 
@@ -183,6 +214,13 @@ pub func:string_argument = SymId(Session->:s) {
     pass name;
 };
 
+fixed string[8]:SAYING = [ "error", "warning", "function_return", "indirect_branch", "format_arg", "vector_size", "regparm", "copy" ];
+
+func:must_say = bool(Session->:s, SymId:name) never fails {
+    for (int64:i in 0i64...8i64) { if (raw sym_reads(s, name, SAYING[i])) { pass true; } }
+    pass false;
+};
+
 // `( number )`, if there's one. Otherwise `otherwise`.
 func:number_argument = int64(Session->:s, int64:otherwise) {
     if (!(raw accept(s, Tok.LParen)) || raw accept(s, Tok.RParen)) { pass otherwise; }
@@ -200,24 +238,52 @@ pub func:check_align = int64(Session->:s, int64:v, Loc:loc) never fails {
     pass v;
 };
 
+// Which machine mode this is: how large, and of what sort.
+fixed string[10]:MODES = [ "QI", "HI", "SI", "DI", "TI", "HF", "SF", "DF", "XF", "TF" ];
+fixed int64[10]:MODE_BYTES = [ 1i64, 2i64, 4i64, 8i64, 16i64, 2i64, 4i64, 8i64, 16i64, 17i64 ];        // of the last two the last has more digits
+fixed string[6]:WORD_MODES = [ "word", "pointer", "unwind_word", "libgcc_cmp_return", "libgcc_shift_count", "byte" ];
+
 func:mode_size = NIL(Session->:s, Attrs->:a, SymId:name) never fails {
     string:t = raw name_of(s, name);
     a.mode = 0i64;
-    if (raw sym_reads(s, name, "QI") || raw sym_reads(s, name, "__QI__") || raw sym_reads(s, name, "byte") || raw sym_reads(s, name, "__byte__")) { a.mode = 1i64; }
-    if (raw sym_reads(s, name, "HI") || raw sym_reads(s, name, "__HI__")) { a.mode = 2i64; }
-    if (raw sym_reads(s, name, "SI") || raw sym_reads(s, name, "__SI__") || raw sym_reads(s, name, "SF") || raw sym_reads(s, name, "__SF__") || raw sym_reads(s, name, "SC") || raw sym_reads(s, name, "__SC__")) { a.mode = 4i64; }
-    if (raw sym_reads(s, name, "DI") || raw sym_reads(s, name, "__DI__") || raw sym_reads(s, name, "DF") || raw sym_reads(s, name, "__DF__") || raw sym_reads(s, name, "DC") || raw sym_reads(s, name, "__DC__") || raw sym_reads(s, name, "word") || raw sym_reads(s, name, "__word__") || raw sym_reads(s, name, "pointer") || raw sym_reads(s, name, "__pointer__")) { a.mode = 8i64; }
-    if (s.opt.bits == 32i64 && (raw sym_reads(s, name, "word") || raw sym_reads(s, name, "__word__") || raw sym_reads(s, name, "pointer") || raw sym_reads(s, name, "__pointer__"))) { a.mode = 4i64; }
-    if (raw sym_reads(s, name, "TI") || raw sym_reads(s, name, "__TI__") || raw sym_reads(s, name, "XF") || raw sym_reads(s, name, "__XF__") || raw sym_reads(s, name, "XC") || raw sym_reads(s, name, "__XC__")) { a.mode = 16i64; }
-    if (raw sym_reads(s, name, "HF") || raw sym_reads(s, name, "__HF__") || raw sym_reads(s, name, "HC") || raw sym_reads(s, name, "__HC__")) { a.mode = 2i64; }
-    // Of the two with 16 bytes this is the one that has more digits.
-    if (raw sym_reads(s, name, "TF") || raw sym_reads(s, name, "__TF__") || raw sym_reads(s, name, "TC") || raw sym_reads(s, name, "__TC__")) { a.mode = 17i64; }
-    string[6]:decimal = [ "SD", "__SD__", "DD", "__DD__", "TD", "__TD__" ];
-    for (int64:i in 0i64...6i64) { if (raw t.eq(decimal[i])) { a.mode = is (i < 2i64) : 104i64 : (is (i < 4i64) : 108i64 : 116i64); } }              // 100 more, for one that's decimal
-    // SF, __DC__
-    int64:last = is (t.len > 4i64) : t.len - 3i64 : t.len - 1i64;
-    a.mode_floats = a.mode > 100i64 || last > 0i64 && (t.ptr[last] == 70u8 || t.ptr[last] == 67u8);
-    if (a.mode == 0i64) { drop err(s, s.tok.loc, TYP + 51i64, `npkcee doesn't know the mode "&{t}"`); }
+    a.mode_floats = false;
+    a.mode_complex = false;
+    int64:at = 0i64;
+    int64:stop = t.len;
+    if (stop > 4i64 && t.ptr[0i64] == 95u8 && t.ptr[1i64] == 95u8 && t.ptr[stop - 1i64] == 95u8 && t.ptr[stop - 2i64] == 95u8) { at = 2i64; stop -= 2i64; }          // __QI__
+    // V16QI: sixteen of those
+    int64:lanes = 0i64;
+    if (t.ptr[at] == 86u8) {
+        at += 1i64;
+        while (at < stop && lanes < 1000i64 && t.ptr[at] >= 48u8 && t.ptr[at] <= 57u8) decreases stop - at { lanes = lanes * 10i64 + (t.ptr[at] => int64) - 48i64; at += 1i64; }
+        if (lanes < 1i64 || (lanes & (lanes - 1i64)) != 0i64) { at = stop; }
+    }
+    if (at < stop && t.ptr[at] == 67u8) { at += 1i64; a.mode_complex = true; }                       // CDI
+    else if (stop - at == 2i64 && t.ptr[at + 1i64] == 67u8) { a.mode_complex = true; }               // DC
+    string:one = string_slice(t, at, stop) ?| "";
+    for (int64:i in 0i64...10i64) {
+        if (raw one.eq(MODES[i]) || a.mode_complex && i >= 5i64 && one.len == 2i64 && one.ptr[1i64] == 67u8 && one.ptr[0i64] == MODES[i].ptr[0i64]) {
+            a.mode = MODE_BYTES[i];
+            a.mode_floats = i >= 5i64;
+        }
+    }
+    if (lanes == 0i64 && !a.mode_complex) {
+        for (int64:i in 0i64...6i64) { if (raw one.eq(WORD_MODES[i])) { a.mode = is (i == 5i64) : 1i64 : s.opt.bits / 8i64; } }
+        // 100 more, for what no size is enough to tell of
+        if (raw one.eq("SD")) { a.mode = 104i64; }
+        if (raw one.eq("DD")) { a.mode = 108i64; }
+        if (raw one.eq("TD")) { a.mode = 116i64; }
+        if (raw one.eq("BF")) { a.mode = 102i64; }
+        a.mode_floats = a.mode_floats || a.mode > 100i64;
+    }
+    int64:bytes = is (a.mode == 17i64) : 16i64 : a.mode;
+    if (lanes > 0i64 && (a.mode_complex || a.mode_floats && bytes == 16i64 || lanes * bytes > 64i64 || lanes * bytes < 2i64)) { a.mode = 0i64; }
+    if (a.mode == 0i64) { drop err(s, s.tok.loc, TYP + 51i64, `npkcee doesn't know the mode "&{t}"`); pass NIL; }
+    if (lanes == 0i64) { pass NIL; }
+    drop warn_as(s, s.tok.loc, " attributes ", TYP + 51i64, `"vector_size" is how to ask for a vector, and a mode for one goes back to before there was that`);
+    if (a.vector != 0i64) { drop err(s, s.tok.loc, TYP + 168i64, "there's no vector of vectors"); }
+    a.loc = s.tok.loc;
+    a.vector = lanes * bytes;
     pass NIL;
 };
 
@@ -237,6 +303,8 @@ func:sort_of_format = int64(string:t) never fails {
     if (raw t.eq("strfmon") || raw t.eq("__strfmon__") || raw t.eq("gnu_strfmon") || raw t.eq("__gnu_strfmon__")) { pass MONEY; }
     pass 0i64;
 };
+
+func:begins = bool(string:t, string:with_what) never fails { pass t.len >= with_what.len && raw with_what.eq(string_slice(t, 0i64, with_what.len) ?| ""); };
 
 func:expect_word = NIL(Session->:s) {
     if (s.tok.sym.i == 0i64) { relay wrong(s, 3i64, `"&{raw spelling(s, s.tok)}" is no sort of format`); }
@@ -284,15 +352,35 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
     }
     bool:of_c = standard && w != Word.Plain;
     if (of_c && raw at(s, Tok.LParen) && (raw peek(s)).kind == Tok.RParen && w != Word.Plain) { drop err(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" can't have brackets with nothing in them`); }
-    if (of_c && a.of_type && w != Word.KnownAttribute) {
+    if (of_c && a.of_type != 0i64 && w != Word.KnownAttribute) {
         drop warn(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" stands where it's about a type, and does nothing there: it's for the start of a declaration, or after the name`);
         if (raw at(s, Tok.LParen)) { drop advance(s); drop skip_brackets(s); }
         pass NIL;
     }
+    if (of_c && (w == Word.Deprecated || w == Word.Nodiscard) && raw at(s, Tok.LParen) && (raw peek(s)).kind == Tok.LParen) { drop advance(s); relay wrong(s, 4i64, "there should be a string here, and not \"(\""); }
     int64:which = s.syms[name.sym.i].attribute;
+    // GNU's `cold()` is a `cold`.
+    bool:empty = raw at(s, Tok.LParen) && (raw peek(s)).kind == Tok.RParen;
+    bool:alone = which > 0i64 && BARE[which - 1i64] || w == Word.Deprecated || w == Word.Unavailable || w == Word.Weakref || w == Word.HowCalled || raw sym_reads(s, name.sym, "malloc");
+    if (!of_c && empty && alone) { drop advance(s); drop advance(s); }
+    if (!of_c && (empty || !(raw at(s, Tok.LParen))) && raw must_say(s, name.sym)) {
+        if (empty) { drop advance(s); drop advance(s); }
+        drop err(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" needs something in brackets`);
+        pass NIL;
+    }
     if (of_c && a.standard.i == 0i64) { a.standard = name.sym; }
     if (of_c && w == Word.Fallthrough && a.falls) { drop warn(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" is here twice`); }
     if (which > 63i64) { a.d.attrs_too = a.d.attrs_too | (1i64 << (which - 64i64)); } else if (which > 0i64) { a.d.attrs = a.d.attrs | (1i64 << (which - 1i64)); }
+    bool:returns = raw sym_reads(s, name.sym, "function_return") || raw sym_reads(s, name.sym, "__function_return__");
+    if ((returns || raw sym_reads(s, name.sym, "indirect_branch") || raw sym_reads(s, name.sym, "__indirect_branch__")) && raw at(s, Tok.LParen) && (raw peek(s)).kind == Tok.Str) {
+        string:how = raw name_of(s, relay string_argument(s)) + "";
+        string[4]:ways = [ "keep", "thunk", "thunk-inline", "thunk-extern" ];
+        int64:by = 0i64;
+        for (int64:i in 0i64...4i64) { if (raw how.eq(ways[i])) { by = i + 1i64; } }
+        if (by == 0i64) { drop warn(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" can have "keep", "thunk", "thunk-inline" or "thunk-extern", and does nothing with "&{how}"`); }
+        if (returns) { a.d.returns_by = by; } else { a.d.jumps_by = by; }
+        pass NIL;
+    }
     pick (w) {
         (Word.Packed) { a.packed = true; },
         (Word.Aligned) {
@@ -433,6 +521,11 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
         },
         (Word.Mode) {
             relay expect(s, Tok.LParen, `"("`);
+            if (raw at(s, Tok.Str) || raw at(s, Tok.Number)) {
+                drop warn_as(s, s.tok.loc, " attributes ", TYP + 51i64, "a mode is a name, so this is ignored");
+                drop advance(s);
+                pass relay expect(s, Tok.RParen, `")"`);
+            }
             SymId:mode = relay expect_name(s, "a mode");
             drop mode_size(s, a, mode);
             pass relay expect(s, Tok.RParen, `")"`);
@@ -484,7 +577,8 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
             relay expect(s, Tok.Comma, `","`);
             int64:from = relay constant_value(s, "an attribute's argument");
             int64:kind = raw sort_of_format(sort);
-            if (kind == 0i64) { drop warn_as(s, name.loc, " format all ", TYP + 52i64, `npkcee knows no format "&{sort}", so this does nothing`); }
+            if (kind == 0i64 && (raw begins(sort, "gcc_") || raw begins(sort, "__gcc_"))) { }         // GCC's own ways to show things, for GCC's own code
+            else if (kind == 0i64) { drop warn_as(s, name.loc, " format all ", TYP + 52i64, `npkcee knows no format "&{sort}", so this does nothing`); }
             else if (which < 1i64 || which > 1000i64 || from < 0i64 || from > 1000i64 || from != 0i64 && from <= which) { drop err(s, name.loc, TYP + 52i64, "these aren't the numbers of a format's parameter and of the first that it's about"); }
             else {
                 a.d.format = raw format_of(kind, which, is (kind == TIMES) : 0i64 : from);
@@ -573,7 +667,7 @@ pub func:attributes = NIL(Session->:s, Attrs->:a) {
             relay expect(s, Tok.RParen, `"))"`);
             continue;
         }
-        if (raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) {
+        if (!a.old_way && raw at(s, Tok.LBracket) && (raw peek(s)).kind == Tok.LBracket) {
             Loc:loc = s.tok.loc;
             drop advance(s);
             drop advance(s);
@@ -590,6 +684,12 @@ pub func:attributes = NIL(Session->:s, Attrs->:a) {
                     if (name.sym.i == 0i64) { relay wrong(s, 3i64, `"&{raw spelling(s, name)}" is no attribute`); }
                     drop advance(s);
                 }
+                bool:known = raw sym_reads(s, vendor, "gnu") || raw sym_reads(s, vendor, "__gnu__");
+                if (a.of_type != 0i64 && known && !(raw fits_type(s, a, name))) {
+                    if (raw at(s, Tok.LParen)) { drop advance(s); drop skip_brackets(s); }
+                    continue;
+                }
+                if (a.standard.i == 0i64 && a.of_type == 0i64) { a.standard = name.sym; }
                 relay one_attribute(s, a, name, vendor.i == 0i64, vendor);
             }
             relay expect(s, Tok.RBracket, `"]]"`);
@@ -601,11 +701,42 @@ pub func:attributes = NIL(Session->:s, Attrs->:a) {
     pass NIL;
 };
 
-// Those of a type, such as in `int [[gnu::aligned(8)]] x;` and `void f(void) [[unsequenced]];`.
-pub func:type_attributes = NIL(Session->:s, Attrs->:a) {
-    a.of_type = true;
+// Only GNU's older ones, `__attribute__((...))`.
+pub func:old_attributes = NIL(Session->:s, Attrs->:a) {
+    a.old_way = true;
     Result<NIL>:r = attributes(s, a);
-    a.of_type = false;
+    a.old_way = false;
+    if (r.is_error) { fail Syntax; }
+    pass NIL;
+};
+
+// What GNU has for any type, and for a function's.
+fixed string:OF_TYPES = " unused may_alias aligned warn_if_not_aligned deprecated unavailable vector_size mode warn_unused copy ";
+fixed string:OF_FUNCTIONS = " warn_unused_result returns_nonnull ms_abi sysv_abi interrupt no_caller_saved_registers unsequenced reproducible nocf_check force_align_arg_pointer indirect_return format format_arg nonnull sentinel assume_aligned alloc_size alloc_align access null_terminated_string_arg stdcall fastcall thiscall cdecl regparm sseregparm ";
+
+func:is_in = bool(string:list, string:name) never fails {
+    int64:from = 1i64;
+    for (int64:i in 1i64...list.len) {
+        if (list.ptr[i] != 32u8) { continue; }
+        if (raw name.eq(string_slice(list, from, i) ?| "")) { pass true; }
+        from = i + 1i64;
+    }
+    pass false;
+};
+
+// Has GNU's attribute `name` something to say of a type? If it hasn't, that's told, and it does nothing.
+func:fits_type = bool(Session->:s, Attrs->:a, Token:name) never fails {
+    string:t = raw bare_name_of(raw name_of(s, name.sym) + "");
+    if (raw is_in(OF_TYPES, t) || a.of_type == 2i64 && raw is_in(OF_FUNCTIONS, t)) { pass true; }
+    drop warn(s, name.loc, TYP + 52i64, `the attribute "&{t}" stands where it's about a type, and does nothing there: it's for the start of a declaration, or after the name`);
+    pass false;
+};
+
+// Those of a type, such as in `int [[gnu::aligned(8)]] x;` and `void f(void) [[unsequenced]];`.
+pub func:type_attributes = NIL(Session->:s, Attrs->:a, bool:after_list) {
+    a.of_type = is (after_list) : 2i64 : 1i64;
+    Result<NIL>:r = attributes(s, a);
+    a.of_type = 0i64;
     if (r.is_error) { fail Syntax; }
     pass NIL;
 };
@@ -661,6 +792,8 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     if (from.d.clones.i != 0i64) { to.d.clones = from.d.clones; }
     if (from.d.padded != 0i64) { to.d.padded = from.d.padded; to.d.padded_before = from.d.padded_before; }
     if (from.d.clears.i != 0i64) { to.d.clears = from.d.clears; }
+    if (from.d.returns_by != 0i64) { to.d.returns_by = from.d.returns_by; }
+    if (from.d.jumps_by != 0i64) { to.d.jumps_by = from.d.jumps_by; }
     if (from.d.room_by != 0i64) { to.d.room_by = from.d.room_by; to.d.room_times = from.d.room_times; }
     to.weakref = to.weakref || from.weakref;
     if (from.d.link_name.i != 0i64) { to.d.link_name = from.d.link_name; }
@@ -671,7 +804,6 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     to.functions_only = to.functions_only || from.functions_only;
     to.packed = to.packed || from.packed;
     to.transparent = to.transparent || from.transparent;
-    if (from.mode != 0i64) { to.mode = from.mode; }
     if (from.vector != 0i64) { to.vector = from.vector; to.loc = from.loc; }
     if (from.cleanup.i != 0i64) { to.cleanup = from.cleanup; }
     if (from.counted.i != 0i64) { to.counted = from.counted; to.counted_at = from.counted_at; }
@@ -693,6 +825,7 @@ func:calls_attribute = NIL(Session->:s, Attrs->:a, Token:name) {
         n = relay number_argument(s, 0i64);
         if (n < 0i64 || n > 3i64) { drop warn(s, name.loc, TYP + 52i64, `there are three registers for arguments, and not &{n}`); n = 0i64; some = false; }
     }
+    if (s.opt.bits == 64i64 && some) { pass NIL; }              // as with GCC and Clang: headers for both say it
     if (s.opt.bits == 64i64) { pass raw warn(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" says nothing without -m32: there's one way to call a function`); }
     string:word = raw name_of(s, name.sym);
     uint8:c = word.ptr[is (raw starts_low_name(word)) : 2i64 : 0i64];

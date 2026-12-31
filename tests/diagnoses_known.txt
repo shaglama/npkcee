@@ -16,7 +16,6 @@ Werror-4
 Wimplicit-function-declaration-c99-pedantic
 Wimplicit-int-2
 Wincompatible-pointer-types-1
-atomic-invalid
 bitfld-21
 c2x-attr-deprecated-2
 c2x-attr-deprecated-4
@@ -29,7 +28,6 @@ c2x-attr-noreturn-2
 c2x-attr-syntax-5
 c2x-old-style-definition-2
 c90-const-expr-10
-c90-const-expr-11
 c90-const-expr-8
 c90-idem-qual-3
 c90-return-1
@@ -74,7 +72,6 @@ builtin-inf-1
 c90-const-expr-1
 concat2
 diag-sanity
-enum-mode-1
 func-outside-2
 funroll-loops-all
 inline-21
@@ -102,10 +99,6 @@ pr98271
 pragma-diag-1
 pragma-diag-3
 pragma-diag-4
-redecl-14
-redecl-5
-redecl-7
-redecl-8
 simd-5
 simd-6
 spellcheck-options-1

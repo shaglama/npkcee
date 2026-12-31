@@ -320,10 +320,15 @@ pub func:indexed = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails 
         while (s.exprs[root.i].op == EOp.Member || s.exprs[root.i].op == EOp.Deref || s.exprs[root.i].op == EOp.PtrAdd || s.exprs[root.i].op == EOp.AddrOf || s.exprs[root.i].op == EOp.Cast) unbounded { root = s.exprs[root.i].a; }        // the tree ends
         int64:d = is (s.exprs[root.i].op == EOp.Var) : s.exprs[root.i].n : 0i64;
         bool:was = s.decls[d].read;
+        // GNU C can take an element out of what's in a register.
+        int64:whole = raw whole_of(s, a);
+        bool:held = s.decls[whole].is_register;
+        if (held) { drop tell_extension(s, loc, TYP + 19i64, "an element of an array that's declared \"register\""); s.decls[whole].is_register = false; }
         // The elements of an array in a struct can have the other storage order, which only this goes by: see sema/orders.npk.
         bool:swapped = (raw qualifiers_of(s, raw type_of(s, a)) & Q_SWAPPED) != 0i64;
         p = is (swapped || s.opt.c89 && !s.exprs[a.i].lval) : raw first_element(s, a, raw pointer_to(s, raw elem_of(s, raw type_of(s, a)))) : raw value_of(s, a);
         s.decls[d].read = was;
+        s.decls[whole].is_register = held;
     }
     ExprId:e = raw target(s, raw binary(s, EOp.Add, p, b, loc), loc);
     if (s.exprs[e.i].op == EOp.Deref) { s.exprs[s.exprs[e.i].a.i].indexed = true; }
@@ -351,12 +356,8 @@ pub func:address = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     if (raw is_void(s, e.ty) && e.op != EOp.Deref) { drop warn(s, loc, TYP + 429i64, "this is \"void\", so there's nothing at its address"); }
     drop doubt_address(s, e.ty, loc);
     // Neither has a part of what's in a register.
-    ExprId:whole = x;
-    while (s.exprs[whole.i].op == EOp.Member) unbounded { whole = s.exprs[whole.i].a; }        // the tree ends
-    if ((s.exprs[whole.i].op == EOp.Var || s.exprs[whole.i].op == EOp.Compound) && s.decls[s.exprs[whole.i].n].is_register) {
-        string:what = is (s.exprs[whole.i].op == EOp.Var) : `"&{raw name_of(s, s.decls[s.exprs[whole.i].n].name)}"` : "this literal" + "";
-        drop err(s, loc, TYP + 19i64, `&{what} was declared "register", so it has no address`);
-    }
+    int64:whole = raw whole_of(s, x);
+    if (s.decls[whole].is_register) { drop in_register(s, whole, loc); }
     ExprId:a = raw address_as(s, x, raw pointer_to(s, e.ty), loc);
     // That it's an element's address, and which array's, is for __builtin_object_size: see sema/room.npk.
     if (e.op == EOp.Deref && s.exprs[a.i].op == EOp.PtrAdd) { s.exprs[a.i].count = 1i64; }
@@ -383,13 +384,18 @@ func:difference = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
     Expr:e = raw node(EOp.PtrDiff, raw plain(raw t_64(s)), a, b, loc);
     e.n = raw step_size(s, p);
     if (raw is_variable(s, p)) { e.c = raw cast_to(s, raw size_expr(s, p, loc), raw plain(raw t_64(s))); }
-    else if (e.n == 0i64) { e.n = 1i64; }
+    else if (e.n == 0i64) {
+        e.n = 1i64;
+        if (s.aside == 0i64) { drop warn(s, loc, TYP + 438i64, `a "&{raw type_text(s, raw unqual(p))}" has no size, so there's no telling how many are between these two`); }
+    }
     else if (raw is_int(s, a) && raw is_int(s, b)) {
         int128:apart = ((s.exprs[a.i].v -% s.exprs[b.i].v) =>! int128) / (e.n => int128);
         pass raw loosened(s, raw int_expr(s, apart =>! uint128, raw plain(raw t_diff(s)), loc), true);
     }
     pass raw cast_to(s, raw add_expr(s, e), raw plain(raw t_diff(s)));
 };
+
+fixed string:FIRST_ONE = " pedantic ordered-compare-function-pointers ";
 
 func:pointers_compared = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never fails {
     ExprId:a = x;
@@ -406,6 +412,9 @@ func:pointers_compared = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc
         if ((raw is_function(s, u) && raw is_void(s, v) || raw is_void(s, u) && raw is_function(s, v)) && !(raw is_null(s, a)) && !(raw is_null(s, b))) { drop tell_extension(s, loc, TYP + 359i64, "C doesn't compare a function's address with another pointer"); }
         else if (raw is_complete(s, u) != raw is_complete(s, v) && !(raw is_void(s, u)) && !(raw is_void(s, v)) && op != EOp.Eq && op != EOp.Ne) {
             drop tell_newer(s, 11i64, loc, TYP + 359i64, "which of two pointers is larger, where only one points at something whose size is known,");
+        }
+        else if (op != EOp.Eq && op != EOp.Ne && raw is_function(s, u) && raw is_function(s, v) && raw is_asked(s, loc, FIRST_ONE)) {
+            drop warn_as(s, loc, FIRST_ONE, TYP + 359i64, "C doesn't say which of two functions comes first");
         }
         // Which of the two is larger can't be asked of a `void *` and another either.
         if (!(raw same_target(s, u, v)) || op != EOp.Eq && op != EOp.Ne && raw is_void(s, u) != raw is_void(s, v)) {
@@ -844,7 +853,7 @@ pub func:member = ExprId(Session->:s, ExprId:x, SymId:name, bool:arrow, Loc:loc)
         pass raw bad_expr(s, loc);
     }
     // C17 6.5.2.3p5: that isn't done in one go with the rest of it.
-    if (raw has_q(ty, Q_ATOMIC)) { drop warn_as(s, loc, " atomic-access ", TYP + 423i64, "this is one member of an _Atomic struct or union, which can only be read and written whole"); }
+    if (raw has_q(ty, Q_ATOMIC) && s.aside == 0i64) { drop warn_as(s, loc, " atomic-access ", TYP + 423i64, "this is one member of an _Atomic struct or union, which can only be read and written whole"); }
     ExprId:m = raw find_member(s, of, name, loc);
     if (s.exprs[m.i].op == EOp.Member && s.members[s.exprs[m.i].n].shunned != 0i64) { drop shun_member(s, s.members[s.exprs[m.i].n], loc); }
     if (m.i == 0i64) {

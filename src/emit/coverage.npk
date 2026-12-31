@@ -16,6 +16,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
+use "./conditions.npk".*;
 use "./function_text.npk".*;
 
 fixed int64:ON_TREE = 1i64;
@@ -284,7 +285,7 @@ func:close_lines = NIL(List<uint8>->:notes, LineList->:from, int64:node) never f
 
 // Not something that the program does there. A jump is only if the program has it, as in `break;`.
 func:is_talk = bool(Ins:x) pure never fails {
-    pass x.op == IOp.Br && !x.wraps || x.op == IOp.SlotAddr || x.op == IOp.Const || x.op == IOp.Param || x.op == IOp.Intrinsic && (x.which == Intrin.LifeStart || x.which == Intrin.LifeEnd);
+    pass x.op == IOp.Br && !x.wraps || x.op == IOp.Judge || x.op == IOp.SlotAddr || x.op == IOp.Const || x.op == IOp.Param || x.op == IOp.Intrinsic && (x.which == Intrin.LifeStart || x.which == Intrin.LifeEnd);
 };
 
 // Sets up the counters of the function that has just been made, and writes its part of the notes. The answer is its place in the session's `covered`, or 0.
@@ -334,7 +335,7 @@ pub func:cover = int64(Session->:s, DeclId:f) never fails {
     string:name = raw name_of(s, is (d.link_name.i != 0i64) : d.link_name : d.name) + "";
     Place:start = raw place_of(s, d.loc);
     Place:last = raw place_of(s, s.tok.loc);
-    Covered:c = Covered{ decl: f.i, at: s.notes.count, len: 0i64, counters: counters, ident: 0i64, lines: 0i64, shape: raw mix_bytes(MIX_START, @arcs) };
+    Covered:c = Covered{ decl: f.i, at: s.notes.count, len: 0i64, counters: counters, judged: 0i64, ident: 0i64, lines: 0i64, shape: raw mix_bytes(MIX_START, @arcs) };
     c.ident = (raw mix_text(raw mixed(raw mixed(MIX_START, s.covered.count & 255i64), s.covered.count >> 8i64), name)) & 2147483647i64;
     c.lines = raw mix_text(raw mixed(raw mixed(MIX_START, start.line & 255i64), start.line >> 8i64), raw name_of(s, start.name));
     List<uint8>:head = raw list_init::<uint8>(64i64);
@@ -365,6 +366,23 @@ pub func:cover = int64(Session->:s, DeclId:f) never fails {
             n += 1i64;
         }
         drop close_lines(@s.notes, @lines, n);
+    }
+    if (s.opt.conditions && raw kinds_of(s.opt.gcov) > 8i64) {
+        c.judged = raw number_decisions(s);
+        if (c.judged > 0i64) { drop put_word(@s.notes, 21430272i64); drop put_word(@s.notes, c.judged * 4i64); }          // GCOV_TAG_CONDS, 01470000
+        for (int64:k in 0i64...s.cir.decisions.count) {
+            Decision:q = s.cir.decisions[k];
+            if (q.counter < 0i64) { continue; }
+            // The node that the first condition jumps from
+            for (int64:b in 1i64...s.cir.blocks.count) {
+                Block:it = s.cir.blocks[b];
+                if (!it.reached || q.at < it.first || q.at >= it.stop) { continue; }
+                int64:n = g.node_of[b];
+                for (int64:i in it.first...q.at) { if (raw splits(s, s.cir.ins[i])) { n += 1i64; } }
+                drop put_word(@s.notes, n);
+            }
+            drop put_word(@s.notes, q.count);
+        }
     }
     c.len = s.notes.count - c.at;
     drop list_push(@s.covered, c);
@@ -444,20 +462,25 @@ pub func:notes_file = List<uint8>(Session->:s, List<int64>->:which, int64->:stam
 pub func:coverage_text = string(Session->:s, List<int64>->:which, int64:stamp) never fails {
     string:t = "\n";
     string:list = "";
+    bool:judged = s.opt.conditions && raw kinds_of(s.opt.gcov) > 8i64;
     for (int64:i in 0i64...which.count) {
         Covered:c = s.covered[(<-which)[i]];
         string:name = raw counters_name(s, c.decl);
         t = t + `&{name} = internal global [&{c.counters} x i64] zeroinitializer, align 8` + "\n";
-        t = t + `@.gcov.fun.&{i} = internal constant { ptr, i32, i32, i32, { i32, ptr } } { ptr @.gcov.info, i32 &{c.ident}, i32 &{c.lines}, i32 &{c.shape}, { i32, ptr } { i32 &{c.counters}, ptr &{name} } }, align 8` + "\n";
+        // Each kind of counters that the merging functions below are for has a place in here.
+        string:judges = raw judges_name(s, c.decl);
+        if (c.judged > 0i64) { t = t + `&{judges} = internal global [&{c.judged} x i64] zeroinitializer, align 8` + "\n"; }
+        string:more = is (!judged) : "" : ", { i32, ptr } { i32 " + `&{c.judged}, ptr &{is (c.judged > 0i64) : judges + "" : "null" + ""} }`;
+        t = t + `@.gcov.fun.&{i} = internal constant { ptr, i32, i32, i32, { i32, ptr }&{is (judged) : ", { i32, ptr }" : ""} } { ptr @.gcov.info, i32 &{c.ident}, i32 &{c.lines}, i32 &{c.shape}, { i32, ptr } { i32 &{c.counters}, ptr &{name} }&{more} }, align 8` + "\n";
         list = list + (is (i > 0i64) : ", " : "") + `ptr @.gcov.fun.&{i}`;
     }
     int64:kinds = raw kinds_of(s.opt.gcov);
     string:merge = "ptr @__gcov_merge_add";
-    for (int64:i in 1i64...kinds) { merge = merge + ", ptr null"; }
+    for (int64:i in 1i64...kinds) { merge = merge + (is (judged && i == 8i64) : ", ptr @__gcov_merge_ior" : ", ptr null"); }
     t = t + `@.gcov.funs = internal constant [&{which.count} x ptr] [&{list}], align 8` + "\n";
     t = t + `@.gcov.file = private unnamed_addr constant [&{s.opt.counts_to.len + 1i64} x i8] c"&{raw quoted(s.opt.counts_to)}\00", align 1` + "\n";
     t = t + `@.gcov.info = internal global { i32, ptr, i32, i32, ptr, [&{kinds} x ptr], i32, ptr } { i32 &{raw version_word(s.opt.gcov)}, ptr null, i32 &{stamp}, i32 &{raw mix_text(stamp, s.opt.counts_to)}, ptr @.gcov.file, [&{kinds} x ptr] [&{merge}], i32 &{which.count}, ptr @.gcov.funs }, align 8` + "\n";
-    t = t + "\ndeclare void @__gcov_merge_add(ptr, i32)\ndeclare void @__gcov_init(ptr)\ndeclare void @__gcov_exit()\n";
+    t = t + "\ndeclare void @__gcov_merge_add(ptr, i32)\ndeclare void @__gcov_merge_ior(ptr, i32)\ndeclare void @__gcov_init(ptr)\ndeclare void @__gcov_exit()\n";
     t = t + "\ndefine internal void @.gcov.start() nounwind {\n  call void @__gcov_init(ptr @.gcov.info)\n  ret void\n}\n";
     pass t + "\ndefine internal void @.gcov.stop() nounwind {\n  call void @__gcov_exit()\n  ret void\n}\n";
 };

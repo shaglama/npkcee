@@ -13,6 +13,7 @@ use "../sema/complex_ops.npk".*;
 use "../pp/pp_lexer.npk".is_digit;
 use "../sema/convert.npk".*;
 use "../sema/decimal.npk".*;
+use "../sema/called.npk".doubt_absolute;
 use "../sema/counted.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/room.npk".*;
@@ -389,10 +390,10 @@ pub func:fill_named_types = NIL(Session->:s) never fails {
     RecordId:r = raw new_record(s, raw intern(s, "__va_list_tag"), false, false, NO_LOC);
     int64:first = s.members.count;
     QT:p = raw pointer_to(s, raw plain(T_VOID));
-    drop list_push(@s.members, Member{ name: raw intern(s, "gp_offset"), ty: raw plain(T_UINT), offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
-    drop list_push(@s.members, Member{ name: raw intern(s, "fp_offset"), ty: raw plain(T_UINT), offset: 4i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
-    drop list_push(@s.members, Member{ name: raw intern(s, "overflow_arg_area"), ty: p, offset: 8i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
-    drop list_push(@s.members, Member{ name: raw intern(s, "reg_save_area"), ty: p, offset: 16i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
+    drop list_push(@s.members, Member{ name: raw intern(s, "gp_offset"), ty: raw plain(T_UINT), offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
+    drop list_push(@s.members, Member{ name: raw intern(s, "fp_offset"), ty: raw plain(T_UINT), offset: 4i64, is_bits: false, width: 0i64, bit: 0i64, align: 4i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
+    drop list_push(@s.members, Member{ name: raw intern(s, "overflow_arg_area"), ty: p, offset: 8i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
+    drop list_push(@s.members, Member{ name: raw intern(s, "reg_save_area"), ty: p, offset: 16i64, is_bits: false, width: 0i64, bit: 0i64, align: 8i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });
     s.records[r.i].first = first;
     s.records[r.i].count = 4i64;
     s.records[r.i].complete = true;
@@ -492,6 +493,26 @@ func:is_gnus = bool(string:name) never fails {
     pass len > 2i64 && (name.ptr[len - 1i64] == 102u8 || name.ptr[len - 1i64] == 108u8) && raw is_gnus(string_slice(name, 0i64, len - 1i64) ?| "");
 };
 
+// These are operators to npkcee, and functions of the library for all that. Behind the `|` are GNU's.
+fixed string:AS_WELL = " fabs:dd fabsf:ff fabsl:LL copysign:ddd copysignf:fff copysignl:LLL nan:dS nanf:fS nanl:LS creal:dC crealf:fG creall:LX cimag:dC cimagf:fG cimagl:LX conj:CC conjf:GG conjl:XX fabsf16:HH copysignf16:HHH nanf16:HS fabsf32:11 copysignf32:111 nanf32:1S fabsf64:22 copysignf64:222 nanf64:2S fabsf128:QQ copysignf128:QQQ nanf128:QS fabsf32x:33 copysignf32x:333 nanf32x:3S fabsf64x:44 copysignf64x:444 nanf64x:4S | finite:id finitef:if finitel:iL isinff:if isinfl:iL isnanf:if isnanl:iL signbitf:if signbitl:iL ffs:ii ffsl:il ffsll:iW alloca:pz ";
+
+// The letters for `name`'s type, or "".
+func:kinds_as_well = string(Session->:s, string:name) never fails {
+    int64:len = name.len;
+    for (int64:i in 0i64...AS_WELL.len - len - 1i64) {
+        uint8:c = AS_WELL.ptr[i];
+        if (c == 124u8 && !s.opt.gnu) { pass ""; }
+        if (c != 32u8 || AS_WELL.ptr[i + 1i64 + len] != 58u8) { continue; }
+        bool:same_here = true;
+        for (int64:k in 0i64...len) { if (AS_WELL.ptr[i + 1i64 + k] != name.ptr[k]) { same_here = false; break; } }
+        if (!same_here) { continue; }
+        int64:stop = i + 2i64 + len;
+        while (AS_WELL.ptr[stop] != 32u8) unbounded { stop += 1i64; }              // it ends with a blank
+        pass (string_slice(AS_WELL, i + 2i64 + len, stop) ?| "") + "";
+    }
+    pass "";
+};
+
 fixed string:MISTAKEN = " builtin-declaration-mismatch incompatible-library-redeclaration ";
 
 // The program declares a function of the C library, and not as that has it. What's compiled goes by the library's, or else by what's written, and so calls can go
@@ -499,31 +520,38 @@ fixed string:MISTAKEN = " builtin-declaration-mismatch incompatible-library-rede
 pub func:doubt_library = NIL(Session->:s, Decl:v) never fails {
     if (s.opt.no_builtin || v.linkage == Linkage.Internal || v.link_name.i != 0i64 || s.scope > 0i64 && v.kind != DKind.Func || raw is_systems(s, v.loc)) { pass NIL; }
     string:name = raw name_of(s, v.name);
-    for (int64:i in 0i64...s.library.count) {
-        if (!(raw name.eq(s.library[i].name))) { continue; }
-        QT:want = raw type_by(s, s.library[i].kinds + "");
-        bool:alike = v.kind == DKind.Func;
-        if (alike) {
-            TypeDesc:a = raw desc(s, v.ty);
-            TypeDesc:b = raw desc(s, want);
-            bool:files = name.ptr[0i64] == 102u8 || name.ptr[0i64] == 118u8 && name.ptr[1i64] == 102u8 || raw name.eq("putc") || raw name.eq("ungetc");           // f... and vf...
-            files = files && !(raw name.eq("free")) || raw name.eq("strftime");
-            if (!s.opt.gnu && raw is_gnus(name)) { pass NIL; }
-            alike = raw goes_for(s, a.elem, b.elem, files);
-            // `float sqrtf();` is called with a "double".
-            if (a.proto == Proto.Open) { for (int64:k in 0i64...b.count) { QT:one = raw unqual(s.params[b.first + k]); if ((raw default_promoted(s, one)).t.i != one.t.i) { alike = false; } } }
-            if (a.proto != Proto.Open) {
-                alike = alike && a.count == b.count && a.proto == b.proto;
-                if (alike) { for (int64:k in 0i64...a.count) { if (!(raw goes_for(s, s.params[a.first + k], s.params[b.first + k], files))) { alike = false; } } }
-            }
+    string:kinds = "";
+    for (int64:i in 0i64...s.library.count) { if (raw name.eq(s.library[i].name)) { kinds = s.library[i].kinds + ""; break; } }
+    if (kinds.len == 0i64) { kinds = raw kinds_as_well(s, name); }
+    if (kinds.len == 0i64) { pass NIL; }
+    if (!s.opt.gnu && raw is_gnus(name)) { pass NIL; }
+    QT:want = raw type_by(s, kinds);
+    bool:alike = v.kind == DKind.Func;
+    if (alike) {
+        TypeDesc:a = raw desc(s, v.ty);
+        TypeDesc:b = raw desc(s, want);
+        bool:files = name.ptr[0i64] == 102u8 || name.ptr[0i64] == 118u8 && name.ptr[1i64] == 102u8 || raw name.eq("putc") || raw name.eq("ungetc");           // f... and vf...
+        files = files && !(raw name.eq("free")) || raw name.eq("strftime") || raw name.eq("__fprintf_chk") || raw name.eq("__vfprintf_chk");
+        alike = raw goes_for(s, a.elem, b.elem, files);
+        // `float sqrtf();` is called with a "double".
+        if (a.proto == Proto.Open && b.proto == Proto.Variadic) { alike = false; }
+        if (a.proto == Proto.Open) { for (int64:k in 0i64...b.count) { QT:one = raw unqual(s.params[b.first + k]); if ((raw default_promoted(s, one)).t.i != one.t.i) { alike = false; } } }
+        if (a.proto != Proto.Open) {
+            alike = alike && a.count == b.count && a.proto == b.proto;
+            if (alike) { for (int64:k in 0i64...a.count) { if (!(raw goes_for(s, s.params[a.first + k], s.params[b.first + k], files))) { alike = false; } } }
         }
-        if (!alike) { drop warn_as(s, v.loc, MISTAKEN, TYP + 371i64, `"&{name}" is a function of the C library, and there it's a "&{raw type_text(s, want)}"`); }
-        pass NIL;
     }
+    if (!alike) { drop warn_as(s, v.loc, MISTAKEN, TYP + 371i64, `"&{name}" is a function of the C library, and there it's a "&{raw type_text(s, want)}"`); }
     pass NIL;
 };
 
 // The library's function `name`, if npkcee knows it.
+pub func:is_of_library = bool(Session->:s, SymId:name) never fails {
+    if (s.opt.no_builtin) { pass false; }
+    for (int64:i in 0i64...s.library.count) { if (raw sym_reads(s, name, s.library[i].name)) { pass true; } }
+    pass false;
+};
+
 pub func:library_named = DeclId(Session->:s, SymId:name, Loc:loc) never fails {
     for (int64:i in 0i64...s.library.count) {
         if (raw sym_reads(s, name, s.library[i].name)) { pass raw library_function(s, s.library[i].builtin, loc); }
@@ -790,6 +818,10 @@ func:about_floats = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:co
 // `b` on floats of type `of`, which returns one.
 func:float_function = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:count, TypeId:of, Loc:loc) {
     relay count_args(s, args, count, count, loc);
+    if (b == Builtin.Fabs) {
+        string:name = is (of.i == T_DOUBLE.i) : "fabs" + "" : (is (of.i == T_FLOAT.i) : "fabsf" + "" : (is (of.i == T_LDOUBLE.i) : "fabsl" + "" : "__builtin_fabs" + ""));
+        drop doubt_absolute(s, name, raw type_of(s, (<-args)[0i64]), raw plain(of), loc);
+    }
     for (int64:i in 0i64...count) { drop converted(s, args, i, raw plain(of)); }
     ExprId:x = (<-args)[0i64];
     if (s.exprs[x.i].op == EOp.Flt && s.exprs[(<-args)[count - 1i64].i].op == EOp.Flt) {
@@ -894,6 +926,12 @@ func:atomic_target = QT(Session->:s, List<ExprId>->:args, bool:any_type, Loc:loc
     pass ty;
 };
 
+// What only reads can have a const thing to do with.
+func:doubt_written = NIL(Session->:s, Builtin:b, ExprId:p, Loc:loc) never fails {
+    if (b == Builtin.AtomicLoad || b == Builtin.AtomicLoadN || !(raw is_pointer(s, raw type_of(s, p))) || !(raw has_q(raw elem_of(s, raw type_of(s, p)), Q_CONST))) { pass NIL; }
+    pass raw warn(s, loc, TYP + 3i64, `this writes to what a "&{raw type_text(s, raw type_of(s, p))}" points at`);
+};
+
 func:atomic_call = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:count, int64:values, QT:ret, Loc:loc) {
     bool:changes = b != Builtin.AtomicExchangeN && b != Builtin.SyncLockTest && ret.t.i == 0i64 && values == 1i64;
     // `values` of the arguments after the first are of the type that's worked on.
@@ -902,6 +940,7 @@ func:atomic_call = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:cou
     // Steps that change it can be on a _BitInt of any size. The others need one of the processor's.
     bool:wide = changes && raw is_pointer(s, to) && raw kind_of(s, raw elem_of(s, to)) == TKind.BitInt;
     QT:ty = relay atomic_target(s, args, wide, loc);
+    drop doubt_written(s, b, (<-args)[0i64], loc);
     if (changes && raw number_kind(s, ty) == TKind.Bool) {
         drop err(s, loc, TYP + 165i64, "a \"_Bool\" is only 0 or 1, so this can't change it in one step");
         fail BadArguments;
@@ -1055,9 +1094,12 @@ pub func:converted_vector = ExprId(Session->:s, ExprId:v, QT:to, Loc:loc) never 
 
 // Does it have a value that's known now, as __builtin_constant_p means it?
 func:is_known = bool(Session->:s, ExprId:e) never fails {
-    if (raw is_constant(s, e)) { pass true; }
+    if (raw is_known_number(s, e)) { pass true; }
     Expr:x = s.exprs[e.i];
-    pass x.op == EOp.AddrOf && s.exprs[x.a.i].op == EOp.Str;
+    while (x.op == EOp.Cast && raw is_pointer(s, x.ty)) unbounded { x = s.exprs[x.a.i]; }          // the tree ends
+    if (x.op == EOp.AddrOf && s.exprs[x.a.i].op == EOp.Str) { pass true; }
+    Fixed:f = is (x.op == EOp.PtrDiff) : raw fixed_value(s, e) : NOT_FIXED;                         // `&a[3] - a`
+    pass f.fine && f.base == Base.Nothing && f.minus == 0i64;
 };
 
 func:infinite = ExprId(Session->:s, TypeId:ty, Loc:loc) never fails { pass raw float_expr(s, raw real_infinity(false), raw plain(ty), loc); };
@@ -1299,7 +1341,9 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
                 if (d != 0i64) { s.decls[d].asked = true; }
                 pass raw call_builtin(s, b, args, raw plain(T_INT), T_VOID, loc);
             }
-            pass raw int_of(s, is (raw is_known(s, (<-args)[0i64])) : 1i64 : 0i64, T_INT, loc);
+            ExprId:e = raw int_of(s, is (raw is_known(s, (<-args)[0i64])) : 1i64 : 0i64, T_INT, loc);
+            s.exprs[e.i].written = EOp.BuiltinCall;
+            pass e;
         },
         (Builtin.InFile, Builtin.InFunction, Builtin.OnLine) {
             relay count_args(s, args, 0i64, 0i64, loc);
@@ -1526,7 +1570,9 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
                 if (which < 2i64 && b == Builtin.DynamicObjectSize) { s.decls[d].counts = true; }
                 pass raw call_builtin(s, b, args, raw plain(raw t_size(s)), T_VOID, loc);
             }
-            pass raw int_of(s, is (which >= 2i64) : 0i64 : -1i64, raw t_size(s), loc);
+            ExprId:e = raw int_of(s, is (which >= 2i64) : 0i64 : -1i64, raw t_size(s), loc);
+            s.exprs[e.i].written = EOp.BuiltinCall;
+            pass e;
         },
         (Builtin.Prefetch) {
             // where, whether it's to be written, and how long it's going to be of use, from 0 to 3
@@ -1671,6 +1717,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         (Builtin.AssumeAligned) {
             relay count_args(s, args, 2i64, 3i64, loc);
             drop converted(s, args, 0i64, p);
+            for (int64:i in 1i64...args.count) { drop converted(s, args, i, raw plain(raw t_size(s))); }
             pass (<-args)[0i64];
         },
         (Builtin.SyncFetchAdd, Builtin.SyncFetchSub, Builtin.SyncFetchOr, Builtin.SyncFetchAnd, Builtin.SyncFetchXor, Builtin.SyncAddFetch, Builtin.SyncSubFetch,
@@ -1690,6 +1737,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             relay count_args(s, args, 6i64, 6i64, loc);
             drop doubt_orders(s, b, args, loc);
             QT:ty = relay atomic_target(s, args, false, loc);
+            drop doubt_written(s, b, (<-args)[0i64], loc);
             drop converted(s, args, 1i64, raw pointer_to(s, ty));
             drop converted(s, args, 2i64, ty);
             pass raw call_builtin(s, b, args, raw plain(T_BOOL), ty.t, loc);
@@ -1699,6 +1747,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             relay count_args(s, args, 3i64, 6i64, loc);
             drop doubt_orders(s, b, args, loc);
             QT:ty = relay atomic_target(s, args, true, loc);
+            drop doubt_written(s, b, (<-args)[0i64], loc);
             int64:pointers = is (b == Builtin.AtomicLoad || b == Builtin.AtomicStore) : 1i64 : 2i64;
             for (int64:i in 1i64..pointers) { drop converted(s, args, i, raw pointer_to(s, is (b == Builtin.AtomicLoad) : ty : QT{ t: ty.t, q: Q_CONST })); }
             pass raw call_builtin(s, b, args, is (b == Builtin.AtomicCas) : raw plain(T_BOOL) : none, ty.t, loc);
@@ -1715,7 +1764,19 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         },
         (Builtin.AtomicLockFree) {
             relay count_args(s, args, 2i64, 2i64, loc);
-            int64:n = raw small_value(s, (<-args)[0i64]);
+            ExprId:size = raw settled(s, (<-args)[0i64], false);
+            if (!(raw is_int(s, size))) {
+                if (raw sym_reads(s, name, "__atomic_always_lock_free") || !(raw is_integer(s, raw type_of(s, size)))) { drop err(s, loc, CEV + 1i64, "how large it is has to be an integer that's known now"); fail BadArguments; }
+                // A bit of 278 is set for each of 1, 2, 4 and 8.
+                QT:ty = raw plain(raw t_size(s));
+                DeclId:keeper = raw hidden_variable(s, ty, loc);
+                ExprId:set = raw assign(s, raw variable(s, keeper, loc), size, loc);
+                ExprId:n = raw value_of(s, raw variable(s, keeper, loc));
+                ExprId:bit = raw binary(s, EOp.Shr, raw int_of(s, 278i64, T_INT, loc), raw binary(s, EOp.BitAnd, n, raw int_of(s, 15i64, T_INT, loc), loc), loc);
+                ExprId:both = raw binary(s, EOp.BitAnd, bit, raw binary(s, EOp.Lt, n, raw int_of(s, 16i64, T_INT, loc), loc), loc);
+                pass raw comma(s, set, raw cast_to(s, both, raw plain(T_BOOL)), loc);
+            }
+            int64:n = raw small_value(s, size);
             pass raw int_of(s, is (n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64) : 1i64 : 0i64, T_BOOL, loc);
         },
         // __builtin_strlen("abc") is 3 before the program starts, and an array can have as many elements.

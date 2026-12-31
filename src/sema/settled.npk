@@ -26,7 +26,7 @@ use "./wide.npk".*;
 #[derive(Copy)]
 pub struct:Fixed = { bool:fine; Base:base; int64:n; int64:add; int64:minus; };
 
-fixed Fixed:NOT_FIXED = Fixed{ fine: false, base: Base.Nothing, n: 0i64, add: 0i64, minus: 0i64 };
+pub fixed Fixed:NOT_FIXED = Fixed{ fine: false, base: Base.Nothing, n: 0i64, add: 0i64, minus: 0i64 };
 
 func:standing_on = Fixed(Base:b, int64:n) pure never fails { pass Fixed{ fine: true, base: b, n: n, add: 0i64, minus: 0i64 }; };
 
@@ -75,8 +75,14 @@ func:fixed_from = Fixed(Session->:s, ExprId:e, bool:reading) never fails {
             pass NOT_FIXED;
         },
         (EOp.PtrAdd) {
-            if (x.c.i != 0i64 || !(raw is_int(s, x.b))) { pass NOT_FIXED; }
-            pass raw further(raw fixed_from(s, x.a, reading), (s.exprs[x.b.i].v =>! int64) *% x.n);
+            if (x.c.i != 0i64) { pass NOT_FIXED; }
+            ExprId:by = x.b;
+            if (!(raw is_int(s, by))) {
+                // `&a[i]`, where i is a const
+                by = raw settled(s, by, true);
+                if (!(raw is_int(s, by))) { pass NOT_FIXED; }
+            }
+            pass raw further(raw fixed_from(s, x.a, reading), (s.exprs[by.i].v =>! int64) *% x.n);
         },
         (EOp.Add, EOp.Sub, EOp.PtrDiff) {
             Fixed:a = raw fixed_from(s, x.a, reading);
@@ -215,6 +221,7 @@ pub func:known_at = Known(Session->:s, ExprId:e, QT:ty, bool:given) never fails 
 // Is this inside a variable that's nowhere else, and not at its end? Or it's where a function or a label is.
 func:inside = bool(Session->:s, Fixed:f) never fails {
     if (f.base == Base.Label) { pass f.add == 0i64; }
+    if (f.base == Base.Str) { pass f.add >= 0i64 && f.add < s.strs[f.n].len; }
     if (f.base != Base.Decl) { pass false; }
     Decl:d = s.decls[f.n];
     if (d.kind == DKind.Func) { pass f.add == 0i64 && !d.weak && d.alias.i == 0i64 && !d.weakref; }
@@ -226,6 +233,7 @@ func:inside = bool(Session->:s, Fixed:f) never fails {
 func:same_place = Truth(Session->:s, Fixed:a, Fixed:b) never fails {
     if (!a.fine || !b.fine || a.minus != 0i64 || b.minus != 0i64) { pass Truth.Unknown; }
     if (a.base == b.base && a.n == b.n) { pass is (a.add == b.add) : Truth.Yes : Truth.No; }
+    if (a.base == Base.Str && b.base == Base.Str) { pass Truth.Unknown; }              // the linker makes one of two that are the same
     bool:apart = raw inside(s, a) && raw inside(s, b) || a.base == Base.Nothing && a.add == 0i64 && raw inside(s, b) || b.base == Base.Nothing && b.add == 0i64 && raw inside(s, a);
     pass is (apart) : Truth.No : Truth.Unknown;
 };
@@ -420,6 +428,8 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
                 s.rounds = rounds;
                 pass c;
             }
+            Truth:t = is (raw kind_of(s, x.ty) == TKind.Bool) : raw truth_of(s, a) : Truth.Unknown;          // (_Bool)&v
+            if (t != Truth.Unknown) { pass raw int_expr(s, is (t == Truth.Yes) : 1u128 : 0u128, x.ty, x.loc); }
         },
         (EOp.Pair) { pass raw pair(s, raw settled(s, x.a, given), raw settled(s, x.b, given), x.ty, x.loc); },
         (EOp.Part) {
@@ -451,6 +461,15 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
             if ((x.op == EOp.Eq || x.op == EOp.Ne) && raw is_pointer(s, raw type_of(s, a)) && raw is_pointer(s, raw type_of(s, b))) {
                 Truth:same = raw same_place(s, raw fixed_value(s, a), raw fixed_value(s, b));
                 if (same != Truth.Unknown) { pass raw yes_no(s, (same == Truth.Yes) == (x.op == EOp.Eq), x.loc); }
+            }
+            else if (raw is_compare(x.op) && raw is_pointer(s, raw type_of(s, a)) && raw is_pointer(s, raw type_of(s, b))) {
+                // `&v[1] > v`: which of two in one thing comes first
+                Fixed:f = raw fixed_value(s, a);
+                Fixed:g = raw fixed_value(s, b);
+                if (f.fine && g.fine && f.base != Base.Nothing && f.base == g.base && f.n == g.n && f.minus == 0i64 && g.minus == 0i64) {
+                    bool:yes = is (x.op == EOp.Lt) : f.add < g.add : (is (x.op == EOp.Le) : f.add <= g.add : (is (x.op == EOp.Gt) : f.add > g.add : f.add >= g.add));
+                    pass raw yes_no(s, yes, x.loc);
+                }
             }
         },
         (EOp.PtrDiff) {

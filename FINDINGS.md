@@ -44,6 +44,8 @@ What fitted well: `pick` over an enum that has to name every case, when a new ki
 
 **Three mistakes on the i386.** With `-m32`, LLVM 20.1.8 calls the library for sums of `__float128` with the stack four bytes off after a function that returned a struct; it gives a `thiscall` function the address of a struct in the register that belongs to `this`; and it takes the wrong number of bytes off the stack after a `stdcall` function with an argument that's aligned to 16. npkcee goes around the first two, and refuses the third.
 
+**`memset(p + PTRDIFF_MAX, 0, 16)` stops `opt`.** It says of the argument where the function writes, from PTRDIFF_MAX to a sum that has gone over, and then refuses what it wrote itself: "Attribute 'initializes' does not support unordered ranges". Clang 20 stops as well. No program that works does this.
+
 **`opt` reads the `asm` outside of functions when it writes bitcode**, to find the names in it, and it can't be told of folders or symbols. So `asm(".incbin \"font.bin\"")` with `-I fonts` stops it, and so does `.if N == 1`, where `N` comes from `--defsym`. Clang 20 has the same with `-emit-llvm -c`, and so does npkcee. When npkcee makes an object file of such a program, it has `opt` write text, which `llc` or the assembler then reads with everything they've been told.
 
 ## About GCC
@@ -53,6 +55,8 @@ What fitted well: `pick` over an enum that has to name every case, when a new ki
 **What nested threads do to a copy is lost.** [findings/shared_task.c](findings/shared_task.c). When a task has shared a variable, and a later `parallel` has a `firstprivate` copy of it, GCC 15.2 gives the threads in there a copy of that again, though it's shared: what they add to it is gone. Without the task before it all is well. `tests/openmp.py` asks Clang where npkcee and GCC differ.
 
 **A `simd` reduction of an array of variable length does nothing.** [findings/simd_length.c](findings/simd_length.c). GCC 15.2 leaves such an array as it was, with no word about it. In a `for`, and with a length that's constant, it's right.
+
+**A condition that's masked, and counts all the same.** [findings/masked_condition.c](findings/masked_condition.c). With `-fcondition-coverage`, GCC 15.2 tells which conditions of a decision have shown that they matter. In `(a || f(b)) && c` with `c` false, `a` doesn't. GCC says that it does, though it gets `(a || (b & 1)) && c` right: a call splits the piece of code that it looks at. npkcee has the same numbers as GCC for decisions without a call.
 
 ## About programs
 

@@ -52,6 +52,7 @@ typedef __WINT_TYPE__ wint_t;
 #elif !defined __NPKCEE_STDDEF_H
 #define __NPKCEE_STDDEF_H
 #define offsetof(type, member) __builtin_offsetof(type, member)
+#if __STDC_VERSION__ >= 201112L
 typedef struct {
     long long __a __attribute__((__aligned__(__alignof__(long long))));
     long double __b __attribute__((__aligned__(__alignof__(long double))));
@@ -59,6 +60,7 @@ typedef struct {
     __float128 __c __attribute__((__aligned__(__alignof__(__float128))));
 #endif
 } max_align_t;
+#endif
 #if __STDC_VERSION__ >= 202311L
 #define __STDC_VERSION_STDDEF_H__ 202311L
 typedef __typeof__(nullptr) nullptr_t;

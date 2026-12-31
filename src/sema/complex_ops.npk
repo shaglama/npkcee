@@ -76,13 +76,10 @@ func:two_products = ExprId(Session->:s, ExprId:a, ExprId:b, ExprId:c, ExprId:d, 
 
 func:is_nan = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Flt && (raw real_of(s, e)).class == Class.Nan; };
 
-// Can its square be worked out with nothing lost at either end of what the type holds?
-func:is_middling = bool(Session->:s, ExprId:e) never fails {
+func:is_tame = bool(Session->:s, ExprId:e) never fails {
     if (raw is_int(s, e)) { pass true; }
-    Real:r = raw real_of(s, e);
-    if (r.class == Class.Zero) { pass true; }
-    int64:far = is (raw size_of(s, raw type_of(s, e)) == 4i64) : 30i64 : 300i64;
-    pass r.class == Class.Finite && r.exp < far && r.exp > 0i64 - far;
+    Class:c = (raw real_of(s, e)).class;
+    pass c == Class.Zero || c == Class.Finite;
 };
 
 // 1 for an infinity and 0 for anything else, with its sign.
@@ -100,8 +97,8 @@ func:crossed = Real(Real:a, Real:c, Real:b, Real:d, bool:add) pure never fails {
     pass is (add) : raw real_add(x, y) : raw real_sub(x, y);
 };
 
-// (a + bi) op (c + di) for the numbers that C17's Annex G has rules of its own for: G.5.1p6 and p8.
-func:edge_case = ExprId(Session->:s, EOp:op, ExprId:ar, ExprId:ai, ExprId:br, ExprId:bi, QT:ty, Loc:loc) never fails {
+// (a + bi) op (c + di), with the rules that C17's Annex G has for infinities and what's no number: G.5.1p6 and p8.
+func:worked_out = ExprId(Session->:s, EOp:op, ExprId:ar, ExprId:ai, ExprId:br, ExprId:bi, QT:ty, Loc:loc) never fails {
     QT:part = raw elem_of(s, ty);
     Real:a = raw real_of(s, ar);
     Real:b = raw real_of(s, ai);
@@ -162,6 +159,15 @@ func:fold_complex = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, bool:now, QT
     ExprId:none = raw cast_to(s, raw int_of(s, 0i64, T_INT, loc), part);
     ExprId:re = NO_EXPR;
     ExprId:im = NO_EXPR;
+    // These two are worked out with 128 bits and rounded once, as GCC does.
+    if (raw is_float(s, part) && two_b && (op == EOp.Div || op == EOp.Mul && two_a)) {
+        if (!two_a) { ai = none; }
+        if (now || !s.rounds && raw is_tame(s, ar) && raw is_tame(s, ai) && raw is_tame(s, br) && raw is_tame(s, bi) && (op == EOp.Mul || raw truth_of(s, b) == Truth.Yes)) {
+            ExprId:v = raw worked_out(s, op, ar, ai, br, bi, ty, loc);
+            if (now || raw is_tame(s, s.exprs[v.i].a) && raw is_tame(s, s.exprs[v.i].b)) { pass v; }
+        }
+        if (op == EOp.Div) { pass NO_EXPR; }
+    }
     pick (op) {
         (EOp.Add, EOp.Sub) {
             re = raw made(s, op, ar, br, part, loc);
@@ -171,7 +177,7 @@ func:fold_complex = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, bool:now, QT
             if (two_a && two_b) {
                 re = raw two_products(s, ar, br, ai, bi, EOp.Sub, part, loc);
                 im = raw two_products(s, ar, bi, ai, br, EOp.Add, part, loc);
-                if (raw is_nan(s, re) && raw is_nan(s, im)) { pass is (now) : raw edge_case(s, op, ar, ai, br, bi, ty, loc) : NO_EXPR; }
+                if (raw is_nan(s, re) && raw is_nan(s, im)) { pass NO_EXPR; }
             }
             else { re = raw made(s, op, ar, br, part, loc); im = raw made(s, op, is (two_a) : ai : ar, is (two_b) : bi : br, part, loc); }
         },
@@ -179,9 +185,7 @@ func:fold_complex = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, bool:now, QT
             if (!two_b) { re = raw made(s, op, ar, br, part, loc); im = raw made(s, op, ai, br, part, loc); }
             else {
                 if (!two_a) { ai = none; }
-                if (!(raw is_middling(s, ar)) || !(raw is_middling(s, ai)) || !(raw is_middling(s, br)) || !(raw is_middling(s, bi)) || raw truth_of(s, b) != Truth.Yes) {
-                    pass is (now && raw is_float(s, part)) : raw edge_case(s, op, ar, ai, br, bi, ty, loc) : NO_EXPR;
-                }
+                if (raw truth_of(s, b) != Truth.Yes) { pass NO_EXPR; }
                 ExprId:under = raw two_products(s, br, br, bi, bi, EOp.Add, part, loc);
                 re = raw made(s, op, raw two_products(s, ar, br, ai, bi, EOp.Add, part, loc), under, part, loc);
                 im = raw made(s, op, raw two_products(s, ai, br, ar, bi, EOp.Sub, part, loc), under, part, loc);
@@ -200,16 +204,14 @@ func:fold_complex = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, bool:now, QT
 
 // --- operators --------------------------------------------------------------------------------------------
 
-// `now` is whether its value has to be known here. A division is left to the program otherwise:
-// what libgcc makes of one can be another number in its last bit.
+// `now` is whether its value has to be known here.
 pub func:complex_binary = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, bool:now, Loc:loc) never fails {
     if (!(raw takes_complex(s, op, x, y))) { pass raw wrong_pair(s, op, x, y, loc); }
     if (raw is_decimal(s, raw type_of(s, x)) || raw is_decimal(s, raw type_of(s, y))) { discard(raw common_type(s, x, y)); pass raw bad_expr(s, loc); }
     QT:work = raw complex_common(s, x, y);
     ExprId:a = raw complex_side(s, x, work);
     ExprId:b = raw complex_side(s, y, work);
-    bool:later = op == EOp.Div && !now && raw is_complex(s, raw type_of(s, y)) && raw is_float(s, raw elem_of(s, work));
-    ExprId:c = is (later) : NO_EXPR : raw fold_complex(s, op, a, b, now, work, loc);
+    ExprId:c = raw fold_complex(s, op, a, b, now, work, loc);
     if (c.i != 0i64) { pass c; }
     Expr:e = raw node(op, is (op == EOp.Eq || op == EOp.Ne) : raw plain(T_INT) : work, a, b, loc);
     e.n = raw complex_helper(s, op, work, loc);

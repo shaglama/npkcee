@@ -19,6 +19,7 @@ use "./driver/processor.npk".*;
 use "./driver/sanitizers.npk".*;
 use "./driver/taken.npk".*;
 use "./driver/writing.npk".*;
+use "./emit/callgraph.npk".*;
 use "./emit/module_text.npk".*;
 use "./lower/overflows.npk".*;
 use "./parse/hints.npk".*;
@@ -30,9 +31,11 @@ use "./parse/tokens.npk".*;
 use "./pp/directives.npk".*;
 use "./pp/emit_e.npk".*;
 use "./pp/macro_expand.npk".*;
+use "./driver/warning_names.npk".is_warning;
 use "./pp/pragmas.npk".show_cpu;
 use "./pp/pragmas.npk".show_speed;
 use "./pp/signs.npk".doubt_text;
+use "./pp/traditional.npk".emit_traditional;
 use "./sema/beside_cpp.npk".CPP;
 use "./sema/types.npk".*;
 use "./source/charsets.npk".*;
@@ -56,6 +59,8 @@ struct:Job = {
     string:output;
     string:deps;                // the file that says what this one is made from, or nothing
     string:frames;              // the file that says which functions there are, for -fstack-usage
+    string:graph;               // the file for the graph of calls, and the one for what's declared
+    string:prototypes;
     string:inlines;             // the file to make when a function has to become a part of others
     string:careful;             // the file to make when registers have to be given out with care
     string:outside;             // and the one when there's `asm` outside of functions
@@ -246,6 +251,12 @@ func:read_wish = NIL(Session->:s, string:a) never fails {
 // GCC has some warnings that need two options: of a parameter that nobody uses it speaks with -Wextra, if it does of variables, as with -Wall. That's
 // `unused-extra` here.
 func:join_wishes = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...s.opt.wishes.count) {
+        Wish:w = s.opt.wishes[i];
+        string:name = raw name_of(s, w.name) + "";
+        if (w.what != Said.On && w.what != Said.Error || raw is_warning(name) || raw is_everything(name) || raw starts(name, "format-2") || raw starts(name, "larger-than-") || raw starts(name, "shift-overflow-2") || raw starts(name, "use-after-free-3")) { continue; }
+        drop warn_as(s, NO_LOC, " unknown-warning-option ", PP + 76i64, `nobody has a warning called "-W&{name}"`);
+    }
     s.beside_cpp = raw said_by_options(s, CPP, Said.Off) != Said.Off;
     s.opt.const_strings = raw said_by_options(s, " write-strings writable-strings ", Said.Off) != Said.Off;
     if (raw said_by_options(s, " unused all ", Said.Off) == Said.Off || raw said_by_options(s, " extra ", Said.Off) == Said.Off) { pass NIL; }
@@ -380,6 +391,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-dM")) { job.only_macros = true; }
         else if (raw a.eq("-fpreprocessed")) { s.opt.preprocessed = true; }
         else if (raw a.eq("-fdirectives-only") || raw a.eq("-fno-directives-only")) { only_directives = raw a.eq("-fdirectives-only"); }              // which says nothing but of -E
+        else if (raw starts(a, "--embed-dir=")) { drop list_push(@s.embed_roots, raw part(a, 12i64, a.len)); }
+        else if (raw a.eq("-traditional-cpp")) { s.opt.traditional = true; }
         else if (raw a.eq("-dD")) { s.opt.keep_defines = true; }
         else if (raw starts(a, "--now=")) { s.opt.now = raw long_number_after(s, a, 6i64, 12i64); }
         else if (raw starts(a, "--zone=")) { s.opt.zone = raw part(a, 7i64, a.len); }
@@ -389,6 +402,9 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("--direct")) { s.opt.direct = true; }
         else if (raw starts(a, "--called=")) { job.called = raw part(a, 9i64, a.len); }
         else if (raw starts(a, "--frames=")) { job.frames = raw part(a, 9i64, a.len); }
+        else if (raw starts(a, "--callgraph=")) { job.graph = raw part(a, 12i64, a.len); s.opt.graph = true; }
+        else if (raw a.eq("--callgraph-objects")) { s.opt.graph_objects = true; }
+        else if (raw starts(a, "--prototypes=")) { job.prototypes = raw part(a, 13i64, a.len); s.opt.prototypes = true; }
         else if (raw starts(a, "--inlines=")) { job.inlines = raw part(a, 10i64, a.len); }
         else if (raw starts(a, "--careful-registers=")) { job.careful = raw part(a, 20i64, a.len); }
         else if (raw starts(a, "--asm-outside=")) { job.outside = raw part(a, 14i64, a.len); }
@@ -397,6 +413,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "--gcov=")) { s.opt.gcov = raw part(a, 7i64, a.len); }
         else if (raw starts(a, "--notes=")) { s.opt.notes_to = raw part(a, 8i64, a.len); }
         else if (raw starts(a, "--counts=")) { s.opt.counts_to = raw part(a, 9i64, a.len); }
+        else if (raw a.eq("-fcondition-coverage")) { s.opt.conditions = true; }
+        else if (raw a.eq("-fno-condition-coverage")) { s.opt.conditions = false; }
         else if (raw a.eq("--gcov-atomic")) { s.opt.gcov_atomic = true; }
         else if (raw a.eq("--deps-own")) { job.deps_own = true; }
         else if (raw a.eq("--deps-phony")) { job.deps_phony = true; }
@@ -613,6 +631,12 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw read_sanitizer(@checks, a)) { }
         else if (raw a.eq("-finstrument-functions")) { s.opt.watched = ` "instrument-function-entry"="__cyg_profile_func_enter" "instrument-function-exit"="__cyg_profile_func_exit"`; }
         else if (raw a.eq("-finstrument-functions-after-inlining")) { s.opt.watched = ` "instrument-function-entry-inlined"="__cyg_profile_func_enter" "instrument-function-exit-inlined"="__cyg_profile_func_exit"`; }
+        else if (raw a.eq("-finstrument-functions-once")) { s.opt.watched_once = true; }
+        else if (raw a.eq("-fno-instrument-functions-once")) { s.opt.watched_once = false; }
+        else if (raw a.eq("-fharden-compares")) { s.opt.hardened = s.opt.hardened | 1i64; }
+        else if (raw a.eq("-fharden-conditional-branches")) { s.opt.hardened = s.opt.hardened | 2i64; }
+        else if (raw a.eq("-fno-harden-compares")) { s.opt.hardened = s.opt.hardened & ~1i64; }
+        else if (raw a.eq("-fno-harden-conditional-branches")) { s.opt.hardened = s.opt.hardened & ~2i64; }
         else if (raw a.eq("-fno-instrument-functions")) { s.opt.watched = ""; }
         else if (raw starts(a, "-finstrument-functions-exclude-function-list=")) { s.opt.unwatched = raw part(a, 45i64, a.len); }
         else if (raw starts(a, "-finstrument-functions-exclude-file-list=")) { s.opt.unwatched_files = raw part(a, 41i64, a.len); }
@@ -650,7 +674,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.comments = keeps && job.only_pp;
     // LLVM does divisions in advance otherwise, as with Clang. It leaves them where they are if the rounding could be another one, too.
     if (s.opt.asks_traps && !s.opt.no_trap) { s.opt.rounding = true; s.rounds = true; }
-    if (only_directives && job.only_pp) { drop complain(s, "with -E npkcee always puts in what macros stand for, so it can't do what -fdirectives-only asks for"); }
+    s.opt.only_directives = only_directives && !s.opt.assembly;
+    if (s.opt.only_directives && job.only_pp) { s.opt.keep_defines = true; s.opt.comments = true; }
     if (machine.wrong.len > 0i64) { drop complain(s, machine.wrong); }
     if (machine.by_four && s.opt.bits == 64i64) { drop complain(s, "after -mpreferred-stack-boundary= there can be 3 to 12, and 2 with -m32"); }
     // With -m32 there are processors without SSE, which count in floating point as the x87 does. If none is named, it's any that has 64 bits as well.
@@ -670,6 +695,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.fused = fused;
     for (int64:j in 0i64...machine.flags.count) { drop list_push(@s.opt.more_flags, machine.flags[j] + ""); }
     s.opt.thunk = machine.thunk;
+    s.opt.returns_by = machine.returns_by;
     s.opt.padded = machine.padded;
     s.opt.padded_before = machine.padded_before;
     s.opt.cpu = is (machine.no_sse2) : 0i64 : raw cpu_has(@cpu);
@@ -763,6 +789,7 @@ func:put_in = NIL(Session->:s, string:path, string:text, bool:added) {
 };
 
 func:write_kind = NIL(Session->:s, Job->:job, NioW->:out) {
+    if (job.only_pp && s.opt.traditional) { relay emit_traditional(s, out, job.marks, job.only_macros); if (!job.only_macros) { pass NIL; } }
     if (job.only_pp && job.only_macros) { pass relay emit_macros(s, out); }
     if (job.only_pp && s.opt.keep_defines && !s.opt.preprocessed) {
         // What there is before the program's first line.
@@ -771,6 +798,7 @@ func:write_kind = NIL(Session->:s, Job->:job, NioW->:out) {
         if (job.marks) { relay nio_put(out, "# 1 \"<command-line>\"\n"); }
         relay nio_put(out, job.setup + "");
     }
+    s.unexpanded = job.only_pp && s.opt.only_directives;
     if (job.only_pp) { pass relay emit_preprocessed(s, out, job.marks); }
     pass relay write_module(s, out);
 };
@@ -798,6 +826,8 @@ func:make_files = NIL(Session->:s, Job->:job) {
         relay put_in(s, s.opt.notes_to, notes, false);
     }
     if (job.frames.len > 0i64 && s.errors == 0i64) { relay put_in(s, job.frames, raw frames_text(s), false); }
+    if (job.graph.len > 0i64 && s.errors == 0i64) { relay put_in(s, job.graph, raw graph_text(s), false); }
+    if (job.prototypes.len > 0i64 && !job.only_pp) { relay put_in(s, job.prototypes, raw prototypes_text(s), false); }
     // These are empty: that they're there says it.
     if (job.inlines.len > 0i64 && s.inlines && s.errors == 0i64) { relay put_in(s, job.inlines, "", false); }
     if (job.careful.len > 0i64 && s.careful_registers && s.errors == 0i64) { relay put_in(s, job.careful, "", false); }
@@ -817,7 +847,7 @@ func:make_files = NIL(Session->:s, Job->:job) {
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", frames: "", careful: "", inlines: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, deps_added: false, deps_rest: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", frames: "", careful: "", graph: "", prototypes: "", inlines: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, deps_added: false, deps_rest: false, setup: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
     if (!s.stopped && job.only_options) { nio_end(@s.err) ?! CannotWrite; exit EXIT_OK; }
     if (!s.stopped && job.input.len == 0i64) {

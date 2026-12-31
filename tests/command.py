@@ -3,7 +3,7 @@
 
 The rules for make are compared with Clang's; the rest is what gcc and clang do.
 """
-import concurrent.futures, datetime, itertools, time, os, re, shlex, shutil, subprocess, sys, tempfile
+import concurrent.futures, datetime, glob, itertools, time, os, re, shlex, shutil, subprocess, sys, tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NPKCEE = ROOT + "/build/npkcee"
@@ -2238,8 +2238,8 @@ gcc_embeds = gcc >= 15
 for options in "-MM", "-M", "-MM -MP", "-MMD -MP -c -o e.o", "-MD -c -o e.o", "-MMD -MF r.d -MT all -S -o e.s", "-MM -include far/far.h":
     told = []
     put("em/far/far.h", "")
-    for compiler, where in ((NPKCEE, "-isystem"), ("gcc", "--embed-dir")) if gcc_embeds else ((NPKCEE, "-isystem"),):
-        code, out, err = run(folder + "/em", compiler, "-std=c23", *options.split(), *(["-isystem", "far"] if where == "-isystem" else ["--embed-dir=far"]), "e.c")
+    for compiler in (NPKCEE, "gcc") if gcc_embeds else (NPKCEE,):
+        code, out, err = run(folder + "/em", compiler, "-std=c23", *options.split(), "--embed-dir=far", "e.c")
         for name in "e.d", "r.d":
             if os.path.exists(folder + "/em/" + name):
                 out += open(folder + "/em/" + name).read()
@@ -2497,7 +2497,88 @@ int main(void) { float a[64], b[64], r[64]; for (int i = 0; i < 64; i++) { a[i] 
 """)
 check("-ftrapping-math", run(folder, NPKCEE, "-O3", "-ftrapping-math", "trap.c", "-o", "trap", "-lm")[0] == 0 and run(folder, "./trap")[0] == 0)
 
-check("-fdirectives-only", run(folder, NPKCEE, "-fdirectives-only", "-c", "room.c", "-o", "x.o")[0] == 0 and run(folder, NPKCEE, "-fdirectives-only", "-E", "room.c")[0] != 0)
+# -E -fdirectives-only leaves the text's macros for whoever compiles that, GCC as well.
+with open(folder + "/later.c", "w") as f: f.write("""#include <stdio.h>
+#define TWICE(x) ((x) + (x))
+#define SHOW(x) #x
+#if TWICE(2) == 4
+#define GOOD "good"
+#endif
+int main(void) {
+    printf("%s %d %s %d %s", GOOD, TWICE(21), SHOW(a   b), __LINE__, __FILE__);   // here
+#undef TWICE
+#ifdef TWICE
+    return 1;
+#endif
+    return __COUNTER__;
+}
+""")
+code, _, said = run(folder, NPKCEE, "-E", "-fdirectives-only", "later.c", "-o", "later.i")
+text = open(folder + "/later.i").read()
+check("-E -fdirectives-only", code == 0 and "TWICE(21)" in text and "#define TWICE(x)" in text and "#undef TWICE" in text and "#if TWICE" not in text, said)
+for cc in (NPKCEE, "gcc"):
+    code, _, said = run(folder, cc, "-fpreprocessed", "-fdirectives-only", "later.i", "-o", "later")
+    check("-fpreprocessed -fdirectives-only with " + os.path.basename(cc), code == 0 and run(folder, "./later")[1] == "good 42 a b 8 later.c", said)
+check("-fdirectives-only alone", run(folder, NPKCEE, "-fdirectives-only", "-c", "room.c", "-o", "x.o")[0] == 0)
+
+# -traditional-cpp works on text. What comes out is GCC's, but for the marks and empty lines.
+def lines_of(text):
+    name, line, out = "", 0, []
+    for l in text.split("\n"):
+        m = re.match(r'# (\d+) "(.*?)"', l)
+        if m: line, name = int(m[1]), os.path.basename(m[2]); continue
+        if l.strip() and not name.startswith("<") and "stdc-predef" not in name: out.append((name, line, l.rstrip()))
+        line += 1
+    return out
+for path in sorted(glob.glob(ROOT + "/tests/traditional/*")):
+    if path.endswith(".h"): continue
+    texts = [lines_of(run(folder, cc, "-E", "-traditional-cpp", "-x", "c", path)[1]) for cc in (NPKCEE, "gcc")]
+    check("-traditional-cpp: " + os.path.basename(path), len(texts[0]) > 5 and texts[0] == texts[1], str([x for x in zip(*texts) if x[0] != x[1]][:3]))
+with open(folder + "/pasted.c", "w") as f: f.write('#define CAT(a,b) a/**/b\n#define SAY(x) "x"\nint puts(const char *);\nint main() { int CAT(one,two) = 0; puts(SAY(hello)); return onetwo; }\n')
+code, _, said = run(folder, NPKCEE, "-traditional-cpp", "pasted.c", "-o", "pasted")
+check("-traditional-cpp and all the rest", code == 0 and run(folder, "./pasted")[:2] == (0, "hello\n"), said)
+
+# Folders: -iprefix goes in front of others, and #embed has its own.
+os.makedirs(folder + "/pre/fix/one", exist_ok=True)
+with open(folder + "/pre/fix/one/prefixed.h", "w") as f: f.write("#define PREFIXED 1\n")
+with open(folder + "/pre/fix/one/two.bin", "w") as f: f.write("ab")
+with open(folder + "/fixes.c", "w") as f: f.write("#include <prefixed.h>\nint a[PREFIXED];\n")
+with open(folder + "/bytes.c", "w") as f: f.write("char a[] = {\n#embed <two.bin>\n};\n_Static_assert(sizeof a == 2);\n")
+for words in ("-iprefix pre/fix/ -iwithprefix one", "-iprefix pre/fix/ -iwithprefixbefore one", "--include-prefix=pre/ --include-with-prefix-after=fix/one"):
+    check(words, run(folder, NPKCEE, *words.split(), "-fsyntax-only", "fixes.c")[0] == 0)
+for words, code in (("--embed-dir=pre/fix/one", 0), ("--embed-directory pre/fix/one", 0), ("-Ipre/fix/one", 1)):
+    check(words, all(run(folder, cc, "-std=gnu23", *words.split(), "-fsyntax-only", "bytes.c")[0] == code for cc in (NPKCEE, "gcc")))
+
+# What's declared, and which function calls which.
+with open(folder + "/calls.c", "w") as f: f.write("""int put(const char *, ...);
+static int f(int a, char *b[3]);
+int old(a, b) int a; char *b; { return a; }
+static int f(int a, char *b[3]) { char d[a]; put("%d", a); d[0] = 1; return d[0] + old(1, 0); }
+int main(void) { int (*p)(int, char **) = f; return p(1, 0) + f(2, 0); }
+""")
+told = []
+for cc in (NPKCEE, "gcc"):
+    run(folder, cc, "-std=gnu17", "-w", "-fcf-protection=none", "-fno-stack-protector", "-c", "-aux-info", "calls.X", "-fcallgraph-info=su,da", "calls.c", "-o", "calls.o")
+    graph = open(folder + "/calls.ci").read()
+    told.append((open(folder + "/calls.X").read(), sorted(re.findall(r'edge: { sourcename: "(.*?)" targetname: "(.*?)"', graph)), sorted(re.findall(r'node: { title: "(.*?)" label: "([^\\"]*)', graph)), len(re.findall(r" bytes \(", graph)), "1 dynamic objects" in graph))
+check("-aux-info", told[0][0] == told[1][0], told[0][0])
+check("-fcallgraph-info=su,da", told[0][1:] == told[1][1:], str(told))
+
+# Everything is asked twice, and the first time of each function is told.
+with open(folder + "/asked.c", "w") as f: f.write("""#include <stdio.h>
+int less(int a, int b) { return a < b; }
+int which(int a, double b, char *p) { if (a > 3) return 1; if (b != 2.5) return 2; return p == 0 ? 3 : *p == 'a' ? 4 : 5; }
+__attribute__((no_instrument_function)) void __cyg_profile_func_enter(void *f, void *from) { printf("enter %d\\n", f == (void *)less); }
+__attribute__((no_instrument_function)) void __cyg_profile_func_exit(void *f, void *from) { printf("exit %d\\n", f == (void *)less); }
+__attribute__((no_instrument_function)) int main(void) { printf("%d %d\\n", less(1, 2), less(2, 1)); printf("%d %d %d\\n", which(4, 0, 0), which(1, 2.5, "a"), which(1, 2.5, "b")); return 0; }
+""")
+for words in ("-O0", "-O2", "-O0 -fharden-compares -fharden-conditional-branches", "-O2 -fharden-compares -fharden-conditional-branches", "-O0 -finstrument-functions-once", "-O2 -finstrument-functions-once"):
+    said = []
+    for cc in (NPKCEE, "gcc"):
+        run(folder, cc, *words.split(), "asked.c", "-o", "asked")
+        said.append(run(folder, "./asked")[:2])
+    traps = run(folder, NPKCEE, *words.split(), "-S", "asked.c", "-o", "-")[1].count("ud2")
+    check("asked twice, or told once: " + words, said[0] == said[1] and (traps > 0) == ("harden" in words), str(said))
 
 # The last of these counts, whichever it is.
 with open(folder + "/pic.c", "w") as f: f.write("#ifdef __PIE__\npie __PIE__\n#elif defined(__PIC__)\npic __PIC__\n#else\nneither\n#endif\n")

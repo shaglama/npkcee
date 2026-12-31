@@ -36,12 +36,17 @@ pub func:names_of = string(int64:code) never fails {
         (LEX + 1i64)   { pass " invalid-pp-token "; },
         (LEX + 18i64)  { pass " unknown-escape-sequence "; },
         (LEX + 20i64)  { pass " multichar "; },
+        (LEX + 82i64)  { pass " unicode "; },
         (LEX + 42i64)  { pass " implicitly-unsigned-literal "; },
         (PP + 1i64)    { pass " extra-tokens "; },
         (PP + 8i64)    { pass " macro-redefined "; },
         (PP + 30i64, PP + 31i64, PP + 32i64, PP + 33i64) { pass PRAGMAS + ""; },
+        (PP + 77i64)   { pass " integer-overflow "; },
+        (PP + 79i64)   { pass " c99-extensions "; },
         (PP + 36i64)   { pass " #pragma-messages "; },
+        (SYN + 123i64) { pass " gcc-compat "; },
         (SYN + 66i64)  { pass " missing-declarations "; },
+        (TYP + 445i64) { pass " constant-conversion overflow "; },
         (TYP + 3i64)   { pass " discarded-qualifiers incompatible-pointer-types-discards-qualifiers "; },
         (TYP + 4i64)   { pass " incompatible-pointer-types "; },
         (TYP + 10i64)  { pass " div-by-zero division-by-zero "; },
@@ -76,7 +81,7 @@ func:found_in = int64(string:names, string:name) never fails {
     pass -1i64;
 };
 
-func:is_everything = bool(string:name) never fails { pass raw name.eq("everything"); };          // Clang's
+pub func:is_everything = bool(string:name) never fails { pass raw name.eq("everything"); };          // Clang's
 
 // GCC has some in levels, as in -Wstringop-overflow=2. With 0 it says nothing, and npkcee has only one other.
 pub func:wish_of = Wish(Session->:s, Said:what, string:name) never fails {
@@ -208,7 +213,7 @@ pub func:first_name = string(string:names) never fails {
 // --- attributes that npkcee doesn't know -------------------------------------------------------------------------
 
 // `__name__` is another way to write `name`.
-func:bare = string(string:name) never fails {
+pub func:bare_name_of = string(string:name) never fails {
     int64:n = name.len;
     bool:dressed = n > 4i64 && name.ptr[0] == 95u8 && name.ptr[1] == 95u8 && name.ptr[n - 2i64] == 95u8 && name.ptr[n - 1i64] == 95u8;
     pass is (dressed) : string_slice(name, 2i64, n - 2i64) ?| "" : name + "";
@@ -225,7 +230,7 @@ pub func:hush_attributes = bool(Session->:s, string:list) never fails {
         if (c == 58u8) { colons += 1i64; name = i + 1i64; }
         if (c != 44u8) { continue; }
         if (colons != 2i64) { pass false; }
-        drop list_push(@s.unheard, raw intern(s, raw bare(string_slice(list, from, name - 2i64) ?| "") + "::" + raw bare(string_slice(list, name, i) ?| "")));
+        drop list_push(@s.unheard, raw intern(s, raw bare_name_of(string_slice(list, from, name - 2i64) ?| "") + "::" + raw bare_name_of(string_slice(list, name, i) ?| "")));
         from = i + 1i64;
         colons = 0i64;
     }
@@ -235,8 +240,8 @@ pub func:hush_attributes = bool(Session->:s, string:list) never fails {
 // An attribute in __attribute__((...)) has no vendor, and counts as one of GNU's.
 pub func:is_unheard = bool(Session->:s, SymId:vendor, SymId:name) never fails {
     if (s.unheard.count == 0i64) { pass false; }
-    string:start = (is (vendor.i == 0i64) : "gnu" + "" : raw bare(raw name_of(s, vendor) + "")) + "::";
-    string:whole = start + raw bare(raw name_of(s, name) + "");
+    string:start = (is (vendor.i == 0i64) : "gnu" + "" : raw bare_name_of(raw name_of(s, vendor) + "")) + "::";
+    string:whole = start + raw bare_name_of(raw name_of(s, name) + "");
     for (int64:i in 0i64...s.unheard.count) {
         if (raw sym_reads(s, s.unheard[i], start) || raw sym_reads(s, s.unheard[i], whole)) { pass true; }
     }

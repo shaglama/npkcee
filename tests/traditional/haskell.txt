@@ -1,0 +1,50 @@
+{-# LANGUAGE CPP #-}
+module Main where
+#include "tr.h"
+#if __GNUC__ >= 4 && MIN(1,2)
+bad
+#endif
+#define MIN_VERSION_base(major1,major2,minor) (\
+  (major1) <  4 || \
+  (major1) == 4 && (major2) <  18)
+#if MIN_VERSION_base(4,8,0)
+import Data.Foldable (foldl')
+#endif
+main = putStrLn $ "a'b" ++ show (f' 1) -- it's OBJ
+f' x = x + 1 {- c -}
+#ifdef __linux__
+os = "linux" linux unix __x86_64__
+#endif
+#define concat(a,b) a/**/b
+concat(foo,concat(bar,baz)) concat("x,y",z)
+#define plus(a) a+
+plus(1) plus( ) plus() plus.
+#undef plus
+plus(1)
+	tab	kept
+#define f(x) g(x)
+#define g(x) f(x)
+#define nested(x) x x
+nested(nested(nested(q)))
+#define ARG(x) "x" 'x' x"x
+ARG(a b)
+ARG("q")
+#define NOARG() none
+NOARG() NOARG.
+#define E1 E2
+#define E2 E3
+E1 E2 E3
+#if 1 /* comment
+continues */
+after
+#endif /* x */ junk
+#   if 0
+no
+#   else
+yes
+#   endif
+__DATE__x __FILE__ __INCLUDE_LEVEL__ __COUNTER__ __COUNTER__
+/**/#if 0
+text with #hash
+ #endif
+end

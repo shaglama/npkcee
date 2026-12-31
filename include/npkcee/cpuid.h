@@ -134,6 +134,54 @@
 #define bit_AMX_AVX512 (1 << 7)
 #define bit_AMX_MOVRS (1 << 8)
 
+// Function 0x19, in ebx: Key Locker
+#define bit_AESKLE (1 << 0)
+#define bit_WIDEKL (1 << 2)
+
+// Who made the processor: the twelve letters that function 0 gives, four in ebx, then edx, then ecx.
+#define signature_AMD_ebx 0x68747541        // "AuthenticAMD"
+#define signature_AMD_edx 0x69746e65
+#define signature_AMD_ecx 0x444d4163
+#define signature_CENTAUR_ebx 0x746e6543        // "CentaurHauls"
+#define signature_CENTAUR_edx 0x48727561
+#define signature_CENTAUR_ecx 0x736c7561
+#define signature_CYRIX_ebx 0x69727943        // "CyrixInstead"
+#define signature_CYRIX_edx 0x736e4978
+#define signature_CYRIX_ecx 0x64616574
+#define signature_INTEL_ebx 0x756e6547        // "GenuineIntel"
+#define signature_INTEL_edx 0x49656e69
+#define signature_INTEL_ecx 0x6c65746e
+#define signature_TM1_ebx 0x6e617254        // "TransmetaCPU"
+#define signature_TM1_edx 0x74656d73
+#define signature_TM1_ecx 0x55504361
+#define signature_TM2_ebx 0x756e6547        // "GenuineTMx86"
+#define signature_TM2_edx 0x54656e69
+#define signature_TM2_ecx 0x3638784d
+#define signature_NSC_ebx 0x646f6547        // "Geode by NSC"
+#define signature_NSC_edx 0x79622065
+#define signature_NSC_ecx 0x43534e20
+#define signature_NEXGEN_ebx 0x4778654e        // "NexGenDriven"
+#define signature_NEXGEN_edx 0x72446e65
+#define signature_NEXGEN_ecx 0x6e657669
+#define signature_RISE_ebx 0x65736952        // "RiseRiseRise"
+#define signature_RISE_edx 0x65736952
+#define signature_RISE_ecx 0x65736952
+#define signature_SIS_ebx 0x20536953        // "SiS SiS SiS "
+#define signature_SIS_edx 0x20536953
+#define signature_SIS_ecx 0x20536953
+#define signature_UMC_ebx 0x20434d55        // "UMC UMC UMC "
+#define signature_UMC_edx 0x20434d55
+#define signature_UMC_ecx 0x20434d55
+#define signature_VIA_ebx 0x20414956        // "VIA VIA VIA "
+#define signature_VIA_edx 0x20414956
+#define signature_VIA_ecx 0x20414956
+#define signature_VORTEX_ebx 0x74726f56        // "Vortex86 SoC"
+#define signature_VORTEX_edx 0x36387865
+#define signature_VORTEX_ecx 0x436f5320
+#define signature_SHANGHAI_ebx 0x68532020        // "  Shanghai  "
+#define signature_SHANGHAI_edx 0x68676e61
+#define signature_SHANGHAI_ecx 0x20206961
+
 // The largest leaf there is, from `__from` on: 0, or 0x80000000.
 static __inline__ __attribute__((__unused__)) unsigned int __get_cpuid_max(unsigned int __from, unsigned int *__maker) {
     unsigned int __a, __b, __c, __d;

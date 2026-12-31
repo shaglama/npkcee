@@ -90,6 +90,8 @@ pub func:lone_separator = bool(Session->:s, Token:t) never fails {
 // What not every C has: numbers in other bases, and suffixes.
 pub func:tell_of_number = NIL(Session->:s, Token:t, IntText:n) never fails {
     if (n.base == 2i64) { drop tell_newer(s, 23i64, t.loc, LEX + 63i64, "`0b`"); }
+    uint8:last = raw lower(s.text[t.at + t.len - 1i64]);
+    if (last == 117u8 || t.len > 2i64 && raw lower(s.text[t.at + t.len - 2i64]) == 117u8) { drop tell_older(s, t.loc, LEX + 83i64, "traditional C has no `U` at the end of a number"); }
     if (n.base == 8i64 && t.len > 1i64 && raw lower(s.text[t.at + 1i64]) == 111u8) { drop tell_newer(s, 26i64, t.loc, LEX + 63i64, "`0o`"); }
     if (n.longs == 2i64) { drop tell_newer_as(s, 9i64, t.loc, LEX + 63i64, "`long long`", "long-long"); }
     if (n.bits) { drop tell_newer(s, 23i64, t.loc, LEX + 63i64, "`wb`"); }
@@ -240,6 +242,7 @@ pub func:unit_at = Unit(Session->:s, int64:p, int64:width, Loc:loc) never fails 
             pass Unit{ next: q, code_point: false, value: v };
         },
         (117u8, 85u8) {
+            if (s.opt.c89) { drop warn(s, loc, LEX + 82i64, "C90 has no characters written as numbers: `\\\\u` and `\\\\U` came with C99"); }
             int64:n = is (c == 117u8) : 4i64 : 8i64;
             for (int64:i in 0i64...n) {
                 int64:d = raw hex_digit(s.text[p + 2i64 + i]);
