@@ -1,6 +1,9 @@
 /* npkcee: what floating types are like. C17 7.7, C23 7.7. */
 #ifndef __NPKCEE_FLOAT_H
 #define __NPKCEE_FLOAT_H
+#ifndef _FLOAT_H___
+#define _FLOAT_H___                 /* what GCC's has, and what some programs look for */
+#endif
 #define FLT_ROUNDS 1
 #define FLT_RADIX __FLT_RADIX__
 #define FLT_MANT_DIG __FLT_MANT_DIG__
@@ -60,8 +63,12 @@
 #define NAN (__builtin_nanf(""))
 #endif
 
+#if defined __STDC_WANT_IEC_60559_BFP_EXT__ || defined __STDC_WANT_IEC_60559_EXT__
+#define CR_DECIMAL_DIG __UINTMAX_MAX__
+#endif
+
 /* _Float16 and its like: C23 H.3, for whoever asks. */
-#if __STDC_VERSION__ > 201710L || defined __STDC_WANT_IEC_60559_TYPES_EXT__
+#ifdef __STDC_WANT_IEC_60559_TYPES_EXT__
 #define FLT16_MANT_DIG __FLT16_MANT_DIG__
 #define FLT16_DIG __FLT16_DIG__
 #define FLT16_DECIMAL_DIG __FLT16_DECIMAL_DIG__
@@ -70,7 +77,6 @@
 #define FLT16_MAX_EXP __FLT16_MAX_EXP__
 #define FLT16_MAX_10_EXP __FLT16_MAX_10_EXP__
 #define FLT16_MAX __FLT16_MAX__
-#define FLT16_NORM_MAX __FLT16_NORM_MAX__
 #define FLT16_MIN __FLT16_MIN__
 #define FLT16_EPSILON __FLT16_EPSILON__
 #define FLT16_TRUE_MIN __FLT16_DENORM_MIN__
@@ -82,7 +88,6 @@
 #define FLT32_MAX_EXP __FLT32_MAX_EXP__
 #define FLT32_MAX_10_EXP __FLT32_MAX_10_EXP__
 #define FLT32_MAX __FLT32_MAX__
-#define FLT32_NORM_MAX __FLT32_NORM_MAX__
 #define FLT32_MIN __FLT32_MIN__
 #define FLT32_EPSILON __FLT32_EPSILON__
 #define FLT32_TRUE_MIN __FLT32_DENORM_MIN__
@@ -94,7 +99,6 @@
 #define FLT64_MAX_EXP __FLT64_MAX_EXP__
 #define FLT64_MAX_10_EXP __FLT64_MAX_10_EXP__
 #define FLT64_MAX __FLT64_MAX__
-#define FLT64_NORM_MAX __FLT64_NORM_MAX__
 #define FLT64_MIN __FLT64_MIN__
 #define FLT64_EPSILON __FLT64_EPSILON__
 #define FLT64_TRUE_MIN __FLT64_DENORM_MIN__
@@ -106,7 +110,6 @@
 #define FLT128_MAX_EXP __FLT128_MAX_EXP__
 #define FLT128_MAX_10_EXP __FLT128_MAX_10_EXP__
 #define FLT128_MAX __FLT128_MAX__
-#define FLT128_NORM_MAX __FLT128_NORM_MAX__
 #define FLT128_MIN __FLT128_MIN__
 #define FLT128_EPSILON __FLT128_EPSILON__
 #define FLT128_TRUE_MIN __FLT128_DENORM_MIN__
@@ -118,7 +121,6 @@
 #define FLT32X_MAX_EXP __FLT32X_MAX_EXP__
 #define FLT32X_MAX_10_EXP __FLT32X_MAX_10_EXP__
 #define FLT32X_MAX __FLT32X_MAX__
-#define FLT32X_NORM_MAX __FLT32X_NORM_MAX__
 #define FLT32X_MIN __FLT32X_MIN__
 #define FLT32X_EPSILON __FLT32X_EPSILON__
 #define FLT32X_TRUE_MIN __FLT32X_DENORM_MIN__
@@ -130,17 +132,32 @@
 #define FLT64X_MAX_EXP __FLT64X_MAX_EXP__
 #define FLT64X_MAX_10_EXP __FLT64X_MAX_10_EXP__
 #define FLT64X_MAX __FLT64X_MAX__
-#define FLT64X_NORM_MAX __FLT64X_NORM_MAX__
 #define FLT64X_MIN __FLT64X_MIN__
 #define FLT64X_EPSILON __FLT64X_EPSILON__
 #define FLT64X_TRUE_MIN __FLT64X_DENORM_MIN__
 #if __STDC_VERSION__ > 201710L
+#define FLT16_NORM_MAX __FLT16_NORM_MAX__
 #define FLT16_SNAN (__builtin_nansf16(""))
+#define FLT32_NORM_MAX __FLT32_NORM_MAX__
 #define FLT32_SNAN (__builtin_nansf32(""))
+#define FLT64_NORM_MAX __FLT64_NORM_MAX__
 #define FLT64_SNAN (__builtin_nansf64(""))
+#define FLT128_NORM_MAX __FLT128_NORM_MAX__
 #define FLT128_SNAN (__builtin_nansf128(""))
+#define FLT32X_NORM_MAX __FLT32X_NORM_MAX__
 #define FLT32X_SNAN (__builtin_nansf32x(""))
+#define FLT64X_NORM_MAX __FLT64X_NORM_MAX__
 #define FLT64X_SNAN (__builtin_nansf64x(""))
+#endif
+#define DEC64X_MANT_DIG __DEC64X_MANT_DIG__
+#define DEC64X_MIN_EXP __DEC64X_MIN_EXP__
+#define DEC64X_MAX_EXP __DEC64X_MAX_EXP__
+#define DEC64X_MAX __DEC64X_MAX__
+#define DEC64X_EPSILON __DEC64X_EPSILON__
+#define DEC64X_MIN __DEC64X_MIN__
+#define DEC64X_TRUE_MIN __DEC64X_SUBNORMAL_MIN__
+#if __STDC_VERSION__ > 201710L
+#define DEC64X_SNAN (__builtin_nansd64x(""))
 #endif
 #endif
 /* Decimal types: C23, TS 18661-2, and TR 24732 before that. */

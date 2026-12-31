@@ -201,7 +201,6 @@ pub func:predefined = string(Session->:s) never fails {
         string:how = is (s.opt.small_pic) : "1" : "2";
         t = t + raw def("__pic__", how) + raw def("__PIC__", how) + (is (s.opt.pie) : raw def("__pie__", how) + raw def("__PIE__", how) : "");
     }
-    if (s.opt.small > 0i64) { t = t + raw ones("__OPTIMIZE_SIZE__"); }
     if ((s.opt.sanitize & SAN_ADDRESS) != 0i64) { t = t + raw ones("__SANITIZE_ADDRESS__"); }
     if ((s.opt.sanitize & SAN_THREAD) != 0i64) { t = t + raw ones("__SANITIZE_THREAD__"); }
     if (s.opt.rounding && s.opt.rounds_too) { t = t + raw ones("__ROUNDING_MATH__"); }
@@ -224,6 +223,7 @@ pub func:predefined = string(Session->:s) never fails {
     if (raw s.opt.protector.eq(" sspstrong")) { t = t + raw def("__SSP_STRONG__", "3"); }
     if (s.opt.openmp) { t = t + raw def("_OPENMP", "201511"); }
     if (s.opt.openacc) { t = t + raw def("_OPENACC", "201711"); }
-    if (s.opt.optimize) { t = t + raw def("__OPTIMIZE__", "1"); } else { t = t + raw def("__NO_INLINE__", "1"); }
+    t = t + raw def("__OPTIMIZE__", "1") + raw ones("__OPTIMIZE_SIZE__");                         // see show_speed in src/pp/pragmas.npk
+    if (!s.opt.optimize) { t = t + raw def("__NO_INLINE__", "1"); }
     pass t;
 };

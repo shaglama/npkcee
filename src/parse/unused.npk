@@ -73,12 +73,27 @@ pub func:tell_unused_labels = NIL(Session->:s) never fails {
 };
 
 // The file ends, and with it what's `static` there.
+// C17 6.7.4p3: an inline function that other files have too can't have to do with what's only this one's. With `extern` said of it somewhere it's
+// this file's after all, so it's only known at the end.
+func:tell_odd_uses = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...s.odd_uses.count) {
+        OddUse:u = s.odd_uses[i];
+        Decl:f = s.decls[u.by.i];
+        if (!f.only_inline || f.by_gnu || f.linkage != Linkage.External) { continue; }
+        string:what = is (u.name.i == 0i64) : "this" + "" : `"&{raw name_of(s, u.name)}"`;
+        drop warn_as(s, u.loc, " static-in-inline ", TYP + 425i64, is (u.its_own) : `&{what} is "static" and can change, and each file with the inline function "&{raw name_of(s, f.name)}" has one of its own`
+            : `&{what} is only this file's, and the inline function "&{raw name_of(s, f.name)}" is for others too`);
+    }
+    pass NIL;
+};
+
 pub func:tell_unused_of_file = NIL(Session->:s) never fails {
     for (int64:i in 0i64...s.globals.count) {
         Decl:d = s.decls[s.globals[i].i];
         if (d.kind != DKind.Func || d.linkage != Linkage.Internal || d.defined || !d.read || d.depth != 0i64 || d.owner != 0i64 || d.alias.i != 0i64 || d.weakref || raw is_bad(d.ty)) { continue; }
         drop warn_as(s, d.loc, " undefined-internal ", TYP + 363i64, `"&{raw name_of(s, d.name)}" is used, and it's only this file's, which doesn't have it`);
     }
+    drop tell_odd_uses(s);
     if (raw nobody_asks(s)) { pass NIL; }
     for (int64:i in 0i64...s.globals.count) {               // another name for one uses it
         SymId:other = s.decls[s.globals[i].i].alias;

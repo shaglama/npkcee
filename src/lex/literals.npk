@@ -76,6 +76,26 @@ pub func:read_integer = IntText(Session->:s, int64:at, int64:len) never fails {
     pass raw digits(s, at, stop, 10i64);
 };
 
+// Has it a separator without a digit on both sides of it? That's a mistake, and it's told of here.
+pub func:lone_separator = bool(Session->:s, Token:t) never fails {
+    int64:base = is (t.len > 1i64 && s.text[t.at] == 48u8 && raw lower(s.text[t.at + 1i64]) == 120u8) : 16i64 : 10i64;
+    for (int64:i in 1i64...t.len) {
+        if (s.text[t.at + i] != 39u8 || raw hex_digit(s.text[t.at + i - 1i64]) < base && raw hex_digit(s.text[t.at + i + 1i64]) < base) { continue; }
+        drop err(s, t.loc, LEX + 78i64, "a ' in a number has to have a digit before it and one after it");
+        pass true;
+    }
+    pass false;
+};
+
+// What not every C has: numbers in other bases, and suffixes.
+pub func:tell_of_number = NIL(Session->:s, Token:t, IntText:n) never fails {
+    if (n.base == 2i64) { drop tell_newer(s, 23i64, t.loc, LEX + 63i64, "`0b`"); }
+    if (n.base == 8i64 && t.len > 1i64 && raw lower(s.text[t.at + 1i64]) == 111u8) { drop tell_newer(s, 26i64, t.loc, LEX + 63i64, "`0o`"); }
+    if (n.longs == 2i64) { drop tell_newer_as(s, 9i64, t.loc, LEX + 63i64, "`long long`", "long-long"); }
+    if (n.bits) { drop tell_newer(s, 23i64, t.loc, LEX + 63i64, "`wb`"); }
+    pass NIL;
+};
+
 // In a #line, 010 is ten.
 pub func:read_decimal = IntText(Session->:s, int64:at, int64:len) never fails { pass raw digits(s, at, at + len, 10i64); };
 
@@ -253,6 +273,7 @@ pub func:read_char = CharText(Session->:s, Token:t) never fails {
     while (p < stop) decreases stop - p {
         Unit:u = raw unit_at(s, p, width, t.loc);
         if (width > 1i64 && !u.code_point && s.text[p] >= 128u8) { drop no_character(s, t.loc); }
+        if (prefix == Prefix.Utf8 && u.code_point && u.value > 127i64 || prefix == Prefix.Utf16 && u.value > 65535i64) { drop err(s, t.loc, LEX + 80i64, "this character takes more than one of these"); }
         if (prefix == Prefix.None && u.code_point && u.value > 127i64) {
             // Its bytes, one by one.
             Encoded:e = raw encoded(s.opt.strings_in, u.value);

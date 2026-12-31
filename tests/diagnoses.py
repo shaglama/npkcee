@@ -18,7 +18,7 @@ TESTS = ROOT + "/build/suites/gcc-tests/gcc/testsuite/gcc.dg"
 NPKCEE = ROOT + "/build/npkcee"
 HERE = re.compile(r"x86_64|i\?86|\*-\*-\*|linux|lp64|int32|native|\|\|")
 NOT_HERE = re.compile(r"dg-require-effective-target\s+(\{?\s*)(dfp|lto|ilp32|offload|size20|tls_run|powerpc|arm|mips|sparc|label_values_x)")
-KEPT = re.compile(r"-(std=|ansi|D|O|U|funsigned|fsigned|include|trigraphs|fwrapv|fno-common|fcommon|fgnu89|fms-ext|fplan9|ffree|fno-built|lm|w$|pedantic|finput-charset|Wno-(c\d+-c\w+-compat|vla|long-long|pedantic)$|f(no-)?strict-flex|fhosted|undef|pg$|static$|msse|mcx16"
+KEPT = re.compile(r"-(std=|ansi|D|O|U|funsigned|fsigned|include|trigraphs|fwrapv|fno-common|fcommon|fgnu89|fms-ext|fplan9|ffree|fno-built|lm|w$|pedantic|finput-charset|Wno-(c\d+-c\w+-compat|vla|long-long|pedantic|main|discarded-array-qualifiers)$|f(no-)?strict-flex|fhosted|undef|pg$|static$|msse|mcx16"
                   r"|f(no-)?(non-call-)?exceptions|f(no-)?short-|fpack-struct|f(no-)?asm$|ftrapv|ftrivial-auto-var-init|f(no-)?omit-frame|f(no-)?async|fsingle-prec|fsso-struct|frounding-math|fstack-protector|fcf-prot|fvisib|f(no-)?(pic|pie|PIC|PIE)$)")
 
 

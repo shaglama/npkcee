@@ -8,7 +8,7 @@ A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp
 
 ## What it has
 
-- **C89 to C23**, and what's known of C2y: `_Defer`, `if` with a declaration, `_Countof`, loops with names. `-pedantic` says what isn't in the one that's followed.
+- **C89 to C23**, by default C17 with GNU's additions, and what's known of C2y: `_Defer`, `if` with a declaration, `_Countof`, loops with names. `-pedantic` says what isn't in the one that's followed.
 - **GNU C** as real programs use it: statement expressions, inline assembly, vectors, functions inside others, labels as values, over a hundred attributes, and the builtins.
 - **MMX, SSE, AVX, AVX2 and AVX-512**, AES, SHA, FMA and the other sets of instructions with their functions in `<immintrin.h>` and by GCC's own names, `target(...)` and `ifunc`.
 - **OpenMP**, with what GCC 15 has of 5.1, 5.2 and 6.0, and GCC's `libgomp`. **OpenACC** too, all of it done by the processor that the program runs on.
@@ -50,6 +50,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | zlib, zstd, Brotli, cJSON, Jansson, Expat, PCRE2, libpng, LibTomMath, QuickJS, Janet, Wren, Tcl 9.2, Redis, and TinyCC | pass [their own tests](tests/projects.sh), at `-O0` and `-O2`: all of them, or the larger part that's run here. Redis is tested by the Tcl that npkcee built. In TinyCC's `tcctest.c` there's one `asm` that LLVM's assembler refuses |
 | Python 3.12, git 2.47, Mbed TLS 3.6 | pass [their own tests](tests/projects.sh) at `-O0` and `-O2`: the 29,420 of git's that run here, all 26,960 of Mbed TLS's, and 489 of Python's 490 files of tests. The last one, about sockets, fails on the machine that was used when GCC builds Python as well. At `-O0` nine of them need more than the usual stack, as they do with Clang |
 | 49 of Ubuntu's packages, among them PostgreSQL, OpenSSL, PHP, Perl, Ruby, bash, coreutils, util-linux, rsync, tar and GMP | build at `-O2`, and 39 pass their own tests, but for [a few](tests/packages_known.txt) that fail with GCC on the same machine too, or for a reason that isn't the compiler. The others were only built: curl, FreeType, HAProxy, less, musl, nginx, OCaml, strace and vim, and bash, whose tests don't say what fails |
+| 80 more, from their own sources: glib, binutils, LibreSSL, wolfSSL, GMP, MPFR, GSL, FFTW, dav1d, flac, Opus, libxml2, libarchive, libuv, jemalloc, mimalloc, MicroPython, mruby, NASM, tcpdump, wget and others, and newer versions of the 49 | build at `-O2`, and the 60 of them whose tests were run pass those, but for what fails with GCC as well |
 | [DOOM](https://github.com/ozkl/doomgeneric), with [Freedoom](https://freedoom.github.io)'s data | five games of 3,000 pictures each, and [every picture](tests/doom.py) is the same as when Clang builds it |
 | Headers | Of the 3,070 on the machine that was used, there's none that Clang takes and npkcee doesn't |
 
@@ -60,7 +61,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | [c-testsuite](https://github.com/c-testsuite/c-testsuite) | 220 of 220, at `-O0` and `-O2` |
 | GCC 13's torture tests (the ones that run) | 1,673 of 1,695. [The rest, with the reason for each](tests/torture_known.txt): Clang 20 refuses or fails most of those as well |
 | The programs that GCC's tests only compile | 1,898 of 1,927 at `-O0 -g` and `-O2`. [The rest](tests/compiles_known.txt) are mostly mistakes that Clang refuses too |
-| GCC's tests of what a compiler takes, refuses and says (`gcc.dg`) | 5,431 of 5,876 are taken or refused as they should be, and give what they should. Most of [the others](tests/diagnoses_known.txt) want an error only for `-pedantic-errors`, or something that Clang doesn't have either |
+| GCC's tests of what a compiler takes, refuses and says (`gcc.dg`) | 5,501 of 5,876 are taken or refused as they should be, and give what they should. Most of [the others](tests/diagnoses_known.txt) want something that Clang doesn't have either |
 | The tests of other C compilers | none of LLVM's 172 larger programs gives a wrong result, and those of Clang, TinyCC, lacc, cproc, 8cc, cake and slimcc (some 10,000 files) show no wrong result any more. What's refused is under "What it doesn't do" |
 
 ### The language, beside GCC and Clang
@@ -82,7 +83,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Random programs | 10,000 of npkcee's own and 1,400 by Csmith, each run as npkcee and Clang build it. They found one mistake in npkcee, now corrected |
 | What variables hold | 72,000 with random types and values: the same bytes in the object file as Clang's, after three mistakes were corrected |
 | Names in the object file | [4,092 mixes](tests/linkage.py) of `static`, `extern`, `inline`, attributes, aliases, `#pragma weak` and `redefine_extname`: the same names, bound in the same way, as in Clang's or GCC's file |
-| Programs of one line | [611 of them](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for five that are marked with the reason |
+| Programs of one line | [93,000 of them](tests/takes.py) are made from lists: every operator with every two kinds of types, every two words of a declaration, every form of a first value, and constants where one is needed. Where GCC and Clang agree on whether that's C, so does npkcee, but for 900 where it's more lenient, mostly about what can be a constant. And [611 others](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for one that says why. Of [609 more](tests/lines/told.txt), each with its options, it refuses, warns of or says nothing about the same ones as GCC 15, but for 47 |
 
 ### What goes beyond it
 
@@ -122,7 +123,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Debugging | gdb says the same of npkcee's programs as of Clang's, word for word, in [four talks](tests/debug) about lines, scopes, variables and types, one of them with a program in assembly |
 | [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads npkcee's code. Its own 436 tests in C have the right answers, but for two where [npkcee's code says more or less than Clang's](tests/nikos.py) |
 | Being stopped | INT, TERM and HUP at any moment, to npkcee alone or to all that it runs: [no folder, no program and no half of a file](tests/stopping.py) is left |
-| Broken C | 2,702 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
+| Broken C | 2,759 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 | Date and time | `__TIMESTAMP__` is right at [278,000 times](tests/clock.py) from 1901 to 2242, in 1,198 time zones, by as many random rules and with as many made-up files: it's what the C library says |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.

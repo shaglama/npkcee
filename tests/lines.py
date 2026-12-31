@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Programs of one line, or nearly, compared with Clang and GCC.
 
-    tests/lines.py [-j N] [-v]
+    tests/lines.py [-j N] [-v] [--gcc]
 
 tests/lines/taken.txt has right ones and wrong ones: npkcee has to take what both of the others take, and to
 refuse what both refuse. GCC 14 and later refuse more than GCC 13 does, and npkcee may do as either.
 tests/lines/values.txt has variables with what they start with: npkcee's have to have the same bytes as
 Clang's or GCC's. tests/lines/runs.txt has what a program does: each P( ) prints a number, at -O0 and at -O2.
+tests/lines/told.txt has options, and whether GCC 15 then refuses a program, warns of it or is silent: npkcee has to do
+the same. --gcc asks the GCC that's here once more.
 ⏎ is a new line.
 
 A line that ends in `//! why` goes another way in npkcee on purpose, or for now. -v shows where the others differ.
@@ -78,10 +80,35 @@ def compiled(compiler, text, standard, values, folder, number):
     return objects(out) if values else "taken"
 
 
+def verdict(compiler, options, text, folder, number):
+    source = f"{folder}/{number}.told.c"
+    open(source, "w").write(text)
+    r = subprocess.run([compiler, *options.split(), "-c", source, "-o", "/dev/null"], capture_output=True, text=True, errors="replace", timeout=60)
+    return "status %d" % r.returncode if r.returncode not in (0, 1) else "refused" if r.returncode else "warned" if "warning:" in r.stderr else "silent"
+
+
+def told(a, pool, folder):
+    """How many of the programs in told.txt go another way than it says."""
+    lines = [l.rstrip("\n") for l in open(ROOT + "/tests/lines/told.txt") if l.strip()]
+    wrong = 0
+    def one(k):
+        says, rest = lines[k].split(None, 1)
+        options, program = rest.split("|", 1)
+        text = program.partition("  //! ")[0].strip().replace("⏎", "\n") + "\n"
+        return says, verdict(COMPILERS[0], options, text, folder, k), verdict("gcc", options, text, folder, k) if a.gcc else says
+    for line, (says, mine, gcc) in zip(lines, pool.map(one, range(len(lines)))):
+        if (says == mine) == ("  //! " in line) or gcc != says:
+            wrong += 1
+            print(f"{line}\n    npkcee: {mine}" + (f"\n    gcc: {gcc}" if gcc != says else ""))
+    print(f"{len(lines)} programs with options, {wrong} wrong")
+    return wrong
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("-j", type=int, default=os.cpu_count())
     p.add_argument("-v", action="store_true")
+    p.add_argument("--gcc", action="store_true")
     a = p.parse_args()
     jobs = []
     for name, standard, values in ("taken", "gnu17", False), ("values", "gnu2x", True), ("runs", "", None):
@@ -100,7 +127,8 @@ def main():
                 print(line.strip() + ("\n    is as it should be, though it says otherwise" if fits else f"\n    npkcee: {mine}\n    clang: {clang}\n    gcc: {gcc}"))
             elif a.v and clang != gcc:
                 print(f"{line.strip()}\n    clang: {clang}\n    gcc: {gcc}")
-    print(f"{len(jobs)} programs of one line, {wrong} wrong")
+        print(f"{len(jobs)} programs of one line, {wrong} wrong")
+        wrong += told(a, pool, folder)
     return wrong > 0
 
 

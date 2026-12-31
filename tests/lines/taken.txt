@@ -18,7 +18,7 @@ void (*f)(void); void g(void) { 0[f]; }
 int f(void) { return sizeof((enum T)0x1234); }
 void f(); void f(int); void f(); void f(a) long a; {}
 void f(void) { __builtin_va_list p; __builtin_va_start(p); }
-int __attribute__((vector_size(8), vector_size(8))) v;  //! the second one counts
+int __attribute__((vector_size(8), vector_size(8))) v;
 enum {};
 enum E {};
 struct { int a[10]; } bar(void); int b, c; void f(void) { __atomic_load(bar().a, &b, 2); }

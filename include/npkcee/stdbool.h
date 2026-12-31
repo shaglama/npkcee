@@ -1,6 +1,9 @@
 /* npkcee: boolean type and values. C17 7.18. */
 #ifndef __NPKCEE_STDBOOL_H
 #define __NPKCEE_STDBOOL_H
+#ifndef _STDBOOL_H
+#define _STDBOOL_H                 /* what GCC's has, and what some programs look for */
+#endif
 #if __STDC_VERSION__ < 202311L
 #define bool _Bool
 #define true 1

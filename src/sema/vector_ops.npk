@@ -86,7 +86,8 @@ func:fits_element = bool(Session->:s, ExprId:e, QT:to) never fails {
     }
     if (raw is_float(s, to)) {
         if (raw is_float(s, from)) { pass raw size_of(s, from) <= raw size_of(s, to); }
-        int64:digits = is (to.t.i == T_FLOAT.i) : 24i64 : (is (to.t.i == T_HALF.i) : 11i64 : (is (to.t.i == T_BRAIN.i) : 8i64 : 53i64));
+        TKind:k = raw kind_of(s, to);
+        int64:digits = is (k == TKind.Float) : 24i64 : (is (k == TKind.Half) : 11i64 : (is (k == TKind.Brain) : 8i64 : 53i64));
         pass raw bits_of(s, from) - (is (raw is_unsigned(s, from)) : 0i64 : 1i64) <= digits;
     }
     pass raw is_integer(s, from) && raw bits_of(s, from) <= raw bits_of(s, to);

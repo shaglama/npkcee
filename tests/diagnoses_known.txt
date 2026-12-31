@@ -1,20 +1,14 @@
 # mistakes that GCC and Clang see and npkcee doesn't
 20051207-3
-attr-mode-1
-attr-unavailable-2
-attr-unavailable-5
-floatn-errs
 noreturn-6
 pr17301-1
-pr29736
 pr40989
-pr82112
-pr87811-2
 pragma-message
 qual-return-3
 qual-return-7
 redecl-18
 # only a mistake when -pedantic-errors or -Werror asks for it, which npkcee mostly doesn't look at, or a wrong attribute
+gnu99-const-expr-4
 pr61861
 Werror-1
 Werror-10
@@ -22,11 +16,8 @@ Werror-4
 Wimplicit-function-declaration-c99-pedantic
 Wimplicit-int-2
 Wincompatible-pointer-types-1
-anon-struct-8
 atomic-invalid
 bitfld-21
-c11-anon-struct-3
-c11-noreturn-3
 c2x-attr-deprecated-2
 c2x-attr-deprecated-4
 c2x-attr-fallthrough-5
@@ -36,50 +27,25 @@ c2x-attr-maybe_unused-4
 c2x-attr-nodiscard-2
 c2x-attr-noreturn-2
 c2x-attr-syntax-5
-c2x-complit-8
 c2x-old-style-definition-2
-c90-array-lval-6
 c90-const-expr-10
 c90-const-expr-11
 c90-const-expr-8
 c90-idem-qual-3
 c90-return-1
-c90-static-1
-c99-arraydecl-3
 c99-const-expr-10
 c99-const-expr-8
-c99-func-4
 c99-impl-decl-1
 c99-impl-int-1
 c99-impl-int-2
-c99-intconst-2
-c99-left-shift-1
-c99-left-shift-2
 c99-return-1
-c99-static-1
-c99-tag-2
-comp-return-1
 decl-nospec-3
-diag-aka-2
 dollar
-dremf-type-compat-3
-gnu99-static-1
-inline-12
-inline-25
 inline-9
-lvalue-6
-lvalue-7
-old-style-prom-3
-pr30551-3
 pr30949
-pr62294
 pragma-diag-2
 simd-4
-union-cast-3
 visibility-13
-vla-18
-vla-20
-vla-25
 # Clang takes these too: options that npkcee and it don't have, -Werror, and mistakes that GCC alone looks for
 940510-1
 Walloc-size-larger-than-16
@@ -104,12 +70,8 @@ always_inline3
 anon-struct-14
 attr-section
 bconstp-4
-builtin-complex-err-2
 builtin-inf-1
-c90-array-lval-7
 c90-const-expr-1
-c90-func-1
-c99-left-shift-3
 concat2
 diag-sanity
 enum-mode-1
@@ -173,13 +135,9 @@ spellcheck-params
 spellcheck-params-2
 strict-flex-array-1
 # npkcee refuses these, and Clang doesn't
-O16384
 c2x-has-c-attribute-2
-c90-array-lval-2
-c90-array-lval-4
 c99-const-expr-13
 cwsc1
-noreturn-8
 pr100619
 pr104786
 pr105094
@@ -191,7 +149,6 @@ pr86928
 pr88568
 simd-7
 simd-8
-vla-21
 # npkcee's own answer is another one: it puts a pointer in a struct with the other storage order before the program starts, and says what C23 brought as an error
 sso-1
 fltconst-pedantic-dfp
@@ -226,12 +183,7 @@ builtin-return-1
 builtin-unreachable-1
 builtins-60
 c2x-nullptr-5
-c2x-qual-7
-c2x-stdatomic-1
-c2x-typeof-1
 c2x-utf8char-2
-cr-decimal-dig-1
-cr-decimal-dig-3
 delay-slot-1
 dll-10
 dll-11
@@ -243,7 +195,6 @@ dll-7
 dll-8
 dll-9
 fail_always_inline2
-fold-reassoc-3
 gcov-info-to-gcda
 gimplefe-1
 gimplefe-10
@@ -324,11 +275,9 @@ pr38338
 pr43564
 pr44290-1
 pr44290-2
-pr52355
 pr55702
 pr57104
 pr58805
-pr61240
 pr61817-1
 pr61817-2
 pr77587
@@ -359,7 +308,6 @@ reciprocal-math-2
 rounding-math-1
 rounding-math-2
 stack-usage-2
-stdint-width-1
 strlenopt-55
 strlenopt-81
 uninit-25-gimple
@@ -379,8 +327,6 @@ pr51990-2
 pr99122-1
 pr99122-2
 # _Float16, _Float32 and their like, __float128 with constants of its own, decimal numbers
-builtin-tgmath-2
-builtin-tgmath-3
 float128x-align
 float128x-typeof
 pr105250

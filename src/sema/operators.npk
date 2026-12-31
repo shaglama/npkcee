@@ -66,7 +66,10 @@ func:fold_integers = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:
                 pass NO_EXPR;
             }
             if (uns) { r = is (op == EOp.Div) : x / y : x % y; }
-            else if (sy == -1i128) { r = is (op == EOp.Div) : 0u128 -% x : 0u128; }
+            else if (sy == -1i128) {
+                r = is (op == EOp.Div) : 0u128 -% x : 0u128;
+                if (op == EOp.Rem && s.aside == 0i64 && raw extended(0u128 -% x, bits, false) == x && x != 0u128) { drop warn(s, loc, TYP + 12i64, `what this is left over from is too large for "&{raw type_text(s, ty)}"`); }
+            }
             else { r = (is (op == EOp.Div) : sx / sy : sx % sy) =>! uint128; }
         },
         (EOp.BitAnd) { r = x & y; },
@@ -135,6 +138,14 @@ func:fold_compared = ExprId(Session->:s, EOp:op, Compared:c, Loc:loc) never fail
     }
 };
 
+// C99 leaves open what a shift to the left gives for a number below 0, and for one that has a bit where the sign is, or further, after it.
+func:shifts_out = bool(Session->:s, ExprId:a, ExprId:b) never fails {
+    QT:ty = raw type_of(s, a);
+    if (s.opt.c89 || raw is_unsigned(s, ty)) { pass false; }
+    int128:x = s.exprs[a.i].v =>! int128;
+    pass x < 0i128 || ((raw extended(s.exprs[a.i].v << s.exprs[b.i].v, raw bits_of(s, ty), false) =>! int128) >> (s.exprs[b.i].v =>! int128)) != x;
+};
+
 // `a` op `b`, which are both of the type that the work is done in.
 pub func:made = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
     if ((raw is_big(s, a) || raw is_big(s, b)) && (raw is_big(s, a) || raw is_int(s, a)) && (raw is_big(s, b) || raw is_int(s, b))) {
@@ -143,6 +154,7 @@ pub func:made = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) 
     }
     if (raw is_int(s, a) && raw is_int(s, b)) {
         ExprId:c = raw fold_integers(s, op, a, b, raw type_of(s, a), loc);
+        if (op == EOp.Shl && c.i != 0i64 && raw shifts_out(s, a, b)) { s.liberties += 1i64; }
         if (c.i != 0i64) { pass raw loosened(s, c, raw is_loose(s, a) || raw is_loose(s, b)); }
     }
     // Where the rounding can be another when the program gets there, it's worked out there.
@@ -215,7 +227,7 @@ pub func:negative = ExprId(Session->:s, ExprId:a, Loc:loc) never fails {
     QT:ty = raw type_of(s, a);
     if (raw is_int(s, a) || raw is_big(s, a)) { pass raw made(s, EOp.Sub, raw int_expr(s, 0u128, ty, loc), a, ty, loc); }
     if (s.exprs[a.i].op == EOp.Flt && raw is_decimal(s, ty)) { pass raw dec_expr(s, raw dec_negated(raw dec_in(s, a)), ty, loc); }
-    if (s.exprs[a.i].op == EOp.Flt) { pass raw float_expr(s, raw negated(raw real_of(s, a)), ty, loc); }
+    if (s.exprs[a.i].op == EOp.Flt) { pass raw loosened(s, raw float_expr(s, raw negated(raw real_of(s, a)), ty, loc), true); }
     pass raw add_expr(s, raw node(EOp.Neg, ty, a, NO_EXPR, loc));
 };
 
@@ -237,6 +249,7 @@ pub func:plus = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
     if (raw is_bad_expr(s, a) || raw is_complex(s, raw type_of(s, a)) || raw is_vector(s, raw type_of(s, a))) { pass a; }
     if (!(raw is_number(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "+", a, loc); }
+    if (s.exprs[a.i].op == EOp.Flt) { pass raw loosened(s, a, true); }          // `(int)+1.0` isn't the cast of a constant
     ExprId:e = raw promoted(s, a);
     pass is (raw is_bit_field(s, e)) : raw add_expr(s, raw node(EOp.Cast, raw unqual(raw type_of(s, a)), a, NO_EXPR, loc)) : e;
 };
@@ -244,6 +257,7 @@ pub func:plus = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
 pub func:inverted = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
     if (raw is_bad_expr(s, a)) { pass a; }
+    if (raw is_complex(s, raw type_of(s, a))) { drop tell_extension(s, loc, TYP + 359i64, "only GNU C has `~` for a complex number, and gives its conjugate"); }
     if (raw is_complex(s, raw type_of(s, a))) { pass raw complex_negative(s, a, true, loc); }         // GNU's: its conjugate
     if (raw is_vector(s, raw type_of(s, a)) && raw is_integer(s, raw elem_of(s, raw type_of(s, a)))) { pass raw add_expr(s, raw node(EOp.BitNot, raw type_of(s, a), a, NO_EXPR, loc)); }
     if (!(raw is_integer(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "~", a, loc); }
@@ -308,7 +322,7 @@ pub func:indexed = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails 
         bool:was = s.decls[d].read;
         // The elements of an array in a struct can have the other storage order, which only this goes by: see sema/orders.npk.
         bool:swapped = (raw qualifiers_of(s, raw type_of(s, a)) & Q_SWAPPED) != 0i64;
-        p = is (swapped) : raw first_element(s, a, raw pointer_to(s, raw elem_of(s, raw type_of(s, a)))) : raw value_of(s, a);
+        p = is (swapped || s.opt.c89 && !s.exprs[a.i].lval) : raw first_element(s, a, raw pointer_to(s, raw elem_of(s, raw type_of(s, a)))) : raw value_of(s, a);
         s.decls[d].read = was;
     }
     ExprId:e = raw target(s, raw binary(s, EOp.Add, p, b, loc), loc);
@@ -334,6 +348,7 @@ pub func:address = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
         drop err(s, loc, TYP + 396i64, "a number in a struct with the other storage order has no address: a pointer to it wouldn't say how its bytes are stored");
         pass raw bad_expr(s, loc);
     }
+    if (raw is_void(s, e.ty) && e.op != EOp.Deref) { drop warn(s, loc, TYP + 429i64, "this is \"void\", so there's nothing at its address"); }
     drop doubt_address(s, e.ty, loc);
     // Neither has a part of what's in a register.
     ExprId:whole = x;
@@ -371,7 +386,7 @@ func:difference = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
     else if (e.n == 0i64) { e.n = 1i64; }
     else if (raw is_int(s, a) && raw is_int(s, b)) {
         int128:apart = ((s.exprs[a.i].v -% s.exprs[b.i].v) =>! int128) / (e.n => int128);
-        pass raw int_expr(s, apart =>! uint128, raw plain(raw t_diff(s)), loc);
+        pass raw loosened(s, raw int_expr(s, apart =>! uint128, raw plain(raw t_diff(s)), loc), true);
     }
     pass raw cast_to(s, raw add_expr(s, e), raw plain(raw t_diff(s)));
 };
@@ -392,7 +407,8 @@ func:pointers_compared = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc
         else if (raw is_complete(s, u) != raw is_complete(s, v) && !(raw is_void(s, u)) && !(raw is_void(s, v)) && op != EOp.Eq && op != EOp.Ne) {
             drop tell_newer(s, 11i64, loc, TYP + 359i64, "which of two pointers is larger, where only one points at something whose size is known,");
         }
-        if (!(raw same_target(s, u, v))) {
+        // Which of the two is larger can't be asked of a `void *` and another either.
+        if (!(raw same_target(s, u, v)) || op != EOp.Eq && op != EOp.Ne && raw is_void(s, u) != raw is_void(s, v)) {
             drop warn_as(s, loc, " compare-distinct-pointer-types ", TYP + 21i64, `these point at different types: "&{raw type_text(s, u)}" and "&{raw type_text(s, v)}"`);
         }
         b = raw cast_to(s, b, p);
@@ -495,6 +511,9 @@ func:doubt_shift = NIL(Session->:s, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fa
     if (!(raw is_int(s, b)) || s.opt.c89) { pass NIL; }
     int64:by = raw small_value(s, b);
     int64:bits = raw bits_of(s, ty);
+    // A one that comes to stand where the sign is.
+    bool:at_sign = by >= 0i64 && by < bits && bits <= 64i64 && v > 0i128 && (v << (by =>! int128)) >= (1i128 << ((bits - 1i64) =>! int128)) && (v << (by =>! int128)) < (1i128 << (bits =>! int128));
+    if (at_sign && raw is_asked(s, loc, " shift-overflow-2 ")) { pass raw warn_as(s, loc, " shift-overflow shift-sign-overflow ", TYP + 317i64, `this shifts a bit into the place for the sign of the "&{raw type_text(s, ty)}"`); }
     if (by < 0i64 || by >= bits || bits > 64i64 || v >= 0i128 && (v << (by =>! int128)) < (1i128 << (bits =>! int128)) || v < 0i128 && (0i128 - v) << (by =>! int128) <= (1i128 << ((bits - 1i64) =>! int128))) { pass NIL; }
     pass raw warn_as(s, loc, " shift-overflow ", TYP + 317i64, `this shifts bits out of the "&{raw type_text(s, ty)}"`);
 };
@@ -535,8 +554,8 @@ pub func:logical = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) neve
 };
 
 pub func:comma = ExprId(Session->:s, ExprId:x, ExprId:y, Loc:loc) never fails {
-    ExprId:a = is (raw is_record(s, raw type_of(s, x))) : x : raw unread_value(s, x);
-    ExprId:b = raw unread_value(s, y);
+    ExprId:a = is (raw is_record(s, raw type_of(s, x))) : x : raw idle_value(s, x);
+    ExprId:b = is (s.opt.c89) : raw idle_value(s, y) : raw unread_value(s, y);
     if (raw is_bad_expr(s, b)) { pass b; }
     if (s.opt.wishes.count > 0i64 || s.changes.count > 0i64) { drop doubt_left_of_comma(s, a, loc); }
     pass raw add_expr(s, raw node(EOp.Comma, raw type_of(s, b), a, b, loc));
@@ -567,10 +586,10 @@ func:pointer_choice = QT(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
         }
         int64:quals = (raw qualifiers(s, u) | raw qualifiers(s, v)) & ~Q_ALIGN;
         int64:all = (raw qualifiers_of(s, u) | raw qualifiers_of(s, v)) & ~Q_ALIGN;
-        if (raw is_void(s, u) || raw is_void(s, v)) {
+        if (raw is_any_target(s, u) || raw is_any_target(s, v)) {
             if (raw is_function(s, u) || raw is_function(s, v)) { drop tell_extension(s, loc, TYP + 359i64, "C has no type for either a function's address or another pointer"); }
             if ((all & ~quals) != 0i64) { drop warn_as(s, loc, LOST_BY_ARRAY, TYP + 3i64, `this goes &{raw both(s, is (raw is_void(s, u)) : q : p, is (raw is_void(s, u)) : p : q)}, which loses a qualifier`); }
-            pass raw pointer_to(s, QT{ t: T_VOID, q: quals });
+            pass raw pointer_to(s, QT{ t: T_VOID, q: quals & ~Q_ATOMIC });
         }
         if (raw is_array(s, u) && raw is_array(s, v) && raw qualifiers_of(s, u) != raw qualifiers_of(s, v)) { drop tell_newer(s, 23i64, loc, TYP + 359i64, "a pointer to an array of `const` things made from one to an array of others"); }
         if (raw same_target(s, u, v)) {
@@ -655,6 +674,13 @@ func:has_const = bool(Session->:s, QT:ty) never fails {
     pass false;
 };
 
+// Does it point into a string that's written in the program?
+func:is_text = bool(Session->:s, ExprId:p) never fails {
+    int64:i = p.i;
+    while (s.exprs[i].op == EOp.PtrAdd || s.exprs[i].op == EOp.Cast && raw is_pointer(s, s.exprs[i].ty) || s.exprs[i].op == EOp.AddrOf) unbounded { i = s.exprs[i].a.i; }        // each has another in it
+    pass s.exprs[i].op == EOp.Str;
+};
+
 // Can it be assigned to? Says so when it can't.
 func:can_change = bool(Session->:s, ExprId:a, Loc:loc) never fails {
     Expr:e = s.exprs[a.i];
@@ -666,6 +692,7 @@ func:can_change = bool(Session->:s, ExprId:a, Loc:loc) never fails {
         pass false;
     }
     if (e.op == EOp.Var) { s.decls[e.n].changed = true; }
+    if (e.op == EOp.Deref && raw is_text(s, e.a)) { drop warn(s, loc, TYP + 428i64, "this changes a string that's written in the program, which is in memory that can't be written to"); }
     if (raw has_const(s, e.ty)) { drop err(s, loc, TYP + 27i64, "this is const, so nothing can be assigned to it"); pass false; }
     pass true;
 };
@@ -816,6 +843,8 @@ pub func:member = ExprId(Session->:s, ExprId:x, SymId:name, bool:arrow, Loc:loc)
         drop err(s, loc, TYP + 1i64, `this is a "&{raw type_text(s, ty)}", and what's in one isn't known yet`);
         pass raw bad_expr(s, loc);
     }
+    // C17 6.5.2.3p5: that isn't done in one go with the rest of it.
+    if (raw has_q(ty, Q_ATOMIC)) { drop warn_as(s, loc, " atomic-access ", TYP + 423i64, "this is one member of an _Atomic struct or union, which can only be read and written whole"); }
     ExprId:m = raw find_member(s, of, name, loc);
     if (s.exprs[m.i].op == EOp.Member && s.members[s.exprs[m.i].n].shunned != 0i64) { drop shun_member(s, s.members[s.exprs[m.i].n], loc); }
     if (m.i == 0i64) {
@@ -846,14 +875,16 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
     QT:from = raw type_of(s, a);
     drop doubt_useless(s, from, ty, loc);
     if (raw is_void(s, ty)) { pass raw add_expr(s, raw node(EOp.Cast, ty, a, NO_EXPR, loc)); }
-    if (raw is_record(s, ty) && ty.t.i == from.t.i) { pass a; }        // GNU's
+    if (raw is_record(s, ty) && ty.t.i == from.t.i) { drop tell_extension(s, loc, SYN + 103i64, "only GNU C has a cast of a struct to what it is already"); pass a; }
     if (raw is_record(s, ty) && raw is_record(s, from) && raw compatible(s, raw unqual(ty), raw unqual(from))) { pass raw as_twin(s, a, ty); }
     if (raw is_record(s, ty) && s.records[(raw desc(s, ty)).rec.i].is_union) {
         // Also GNU's: a union with this in it.
         Record:r = s.records[(raw desc(s, ty)).rec.i];
         for (int64:i in 0i64...r.count) {
             QT:m = raw unqual(s.members[r.first + i].ty);
-            if (raw compatible(s, m, raw unqual(from))) { pass raw made_union(s, a, ty, m, loc); }
+            if (!(raw compatible(s, m, raw unqual(from)))) { continue; }
+            drop tell_extension(s, loc, SYN + 103i64, "only GNU C has a cast to a union");
+            pass raw made_union(s, a, ty, m, loc);
         }
     }
     if (raw is_vector(s, ty) || raw is_vector(s, from)) {
@@ -885,7 +916,7 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
         same_value.loc = loc;
         same_value.written = EOp.Cast;
         if (same_value.op == EOp.Int) { same_value.n = 0i64; }              // it's no enum's constant any more
-        same_value.loose = same_value.loose || raw is_pointer(s, ty);
+        same_value.loose = same_value.loose || raw is_pointer(s, ty) || same_value.op == EOp.Flt;
         pass raw add_expr(s, same_value);
     }
     pass e;

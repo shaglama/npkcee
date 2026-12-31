@@ -7,18 +7,18 @@ int fd0(x) _Atomic int x; { return x; }
 void fd1(int); void fd1(x) _Atomic int x; { } //~ error TYP-043
 _Atomic char s0[] = ""; //~ error TYP-125
 const char s1[] = "a"; volatile char s2[] = "b";
-_Atomic int *ap; int fe0(int *); void fe1(void) { fe0(ap); } //~ warning TYP-003
+_Atomic int *ap; int fe0(int *); void fe1(void) { fe0(ap); } //~ warning TYP-004
 extern int ex1; extern const int ex1; //~ error TYP-043
 extern int *ex2; extern const int *ex2; //~ error TYP-043
 const int ff(void); int ff(void);
-_Atomic int fg(void); int fg(void);
+_Atomic int fg(void); int fg(void); //~ error TYP-043
 int fh(void); const int fh(void) { return 0; }
 typeof(fh) fh; volatile int fi(void); int fi(void);
 static int nd1(void); int nd2(void) { return nd1(); } //~ warning TYP-363
 static int nd3(void); int nd4(void) { return sizeof(nd3()); }
 static int nd5(void);
-extern int va1[1 + ((long)(void *)0)];
-int va2[(int)1.5]; int va3 = sizeof(int[(int)(double)2.0]);
+extern int va1[1 + ((long)(void *)0)]; //~ warning TYP-427
+int va2[(int)1.5]; int va3 = sizeof(int[(int)(double)2.0]); //~ warning TYP-427
 static int va4[(long)&va3]; //~ error TYP-084
 struct m1 { struct { int a; }; int a; }; //~ error TYP-068
 struct m2 { int a; union { int b; struct { char a; }; }; }; //~ error TYP-066
@@ -54,8 +54,8 @@ void fq1(int n) { int a[n]; goto l; { int b[n]; l:; } } //~ error SYN-055
 int fr1(int n, int a[*]) { return 0; } //~ error SYN-023
 int fr2(int n, int a[*]);
 int fr3(int a[*][*]);
-int fr4[*]; //~ error TYP-084
-int (*fr5)[*]; //~ error TYP-084
+int fr4[*]; //~ error SYN-023
+int (*fr5)[*]; //~ error SYN-023
 int fr6(int (*)[*]);
 int ft1(void) { typedef int T; T: return 0; }
 int ft2(void) { int x = { }; return x; }

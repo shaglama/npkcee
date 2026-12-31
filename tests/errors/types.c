@@ -94,3 +94,5 @@ int words1[const 3];                                                        //~ 
 void words2(int (*b)[static 2]);                                            //~ error SYN-025
 int words3 = sizeof(int[restrict 2]);                                       //~ error SYN-025
 void asked(int n) { (void)_Generic(1, int[n]: 1, default: 2); }             //~ error TYP-115
+extern float half_f; extern _Float32 half_f; //~ error TYP-043
+extern _Float64 half_d; extern _Float32x half_d; //~ error TYP-043

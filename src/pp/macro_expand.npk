@@ -145,6 +145,15 @@ func:drop_call = NIL(Session->:s, int64:args, int64:out) never fails {
     pass NIL;
 };
 
+fixed string:EMPTY = " c90-c99-compat pedantic ";
+
+// Is parameter `n` anywhere in what the macro stands for?
+func:wants = bool(Session->:s, MacroId:m, int64:n) never fails {
+    Macro:x = s.macros[m.i];
+    for (int64:i in x.first...x.first + x.count) { if (s.macro_body[i].kind == Tok.MacroArg && s.macro_body[i].flags >> 8i64 == n) { pass true; } }
+    pass false;
+};
+
 // The arguments of a call, whose `(` has been read. They go in `args`, and what was
 // written in `pool`. False when it was wrong, which has been reported.
 func:collect = bool(Session->:s, MacroId:m, Token:name) never fails {
@@ -191,6 +200,12 @@ func:collect = bool(Session->:s, MacroId:m, Token:name) never fails {
         drop list_push(@s.args, Arg{ first: s.out.count, count: 0i64, absent: true, expanded: false, exp_first: 0i64, exp_count: 0i64 });
         given = params;
     }
+    if (raw is_asked(s, name.loc, EMPTY)) {
+        for (int64:i in args...s.args.count) {
+            if (s.args[i].count == 0i64 && !s.args[i].absent && raw wants(s, m, i - args)) { drop tell_newer(s, 9i64, name.loc, PP + 72i64, `an empty argument, such as number &{i - args + 1i64} of "&{raw name_of(s, name.sym)}" is,`); }
+        }
+    }
+    if (variadic && s.args[s.args.count - 1i64].absent && params > 1i64 && !s.macros[m.i].gnu_rest) { drop tell_newer(s, 23i64, name.loc, PP + 73i64, `a call with nothing for the "..." of "&{raw name_of(s, name.sym)}", not even a comma,`); }
     if (given != params) {
         string:many = is (params == 1i64) : "1 argument" : `&{params} arguments`;
         drop err(s, name.loc, PP + 13i64, `the macro "&{raw name_of(s, name.sym)}" takes &{many}, and this gives it &{given}`);

@@ -143,6 +143,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     v.inline_alone = v.only_inline;
     v.is_register = p.storage == Storage.Register;
     drop check_conflicts(s, a, @v);
+    if (v.visibility != Visibility.Unsaid && p.storage == Storage.Static) { drop warn(s, v.loc, TYP + 52i64, `"visibility" is about what other files see, and they don't see "&{raw name_of(s, v.name)}"`); }
     if (v.is_register && s.scope > 0i64 && v.link_name.i != 0i64 && !(raw is_register(raw register_called(s, v.link_name)))) {
         drop err(s, v.loc, TYP + 351i64, `there's no register "&{raw name_of(s, v.link_name)}" for "&{raw name_of(s, v.name)}"`);
         v.link_name = NO_SYM;
@@ -202,7 +203,7 @@ func:doubt_unknown = NIL(Session->:s, Spec->:p, Decl:v, DeclId:was) never fails 
     pass NIL;
 };
 
-fixed string:MAIN = " main all ";
+fixed string:MAIN = " main all pedantic ";
 
 func:doubt_main = NIL(Session->:s, Spec->:p, Decl:v, DOp:op) never fails {
     if (!(raw sym_reads(s, v.name, "main")) || s.opt.freestanding || !(raw is_asked(s, v.loc, MAIN))) { pass NIL; }
@@ -281,6 +282,12 @@ func:returns_twice = bool(Session->:s, SymId:name) never fails {
     pass raw sym_reads(s, name, "setjmp") || raw sym_reads(s, name, "_setjmp") || raw sym_reads(s, name, "sigsetjmp") || raw sym_reads(s, name, "__sigsetjmp") || raw sym_reads(s, name, "vfork") || raw sym_reads(s, name, "savectx") || raw sym_reads(s, name, "getcontext");
 };
 
+// `void abort(void);` says it all: everybody knows that one, and `exit`.
+func:never_returns = bool(Session->:s, Decl:v) never fails {
+    if (s.opt.no_builtin || v.linkage == Linkage.Internal || !(raw is_void(s, raw elem_of(s, v.ty)))) { pass false; }
+    pass raw sym_reads(s, v.name, "abort") || raw sym_reads(s, v.name, "exit") || raw sym_reads(s, v.name, "_exit") || raw sym_reads(s, v.name, "_Exit");
+};
+
 func:declare_function = DeclId(Session->:s, Spec->:p, Decl:given) never fails {
     Decl:v = given;
     if (p.storage == Storage.Static) {
@@ -289,6 +296,7 @@ func:declare_function = DeclId(Session->:s, Spec->:p, Decl:given) never fails {
     }
     if (p.storage == Storage.Auto || p.storage == Storage.Register || p.tls) { drop err(s, v.loc, SYN + 60i64, "that's no way to declare a function"); }
     if (raw returns_twice(s, v.name)) { v.returns_twice = true; }
+    if (raw never_returns(s, v)) { v.noreturn = true; }
     if (raw is_modified(s, v.ty)) {
         // A pointer to a function, or a parameter, can have such a type: C17 6.7.6.2p2.
         drop err(s, v.loc, TYP + 87i64, "a function can't return a type whose size depends on a variable");
@@ -319,10 +327,12 @@ func:static_initializer = NIL(Session->:s, DeclId:d, bool:is_constexpr, ExprId:r
     QT:ty = s.decls[d.i].ty;
     bool:rounds = s.rounds;
     s.rounds = false;                   // it's worked out before the program starts
+    int64:liberties = s.liberties;
     int64:first = relay values_for(s, @ty, ready, is_constexpr);
     s.rounds = rounds;
     s.decls[d.i].ty = ty;
     drop fill_static(s, d, first);
+    if (s.liberties != liberties) { drop tell_liberty(s, loc); s.liberties = liberties; }
     if ((s.decls[d.i].hints & HINT_DEVICE) != 0i64) { drop put_on_device(s, d.i); }
     if (is_constexpr) { drop settle(s, d, first, loc); }
     drop count_on(s, d, first);
@@ -399,9 +409,9 @@ func:value_for = ExprId(Session->:s, Spec->:p, Declared->:d) {
 func:declare_typedef = NIL(Session->:s, Decl:v) never fails {
     Decl:d = v;
     d.link_name = NO_SYM;
-    if (v.transparent && raw is_record(s, v.ty)) { s.records[(raw desc(s, v.ty)).rec.i].transparent = true; }
+    if (v.transparent && raw is_record(s, v.ty)) { drop make_transparent(s, (raw desc(s, v.ty)).rec, v.loc); }
     if (v.align > 0i64) { d.ty = raw aligned_as(s, v.ty, v.align); }
-    if (raw is_modified(s, v.ty) && s.scope == 0i64) { d.ty = raw plain(T_INT); }
+    if (raw is_modified(s, v.ty) && s.scope == 0i64) { drop err(s, v.loc, TYP + 84i64, "an array outside of any function has to have a constant length"); d.ty = raw plain(T_INT); }
     discard(raw declare_here(s, d));
     drop doubt_both(s, v.name, v.loc);
     if (raw is_record(s, v.ty) || (raw desc(s, v.ty)).kind == TKind.Enum) {
@@ -450,6 +460,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
         if (!has_value && raw is_array(s, v.ty) && !(raw is_complete(s, v.ty))) { drop err(s, v.loc, TYP + 142i64, `"&{raw name_of(s, v.name)}" is a "&{raw type_text(s, v.ty)}", whose size isn't known`); v.ty = raw plain(T_BAD); }
         DeclId:d = raw declare_here(s, v);
         drop list_push(@s.globals, d);
+        if (s.decls[s.fun.i].only_inline && !(raw has_q(raw innermost(s, v.ty), Q_CONST))) { drop list_push(@s.odd_uses, OddUse{ by: s.fun, name: v.name, its_own: true, loc: v.loc }); }
         if (s.opt.debug) {
             Stmt:st = BLANK_STMT;
             st.op = SOp.Local;
@@ -788,7 +799,7 @@ func:file_variable = NIL(Session->:s, Spec->:p, Decl:given, ExprId:ready) {
     v.lasting = true;
     s.no_string = v.no_string;
     v.is_constexpr = p.is_constexpr;
-    if (raw is_modified(s, v.ty)) { v.ty = raw plain(T_BAD); }
+    if (raw is_modified(s, v.ty)) { drop err(s, v.loc, TYP + 84i64, "an array outside of any function has to have a constant length"); v.ty = raw plain(T_BAD); }
     if (v.weakref && !has_value) { v.linkage = Linkage.External; v.is_extern = true; }
     else if (p.storage == Storage.Static || p.is_constexpr) { v.linkage = Linkage.Internal; }
     else if (p.storage != Storage.Extern) { v.linkage = Linkage.External; }
@@ -808,6 +819,9 @@ func:file_variable = NIL(Session->:s, Spec->:p, Decl:given, ExprId:ready) {
     DeclId:was = s.syms[v.name.i].shared;
     Decl:o = s.decls[was.i];
     DeclId:d = raw declare_shared(s, v);
+    // C23 6.9.3: with `thread_local` there's no declaring it once more. Before that, nobody minds.
+    if (defines && s.opt.std >= 23i64 && v.tls && was.i != 0i64 && (o.defined || o.tentative)) { drop err(s, v.loc, TYP + 41i64, `"&{raw name_of(s, v.name)}" is there already, and one that each thread has of its own can only be written once without "extern"`); }
+    if (raw sym_reads(s, v.name, "main") && v.linkage == Linkage.External && !s.opt.freestanding && raw is_asked(s, v.loc, MAIN)) { drop warn_as(s, v.loc, MAIN, TYP + 276i64, `"main" is what a program starts with, and this is a variable`); }
     if (!has_value) { drop doubt_again(s, v, o, was.i != 0i64); }
     if (!has_value && defines) { if (was.i != 0i64) { drop doubt_twice_there(s, v, o); } else { drop doubt_const(s, v); } }
     if (defines && v.linkage == Linkage.External) { drop doubt_unknown_variable(s, v, was.i != 0i64); }
@@ -925,6 +939,18 @@ func:not_as_said = bool(Session->:s, TypeDesc:d, DOp:op) never fails {
     pass false;
 };
 
+// `float f(float); float f(x) float x; { ... }`: written like this it takes a "double", if one goes by the letter.
+func:doubt_promoted = NIL(Session->:s, QT:was, DOp:op) never fails {
+    TypeDesc:d = raw desc(s, was);
+    if (d.kind != TKind.Function || d.proto != Proto.Fixed || d.count != op.count) { pass NIL; }
+    for (int64:i in 0i64...op.count) {
+        Decl:x = s.decls[s.pdecls[op.first + i].i];
+        if (raw compatible(s, raw unqual(raw as_parameter(s.params[d.first + i])), raw default_promoted(s, raw unqual(raw as_parameter(x.ty)))) || raw is_bad(x.ty)) { continue; }
+        drop tell_extension(s, x.loc, SYN + 103i64, `to C "&{raw name_of(s, x.name)}" is another type here than it was before: written the old way, it's passed as a "&{raw type_text(s, raw default_promoted(s, raw unqual(x.ty)))}"`);
+    }
+    pass NIL;
+};
+
 // The processor calls it, with a pointer to what it was doing and maybe the number of an error, and it goes back with an instruction of its own.
 func:check_interrupt = NIL(Session->:s, DeclId:f) never fails {
     Decl:d = s.decls[f.i];
@@ -962,6 +988,9 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     if (op.names_only && !open) { v.ty = s.decls[was.i].ty; }
     drop doubt_aggregate(s, raw elem_of(s, v.ty), v.loc, false);
     if (!inside) { drop doubt_unknown(s, p, v, was); drop doubt_main(s, p, v, op); if (p.storage != Storage.Static) { drop doubt_library(s, v); } }
+    if (op.names_only && was.i != 0i64) { drop doubt_promoted(s, s.decls[was.i].ty, op); }
+    if (!inside && raw sym_reads(s, v.name, "main") && !s.opt.freestanding && (p.is_inline || p.is_noreturn)) { drop warn(s, v.loc, TYP + 276i64, `"main" isn't called like others, so it can't be &{is (p.is_inline) : "\"inline\"" : "\"_Noreturn\""}`); }
+    if (!op.names_only && op.proto == Proto.Open && raw is_asked(s, v.loc, " old-style-definition ")) { drop warn_as(s, v.loc, " old-style-definition ", TYP + 278i64, `"()" is the old way to write that "&{raw name_of(s, v.name)}" takes nothing, and "(void)" the new one`); }
     if (op.names_only && op.count > 0i64 && raw is_asked(s, v.loc, " old-style-definition ")) { drop warn_as(s, v.loc, " old-style-definition ", TYP + 278i64, `the parameters of "&{raw name_of(s, v.name)}" are written the old way, so nothing is checked where it's called`); }
     if (was.i != 0i64) { drop doubt_lengths(s, s.decls[was.i], v); }
     s.with_body = true;
@@ -972,6 +1001,10 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
         drop err(s, v.loc, TYP + 150i64, `"&{raw name_of(s, v.name)}" has a body already`);
         drop note_first(s, f);
     }
+    // #pragma GCC optimize("O0"), unless an attribute says something else.
+    int64:its = s.syms[(raw intern(s, "optimize")).i].attribute;
+    bool:has_own = its > 0i64 && ((is (its > 63i64) : v.attrs_too >> (its - 64i64) : v.attrs >> (its - 1i64)) & 1i64) != 0i64;
+    if (s.speed == 1i64 && !has_own) { s.decls[f.i].hints = s.decls[f.i].hints | HINT_NO_OPT; }
     s.decls[f.i].by_gnu = s.decls[f.i].gnu_inline || s.opt.gnu_inline;
     s.decls[f.i].copy_only = p.is_inline && p.storage == Storage.Extern;
     s.decls[f.i].defined = true;

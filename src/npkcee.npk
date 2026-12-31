@@ -637,10 +637,12 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         }
         else if (raw a.eq("-Xlinker")) { w.for_linker = true; drop list_push(@w.link, relay next_word(argv, @i, a)); }
         else if (raw starts(a, "-O")) {
+            // `-O02` is `-O2`, and more than 3 is as much as there is.
+            a = raw plain_level(a);
             w.level = is (a.len == 2i64) : "1" : raw part(a, 2i64, a.len);
             if (raw w.level.eq("g")) { w.level = "1"; }
             w.fastest = raw w.level.eq("fast");
-            if (raw w.level.eq("fast") || a.len > 2i64 && a.ptr[2] >= 52u8 && a.ptr[2] <= 57u8) { w.level = "3"; }          // -O9 is as much as there is
+            if (raw w.level.eq("fast")) { w.level = "3"; }
             drop list_push(@w.core, move(a));
         }
         else if (raw a.eq("-I") || raw a.eq("-D") || raw a.eq("-U") || raw a.eq("-include") || raw a.eq("-imacros") || raw a.eq("-isystem") || raw a.eq("-iquote") || raw a.eq("-idirafter")) {
@@ -1082,6 +1084,16 @@ func:asked_for = NIL(Work->:w, bool:by_hand, List<string>->:words) never fails {
     if (w.debug.pressed.len > 0i64) { drop list_push(words, "--compress-debug-sections=" + w.debug.pressed); }
     drop add(words, @w.for_as);
     pass NIL;
+};
+
+// `-O` with a number after it, as `-O0` to `-O3`. Anything else stays what it is.
+func:plain_level = string(string:a) never fails {
+    int64:n = 0i64;
+    for (int64:i in 2i64...a.len) {
+        if (a.ptr[i] < 48u8 || a.ptr[i] > 57u8) { pass a + ""; }
+        n = is (n > 3i64) : n : n * 10i64 + (a.ptr[i] => int64) - 48i64;
+    }
+    pass is (a.len == 2i64) : a + "" : `-O&{is (n > 3i64) : 3i64 : n}`;
 };
 
 // llc on what opt has made, for assembly as `text` or an object file. What's `apart` is for an assembler: that reads what

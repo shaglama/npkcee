@@ -49,17 +49,17 @@ func:letters_for = string(string:name) never fails {
 };
 
 // Where a pointer points, as far from something as the text says.
-struct:Spot = { ExprId:from; bool:is_place; int64:offset; };
+pub struct:Pointed = { ExprId:from; bool:is_place; int64:offset; };
 
-func:spot_of = Spot(Session->:s, ExprId:e) never fails {
-    Spot:r = Spot{ from: e, is_place: false, offset: 0i64 };
+pub func:pointed_at = Pointed(Session->:s, ExprId:e) never fails {
+    Pointed:r = Pointed{ from: e, is_place: false, offset: 0i64 };
     while (true) unbounded {                    // the tree ends
         Expr:x = s.exprs[r.from.i];
         if (x.op == EOp.Cast && raw is_pointer(s, x.ty) && raw is_pointer(s, raw type_of(s, x.a))) { r.from = x.a; continue; }
         if (x.op == EOp.PtrAdd && x.c.i == 0i64 && raw is_int(s, x.b)) { r.offset = r.offset +% (s.exprs[x.b.i].v =>! int64) *% x.n; r.from = x.a; continue; }
         if (x.op != EOp.AddrOf) { pass r; }
         ExprId:at = x.a;
-        while (s.exprs[at.i].op == EOp.Member && !s.members[s.exprs[at.i].n].is_bits) unbounded { r.offset += s.members[s.exprs[at.i].n].offset; at = s.exprs[at.i].a; }
+        while (s.exprs[at.i].op == EOp.Member && !s.members[s.exprs[at.i].n].is_bits) unbounded { r.offset = r.offset +% s.members[s.exprs[at.i].n].offset; at = s.exprs[at.i].a; }
         if (s.exprs[at.i].op == EOp.Deref) { r.from = s.exprs[at.i].a; continue; }
         r.from = at;
         r.is_place = true;
@@ -77,10 +77,11 @@ func:known = int128(Session->:s, ExprId:e) never fails {
 func:check_overlap = NIL(Session->:s, string:name, Expr:call, string:letters) never fails {
     ExprId:to = s.elist[call.n];
     ExprId:from = s.elist[call.n + 1i64];
-    Spot:a = raw spot_of(s, to);
-    Spot:b = raw spot_of(s, from);
+    Pointed:a = raw pointed_at(s, to);
+    Pointed:b = raw pointed_at(s, from);
     if (a.is_place != b.is_place || s.exprs[a.from.i].op == EOp.Int || !(raw same_expression(s, a.from, b.from)) || !(raw is_asked(s, call.loc, OVERLAPS))) { pass NIL; }
-    int64:apart = is (a.offset > b.offset) : a.offset - b.offset : b.offset - a.offset;
+    int64:apart = is (a.offset > b.offset) : a.offset -% b.offset : b.offset -% a.offset;
+    if (apart < 0i64) { pass NIL; }                  // further apart than anything is
     int128:n = -1i128;
     if (letters.ptr[2i64] == 110u8) { n = raw known(s, s.elist[call.n + 2i64]); }
     int64:len = is (letters.ptr[1i64] != 114u8) : raw text_length(s, from) : -1i64;
@@ -95,7 +96,7 @@ func:check_overlap = NIL(Session->:s, string:name, Expr:call, string:letters) ne
 
 // Something the program calls `nonstring`: it needn't have a 0 at its end.
 pub func:is_no_text = bool(Session->:s, ExprId:e) never fails {
-    Spot:p = raw spot_of(s, e);
+    Pointed:p = raw pointed_at(s, e);
     if (!p.is_place) {
         Expr:x = s.exprs[p.from.i];
         pass x.op == EOp.Load && s.exprs[x.a.i].op == EOp.Var && s.decls[s.exprs[x.a.i].n].no_string;
@@ -107,6 +108,7 @@ pub func:is_no_text = bool(Session->:s, ExprId:e) never fails {
 func:endless = int64(Session->:s, ExprId:e) never fails {
     Fixed:at = raw fixed_value(s, e);
     if (!at.fine || at.base != Base.Decl || at.minus != 0i64 || !(raw is_complete(s, s.decls[at.n].ty))) { pass -1i64; }
+    if (at.add < 0i64) { pass -1i64; }
     int64:left = raw size_of(s, s.decls[at.n].ty) - at.add;
     if (left <= 0i64 || left > 1048576i64) { pass -1i64; }
     for (int64:i in 0i64...left) { if ((raw letter(s, at, i)) <= 0i64) { pass -1i64; } }
@@ -187,6 +189,7 @@ pub func:check_library = bool(Session->:s, Decl:d, Expr:call) never fails {
     if (count > 0i64 && letters.ptr[count - 1i64] == 126u8) { count -= 1i64; }
     if (count == 0i64 || call.count < count) { pass false; }
     int128:n = -1i128;
+    bool:built_in = s.exprs[call.a.i].op == EOp.AddrOf && s.exprs[s.exprs[call.a.i].a.i].count == 1i64;             // by its __builtin_ name, it isn't what a header says
     bool:has_length = false;
     for (int64:i in 0i64...count) { if (letters.ptr[i] == 110u8) { has_length = true; n = raw known(s, s.elist[call.n + i]); } }
     // What's written with a length has its own message.
@@ -197,7 +200,7 @@ pub func:check_library = bool(Session->:s, Decl:d, Expr:call) never fails {
         ExprId:e = s.elist[call.n + i];
         if (c == 46u8 || c == 110u8 || !(raw is_pointer(s, raw type_of(s, e)))) { continue; }
         bool:always = c == 115u8 || c == 116u8 || c == 97u8;
-        if ((always || n > 0i128) && raw is_null_here(s, e)) {
+        if ((always || n > 0i128 || !built_in && i < 62i64 && (d.nonnull & (1i64 << i)) != 0i64) && raw is_null_here(s, e)) {
             drop warn_as(s, call.loc, NULLS, TYP + 267i64, `argument &{i + 1i64} is a null pointer, and "&{name}" needs something there`);
             continue;
         }
@@ -222,6 +225,14 @@ func:room_numbers = Promised(Session->:s, Decl:d) never fails {
     if (raw sym_reads(s, d.name, "calloc")) { r.n = 1i64; r.m = 2i64; }
     if (raw sym_reads(s, d.name, "realloc") || raw sym_reads(s, d.name, "aligned_alloc")) { r.n = 2i64; }
     pass r;
+};
+
+// Is it malloc, or one like it, whose result somebody has to give back?
+pub func:makes_room = bool(Session->:s, Decl:d) never fails {
+    if (s.opt.no_builtin || d.linkage != Linkage.External) { pass false; }
+    string[6]:all = [ "malloc", "calloc", "realloc", "aligned_alloc", "strdup", "strndup" ];
+    for (int64:i in 0i64...6i64) { if (raw sym_reads(s, d.name, all[i])) { pass true; } }
+    pass false;
 };
 
 fixed string:MUCH = " alloc-size-larger-than ";

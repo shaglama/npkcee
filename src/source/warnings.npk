@@ -194,9 +194,14 @@ pub func:is_asked = bool(Session->:s, Loc:loc, string:names) never fails {
 
 // What GCC calls a warning with these names, and Clang if GCC has none: the first of them, for a message to show.
 pub func:first_name = string(string:names) never fails {
-    // One that an option about older compilers can take away is still about what C has.
-    if (raw is_of_pedants(names) && raw found_in(names, "pedantic") > 1i64 && raw found_in(names, "extra") < 0i64) { pass "pedantic"; }
-    for (int64:i in 1i64...names.len) { if (names.ptr[i] == 32u8) { pass (string_slice(names, 1i64, i) ?| "") + ""; } }
+    int64:from = 1i64;
+    for (int64:i in 1i64...names.len) {
+        if (names.ptr[i] != 32u8) { continue; }
+        string:one = (string_slice(names, from, i) ?| "") + "";
+        // One that an option about older compilers can take away is still about what C has.
+        if (!(one.len > 7i64 && raw (string_slice(one, one.len - 7i64, one.len) ?| "").eq("-compat") && raw found_in(names, "pedantic") > from)) { pass one; }
+        from = i + 1i64;
+    }
     pass "";
 };
 

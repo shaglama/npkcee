@@ -192,6 +192,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         drop list_push(@args, p);
     }
     int64:chain = is (n != 0i64) : raw chain_for(s, n) : 0i64;
+    if (chain == 0i64 && x.c.i != 0i64) { chain = raw value(s, x.c); }           // __builtin_call_with_static_chain
     if (chain != 0i64) { drop list_push(@args, raw chain_pass(chain)); }
     int64:before = args.count;
     Left:left = raw all_registers(s, fty, back.way == Way.Memory);

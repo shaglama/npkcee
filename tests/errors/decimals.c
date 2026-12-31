@@ -27,4 +27,4 @@ double f(_Bool q) {
 }
 typedef _Decimal64 v __attribute__((vector_size(16))); //~ error TYP-168
 _Decimal128 g(_Decimal32 x) { return x; } int h(int, ...); void k(void) { h(1, 1.5df, d); g(1.5); }
-struct { _Decimal64 x : 3; } s; enum { E = (int) 2.5dd }; _Static_assert(1.5dd > 1.4dd, ""); int arr[1.5dd > 1.4dd ? 1 : -1]; //~ error TYP-063
+struct { _Decimal64 x : 3; } s; enum { E = (int) 2.5dd }; _Static_assert(1.5dd > 1.4dd, ""); int arr[1.5dd > 1.4dd ? 1 : -1]; //~ error TYP-063 warning TYP-427

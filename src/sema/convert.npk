@@ -374,6 +374,11 @@ pub func:mark_read = NIL(Session->:s, ExprId:e) never fails {
 };
 
 // What a statement comes to, or the left side of a comma: `x = 1` alone doesn't read x.
+// The same for what nobody wants the value of. To C90 an array that's only a value has none that's a pointer, and here that does no harm.
+pub func:idle_value = ExprId(Session->:s, ExprId:e) never fails {
+    pass is (raw is_array(s, s.exprs[e.i].ty) && !s.exprs[e.i].lval) : e : raw unread_value(s, e);
+};
+
 pub func:unread_value = ExprId(Session->:s, ExprId:e) never fails {
     pass is (s.exprs[e.i].op == EOp.Assign || s.exprs[e.i].op == EOp.Comma) : e : raw value_of(s, e);
 };
@@ -393,7 +398,10 @@ pub func:value_of = ExprId(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (x.lval || x.op == EOp.Assign || x.op == EOp.Comma) { drop mark_read(s, e); }
     pick (raw kind_of(s, x.ty)) {
-        (TKind.Array) { pass raw first_element(s, e, raw first_of(s, x.ty, x.loc)); },
+        (TKind.Array) {
+            if (s.opt.c89 && !x.lval) { drop err(s, x.loc, TYP + 430i64, "to C90 an array that's only a value, such as one in what a function returns, is no pointer to its first element"); }
+            pass raw first_element(s, e, raw first_of(s, x.ty, x.loc));
+        },
         (TKind.Function) { pass raw address_as(s, e, raw pointer_to(s, x.ty), x.loc); },
         (*) { }
     }
@@ -466,10 +474,17 @@ pub func:unsigned_of = TypeId(TKind:k) pure never fails {
 };
 
 // Of two floating types, or one and a whole number's: is the first the one with more in it? A `long double` that's no larger than a `double` still wins.
-func:wins = bool(Session->:s, QT:p, QT:q) never fails {
+pub func:wins = bool(Session->:s, QT:p, QT:q) never fails {
     int64:x = raw float_rank(raw kind_of(s, p));
     int64:y = raw float_rank(raw kind_of(s, q));
-    pass x > y || x == y && q.t.i != T_LDOUBLE.i;
+    pass x > y || x == y && raw standing(p.t) >= raw standing(q.t);
+};
+
+// Among those with the same numbers _Float64 and its like come first, then `long double`, and _Float32x and its like last.
+func:standing = int64(TypeId:t) pure never fails {
+    if (t.i == T_F32.i || t.i == T_F64.i || t.i == T_QUAD.i || t.i == T_DEC128.i) { pass 3i64; }
+    if (t.i == T_F32X.i || t.i == T_F64X.i) { pass 0i64; }
+    pass is (t.i == T_LDOUBLE.i) : 2i64 : 1i64;
 };
 
 func:is_binary = bool(Session->:s, QT:ty) never fails { pass raw is_complex(s, ty) || raw is_float(s, ty) && !(raw is_decimal(s, ty)); };
@@ -564,7 +579,7 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
             }
             if (raw is_array(s, p) && raw is_array(s, q) && raw qualifiers_of(s, p) != raw qualifiers_of(s, q)) { drop tell_newer(s, 23i64, x.loc, TYP + 359i64, "a pointer to an array of `const` things made from one to an array of others"); }
             if (raw is_function(s, p) && raw is_void(s, q) || raw is_void(s, p) && raw is_function(s, q)) { drop tell_extension(s, x.loc, TYP + 359i64, `&{what} goes &{raw both(s, x.ty, to)}, and C doesn't let a function's address be another pointer`); }
-            if ((raw qualifiers_of(s, q) & ~(raw qualifiers_of(s, p)) & ~Q_ALIGN) != 0i64 && !(raw is_function(s, q)) && !(raw is_array(s, q) && !(raw same_target(s, p, q)))) {
+            if ((raw qualifiers_of(s, q) & ~(raw qualifiers_of(s, p)) & ~Q_ALIGN & ~Q_ATOMIC) != 0i64 && !(raw is_function(s, q)) && !(raw is_array(s, q) && !(raw same_target(s, p, q)))) {
                 drop warn_as(s, x.loc, is (raw is_array(s, q)) : LOST_BY_ARRAY + "" : raw names_of(TYP + 3i64), TYP + 3i64, `&{what} goes &{raw both(s, x.ty, to)}, which loses a qualifier`);
             }
             else if (!(raw same_target(s, p, q)) && !(raw differ_in_sign(s, p, q))) {
@@ -588,14 +603,19 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
     pass raw bad_expr(s, x.loc);
 };
 
+// `_Atomic` isn't a qualifier here: a pointer to an `_Atomic int` is as far from one to an `int` as from one to a `float`.
+pub func:is_any_target = bool(Session->:s, QT:t) never fails { pass raw is_void(s, t) && !(raw has_q(t, Q_ATOMIC)); };
+
 // Can one point at both of these, whatever their qualifiers are?
 pub func:same_target = bool(Session->:s, QT:p, QT:q) never fails {
-    pass raw is_void(s, p) || raw is_void(s, q) || raw compatible(s, raw without(s, p), raw without(s, q));
+    if (raw is_any_target(s, p) || raw is_any_target(s, q)) { pass true; }
+    pass raw has_q(p, Q_ATOMIC) == raw has_q(q, Q_ATOMIC) && raw compatible(s, raw without(s, p), raw without(s, q));
 };
 
 // `char *` and `unsigned char *`, say: compilers only speak of these when they're asked to.
 func:differ_in_sign = bool(Session->:s, QT:a, QT:b) never fails {
     int64:k = raw without_sign(raw kind_of(s, a));
+    if (raw has_q(a, Q_ATOMIC) != raw has_q(b, Q_ATOMIC)) { pass false; }
     pass k > 0i64 && k == raw without_sign(raw kind_of(s, b)) && (k < 7i64 || raw bits_of(s, a) == raw bits_of(s, b));
 };
 
@@ -616,7 +636,7 @@ func:without_sign = int64(TKind:k) never fails {
 // What an argument becomes when no parameter says what it should be.
 pub func:argument_promoted = ExprId(Session->:s, ExprId:e) never fails {
     QT:ty = s.exprs[e.i].ty;
-    if (raw kind_of(s, ty) == TKind.Float) { pass raw cast_to(s, e, raw plain(T_DOUBLE)); }
+    if (ty.t.i == T_FLOAT.i) { pass raw cast_to(s, e, raw plain(T_DOUBLE)); }                   // and _Float32 goes as it is
     if (raw is_integer(s, ty)) { pass raw promoted(s, e); }
     pass e;
 };
