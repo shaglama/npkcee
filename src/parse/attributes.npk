@@ -46,13 +46,16 @@ pub struct:Attrs = {
     bool:anywhere;      // `may_alias`
     int64:order;        // scalar_storage_order: 1 for "little-endian" and 2 for "big-endian", or 0
     int64:calls;        // how the function is called: 1 more than its type has, so 1 for `sysv_abi` and `cdecl`, and 2 for `ms_abi`; or 0
+    SymId:standard;     // the first of C23's own that's here
+    bool:functions_only; // C23's `noreturn` is here, which has nothing to say of a pointer to a function, as GNU's has
+    bool:of_type;       // those that are read now stand where a type's do, and C23's own say nothing of one
     SymId:counted;      // counted_by(NAME)
     Loc:counted_at;
     Loc:loc;
 };
 
 pub func:no_attrs = Attrs() never fails {
-    pass Attrs{ mode_floats: false, d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, anywhere: false, order: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
+    pass Attrs{ functions_only: false, standard: NO_SYM, of_type: false, mode_floats: false, d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, anywhere: false, order: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, loc: NO_LOC };
 };
 
 // The sorts of things that attributes are given to, in the order of the bits in the table.
@@ -86,6 +89,8 @@ func:order_of = int64(Sort:sort) never fails {
 
 // Tells of the attributes that have nothing to say of a thing of this sort, and of those that it can't have.
 pub func:check_places = NIL(Session->:s, Attrs->:a, Sort:sort, Loc:loc) never fails {
+    if (sort == Sort.Label && a.d.deprecated) { drop warn(s, loc, TYP + 52i64, "the attribute \"deprecated\" says nothing of a label, and does nothing here"); }
+    if (a.functions_only && raw order_of(sort) >= 13i64 && sort != Sort.Label) { drop warn(s, loc, TYP + 52i64, "C's \"noreturn\" is for functions, and this points at one. [[gnu::noreturn]] can say it of what it points at"); }
     if (a.d.attrs == 0i64 && a.d.attrs_too == 0i64) { pass NIL; }
     int64:here = 1i64 << raw order_of(sort);
     for (int64:i in 0i64...ATTRIBUTES) {
@@ -93,6 +98,24 @@ pub func:check_places = NIL(Session->:s, Attrs->:a, Sort:sort, Loc:loc) never fa
         if ((WRONG[i] & here) != 0i64) { drop err(s, loc, TYP + 52i64, `&{raw called_so(sort)} can't have the attribute "&{CALLED[i]}"`); }
         else if ((USELESS[i] & here) != 0i64) { drop warn(s, loc, TYP + 52i64, `the attribute "&{CALLED[i]}" says nothing of &{raw called_so(sort)}, and does nothing here`); }
     }
+    pass NIL;
+};
+
+// Those in front of a statement, or of a label that isn't followed by one of its own. `falls` is whether it's a `;`, and `returns` whether it's a `return`.
+pub func:check_statement = NIL(Session->:s, Attrs->:a, bool:falls, bool:returns, Loc:loc) never fails {
+    string:which = "";
+    if (a.d.deprecated) { which = "deprecated"; }
+    if (a.d.unavailable) { which = "unavailable"; }
+    if (a.d.unused) { which = "unused"; }
+    if (a.falls && !falls) { which = "fallthrough"; }
+    if (a.assumed.i != 0i64 && !falls) { which = "assume"; }
+    if (a.tail && !returns) { which = "musttail"; }
+    for (int64:i in 0i64...ATTRIBUTES) {
+        if (((is (i < 63i64) : a.d.attrs >> i : a.d.attrs_too >> (i - 63i64)) & 1i64) == 0i64) { continue; }
+        if (!(raw CALLED[i].eq("fallthrough")) && !(raw CALLED[i].eq("assume")) && !(raw CALLED[i].eq("musttail"))) { which = CALLED[i] + ""; }
+    }
+    if (a.standard.i != 0i64 && which.len > 0i64) { which = raw name_of(s, a.standard) + ""; }
+    if (which.len > 0i64) { drop warn(s, loc, TYP + 52i64, `the attribute "&{which}" says nothing of a statement, and does nothing here`); }
     pass NIL;
 };
 
@@ -119,6 +142,7 @@ pub func:check_conflicts = NIL(Session->:s, Attrs->:a, Decl->:v) never fails {
         if (v.gnu_inline && !v.is_inline) { drop warn(s, v.loc, TYP + 52i64, `"gnu_inline" is about functions that are inline, and "&{raw name_of(s, v.name)}" isn't`); }
     }
     if (v.kind == DKind.Var && v.tls_model != 0i64 && !v.tls) { drop warn(s, v.loc, TYP + 52i64, `"tls_model" is for a variable that each thread has of its own, and "&{raw name_of(s, v.name)}" isn't one`); }
+    if (v.kind == DKind.Var && v.used && v.is_extern && s.scope == 0i64) { drop warn(s, v.loc, TYP + 52i64, `"used" is for what's in this file, and "&{raw name_of(s, v.name)}" is said to be in another`); }
     if (v.kind == DKind.Var && v.no_string) {
         QT:t = raw innermost(s, v.ty);
         while (raw is_pointer(s, t)) unbounded { t = raw innermost(s, raw elem_of(s, t)); }         // a type has only so many levels
@@ -239,7 +263,9 @@ func:without_checks = NIL(Session->:s, Attrs->:a, Token:name) {
         for (int64:i in 0i64..one.len) {                // GCC has them with commas in one string too
             if (i < one.len && one.ptr[i] != 44u8) { continue; }
             string:word = (string_slice(one, start, i) ?| "") + "";
-            a.d.unchecked = a.d.unchecked | (is (raw word.eq("coverage")) : SAN_COVERAGE : raw sanitizer(word));
+            int64:checks = is (raw word.eq("coverage")) : SAN_COVERAGE : raw sanitizer(word);
+            if (checks == 0i64) { drop warn(s, name.loc, TYP + 52i64, `npkcee has no checks called "&{word}", so there's nothing to leave out`); }
+            a.d.unchecked = a.d.unchecked | checks;
             start = i + 1i64;
         }
         if (!(raw accept(s, Tok.Comma))) { break; }
@@ -256,18 +282,28 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
         if (raw at(s, Tok.LParen)) { drop advance(s); drop skip_brackets(s); }
         pass NIL;
     }
+    bool:of_c = standard && w != Word.Plain;
+    if (of_c && raw at(s, Tok.LParen) && (raw peek(s)).kind == Tok.RParen && w != Word.Plain) { drop err(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" can't have brackets with nothing in them`); }
+    if (of_c && a.of_type && w != Word.KnownAttribute) {
+        drop warn(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" stands where it's about a type, and does nothing there: it's for the start of a declaration, or after the name`);
+        if (raw at(s, Tok.LParen)) { drop advance(s); drop skip_brackets(s); }
+        pass NIL;
+    }
     int64:which = s.syms[name.sym.i].attribute;
+    if (of_c && a.standard.i == 0i64) { a.standard = name.sym; }
+    if (of_c && w == Word.Fallthrough && a.falls) { drop warn(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" is here twice`); }
     if (which > 63i64) { a.d.attrs_too = a.d.attrs_too | (1i64 << (which - 64i64)); } else if (which > 0i64) { a.d.attrs = a.d.attrs | (1i64 << (which - 1i64)); }
     pick (w) {
         (Word.Packed) { a.packed = true; },
         (Word.Aligned) {
             Loc:loc = s.tok.loc;
             int64:v = relay number_argument(s, 16i64);
+            if (v == 0i64) { drop warn(s, loc, TYP + 52i64, "an alignment of 0 is none, so this does nothing"); }
             v = raw check_align(s, v, loc);
             if (v > a.d.align) { a.d.align = v; }
             pass NIL;
         },
-        (Word.Noreturn) { a.d.noreturn = true; },
+        (Word.Noreturn) { a.d.noreturn = true; a.functions_only = a.functions_only || of_c; },
         (Word.Unused, Word.MaybeUnused) { a.d.unused = true; },
         (Word.Used) { a.d.used = true; },
         (Word.Section) { a.d.section = relay string_argument(s); pass NIL; },
@@ -403,6 +439,7 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
         },
         (Word.VectorSize) {
             a.loc = s.tok.loc;
+            if (a.vector != 0i64) { drop err(s, a.loc, TYP + 168i64, "there's no vector of vectors"); }
             a.vector = relay number_argument(s, 16i64);
             if (a.vector == 0i64) { a.vector = -1i64; }          // which is no more a size
             pass NIL;
@@ -564,6 +601,15 @@ pub func:attributes = NIL(Session->:s, Attrs->:a) {
     pass NIL;
 };
 
+// Those of a type, such as in `int [[gnu::aligned(8)]] x;` and `void f(void) [[unsequenced]];`.
+pub func:type_attributes = NIL(Session->:s, Attrs->:a) {
+    a.of_type = true;
+    Result<NIL>:r = attributes(s, a);
+    a.of_type = false;
+    if (r.is_error) { fail Syntax; }
+    pass NIL;
+};
+
 // `__asm__("name")` after a declarator: what the linker calls it.
 pub func:asm_name = NIL(Session->:s, Attrs->:a) {
     if (!(raw at(s, Tok.KwAsm))) { pass NIL; }
@@ -621,6 +667,8 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     if (from.d.ctor != 0i64) { to.d.ctor = from.d.ctor; }
     if (from.d.dtor != 0i64) { to.d.dtor = from.d.dtor; }
     if (from.d.visibility != Visibility.Unsaid) { to.d.visibility = from.d.visibility; }
+    if (to.standard.i == 0i64) { to.standard = from.standard; }
+    to.functions_only = to.functions_only || from.functions_only;
     to.packed = to.packed || from.packed;
     to.transparent = to.transparent || from.transparent;
     if (from.mode != 0i64) { to.mode = from.mode; }

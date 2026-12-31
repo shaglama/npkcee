@@ -247,8 +247,8 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         drop tell_of_clobbered(s, f, @trail);
     }
     drop tell_of_strays(s);
+    if (s.decls[f.i].noreturn || raw asks_of_ways(s)) { drop tell_of_end(s, f, off, s.cir.here); }
     if (raw asks_of_ways(s)) {
-        drop tell_of_end(s, f, off, s.cir.here);
         drop tell_of_falls(s);
         drop tell_of_no_value(s);
         drop tell_of_endless(s, f);

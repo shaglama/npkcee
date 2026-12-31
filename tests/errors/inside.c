@@ -3,7 +3,7 @@
 int f12(int n) { int unused(void) { return 1; } return n; } //~ warning SYN-061 TYP-230
 int apply(int (*f)(int));
 int f13(int n) { int g(int x) { return x + n; } return apply(g); } //~ warning SYN-061 TYP-348
-int f1(void) { __label__ l; int g(void) { l: goto l; } l: return g(); } //~ warning SYN-061 error SYN-053
+int f1(void) { __label__ l; int g(void) { l: goto l; } l: return g(); } //~ warning SYN-103 SYN-061 error SYN-053
 int f2(void) { int g(int x) { return x; } int g(int y) { return y; } return g(1); } //~ warning SYN-061 SYN-061 error TYP-150
 int f3(void) { auto int g(int); return 1; } //~ warning SYN-060 error TYP-346
 int f4(void) { auto int g(int); long g(int x) { return x; } return g(1); } //~ warning SYN-060 SYN-061 error TYP-043

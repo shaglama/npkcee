@@ -66,7 +66,7 @@ pub func:check_stated = NIL(Session->:s, Spec->:p, QT:ty, Loc:loc) never fails {
     if (p.stated != 0i64 && (raw is_function(s, ty) || p.storage == Storage.Typedef || p.storage == Storage.Register)) {
         pass raw err(s, loc, TYP + 55i64, "_Alignas is for variables and members, and not for this");
     }
-    if (p.stated == 0i64 || raw is_bad(ty) || !(raw is_complete(s, raw innermost(s, ty))) || p.stated >= raw align_of(s, ty)) { pass NIL; }
+    if (p.stated <= 0i64 || raw is_bad(ty) || !(raw is_complete(s, raw innermost(s, ty))) || p.stated >= raw align_of(s, ty)) { pass NIL; }
     pass raw err(s, loc, TYP + 54i64, `a "&{raw type_text(s, ty)}" is aligned to &{raw align_of(s, ty)} bytes, and _Alignas can't make that less`);
 };
 
@@ -102,6 +102,7 @@ func:check_member = NIL(Session->:s, Field->:f, bool:is_last) never fails {
         drop err(s, f.loc, TYP + 60i64, "a function can't be a member, though a pointer to one can");
         f.m.ty = raw plain(T_BAD);
     }
+    else if (raw is_modified(s, ty) && s.scope == 0i64) { drop err(s, f.loc, TYP + 84i64, "a member outside of any function has to have a type with constant lengths"); f.m.ty = raw plain(T_BAD); }
     else if (raw is_modified(s, ty)) {
         if (raw is_asked(s, f.loc, " pedantic ")) { drop warn_as(s, f.loc, " pedantic ", TYP + 61i64, "only GNU C lets a member's type have a length that isn't constant"); }
     }
@@ -197,7 +198,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
             asked: 0i64, packed: false, loc: d.loc };
         if (raw accept(s, Tok.Colon)) {
             relay bit_width(s, @f, p.at.d.says_signed);
-            if (p.stated > 0i64) { drop err(s, d.loc, TYP + 55i64, "_Alignas is for variables and members, and not for a bit-field"); }
+            if (p.stated != 0i64) { drop err(s, d.loc, TYP + 55i64, "_Alignas is for variables and members, and not for a bit-field"); }
         }
         relay attributes(s, @a);
         int64:lanes = a.vector;
@@ -212,6 +213,9 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         drop tell_shunned(s, @p, a.d);
         drop check_stated(s, @p, d.ty, d.loc);
         f.packed = a.packed;
+        if (f.packed && !f.m.is_bits && raw is_complete(s, d.ty) && raw align_of(s, d.ty) == 1i64) {
+            drop warn(s, d.loc, TYP + 52i64, `a "&{raw type_text(s, d.ty)}" can be anywhere, so "packed" changes nothing here`);
+        }
         drop check_member(s, @f, false);
         drop check_promises(s, @a, f.m.ty, d.name);
         if (a.mode != 0i64) { drop check_mode(s, @a, f.m.ty, d.loc); f.m.ty = raw of_mode(s, f.m.ty, a.mode); }
@@ -304,7 +308,7 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     s.records[r.i].swapped = is (a.order != 0i64) : a.order == 2i64 : swapped;
     drop turn_members(s, r);
     s.records[r.i].squeezed = pack > 0i64;
-    s.records[r.i].transparent = a.transparent;
+    if (a.transparent) { drop make_transparent(s, r, s.records[r.i].loc); }
     drop check_counts(s, r);
     s.records[r.i].shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
     s.records[r.i].advice = a.d.advice;
@@ -338,6 +342,7 @@ func:record_specifier = QT(Session->:s, Attrs->:_~outer) {
     Attrs:a = raw no_attrs();
     relay attributes(s, @a);
     Loc:loc = s.tok.loc;
+    if (a.mode != 0i64) { drop err(s, loc, TYP + 51i64, "a mode is for numbers, and not for a struct or union"); }
     SymId:tag = NO_SYM;
     if (raw at(s, Tok.Ident)) { tag = s.tok.sym; drop advance(s); }
     bool:has_body = raw at(s, Tok.LBrace);
@@ -394,15 +399,17 @@ func:enum_specifier = QT(Session->:s) {
         }
     }
     bool:has_body = raw at(s, Tok.LBrace);
+    if (stated.t.i != 0i64 && !has_body && !(raw at(s, Tok.Semi))) { drop err(s, loc, TYP + 74i64, "what an enum is stored as can be said with its constants, or in a declaration of nothing but the enum"); }
     if (!has_body && tag.i == 0i64) { relay wrong(s, 5i64, `there should be a tag or "{" here, and not "&{raw spelling(s, s.tok)}"`); }
     int64:had = s.records.count;
     RecordId:r = raw tagged(s, tag, false, true, has_body || stated.t.i != 0i64 && raw at(s, Tok.Semi), loc);
     int64:t = s.records[r.i].ty.i;
-    if (r.i < had && s.records[r.i].complete == s.types[t].complete && stated.t.i != 0i64 && !(s.types[t].complete && raw same(s.types[t].elem, stated))
-        || r.i < had && has_body && stated.t.i == 0i64 && s.types[t].complete && !s.records[r.i].complete) {
+    bool:known = r.i < had && s.types[t].complete;
+    if (r.i < had && stated.t.i != 0i64 && !(s.records[r.i].stated && raw same(s.types[t].elem, stated)) || known && has_body && stated.t.i == 0i64 && s.records[r.i].stated) {
         drop err(s, loc, TYP + 74i64, `"&{raw name_of(s, tag)}" was declared before, and what it's stored as wasn't the same`);
     }
-    if (stated.t.i != 0i64) { drop tell_newer(s, 23i64, loc, SYN + 102i64, "what an enum is stored as"); drop complete_enum(s, t, stated); }
+    if (stated.t.i != 0i64) { drop tell_newer(s, 23i64, loc, SYN + 102i64, "what an enum is stored as"); drop complete_enum(s, t, stated); s.records[r.i].stated = true; }
+    if (known && !has_body && stated.t.i == 0i64 && raw at(s, Tok.Semi)) { drop tell_extension(s, loc, SYN + 66i64, "this declares nothing that wasn't there"); }
     if (!has_body && !(s.types[t].complete)) { drop tell_extension(s, loc, SYN + 103i64, "only GNU C lets an enum be named before its constants are"); }
     if (!has_body) { pass raw plain(TypeId{ i: t }); }          // GNU lets one be named before it's written out
     RecordId:was = r;
@@ -414,7 +421,7 @@ func:enum_specifier = QT(Session->:s) {
     if (again || s.records[was.i].open) {
         r = raw new_record(s, tag, false, true, loc);
         t = s.records[r.i].ty.i;
-        if (stated.t.i != 0i64) { drop complete_enum(s, t, stated); }
+        if (stated.t.i != 0i64) { drop complete_enum(s, t, stated); s.records[r.i].stated = true; }
     }
     s.records[r.i].loc = loc;
     drop advance(s);
@@ -445,6 +452,7 @@ func:enum_specifier = QT(Session->:s) {
             uns = raw is_unsigned(s, raw type_of(s, e));
             last = raw type_of(s, e);
         }
+        else if (stated.t.i == 0i64 && next == (1u128 << 63u128)) { drop tell_extension(s, at_name, TYP + 358i64, "this is one more than the largest \"long\""); }
         bool:neg = !uns && (next =>! int128) < 0i128;
         // `int` when it fits there, or else the type of what was written. One more than the last
         // has the last one's type, or a wider one with a sign if that had one.
@@ -452,7 +460,7 @@ func:enum_specifier = QT(Session->:s) {
         if (stated.t.i == 0i64) {
             ty = raw plain(T_INT);
             if (raw fitted(s, next, ty) != next) {
-                ty = raw unqual(last);
+                ty = is (raw bits_of(s, last) > 64i64) : raw plain(is (neg || next < (1u128 << 63u128)) : raw t_64(s) : raw t_u64(s)) : raw unqual(last);
                 if (raw fitted(s, next, ty) != next) {
                     ty = raw plain(is (raw is_unsigned(s, ty)) : raw t_u64(s) : raw t_64(s));
                     if (raw fitted(s, next, ty) != next) { ty = raw plain(is (neg) : raw t_64(s) : raw t_u64(s)); }
@@ -494,6 +502,7 @@ func:enum_specifier = QT(Session->:s) {
     s.records[r.i].inside = s.members_here != 0i64;
     relay attributes(s, @a);
     drop check_places(s, @a, Sort.Enum, loc);
+    if (stated.t.i == 0i64 && negative_one && largest >= (1u128 << 63u128)) { drop tell_extension(s, loc, TYP + 358i64, "one of these is below 0 and another too large for a \"long\", so no type of C has them all"); }
     if (stated.t.i == 0i64) {
         bool:small = a.packed || s.opt.short_enums;
         QT:ty = raw plain(is (negative_one) : T_INT : T_UINT);
@@ -617,6 +626,8 @@ func:from_words = QT(Session->:s, Words->:w, Loc:loc) never fails {
 
 // How `ty` is aligned is only known when it has been written out.
 pub func:need_alignment = NIL(Session->:s, QT:ty, Loc:loc) never fails {
+    if (raw is_void(s, ty)) { if (raw is_asked(s, loc, " pointer-arith pedantic ")) { drop warn_as(s, loc, " pointer-arith pedantic ", TYP + 290i64, "there's nothing in a \"void\" that could be aligned, and GNU's 1 is taken for it"); } }
+    if (raw is_function(s, ty)) { drop tell_extension(s, loc, TYP + 290i64, "C has no alignment for a function"); }
     if (raw is_complete(s, ty) || raw is_void(s, ty) || raw is_function(s, ty) || raw is_bad(ty)) { pass NIL; }
     if (s.opt.std >= 26i64 && raw is_array(s, ty) && raw is_complete(s, raw elem_of(s, ty))) { pass NIL; }              // C2y
     pass raw err(s, loc, TYP + 112i64, `the alignment of a "&{raw type_text(s, ty)}" isn't known here`);
@@ -679,8 +690,9 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 if ((raw peek(s)).kind != Tok.LBracket) { break words; }
                 // After a type these are the type's, and not of what's declared.
                 int64:promises = p.at.d.promises;
-                relay attributes(s, @p.at);
-                if (worded || p.ty.t.i != 0i64) { p.at.d.promises = promises; }
+                bool:of_type = worded || p.ty.t.i != 0i64;
+                if (of_type) { relay type_attributes(s, @p.at); } else { relay attributes(s, @p.at); }
+                if (of_type) { p.at.d.promises = promises; }
                 if (t.loc.v != start.v) { ended = true; }
                 continue;
             },
@@ -698,7 +710,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 else { v = relay constant_value(s, "an alignment"); }
                 v = raw check_align(s, v, loc);
                 if (v > p.at.d.align) { p.at.d.align = v; }
-                if (v > p.stated) { p.stated = v; }
+                if (v > p.stated) { p.stated = v; } else if (p.stated == 0i64) { p.stated = -1i64; }
                 relay expect(s, Tok.RParen, `")"`);
                 continue;
             },
@@ -759,8 +771,9 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 bool:tag_only = (raw peek(s)).kind == Tok.Ident;
                 if (t.kind == Tok.KwEnum) { p.ty = relay enum_specifier(s); p.whole = true; }
                 else if (t.kind == Tok.KwStruct || t.kind == Tok.KwUnion) { p.ty = relay record_specifier(s, @p.at); p.unnamed = s.records[(raw desc(s, p.ty)).rec.i].tag.i == 0i64; p.whole = !p.unnamed; }
-                else { p.ty = relay typeof_specifier(s); tag_only = false; }
-                if (tag_only && s.records[(raw desc(s, p.ty)).rec.i].shunned != 0i64) { p.shunned_type = p.ty.t; p.shunned_at = t.loc; }
+                else { p.ty = relay typeof_specifier(s); }
+                // What's declared with it has such a type, also where that's written out here.
+                if ((raw is_record(s, p.ty) || t.kind == Tok.KwEnum && tag_only) && s.records[(raw desc(s, p.ty)).rec.i].shunned != 0i64) { p.shunned_type = p.ty.t; p.shunned_at = t.loc; }
                 continue;
             },
             (Tok.Ident) {
@@ -831,7 +844,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
             p.ty = raw plain(T_BAD);
             pass p;
         }
-        else if (s.opt.std >= 23i64 || !storage && q == 0i64) { drop err(s, p.loc, SYN + 15i64, "there's no type here"); }
+        else if (s.opt.std >= 23i64 && !s.opt.permissive || !storage && q == 0i64) { drop err(s, p.loc, SYN + 15i64, "there's no type here"); }
         else { drop once_fine(s, p.loc, OLD_INT, SYN + 15i64, `there's no type here, so it's "int"`); }
         p.ty = raw plain(T_INT);
     }
@@ -840,6 +853,8 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
     if (!storage && (p.storage != Storage.None || p.is_inline || p.is_noreturn || p.tls)) {
         drop err(s, p.loc, SYN + 17i64, "only a type belongs here");
     }
+    if ((q & Q_RESTRICT) != 0i64 && raw is_pointer(s, p.ty) && raw is_function(s, raw elem_of(s, p.ty))) { drop err(s, p.loc, TYP + 53i64, `a pointer to a function can't be "restrict"`); }
+    if (q != 0i64 && raw is_function(s, p.ty)) { drop tell_extension(s, p.loc, SYN + 103i64, "to C no word such as `const` means anything of a function's type"); }
     if ((q & Q_RESTRICT) != 0i64 && !(raw is_bad(p.ty)) && !(raw is_pointer(s, raw innermost(s, p.ty)))) {
         drop err(s, p.loc, TYP + 53i64, `only a pointer can be "restrict", and this is a "&{raw type_text(s, p.ty)}"`);
         q = q & ~Q_RESTRICT;
@@ -849,6 +864,36 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
         drop err(s, p.loc, SYN + 16i64, `npkcee's _Atomic is for numbers, vectors, pointers and structs. This is a "&{raw type_text(s, raw unqual(p.ty))}"`);
     }
     pass p;
+};
+
+// Does it go in a register for numbers with a point, or for vectors? A struct does that has nothing else in it.
+func:goes_as_float = bool(Session->:s, QT:ty) never fails {
+    QT:t = ty;
+    while (true) unbounded {                    // a struct isn't in itself
+        QT:one = NO_QT;
+        if (raw is_array(s, t)) { one = raw elem_of(s, t); }
+        else if (raw is_record(s, t) && !s.records[(raw desc(s, t)).rec.i].is_union && s.records[(raw desc(s, t)).rec.i].count == 1i64) { one = s.members[s.records[(raw desc(s, t)).rec.i].first].ty; }
+        else { break; }
+        if (!(raw is_complete(s, one)) || raw size_of(s, one) != raw size_of(s, t)) { pass false; }
+        t = one;
+    }
+    pass raw is_float(s, t) || raw is_complex(s, t) || raw is_vector(s, t);
+};
+
+// A union that's passed as its first member is. That has to be as large as all of it, and go where an integer of that size does.
+pub func:make_transparent = NIL(Session->:s, RecordId:r, Loc:loc) never fails {
+    Record:x = s.records[r.i];
+    bool:can = x.is_union && x.complete && x.count > 0i64;
+    if (can) {
+        QT:one = s.members[x.first].ty;
+        int64:size = raw size_of(s, one);
+        // One that no register has the size of is copied as it is, and the others with it.
+        bool:odd = size > 16i64 || (size & (size - 1i64)) != 0i64;
+        can = (odd || size == raw size_of(s, raw plain(x.ty))) && !(raw goes_as_float(s, one));
+    }
+    if (can) { s.records[r.i].transparent = true; }
+    else { drop warn(s, loc, TYP + 52i64, `"transparent_union" is for a union whose first member is as large as all of it, and goes where an integer does`); }
+    pass NIL;
 };
 
 // Tells of the type that nobody is to use any more, once, unless what's declared with it is no better.
@@ -877,8 +922,9 @@ pub func:nameless = NIL(Session->:s, Spec->:p) never fails {
     if (p.is_inline || p.is_noreturn) { pass raw err(s, p.loc, SYN + 63i64, `only a function can be "&{is (p.is_inline) : "inline" : "_Noreturn"}", and there's none here`); }
     if (p.is_constexpr) { pass raw err(s, p.loc, CEV + 4i64, "a constexpr has to have a value, and there's nothing here that has one"); }
     if (s.scope == 0i64 && (p.storage == Storage.Auto || p.storage == Storage.Register)) { pass raw err(s, p.loc, SYN + 62i64, "only a function has variables like this"); }
+    if (p.at.standard.i != 0i64) { pass raw warn(s, p.loc, SYN + 66i64, `the attribute "&{raw name_of(s, p.at.standard)}" is about what's declared here, and that's nothing. A struct's own come after the word "struct"`); }
     if (!p.whole) { pass raw warn(s, p.loc, SYN + 66i64, "this declares nothing"); }
-    if (p.storage != Storage.None || p.tls || p.ty.q != 0i64 || p.stated > 0i64) {
+    if (p.storage != Storage.None || p.tls || p.ty.q != 0i64 || p.stated != 0i64) {
         // With `const` it isn't even another declaration of a struct that's there already.
         Loc:first = s.records[(raw desc(s, p.ty)).rec.i].loc;
         bool:known = first.v > 0i64 && p.loc.v > 0i64 && first.v < p.loc.v;

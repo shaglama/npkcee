@@ -40,6 +40,9 @@ func:told_already = bool(Session->:s, Loc:loc) never fails {
 pub func:tell_of_end = NIL(Session->:s, DeclId:f, int64:off, Loc:stop) never fails {
     if (off == 0i64 || !s.cir.blocks[off].reached) { pass NIL; }
     Decl:d = s.decls[f.i];
+    if (d.noreturn && !d.naked && !(raw told_already(s, stop))) {
+        pass raw warn_as(s, stop, " invalid-noreturn ", TYP + 424i64, `"&{raw name_of(s, d.name)}" is said to never return, and it can come to its end here`);
+    }
     if (d.naked || raw is_void(s, raw elem_of(s, d.ty)) || d.noreturn || raw sym_reads(s, d.name, "main") && !s.opt.c89) { pass NIL; }
     if (!(raw is_asked(s, stop, NO_RETURN)) || raw told_already(s, stop)) { pass NIL; }
     pass raw warn_as(s, stop, NO_RETURN, TYP + 231i64, `"&{raw name_of(s, d.name)}" can end here, without the "&{raw type_text(s, raw elem_of(s, d.ty))}" that it returns`);

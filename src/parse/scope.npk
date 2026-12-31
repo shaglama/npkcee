@@ -163,16 +163,15 @@ pub func:note_first = NIL(Session->:s, DeclId:d) never fails {
     pass NIL;
 };
 
-// The names of floating types that GCC has. Those with as many bits as `float` and `double` are the same types here, as glibc has it for a compiler
-// that doesn't know them.
+// The names of floating types that GCC has. Those with as many bits as `float` and `double` are types of their own, as in C23's Annex H.
 pub func:declare_floats = NIL(Session->:s) never fails {
     string[12]:names = [ "_Float16", "_Float32", "_Float64", "_Float128", "_Float32x", "_Float64x", "__float80", "_Decimal32", "_Decimal64", "_Decimal128", "_Decimal64x", "__bf16" ];
-    TypeId[12]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_LDOUBLE, T_DEC32, T_DEC64, T_DEC128, T_DEC128, T_BRAIN ];
+    TypeId[12]:types = [ T_HALF, T_F32, T_F64, T_QUAD, T_F32X, T_F64X, T_LDOUBLE, T_DEC32, T_DEC64, T_DEC128, T_D64X, T_BRAIN ];
     for (int64:i in 0i64...12i64) {
         Decl:d = BLANK_DECL;
         d.kind = DKind.Typedef;
         d.name = raw intern(s, names[i]);
-        d.ty = raw plain(raw as_told(s, types[i], i == 5i64));
+        d.ty = raw plain(raw as_told(s, types[i]));
         d.implied = true;
         DeclId:id = raw add_decl(s, d);
         s.syms[d.name.i].decl = id;
@@ -305,7 +304,10 @@ func:keep = NIL(Session->:s, Decl->:to, Decl:from) never fails {
     if (from.dtor != 0i64) { to.dtor = from.dtor; }
     if (to.visibility == Visibility.Unsaid) { to.visibility = from.visibility; }
     if (from.align > to.align) { to.align = from.align; }
-    if (from.section.i != 0i64) { to.section = from.section; }
+    if (to.section.i == 0i64) { to.section = from.section; }
+    else if (from.section.i != 0i64 && from.section.i != to.section.i) {
+        drop warn(s, from.loc, TYP + 52i64, `"&{raw name_of(s, from.name)}" goes into the section "&{raw name_of(s, to.section)}" as was said first, and not into "&{raw name_of(s, from.section)}"`);
+    }
     if (from.alias.i != 0i64) { to.alias = from.alias; to.chosen = from.chosen; }        // two that disagree have had their message
     to.unprotected = to.unprotected || from.unprotected;
     to.guarded = to.guarded || from.guarded;

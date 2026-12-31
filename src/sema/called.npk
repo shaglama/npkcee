@@ -120,6 +120,9 @@ func:absolute = NIL(Session->:s, string:name, Expr:call) never fails {
 // Not everything can be given back.
 func:not_from_heap = NIL(Session->:s, Expr:call) never fails {
     Expr:p = s.exprs[(raw bare_pointer(s, s.elist[call.n])).i];
+    int64:further = is (p.op == EOp.PtrAdd && p.c.i == 0i64 && raw is_int(s, p.b)) : (s.exprs[p.b.i].v =>! int64) *% p.n : 0i64;
+    if (p.op == EOp.AddrOf && s.exprs[p.a.i].op == EOp.Member && s.exprs[s.exprs[p.a.i].a.i].op == EOp.Deref) { further = s.members[s.exprs[p.a.i].n].offset; }
+    if (further > 0i64) { drop list_push(@s.told_there, call.loc); pass raw warn_as(s, call.loc, " free-nonheap-object ", TYP + 304i64, `"free" wants the pointer that "malloc" gave, and this is &{further} byte&{is (further == 1i64) : "" : "s"} past another one`); }
     while (p.op == EOp.PtrAdd) unbounded { p = s.exprs[p.a.i]; }
     if (p.op != EOp.AddrOf) { pass NIL; }
     ExprId:at = p.a;

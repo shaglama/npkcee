@@ -205,7 +205,7 @@ pub func:pass_text = string(Pass:p) never fails {
 };
 
 // Is this the frame of the function around the one that's called, which has no use for it?
-func:is_spare = bool(Session->:s, Ins:x, Pass:p) never fails { pass p.chain && s.decls[s.cir.ins[x.a].n].chained == 2i64; };
+func:is_spare = bool(Session->:s, Ins:x, Pass:p) never fails { pass p.chain && s.cir.ins[x.a].op == IOp.Global && s.decls[s.cir.ins[x.a].n].chained == 2i64; };
 
 func:put_arguments = NIL(Session->:s, Ins:x) never fails {
     bool:some = false;

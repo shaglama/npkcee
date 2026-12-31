@@ -58,6 +58,11 @@ pub func:fill_types = NIL(Session->:s) never fails {
     drop basic(s, TKind.Dec64, 8i64, false);
     drop basic(s, TKind.Dec128, 16i64, false);
     drop basic(s, TKind.Brain, 2i64, false);
+    drop basic(s, TKind.Float, 4i64, false);
+    drop basic(s, TKind.Double, 8i64, false);
+    drop basic(s, TKind.Double, 8i64, false);
+    drop basic(s, is (s.opt.long_double == 80i64) : TKind.LDouble : TKind.Quad, is (s.opt.long_double == 80i64) : x87 : 16i64, false);
+    drop basic(s, TKind.Dec128, 16i64, false);
     pass NIL;
 };
 
@@ -243,10 +248,7 @@ pub func:called_as = QT(Session->:s, QT:t, int64:len) never fails {
 pub func:is_ms = bool(Session->:s, QT:fty) never fails { pass s.types[fty.t.i].kind == TKind.Function && s.types[fty.t.i].len == MS_CALLS; };
 
 // Where -mlong-double-64 or -mlong-double-128 is in force, `long double` isn't what else has the 80 bits of the x87 by GNU's names. `_Float64x` has 128 then.
-pub func:as_told = TypeId(Session->:s, TypeId:t, bool:float64x) never fails {
-    if (t.i != T_LDOUBLE.i || s.opt.long_double == 80i64) { pass t; }
-    pass is (float64x) : T_QUAD : T_X87;
-};
+pub func:as_told = TypeId(Session->:s, TypeId:t) never fails { pass is (t.i != T_LDOUBLE.i || s.opt.long_double == 80i64) : t : T_X87; };
 
 // A new struct, union or enum, of which nothing is known yet.
 pub func:new_record = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_enum, Loc:loc) never fails {
@@ -261,7 +263,7 @@ pub func:new_record = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_en
     drop list_push(@s.types, d);
     drop list_push(@s.records, Record{
         tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false, squeezed: false, swapped: false, anywhere: false, inside: false,
-        flexible: false, transparent: false, as_number: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, attrs: 0i64, attrs_too: 0i64, varies: false, modified: false, size_in: NO_DECL });
+        flexible: false, transparent: false, as_number: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, attrs: 0i64, attrs_too: 0i64, varies: false, modified: false, stated: false, size_in: NO_DECL });
     pass RecordId{ i: r };
 };
 
@@ -395,7 +397,7 @@ pub func:bit_int = QT(Session->:s, int64:bits, bool:uns) never fails {
 // What a value of the type becomes when it's passed with nothing said of it.
 pub func:default_promoted = QT(Session->:s, QT:t) never fails {
     TKind:k = raw number_kind(s, t);
-    if (k == TKind.Float) { pass raw plain(T_DOUBLE); }
+    if (t.t.i == T_FLOAT.i) { pass raw plain(T_DOUBLE); }          // and _Float32 stays what it is
     if (raw is_integer_kind(k) && k != TKind.BitInt && raw kind_rank(k) < raw kind_rank(TKind.Int)) { pass raw plain(T_INT); }
     if (raw kind_of(s, t) == TKind.Enum) { pass raw unqual(raw elem_of(s, t)); }
     pass raw unqual(t);
@@ -613,10 +615,10 @@ func:text_around = string(Session->:s, QT:t, string:inner, int64:deep) never fai
             string:name = is (r.tag.i == 0i64) : "with no name" : raw name_of(s, r.tag);
             pass raw joined_text(`&{q}&{word} &{name}`, inner);
         },
-        (TKind.Complex) { pass raw joined_text(`&{q}_Complex &{raw basic_name(s.types[d.elem.t.i].kind)}`, inner); },
-        (TKind.Vector) { pass raw joined_text(`&{q}__vector(&{d.len}) &{raw basic_name(s.types[d.elem.t.i].kind)}`, inner); },          // as GCC writes it
+        (TKind.Complex) { pass raw joined_text(`&{q}_Complex &{raw name_of_basic(s, d.elem.t)}`, inner); },
+        (TKind.Vector) { pass raw joined_text(`&{q}__vector(&{d.len}) &{raw name_of_basic(s, d.elem.t)}`, inner); },          // as GCC writes it
         (TKind.BitInt) { pass raw joined_text(`&{q}&{is (d.uns) : "unsigned " : ""}_BitInt(&{d.len})`, inner); },
-        (*) { pass raw joined_text(q + raw basic_name(d.kind), inner); }
+        (*) { pass raw joined_text(q + raw name_of_basic(s, t.t), inner); }
     }
 };
 
@@ -632,6 +634,11 @@ func:star_text = string(int64:q, string:inner) never fails {
     if ((q & Q_RESTRICT) != 0i64) { t = t + (is (t.len > 1i64) : " " : "") + "restrict"; }
     if ((q & Q_ATOMIC) != 0i64) { t = t + (is (t.len > 1i64) : " " : "") + "_Atomic"; }
     pass t + (is (t.len > 1i64 && inner.len > 0i64) : " " : "") + inner;
+};
+
+func:name_of_basic = string(Session->:s, TypeId:t) never fails {
+    string[5]:names = [ "_Float32", "_Float64", "_Float32x", "_Float64x", "_Decimal64x" ];
+    pass is (t.i >= T_F32.i && t.i <= T_D64X.i) : names[t.i - T_F32.i] + "" : raw basic_name(s.types[t.i].kind);
 };
 
 func:basic_name = string(TKind:k) never fails {

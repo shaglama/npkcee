@@ -409,8 +409,8 @@ func:skip_blank = Blank(Session->:s, int64:from, int64:given) never fails {
             drop check_text(s, starts, q, true);
             flags |= AFTER_WS;
         }
-        // `a //**/ b` divides in C90, which has only the other kind.
-        else if (c == 47u8 && s.text[p + 1i64] == 47u8 && !(s.opt.c89 && !s.opt.gnu && s.text[p + 2i64] == 42u8)) {
+        // `a //**/ b` divides in C90, which has only the other kind. In a directive too they're two signs for it.
+        else if (c == 47u8 && s.text[p + 1i64] == 47u8 && !(s.opt.c89 && !s.opt.gnu && (s.text[p + 2i64] == 42u8 || s.in_directive))) {
             int64:starts = p;
             if ((s.opt.wishes.count > 0i64 || s.opt.c89 && !s.opt.gnu) && s.now.file.i != s.slashed.i) { drop tell_slashes(s, raw here(s, p)); }
             while (s.text[p] != 10u8 && p < s.now.stop) decreases s.now.stop - p { p += 1i64; }

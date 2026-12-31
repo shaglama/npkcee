@@ -409,9 +409,10 @@ func:return_statement = StmtId(Session->:s, Loc:loc) {
     int64:reach = s.reach;
     while (reach != 0i64) decreases reach { if (s.reaches[reach].by_omp) { drop err(s, loc, SYN + 115i64, "this returns from the middle of what a directive is about"); break; } reach = s.reaches[reach].outer; }
     Stmt:st = raw new_stmt(SOp.Return, loc);
-    QT:ret = raw elem_of(s, s.decls[s.fun.i].ty);
+    QT:ret = raw unqual(raw elem_of(s, s.decls[s.fun.i].ty));
     bool:tail = s.tail_wanted;
     s.tail_wanted = false;
+    if (s.decls[s.fun.i].noreturn) { drop warn_as(s, loc, " invalid-noreturn ", TYP + 424i64, `"&{raw name_of(s, s.decls[s.fun.i].name)}" is said to never return`); }
     if (!(raw at(s, Tok.Semi))) {
         ExprId:e = raw value_of(s, relay expression(s));
         drop doubt_order(s, e);
@@ -544,6 +545,7 @@ pub func:asm_statement = StmtId(Session->:s, Loc:loc) {
 // --- all of them -------------------------------------------------------------------------------------------------------------
 
 func:local_labels = NIL(Session->:s) {
+    drop tell_extension(s, s.tok.loc, SYN + 103i64, "only GNU C has labels that belong to a block");
     drop advance(s);
     while (true) unbounded {                    // each turn reads a name
         Loc:loc = s.tok.loc;
@@ -597,6 +599,10 @@ func:block_item = NIL(Session->:s, Chain->:c) {
         drop advance(s);
         pass raw link(s, c, raw add_stmt(s, goes));
     }
+    if (raw at(s, Tok.KwCase) || raw at(s, Tok.KwDefault) || is_label) {
+        drop check_places(s, @before.at, Sort.Label, s.tok.loc);
+    }
+    else { drop check_statement(s, @before.at, false, raw at(s, Tok.KwReturn), s.tok.loc); }
     s.in_list = true;
     s.tail_wanted = before.at.tail && raw at(s, Tok.KwReturn);
     StmtId:st = relay statement(s);
@@ -992,6 +998,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
                 relay attributes(s, @a);
                 if (a.assumed.i != 0i64 && raw accept(s, Tok.Semi)) { Stmt:so = raw new_stmt(SOp.Expr, loc); so.a = raw taken_for_granted(s, a.assumed, loc); pass raw add_stmt(s, so); }
                 if (a.falls && raw at(s, Tok.Semi)) { drop goes_on(s, loc); drop advance(s); Stmt:goes = raw new_stmt(SOp.Empty, loc); goes.n = 1i64; pass raw add_stmt(s, goes); }
+                drop check_statement(s, @a, false, raw at(s, Tok.KwReturn), loc);
                 s.tail_wanted = a.tail && raw at(s, Tok.KwReturn);
                 pass relay statement(s);
             }
@@ -1001,7 +1008,7 @@ func:one_statement = StmtId(Session->:s, Token:t, bool:in_list) {
     }
     Stmt:st = raw new_stmt(SOp.Expr, loc);
     ExprId:e = relay expression(s);
-    st.a = raw unread_value(s, e);
+    st.a = raw idle_value(s, e);
     drop doubt_order(s, st.a);
     if (!(raw is_worth(s))) { drop doubt_statement(s, st.a, loc); }
     relay expect(s, Tok.Semi, `";"`);

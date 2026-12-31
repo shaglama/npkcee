@@ -213,9 +213,12 @@ func:unary_here = Num(Session->:s, Reading->:r, bool:live) {
             pass v;
         },
         (Tok.Number) {
+            if (raw lone_separator(s, t)) { fail BadCondition; }
             IntText:n = raw read_integer(s, t.at, t.len);
             if (!n.fine) { relay wrong(s, t.loc, PP + 45i64, `"&{raw spelling(s, t)}" isn't a whole number`); }
             if (!n.fits) { relay wrong(s, t.loc, PP + 46i64, "this number is too large for 64 bits"); }
+            drop tell_of_number(s, t, n);
+            if (!n.uns && n.base == 10i64 && n.value > 9223372036854775807u64) { drop warn(s, t.loc, LEX + 79i64, "this number is so large that it has no sign, so nothing in this condition is below 0"); }
             drop step(s, r);
             pass Num{ bits: n.value, uns: n.uns || (n.value >> 63u64) != 0u64 };
         },
@@ -315,6 +318,7 @@ func:choice = Num(Session->:s, Reading->:r, bool:live) {
 func:listed = Num(Session->:s, Reading->:r, bool:live) {
     Num:v = relay choice(s, r, live);
     while (r.t.kind == Tok.Comma) unbounded {               // each turn reads one more
+        if (live || s.opt.c89) { drop tell_extension(s, r.t.loc, PP + 71i64, "C has no comma in a condition of the preprocessor's"); }
         drop step(s, r);
         v = relay choice(s, r, live);
     }

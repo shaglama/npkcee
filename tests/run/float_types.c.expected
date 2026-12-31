@@ -1,0 +1,36 @@
+f: float double long double float f32 f64 f32x f64x f128 float cf32
+d: double double long double double double f64 double f64x f128 double cd
+l: long double long double long double long double long double long double long double long double f128 long double cl
+h: float double long double f16 f32 f64 f32x f64x f128 f16 cf32
+a: f32 double long double f32 f32 f64 f32x f64x f128 f32 cf32
+b: f64 f64 long double f64 f64 f64 f64 f64x f128 f64 cf64
+c: f32x double long double f32x f32x f64 f32x f64x f128 f32x cf32x
+e: f64x f64x long double f64x f64x f64x f64x f64x f128 f64x cf64x
+q: f128 f128 f128 f128 f128 f128 f128 f128 f128 f128 cf128
+i: float double long double f16 f32 f64 f32x f64x f128 int cf32
+z: cf32 cd cl cf32 cf32 cf64 cf32x cf64x cf128 cf32 cf32
+f: float float float float
+d: double double double double
+l: long double long double long double long double
+h: f16 f16 f16 f16
+a: f32 f32 f32 f32
+b: f64 f64 f64 f64
+c: f32x f32x f32x f32x
+e: f64x f64x f64x f64x
+q: f128 f128 f128 f128
+i: int int int int
+z: cf32 cf32 cf32 cf32
+tg f: float double float 1.22474
+tg d: double double double 1.41421
+tg l: long double long double long double 1.73205
+tg a: f32 double f32 1.11803
+tg b: f64 f64 f64 1.41421
+tg c: f32x f32x f32x 1.73205
+tg e: f64x f64x f64x 2
+tg q: f128 f128 f128 2.23607
+tg i: double double double 2.44949
+12.75 12 3.5 1.11803
+2.25 4.5 0.75 -0.25 f32 f64x f32x
+2.25 16 8
+-3 4 f32
+5

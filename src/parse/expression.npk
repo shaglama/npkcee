@@ -55,10 +55,7 @@ func:int_literal = ExprId(Session->:s, Token:t) never fails {
     }
     if (!n.fits && !n.bits) { drop err(s, t.loc, LEX + 41i64, "this number is too large for any type"); }
     uint128:v = n.value => uint128;
-    if (n.base == 2i64) { drop tell_newer(s, 23i64, t.loc, LEX + 63i64, "`0b`"); }
-    if (n.base == 8i64 && t.len > 1i64 && (s.text[t.at + 1i64] | 32u8) == 111u8) { drop tell_newer(s, 26i64, t.loc, LEX + 63i64, "`0o`"); }
-    if (n.longs == 2i64) { drop tell_newer_as(s, 9i64, t.loc, LEX + 63i64, "`long long`", "long-long"); }
-    if (n.bits) { drop tell_newer(s, 23i64, t.loc, LEX + 63i64, "`wb`"); }
+    drop tell_of_number(s, t, n);
     if (n.bits) {
         Wide:w = raw wide_of(0u128, true);
         bool:other = n.base == 16i64 || n.base == 2i64 || n.base == 8i64 && t.len > 1i64 && (s.text[t.at + 1i64] | 32u8) == 111u8;           // 0x, 0b or 0o comes first
@@ -68,28 +65,33 @@ func:int_literal = ExprId(Session->:s, Token:t) never fails {
         if (bits > 65535i64) { drop err(s, t.loc, LEX + 41i64, "this number is too large for a _BitInt"); bits = 65535i64; }
         pass raw wide_expr(s, w, raw bit_int(s, bits, n.uns), t.loc);
     }
-    // The first of these that it fits in: C17 6.4.4.1p5.
+    // The first of these that it fits in: C17 6.4.4.1p5. A decimal one has a type without a sign only in C90, which had none that was wider.
     TypeId[6]:order = [ T_INT, T_UINT, T_LONG, T_ULONG, T_LLONG, T_ULLONG ];
     for (int64:i in 0i64...6i64) {
         bool:uns = i % 2i64 == 1i64;
         if (i / 2i64 < n.longs) { continue; }
         if (n.uns && !uns) { continue; }
-        if (uns && !n.uns && n.base == 10i64) { continue; }
+        bool:odd = uns && !n.uns && n.base == 10i64;
+        if (odd && (!s.opt.c89 || i == 1i64)) { continue; }
         QT:ty = raw plain(order[i]);
-        if (raw fitted(s, v, ty) == v) { pass raw int_expr(s, v, ty, t.loc); }
+        if (raw fitted(s, v, ty) != v) { continue; }
+        if (odd) { drop warn(s, t.loc, LEX + 42i64, `only C90 has a type without a sign for this number, which here is an "&{raw type_text(s, ty)}"`); }
+        pass raw int_expr(s, v, ty, t.loc);
     }
-    drop warn(s, t.loc, LEX + 42i64, "this number only fits in an unsigned type");
-    pass raw int_expr(s, v, raw plain(T_ULLONG), t.loc);
+    // As with GCC, which has C99's leave to take a type of its own.
+    QT:ty = raw plain(is (s.opt.bits == 32i64) : T_LLONG : T_INT128);
+    drop warn(s, t.loc, LEX + 42i64, `this number is too large for any type of C that has a sign, so here it's an "&{raw type_text(s, ty)}"`);
+    pass raw int_expr(s, raw fitted(s, v, ty), ty, t.loc);
 };
 
 // GNU's suffixes for floating numbers: that of _Float32 and its like, and q and w. No type if it's none of these.
 func:float_named = TypeId(Session->:s, int64:at, int64:len) never fails {
     string[10]:names = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q", "w", "f80", "bf16" ];
-    TypeId[10]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_QUAD, T_LDOUBLE, T_LDOUBLE, T_BRAIN ];
+    TypeId[10]:types = [ T_HALF, T_F32, T_F64, T_QUAD, T_F32X, T_F64X, T_QUAD, T_LDOUBLE, T_LDOUBLE, T_BRAIN ];
     for (int64:i in 0i64...10i64) {
         bool:same = len == names[i].len;
         for (int64:k in 0i64...len) { if (same && (s.text[at + k] | 32u8) != names[i].ptr[k]) { same = false; } }
-        if (same) { pass raw as_told(s, types[i], i == 5i64); }
+        if (same) { pass raw as_told(s, types[i]); }
     }
     pass NO_TYPE;
 };
@@ -98,7 +100,7 @@ func:float_named = TypeId(Session->:s, int64:at, int64:len) never fails {
 func:decimal_named = TypeId(Session->:s, Token:t) never fails {
     if (t.len > 1i64 && s.text[t.at] == 48u8 && ((s.text[t.at + 1i64] | 32u8) == 120u8 || (s.text[t.at + 1i64] | 32u8) == 98u8)) { pass NO_TYPE; }
     string[7]:names = [ "df", "dd", "dl", "d32", "d64", "d128", "d64x" ];
-    TypeId[7]:types = [ T_DEC32, T_DEC64, T_DEC128, T_DEC32, T_DEC64, T_DEC128, T_DEC128 ];
+    TypeId[7]:types = [ T_DEC32, T_DEC64, T_DEC128, T_DEC32, T_DEC64, T_DEC128, T_D64X ];
     for (int64:i in 0i64...7i64) {
         int64:n = names[i].len;
         bool:same = t.len > n;
@@ -122,6 +124,7 @@ func:is_plain_float = bool(Session->:s, Token:t) never fails {
 };
 
 func:number = ExprId(Session->:s, Token:t) never fails {
+    if (raw lone_separator(s, t)) { pass raw int_of(s, 0i64, T_INT, t.loc); }
     for (int64:i in 1i64...t.len) {
         uint8:c = s.text[t.at + i] | 32u8;
         if (c != 105u8 && c != 106u8) { continue; }
@@ -252,7 +255,7 @@ func:named = ExprId(Session->:s, Token:t) {
             string:called = raw name_of(s, t.sym) + "";
             bool:meant = called.len > 10i64 && raw (string_slice(called, 0i64, 10i64) ?| "").eq("__builtin_");
             if (meant) { drop err(s, t.loc, TYP + 100i64, `npkcee has no "&{called}"`); pass NO_EXPR; }
-            if (s.opt.std < 23i64) {
+            if (s.opt.std < 23i64 || s.opt.permissive) {
                 DeclId:f = raw implicit_function(s, t.sym, t.loc);
                 bool:heard = raw warning_at(s, t.loc, OLD_CALL) != Said.Off;               // a program can have thousands of these
                 string:message = `the function "&{raw name_of(s, t.sym)}" hasn't been declared&{is (heard) : raw meant_name(s, t.sym, Meant.Function) : "" + ""}`;
@@ -278,6 +281,9 @@ func:named = ExprId(Session->:s, Token:t) {
     }
     Decl:x = s.decls[d.i];
     if (d.i != s.fun.i) { s.decls[d.i].seen = true; }
+    if (s.decls[s.fun.i].only_inline && x.linkage == Linkage.Internal && x.depth == 0i64 && (x.kind == DKind.Var && !x.known || x.kind == DKind.Func)) {
+        drop list_push(@s.odd_uses, OddUse{ by: s.fun, name: x.name, its_own: false, loc: t.loc });
+    }
     if (x.unavailable || x.deprecated) { drop shun(s, d, t.loc); }
     pick (x.kind) {
         (DKind.EnumConst) {
@@ -312,6 +318,8 @@ func:named = ExprId(Session->:s, Token:t) {
 };
 
 func:function_name = ExprId(Session->:s, Token:t) never fails {
+    if (raw sym_reads(s, t.sym, "__func__")) { drop tell_newer(s, 9i64, t.loc, SYN + 102i64, "`__func__`"); }
+    else { drop tell_extension(s, t.loc, SYN + 103i64, `only GNU C has "&{raw spelling(s, t)}", and C's is "__func__"`); }
     if (s.fun.i == 0i64) { drop warn(s, t.loc, TYP + 102i64, `"&{raw spelling(s, t)}" is empty outside of a function`); }
     int64:at = s.bytes.count;
     int64:of = s.fun.i;
@@ -561,7 +569,7 @@ pub func:keep_arguments = int64(Session->:s, List<ExprId>->:from) never fails {
     pass first;
 };
 
-func:to_transparent = ExprId(Session->:s, ExprId:a, QT:to, Loc:loc) never fails {
+func:to_transparent = ExprId(Session->:s, ExprId:a, QT:to, bool:told, Loc:loc) never fails {
     // The first member that takes it says how, and all are passed the same way.
     Record:r = s.records[(raw desc(s, to)).rec.i];
     for (int64:i in 0i64...r.count) {
@@ -570,6 +578,7 @@ func:to_transparent = ExprId(Session->:s, ExprId:a, QT:to, Loc:loc) never fails 
         bool:fits = m.t.i == from.t.i || raw is_pointer(s, m) && (raw is_null(s, a) || raw is_pointer(s, from) && (raw is_void(s, raw elem_of(s, m)) || raw is_void(s, raw elem_of(s, from))
             || raw compatible(s, raw unqual(raw elem_of(s, m)), raw unqual(raw elem_of(s, from)))));
         if (fits) {
+            if (told) { drop tell_extension(s, s.exprs[a.i].loc, TYP + 431i64, `only GNU C makes a "&{raw type_text(s, to)}" of an argument that is no such union`); }
             pass raw made_union(s, a, to, m, loc);
         }
     }
@@ -641,14 +650,14 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
         }
         if (i < d.count) {
             QT:to = raw unqual(s.params[d.first + i]);
-            if (raw is_record(s, to) && s.records[(raw desc(s, to)).rec.i].transparent && (raw type_of(s, a)).t.i != to.t.i) { a = raw to_transparent(s, a, to, loc); }
+            if (raw is_record(s, to) && s.records[(raw desc(s, to)).rec.i].transparent && (raw type_of(s, a)).t.i != to.t.i) { a = raw to_transparent(s, a, to, !(raw is_the_library(s, whom)), loc); }
             else {
                 if (raw orders_differ(s, raw type_of(s, a), to) && !(raw is_null(s, a)) && !(raw is_the_library(s, whom))) { drop doubt_order(s, a, to, "an argument"); }
                 a = raw assign_to(s, a, to, "an argument");
             }
         }
         else {
-            if (raw kind_of(s, raw type_of(s, a)) == TKind.Float && raw is_asked(s, s.exprs[a.i].loc, " double-promotion ")) { drop warn_as(s, s.exprs[a.i].loc, " double-promotion ", TYP + 314i64, `this "float" becomes a "double", as all do that are passed where nothing says what they should be`); }
+            if ((raw type_of(s, a)).t.i == T_FLOAT.i && raw is_asked(s, s.exprs[a.i].loc, " double-promotion ")) { drop warn_as(s, s.exprs[a.i].loc, " double-promotion ", TYP + 314i64, `this "float" becomes a "double", as all do that are passed where nothing says what they should be`); }
             a = raw argument_promoted(s, a);
             if (raw is_void(s, raw type_of(s, a))) { drop err(s, s.exprs[a.i].loc, TYP + 109i64, "this argument has no value"); }
             if (raw is_variable(s, raw type_of(s, a))) { drop err(s, s.exprs[a.i].loc, TYP + 349i64, "npkcee only passes a struct whose size isn't constant to a parameter that has its type"); }
@@ -844,6 +853,7 @@ func:size_or_align = ExprId(Session->:s, bool:align, bool:gnu, Loc:loc) {
     if (align || !(raw is_variable(s, ty))) { drop list_truncate(@s.sizes, sizes); }
     if (align) {
         if (e.i == 0i64) { drop need_alignment(s, ty, loc); }
+        else if (!gnu) { drop tell_extension(s, loc, SYN + 103i64, "C's _Alignof is for types, and this is an expression"); }
         int64:a = is (gnu || e.i != 0i64 && s.exprs[e.i].op == EOp.Var) : raw best_align(s, ty) : raw own_align(s, ty);
         if (e.i != 0i64 && s.exprs[e.i].op == EOp.Member) { a = s.members[s.exprs[e.i].n].align; }
         if (e.i != 0i64 && (s.exprs[e.i].op == EOp.Var || s.exprs[e.i].op == EOp.Fun) && s.decls[s.exprs[e.i].n].align > 0i64 && !s.decls[s.exprs[e.i].n].evened) { a = s.decls[s.exprs[e.i].n].align; }
@@ -1077,9 +1087,10 @@ pub func:constant = ExprId(Session->:s, string:what) { pass relay constant_like(
 
 // `given` is whether what a const variable starts with will do, as it does for a bit-field's width.
 pub func:constant_like = ExprId(Session->:s, string:what, bool:given) {
+    int64:liberties = s.liberties;
     ExprId:e = raw settled(s, raw value_of(s, relay conditional(s)), given);
     if (raw is_int(s, e) && raw is_integer(s, raw type_of(s, e))) {
-        if (raw is_loose(s, e)) { drop tell_extension(s, s.exprs[e.i].loc, TYP + 360i64, `&{what} has to be what C calls a constant. This is only one because it can be worked out`); }
+        if (raw is_loose(s, e) || s.liberties != liberties) { drop tell_extension(s, s.exprs[e.i].loc, TYP + 360i64, `&{what} has to be what C calls a constant. This is only one because it can be worked out`); }
         pass e;
     }
     if (raw is_big(s, e)) { drop err(s, s.exprs[e.i].loc, CEV + 1i64, `&{what} can't be a number of more than 128 bits`); }
@@ -1089,12 +1100,13 @@ pub func:constant_like = ExprId(Session->:s, string:what, bool:given) {
 
 // What a `case` says, in a switch on a `ty`, which can have more bits than others.
 pub func:case_constant = ExprId(Session->:s, QT:ty) {
+    int64:liberties = s.liberties;
     ExprId:e = raw settled(s, raw value_of(s, relay conditional(s)), false);
     if (!(raw is_big(s, e)) && !(raw is_int(s, e) && raw is_integer(s, raw type_of(s, e)))) {
         if (!(raw is_bad_expr(s, e))) { drop err(s, s.exprs[e.i].loc, CEV + 1i64, "a case has to be an integer that's known now, and this isn't"); }
         pass raw int_of(s, 1i64, T_INT, s.exprs[e.i].loc);
     }
-    if (raw is_loose(s, e)) { drop tell_extension(s, s.exprs[e.i].loc, TYP + 360i64, "a case has to be what C calls a constant. This is only one because it can be worked out"); }
+    if (raw is_loose(s, e) || s.liberties != liberties) { drop tell_extension(s, s.exprs[e.i].loc, TYP + 360i64, "a case has to be what C calls a constant. This is only one because it can be worked out"); }
     if (!(raw is_integer(s, ty)) || !(raw is_big(s, e)) && raw bits_of(s, ty) <= 128i64) { pass e; }
     ExprId:c = raw cast_to(s, e, ty);
     if (raw wide_order(raw wide_value(s, c), raw wide_value(s, e), false) != 0i64) { drop warn(s, s.exprs[e.i].loc, TYP + 130i64, `this doesn't fit in "&{raw type_text(s, ty)}", which the switch is about`); }

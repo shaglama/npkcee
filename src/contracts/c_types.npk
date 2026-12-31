@@ -106,6 +106,12 @@ pub fixed TypeId:T_DEC128  = TypeId{ i: 26i64 };
 pub fixed TypeId:T_BRAIN   = TypeId{ i: 27i64 };
 pub fixed TypeId:T_BAD     = TypeId{ i: 22i64 };
 pub fixed TypeId:T_X87     = TypeId{ i: 23i64 };           // __float80 where that isn't `long double`
+// C23's and GCC's types that have the same numbers as another one, and are no other name for it.
+pub fixed TypeId:T_F32     = TypeId{ i: 28i64 };
+pub fixed TypeId:T_F64     = TypeId{ i: 29i64 };
+pub fixed TypeId:T_F32X    = TypeId{ i: 30i64 };
+pub fixed TypeId:T_F64X    = TypeId{ i: 31i64 };
+pub fixed TypeId:T_D64X    = TypeId{ i: 32i64 };
 
 #[derive(Copy)]
 pub struct:Member = {
@@ -150,6 +156,7 @@ pub struct:Record = {
     int64:hints;        // HINT_NAMED_ONLY for a struct, and HINT_FLAGS for an enum
     int64:attrs;        // which of the table's attributes it has, as for a declaration
     int64:attrs_too;
+    bool:stated;        // of an enum: it says what it's stored as
     bool:modified;      // some member's type depends on a variable
     bool:varies;        // and with that its size, which
     DeclId:size_in;     // this variable has

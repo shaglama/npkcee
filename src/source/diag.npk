@@ -133,10 +133,20 @@ pub func:warning_at = Said(Session->:s, Loc:loc, string:names) never fails {
     pass raw said_of(s, loc, names, is (s.opt.strict) : Said.Error : Said.Warning);
 };
 
+// Is it one that the standard asks for, as it does for what breaks a constraint? npkcee goes on after those like GCC, and with -pedantic-errors it doesn't.
+func:is_asked_for = bool(int64:code, string:names) never fails {
+    int64[13]:all = [ TYP + 3i64, TYP + 4i64, TYP + 21i64, TYP + 22i64, TYP + 23i64, TYP + 67i64, TYP + 276i64, TYP + 363i64, TYP + 425i64, TYP + 427i64, TYP + 429i64, SYN + 63i64, LEX + 79i64 ];
+    for (int64:i in 0i64...13i64) { if (code == all[i]) { pass true; } }
+    pass code == SYN + 66i64 && names.len == 0i64;
+};
+
 // A warning with these names: see warnings.npk.
 pub func:warn_as = NIL(Session->:s, Loc:loc, string:names, int64:code, string:message) never fails {
     s.said = false;
     Said:how = raw warning_at(s, loc, names);
+    // -w has no say in that.
+    bool:strictly = s.opt.pedantic_errors && !s.stopped && raw is_asked_for(code, names) && (loc.v == 0i64 || s.opt.of_system || !((raw place_of(s, loc)).system));
+    if (strictly) { how = is ((raw said_of(s, loc, names, Said.Warning)) == Said.Off) : Said.Off : Said.Error; }
     if (how == Said.Error) { s.strict_errors += 1i64; }
     pass raw say_as(s, how, loc, names, code, message);
 };

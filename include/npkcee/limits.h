@@ -62,6 +62,8 @@
 #define __STDC_VERSION_LIMITS_H__ 202311L
 #define BOOL_WIDTH 1
 #define BOOL_MAX 1
+#endif
+#if __STDC_VERSION__ >= 202311L || defined __STDC_WANT_IEC_60559_BFP_EXT__
 #define CHAR_WIDTH 8
 #define SCHAR_WIDTH 8
 #define UCHAR_WIDTH 8
@@ -69,8 +71,8 @@
 #define USHRT_WIDTH 16
 #define INT_WIDTH 32
 #define UINT_WIDTH 32
-#define LONG_WIDTH 64
-#define ULONG_WIDTH 64
+#define LONG_WIDTH __LONG_WIDTH__
+#define ULONG_WIDTH __LONG_WIDTH__
 #define LLONG_WIDTH 64
 #define ULLONG_WIDTH 64
 #define BITINT_MAXWIDTH 65535

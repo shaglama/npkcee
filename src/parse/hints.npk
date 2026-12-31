@@ -134,7 +134,13 @@ pub func:copy_attribute = NIL(Session->:s, Attrs->:a, Loc:loc) {
     QT:ty = NO_QT;
     bool:name_alone = raw at(s, Tok.Ident) && (raw peek(s)).kind == Tok.RParen && !(raw is_type_name(s, s.tok));
     if (raw starts_type(s, s.tok)) { ty = relay type_name(s); }
-    else if (!name_alone) { s.aside += 1i64; ty = raw type_of(s, relay assignment(s)); s.aside -= 1i64; }
+    else if (!name_alone) {
+        s.aside += 1i64;
+        ExprId:from = relay assignment(s);
+        s.aside -= 1i64;
+        if (raw is_constant(s, from) && raw is_arithmetic(s, raw type_of(s, from))) { drop err(s, loc, TYP + 52i64, "\"copy\" is given a number here, which has no attributes"); }
+        ty = raw type_of(s, from);
+    }
     else { drop advance(s); }
     if (raw is_pointer(s, ty)) { ty = raw elem_of(s, ty); }
     if (raw is_record(s, ty)) {

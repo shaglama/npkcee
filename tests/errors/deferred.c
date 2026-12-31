@@ -3,7 +3,7 @@
 int g(void);
 int f1(void) { _Defer return 1; return 2; } //~ warning SYN-103 error SYN-109
 void f2(void) { _Defer { goto out; } out:; } //~ warning SYN-103 error SYN-064
-void f3(void) { __label__ out; _Defer { goto out; } out:; } //~ warning SYN-103 error SYN-109
+void f3(void) { __label__ out; _Defer { goto out; } out:; } //~ warning SYN-103 SYN-103 error SYN-109
 void f4(int c) { while (c) { _Defer break; } } //~ warning SYN-103 error SYN-052
 void f5(int c) { while (c) { _Defer { continue; } } } //~ warning SYN-103 error SYN-052
 void f6(int c) { switch (c) { case 1: _Defer g(); case 2: g(); } } //~ warning SYN-103 error SYN-055

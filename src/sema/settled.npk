@@ -11,6 +11,9 @@ use "../contracts/c_tokens.npk".*;
 use "../source/intern.npk".*;
 use "./complex_ops.npk".*;
 use "./convert.npk".*;
+use "./doubts.npk".same_expression;
+use "./library.npk".Pointed;
+use "./library.npk".pointed_at;
 use "./mathematics.npk".*;
 use "./operators.npk".*;
 use "./softfloat.npk".*;
@@ -78,6 +81,12 @@ func:fixed_from = Fixed(Session->:s, ExprId:e, bool:reading) never fails {
         (EOp.Add, EOp.Sub, EOp.PtrDiff) {
             Fixed:a = raw fixed_from(s, x.a, reading);
             Fixed:b = raw fixed_from(s, x.b, reading);
+            if (x.op == EOp.PtrDiff && !a.fine && !b.fine && raw is_quiet(s, x.a) && raw is_quiet(s, x.b)) {
+                // `&p[3] - &p[1]`, wherever p points
+                Pointed:p = raw pointed_at(s, x.a);
+                Pointed:q = raw pointed_at(s, x.b);
+                if (p.is_place == q.is_place && raw same_expression(s, p.from, q.from)) { pass raw further(raw standing_on(Base.Nothing, 0i64), (p.offset -% q.offset) / x.n); }
+            }
             if (!a.fine || !b.fine || a.minus != 0i64 || b.minus != 0i64) { pass NOT_FIXED; }
             if (x.op == EOp.Add) {
                 if (a.base == Base.Nothing) { pass raw further(b, a.add); }
@@ -142,7 +151,7 @@ func:read_bytes = uint128(Session->:s, int64:at, int64:len, int64:by, int64:size
 pub func:standing_known = Fixed(Session->:s, ExprId:e, int64:size) never fails {
     Fixed:f = raw place(s, e, true);
     if (!f.fine || f.minus != 0i64 || f.base != Base.Decl) { pass NOT_FIXED; }
-    if (!(raw stays(s, s.decls[f.n], true)) || f.add < 0i64 || f.add + size > raw size_of(s, s.decls[f.n].ty)) { pass NOT_FIXED; }
+    if (!(raw stays(s, s.decls[f.n], true)) || f.add < 0i64 || f.add > raw size_of(s, s.decls[f.n].ty) - size) { pass NOT_FIXED; }
     pass f;
 };
 
@@ -157,12 +166,12 @@ pub func:known_at = Known(Session->:s, ExprId:e, QT:ty, bool:given) never fails 
     int64:size = is (is_bits) : (s.members[x.n].bit + s.members[x.n].width + 7i64) / 8i64 : raw size_of(s, ty);
     if (f.base == Base.Str) {
         StrLit:lit = s.strs[f.n];
-        if (!given || f.add < 0i64 || f.add + size > lit.len) { pass NOT_KNOWN; }
+        if (!given || f.add < 0i64 || f.add > lit.len - size) { pass NOT_KNOWN; }
         pass Known{ fine: true, v: raw read_bytes(s, lit.at, lit.len, f.add, size), address: NOT_FIXED, wide: NO_EXPR };
     }
     if (f.base != Base.Decl) { pass NOT_KNOWN; }
     Decl:d = s.decls[f.n];
-    if (!(raw stays(s, d, given)) || f.add < 0i64 || f.add + size > raw size_of(s, d.ty)) { pass NOT_KNOWN; }
+    if (!(raw stays(s, d, given)) || f.add < 0i64 || f.add > raw size_of(s, d.ty) - size) { pass NOT_KNOWN; }
     Init:in_it = s.inits[d.image];
     for (int64:i in in_it.first...in_it.first + in_it.count) {
         Reloc:r = s.relocs[i];
@@ -221,9 +230,12 @@ func:same_place = Truth(Session->:s, Fixed:a, Fixed:b) never fails {
     pass is (apart) : Truth.No : Truth.Unknown;
 };
 
+fixed int64:MOST_FAR = 4611686018427387904i64;
+
 // A character of the string at `at`, or -1 if that can't be said.
 pub func:letter = int64(Session->:s, Fixed:at, int64:i) never fails {
-    if (!at.fine || at.minus != 0i64 || at.add + i < 0i64) { pass -1i64; }
+    // Nothing in a program is that far from anything.
+    if (!at.fine || at.minus != 0i64 || at.add > MOST_FAR || at.add < 0i64 - MOST_FAR || at.add + i < 0i64) { pass -1i64; }
     if (at.base == Base.Str) {
         StrLit:lit = s.strs[at.n];
         if (at.add + i >= lit.len) { pass is (at.add + i == lit.len) : 0i64 : -1i64; }
@@ -379,6 +391,7 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
         (EOp.Call) {
             if (s.opt.no_builtin || s.for_length) { pass e; }
             ExprId:v = raw library_value(s, e);
+            if (v.i != e.i) { s.liberties += 1i64; }
             pass is (v.i != e.i) : raw loosened(s, v, true) : e;
         },
         (EOp.StmtExpr) {

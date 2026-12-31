@@ -26,7 +26,7 @@ pub enum:Builtin = {
     LeadingZeros; LeadingOnes; TrailingZeros; TrailingOnes; FirstLeadingZero; FirstLeadingOne; FirstTrailingZero; FirstTrailingOne; CountZeros; CountOnes;
     HasSingleBit; BitWidth; BitFloor; BitCeil; RotateLeft; RotateRight;
     Bswap128; AddCarry; SubCarry; Magnitude; Crc; RevCrc; SafeValue; KeptApart; ClearPadding; Assume; CountedByRef; ToWhole; AllocaLimited; StackAddress;
-    ThreadPointer; FrameEnd; UnwindInit; EhReturn; EhRegister; StackColumn; RegisterSizes; ExtendPointer;         // what an unwinder is written with
+    WithChain; ThreadPointer; FrameEnd; UnwindInit; EhReturn; EhRegister; StackColumn; RegisterSizes; ExtendPointer;         // what an unwinder is written with
     InfOf; NanOf; NansOf; FabsOf; CopysignOf;           // of the type that the end of the name says: f128, f16, q
     OmpCode; OmpData; OmpSize; OmpAlign; OmpPart; OmpWhole;                // of a region: lower/regions.npk
     Library;            // __builtin_memcpy and its like: the library's function without the prefix

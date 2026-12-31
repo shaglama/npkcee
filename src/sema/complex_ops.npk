@@ -46,7 +46,8 @@ pub func:takes_complex = bool(Session->:s, EOp:op, ExprId:a, ExprId:b) never fai
 pub func:complex_helper = int64(Session->:s, EOp:op, QT:ty, Loc:loc) never fails {
     QT:part = raw elem_of(s, ty);
     if (op != EOp.Mul && op != EOp.Div || !(raw is_float(s, part)) || s.opt.limited) { pass 0i64; }
-    string:size = is (part.t.i == T_FLOAT.i) : "s" : (is (part.t.i == T_DOUBLE.i) : "d" : (is (part.t.i == T_QUAD.i) : "t" : (is (part.t.i == T_HALF.i) : "h" : "x")));
+    TKind:k = raw kind_of(s, part);
+    string:size = is (k == TKind.Float) : "s" : (is (k == TKind.Double) : "d" : (is (k == TKind.Quad) : "t" : (is (k == TKind.Half) : "h" : "x")));
     SymId:name = raw intern(s, (is (op == EOp.Mul) : "__mul" : "__div") + size + "c3");
     DeclId:was = s.syms[name.i].shared;
     if (was.i != 0i64) { pass was.i; }

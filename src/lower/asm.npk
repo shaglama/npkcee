@@ -216,6 +216,22 @@ func:as_wide = string(string:name, int64:size) never fails {
     pass (is (size == 64i64) : "z" : (is (size == 32i64) : "y" : "x")) + "mm" + (string_slice(name, 3i64, name.len) ?| "");
 };
 
+// What an "i" is given, as a number where that's known: GCC has one for `1 << 40` and `x * 0` too, and for `&p[3] - &p[1]`.
+func:as_number = AsmOperand(Session->:s, AsmOperand:given) never fails {
+    AsmOperand:o = given;
+    if (raw is_constant(s, o.e) || !(raw is_integer(s, raw type_of(s, o.e))) || !(raw is_quiet(s, o.e))) { pass o; }
+    for (int64:i in 0i64...o.len) { uint8:c = s.text[o.at + i]; if (c != 105u8 && c != 110u8 && c != 115u8) { pass o; } }              // "i", "n" and "s" alone
+    ExprId:known = raw settled(s, o.e, false);
+    Expr:x = s.exprs[known.i];
+    if (x.op == EOp.Mul && (raw is_int(s, x.a) && s.exprs[x.a.i].v == 0u128 || raw is_int(s, x.b) && s.exprs[x.b.i].v == 0u128)) { known = raw int_expr(s, 0u128, x.ty, x.loc); }
+    if (!(raw is_int(s, known))) {
+        Fixed:f = raw fixed_value(s, known);
+        if (f.fine && f.base == Base.Nothing) { known = raw int_expr(s, (f.add => int128) =>! uint128, x.ty, x.loc); }
+    }
+    if (raw is_int(s, known)) { o.e = known; }
+    pass o;
+};
+
 // One operand's constraint. `loc` is for a message.
 func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:loc) never fails {
     Wanted:w = Wanted{ text: "", memory: false, both: false, tied: false };
@@ -300,6 +316,7 @@ func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:
     }
     if (reg || w.tied) { w.memory = false; }                    // a register does whenever it may
     if (!reg && !w.tied && !w.memory) {
+        if (raw is_int(s, o.e)) { room = room && (raw extended(s.exprs[o.e.i].v, 64i64, true) == s.exprs[o.e.i].v || raw extended(s.exprs[o.e.i].v, 64i64, false) == s.exprs[o.e.i].v); }
         if (!immediate || is_out) { drop err(s, loc, SYN + 91i64, `npkcee doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
         else if (!s.opt.optimize && !(raw is_constant(s, o.e)) && !(raw fixed_value(s, o.e)).fine) { drop err(s, loc, SYN + 93i64, "this has to be a constant, and it isn't one that's known now"); }
         else if (!room) { drop err(s, loc, SYN + 93i64, `this constant is outside of what "&{raw text_of(s, o.at, o.len)}" stands for`); }
@@ -458,7 +475,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
         drop list_push(@kinds, m);
     }
     for (int64:i in 0i64...x.ins) {
-        AsmOperand:o = s.asm_operands[x.first + x.outs + i];
+        AsmOperand:o = raw as_number(s, s.asm_operands[x.first + x.outs + i]);
         Wanted:w = raw constraint(s, x, o, false, s.exprs[o.e.i].loc);
         if (list.len > 0i64) { list = list + ","; }
         list = list + w.text;

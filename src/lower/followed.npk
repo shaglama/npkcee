@@ -245,10 +245,17 @@ func:goes_on_with = bool(Session->:s, int64:i, int64:v) never fails {
     Ins:x = s.cir.ins[i];
     pick (x.op) {
         (IOp.Load, IOp.Offset, IOp.Index) { pass x.a == v; },
-        (IOp.Store) { pass x.a == v; },
+        (IOp.Store) { pass x.a == v || x.b == v; },
+        (IOp.Ret) { pass x.a == v; },
         (IOp.Call, IOp.Invoke) { for (int64:k in 0i64...x.count) { if (s.cir.args[x.n + k].val == v) { pass true; } } pass false; },
         (*) { pass false; }
     }
+};
+
+// Does it compare that pointer with another?
+func:compares = bool(Session->:s, int64:i, int64:v) never fails {
+    Ins:x = s.cir.ins[i];
+    pass x.op == IOp.ICmp && (x.a == v || x.b == v);
 };
 
 // `free(p);` and then `p->next`, with nothing put in `p` on the way. The step `from` of the block `b` is that call, and it's of the variable in `slot`. A block that
@@ -267,8 +274,9 @@ func:tell_gone = NIL(Session->:s, int64:b, int64:from, int64:slot) never fails {
             Ins:x = s.cir.ins[i];
             if (x.op == IOp.Store && s.cir.ins[x.a].op == IOp.SlotAddr && s.cir.ins[x.a].n == slot) { ends = true; break; }
             if (x.op != IOp.Load || s.cir.ins[x.a].op != IOp.SlotAddr || s.cir.ins[x.a].n != slot) { continue; }
+            bool:closely = raw is_asked(s, x.loc, " use-after-free-3 ");
             for (int64:k in i + 1i64...s.cir.blocks[here].stop) {
-                if (!(raw goes_on_with(s, k, i))) { continue; }
+                if (!(raw goes_on_with(s, k, i)) && !(closely && raw compares(s, k, i))) { continue; }
                 Loc:loc = is (s.cir.ins[k].loc.v != 0i64) : s.cir.ins[k].loc : x.loc;
                 int64:d = s.cir.slots[slot].decl;
                 if (loc.v == 0i64 || d == 0i64 || !(raw is_asked(s, loc, GONE)) || !(raw once(s, loc))) { pass NIL; }
@@ -367,7 +375,7 @@ pub func:tell_followed = NIL(Session->:s, Trail->:t) never fails {
                 Aim:a = raw aim_of(s, t, x.a);
                 if (!a.held || !a.exact || a.size < 0i64) { continue; }
                 int64:bytes = raw m_bytes(is (x.op == IOp.Load) : x.ty : s.cir.ins[x.b].ty);
-                if (a.offset >= 0i64 && a.offset + bytes <= a.size || !(raw is_asked(s, x.loc, " array-bounds all ")) || !(raw once(s, x.loc))) { continue; }
+                if (a.offset >= 0i64 && bytes <= a.size && a.offset <= a.size - bytes || !(raw is_asked(s, x.loc, " array-bounds all ")) || !(raw once(s, x.loc))) { continue; }
                 string:what = is (x.op == IOp.Load) : "reads" + "" : "writes" + "";
                 drop warn_as(s, x.loc, " array-bounds all ", TYP + 320i64, is (a.offset < 0i64) : `this &{what} before the start of what the pointer points at` : `this &{what} bytes &{a.offset} to &{a.offset + bytes - 1i64} where the pointer points, and there are &{a.size}`);
             }

@@ -1,0 +1,609 @@
+warned  -std=c11 -pedantic | #if 0b101⏎#endif⏎int x;
+warned  -std=c23 -pedantic | #if 0o107⏎#endif⏎int x;
+warned  -std=c17 -pedantic | extern int c5[1.0 ? 1 : 0];
+warned  -std=c17 -pedantic | int a2 = -1 << 0;
+warned  -std=c17 -pedantic | int f(int x){switch(x){case -1 << 0: break;} return 0;}
+warned  -std=c17 -pedantic | static int a; inline int fn1(void) { return a; }
+warned  -std=c17 | static int a; inline int fn1(void) { return a; }
+warned  -std=c17 -pedantic | inline int fn1(void) { static int d = 6; return d; }
+refused -std=c17 -pedantic | _Alignas (0) void f4 (void);
+refused -std=c17 -pedantic | void f2 (_Alignas (0) int parm2) {}
+refused -std=c17 -pedantic | void f(void) { register _Alignas (0) int reg; }
+refused -std=c17 -pedantic | _Alignas (0) typedef int T;
+refused -std=c17 -pedantic | void func (_Alignas (0) int);
+warned  -std=c17 -pedantic | struct s { int a; }; _Alignas (0) struct s;
+warned  -std=c17 -pedantic | _Alignas (void) char g;
+warned  -std=c17 -pedantic | _Alignas (void (void)) char e;
+refused -std=c17 -pedantic | struct S; _Alignas (struct S) char e;
+warned  -std=c17 -pedantic | static int f2(void); int g(void) { return f2(); }
+silent  -std=c17 -pedantic | static int f2(void); int g(void) { return sizeof(f2()); }
+warned  -std=c17 -pedantic | int z[2] = (int [2]) { 0, 1 };
+warned  -std=c17 -pedantic | char a[] = ("m");
+warned  -std=c23 -pedantic | struct { char a[10]; } b = { .a = ("m") };
+warned  -std=c23 -pedantic | void f(void) { (int []) { }; }
+silent  -std=c23 -Wc11-c23-compat | void f(void *x) { const int (*p)[3] = x; }
+warned  -std=c17 -pedantic | void f(void) { "foo"[0] = 0; }
+warned  -std=c17 | void f(void) { "foo"[0] = 0; }
+warned  -std=c17 -pedantic | void f(void) { "foo"[0]--; ++"foo"[0]; }
+warned  -std=c23 -pedantic | void f(int x) { switch (x) { case 1: [[fallthrough]]; x = 3; } }
+warned  -std=c23 -pedantic | void f(int x) { switch (x) { case 1: [[fallthrough, fallthrough]]; case 3: ; } }
+warned  -std=c23 -pedantic | [[fallthrough]];
+refused -std=c23 -pedantic | void f(int x) { switch (x) { case 1: [[fallthrough()]]; case 3: ; } }
+warned  -std=c17 -pedantic | double fabs(double); struct s { int b4:(int) __builtin_fabs (10.); };  //! nobody is told of the width
+refused -std=c17 -pedantic | void f(int m) { ((void)(sizeof(struct { int i:!!m; }))); }
+refused -std=c17 -pedantic | _Complex float fc3 = __builtin_complex (1.0f, 1.0);
+warned  -std=c17 -pedantic | inline int main (void) { return 0; }
+warned  -std=c17 -pedantic | _Noreturn int main (void) { for (;;) ; }
+warned  -std=c17 -pedantic | _Thread_local int main;
+refused -std=c23 -pedantic | unsigned char c = u8'\u00ff';
+warned  -std=c17 -pedantic | int f(int *z) { return ((void*)0 >= z); }
+warned  -std=c23 -pedantic | inline void f1(void) { (static int) { 123 }; }
+silent  -std=c17 -pedantic | void nf(void) __attribute__((noreturn)); extern __typeof (nf) *pnf1; void (*pnf1)(void);
+warned  -std=c17 -pedantic | float sqrtf ();
+silent  -std=c17 -pedantic | const int f5 (void); int f5 (void);
+refused -std=c17 -pedantic | _Atomic int f5 (void); int f5 (void);
+refused -std=c23 -pedantic | constexpr int v91 = (int) (double) 1.0;
+refused -std=c23 -pedantic | double exp(double); void f(void) { (constexpr double) { exp (0) }; }  //! it can be worked out, and that's enough
+warned  -std=gnu23 -pedantic | void f(unsigned x) { switch (x) { case -2 ... -1: ; } }
+refused -std=c17 -pedantic | foo();
+refused -std=c17 -pedantic | struct s { int a; struct { int a; }; };
+warned  -std=c17 -pedantic | struct s { int; };
+warned  -std=c17 -pedantic | struct s { struct t { int i; }; };
+refused -std=c23 -pedantic | float f = 1.2e-3'f;
+refused -std=c23 -pedantic | int f = 1'u;
+warned  -std=c90 -pedantic | typedef const int ci; const ci a;
+warned  -std=c90 -pedantic | typedef const int cia[2]; const cia a;  //! it isn't told of through an array
+warned  -std=c90 -pedantic | const const int a;
+warned  -std=c23 -pedantic | [[]] struct s { int a; };  //! nothing is said of nothing
+warned  -std=c99 -pedantic | enum e2 {A}; enum e2;
+warned  -std=c99 -pedantic | struct e2 {int A;}; const struct e2;
+refused -std=c23 -pedantic | enum e34 { A }; enum e34 : int;
+warned  -std=c23 -pedantic | enum e3 { e3a = -__LONG_LONG_MAX__ - 1, e3b = __LONG_LONG_MAX__ * 2ULL + 1ULL };
+warned  -std=c99 -pedantic | enum { A = 1 << 31 };
+warned  -std=c99 -pedantic | enum { A = 10 << 30 };
+warned  -std=c99 -pedantic | enum { A = -1 << 3 };
+refused -std=gnu90 -pedantic | int i; enum { E4 = __imag__ (1 ? 0 : i++) };  //! the part that isn't taken is no matter
+warned  -std=c23 -pedantic | enum e1 { e1a = __LONG_LONG_MAX__, e1b };
+refused -std=c23 -pedantic | enum e35 : int; enum e35 : unsigned int;
+refused -std=c23 -pedantic | enum e13 : short x13;
+silent  -std=c23 -pedantic | void f(void) { x: [[]]; }
+silent  -std=c17 -pedantic | const void fn(void) { }
+silent  -std=c17 -pedantic | const void fn(void); void g(void) { fn(); }
+silent  -std=c17 -pedantic | volatile void fn(void);
+warned  -std=c17 -pedantic | _Noreturn int f(void) { return 1; }
+warned  -std=c17 -pedantic | _Noreturn void f(void) { }
+warned  -std=c23 -pedantic | [[nodiscard]] int c1(void); void f(void) { c1(), c1(); }
+warned  -std=c17 -pedantic | struct S { int a; int b[]; } d = { 1, {} };
+warned  -std=c17 -pedantic | struct S { int a; int b[]; } d = { 1, {2} };
+refused -std=c17 -pedantic | struct S { int a; int b[]; }; struct T { struct S s; } h = { { 1, {2} } };
+warned  -std=c90 -pedantic | int f(void) { const char *s = __func__; return !s; }
+warned  -std=c17 -pedantic | int f(void) { const char *s = __FUNCTION__; return !s; }
+warned  -std=c17 -pedantic | int f(void) { const char *s = __PRETTY_FUNCTION__; return !s; }
+warned  -std=c90 -pedantic | #define F(x) x⏎F()⏎int a;
+warned  -std=c90 -pedantic | #define F(x,y) x y⏎F(,)⏎int a;
+warned  -std=c17 -pedantic | #if 9223372036854775808LL⏎#endif⏎int a;
+warned  -std=c17 -pedantic | enum { E7 = (-2147483647-1) % -1 };
+refused -std=c90 -pedantic | struct s { char c[1]; } a, b; int f(void) { return (a = b).c + 1 != 0; }
+refused -std=c90 -pedantic | struct s { char c[1]; }; struct s foo(void); void f(void) { char *ptr = foo().c; }
+silent  -std=c90 -pedantic | struct s { char c[1]; } b, c; void f(int d) { (d ? b : c).c; }
+refused -std=c90 -pedantic | struct s { char c[1]; } b, c; void f(int d, int e) { (void)(e ? (d ? b : c).c : (e ? b : c).c); }
+refused -std=c17 -pedantic | typedef void (*fp)(void); fp restrict baz;
+warned  -std=c17 -pedantic | struct rf { int a; int b[]; }; union rf1 { struct rf a; }; struct t1 { union rf1 a; };
+warned  -std=c17 -pedantic | struct rf { int a; int b[]; }; struct t1 { struct rf a; };
+warned  -std=c17 -pedantic | struct rf { int a; int b[]; }; struct rf x[2];
+refused -std=c17 -pedantic | struct S; void f(struct S *vp) { (const void) (*vp, (void) 0); }  //! it's never worked out, so what's in it needn't be known
+refused -std=c17 -pedantic | extern struct S var; void f(void) { (const void) (var, (void) 0); }  //! it's never worked out, so what's in it needn't be known
+warned  -std=c90 -pedantic | double _Complex d;
+warned  -std=c90 -pedantic | int f(void) { __builtin_complex (0.0, 0.0); return 0; }
+warned  -std=c90 -pedantic | struct s { struct { int a; }; };
+warned  -std=c99 -pedantic | struct s { struct { int a; }; };
+warned  -std=c23 -Wc90-c99-compat | void f(void) { f(); __extension__ int i; }  //! __extension__ is for whoever doesn't want to hear of it
+warned  -std=c90 -pedantic | int f(int n) { return sizeof(int[n]); }
+warned  -std=c17 -pedantic | int e; int f(void) { return _Alignof (e); }
+warned  -std=c17 -pedantic | double _Complex f(double _Complex z) { return ~z; }
+warned  -std=c23 -Wc11-c23-compat | #if 0uwb == 0⏎#endif⏎int a;
+warned  -std=c23 -Wc11-c23-compat | int a = 0uwb;
+warned  -std=c17 -pedantic | struct s {int a;} sv; void f(void) { (struct s) sv; }
+warned  -std=c17 -pedantic | union s {int a;}; void f(int i) { (union s) i; }
+warned  -std=c17 -pedantic | void nf(void) __attribute__((noreturn)); __typeof (*&nf) fg2;  //! the attribute is no part of the type
+warned  -std=c17 -pedantic | typedef void F(void); const F f;
+warned  -std=c17 -pedantic | int a1[0];
+warned  -std=c17 -pedantic | int a1[(int)(double)0.0];
+warned  -std=c17 -pedantic | typedef union { int *i; float *f; } U __attribute__((transparent_union)); void h(U); void g(int *s) { h(s); }
+refused -std=c17 -pedantic | void f(void) { goto c; }
+refused -std=c17 -pedantic | void f(void) { __extension__ (void)&&d; }
+refused -std=c23 -pedantic | [[maybe_unused()]] int a;
+warned  -std=c23 -pedantic | void f(int x) { switch (x) { [[nodiscard]] case 1: ; } }
+warned  -std=c23 -pedantic | [[nodiscard]] int x;
+refused -std=c23 -pedantic | enum e48 : const;  //! it's an int, without a word
+refused -std=c23 -pedantic | [[noreturn()]] void a();
+refused -std=c17 -pedantic | void f(int n) { int (*p)[*]; }
+warned  -std=c17 -pedantic | void foo11a(int x[sizeof(int *(*)[*])]);  //! a `*` there does no harm
+warned  -std=c17 -Wold-style-definition | int f(x) int x; { return x; }
+silent  -std=c23 -Wold-style-definition | int f() { return 0; }
+warned  -std=c17 -Wold-style-definition | int f() { return 0; }
+warned  -std=c17 -pedantic | #include <stdarg.h>⏎void f(int i, int j, ...) { va_list ap; va_start(ap, i); va_end(ap); }
+warned  -std=c23 -pedantic | #include <stdarg.h>⏎void f(int i, int j, ...) { va_list ap; va_start(ap, i); va_end(ap); }  //! C23 has no use for it, so nobody looks
+warned  -std=c17 -pedantic | #include <stdarg.h>⏎void f(int i, register int j, ...) { va_list ap; va_start(ap, j); va_end(ap); }
+warned  -std=c23 -pedantic | #include <stdarg.h>⏎void f(int i, int j, ...) { va_list ap; va_start(ap, ()()(), [][][]); va_end(ap); }  //! C23 has no use for it, so nobody looks
+warned  -std=c17 -pedantic | void fsc(signed char); void f(void) { fsc(127 + 1); }
+warned  -std=c17 -pedantic | void t(int n, const double x[n][n]); void f(int n, double (*p)[n]) { t(n, p); }
+warned  -std=c17 -pedantic | void t(const double x[3][3]); void f(double (*p)[3]) { t(p); }
+warned  -std=c17 -pedantic | float dremf (float, float); float dremf (x, y) float x; float y; { return x + y; }
+warned  -std=c17 -pedantic | int dremf (char, short); int dremf (x, y) char x; short y; { return x + y; }
+refused -std=c23 -pedantic | thread_local int a; thread_local int a;
+refused -std=c23 -pedantic | thread_local int a; static thread_local int b; static thread_local int b;
+refused -std=c23 -pedantic | int a () [[reproducible()]];
+warned  -std=c23 -pedantic | void a (void) [[reproducible]] { }  //! nothing comes of it, wherever it is
+warned  -std=c23 -pedantic | void a (void) [[reproducible]];  //! nothing comes of it, wherever it is
+silent  -std=c23 -pedantic | int a (void) [[unsequenced]];
+warned  -std=c23 -pedantic | [[reproducible]] int x;
+warned  -std=c23 -pedantic | int fn4 [[reproducible]] ();  //! nothing comes of it, wherever it is
+warned  -std=c23 -pedantic | void f(int x) { switch (x) { [[reproducible]] case 1: ; } }
+warned  -std=c17 -pedantic | __attribute__((aligned(0))) void f0 (void) { }
+warned  -std=c17 -pedantic | void main(char a) {}
+warned  -std=c17 -pedantic | int main(char a) { return 0; }
+warned  -std=c17 -pedantic | int main(int a) { return 0; }
+warned  -std=c17 -pedantic | static int main(void) { return 0; }
+warned  -std=c23 -pedantic | void f(int x) { switch (x) { [[noreturn]] case 1: ; } }
+warned  -std=c23 -pedantic | [[_Noreturn]] void (*fp) ();
+warned  -std=c23 -pedantic | [[noreturn]] void (*fp) ();
+warned  -std=c17 -Wswitch-unreachable | void f(int a) { switch (a) { int x = 3; case 1: a = x; } }
+warned  -std=c17 -Wswitch-unreachable | void f(int a) { switch (a) { a = 3; case 1: a = 4; } }
+refused -std=c23 -pedantic | void f(void) { constexpr int v = sizeof (struct fs6 { int a; }); }
+refused -std=c23 -pedantic | constexpr int v = sizeof (struct fs6 { int a; });
+refused -std=c23 -pedantic | auto fe10 = (struct s3 { int a; }) { };
+refused -std=c23 -pedantic | auto e5 = sizeof (e5);
+refused -std=c23 -pedantic | constexpr int v32 = sizeof (v32);  //! its size is known
+warned  -std=c17 -pedantic | extern void v; void f1 (void) { &v; }
+warned  -std=c17 -pedantic | void f(void *v) { &*v; }
+warned  -std=c17 -pedantic | static int b[(int*)4-(int*)0];
+warned  -std=c17 -pedantic | extern int c[1 + ((__INTPTR_TYPE__) (void *) 0)];
+warned  -std=c17 -Wtrigraphs | const char a[] = "??=";
+warned  -std=c23 -Wtrigraphs | const char a[] = "??=";
+warned  -std=c17 -pedantic | static int sv; inline void j(void) { (void) sv; }
+warned  -std=c17 -pedantic | static int sv(void) { return 1; } inline void j(void) { (void) sv(); }
+warned  -std=c23 -Wdeprecated-declarations | [[deprecated]] int y; int f(void) { return y; }
+warned  -std=c23 -pedantic | [[deprecated]] int y; int f(void) { [[deprecated]] int z = 1; return z; }
+refused -std=c23 -pedantic | int x[] = {};  //! it's a warning, as with Clang
+refused -std=c23 -pedantic | int x[][4] = {};  //! it's a warning, as with Clang
+silent  -std=c23 -pedantic | void f(int n) { int x[n] = {}; }
+warned  -std=c17 -pedantic | void f(int n) { int x[n] = {}; }
+refused -std=c17 -pedantic | void f(int n) { int x[n] = {1}; }
+warned  -std=c17 -pedantic | int f(int x) { switch (x) { case 1 ... 3: return 1; } return 2; }
+warned  -std=c17 -pedantic | int a = 1 ?: 2;
+warned  -std=c17 -pedantic | struct s { };
+warned  -std=c17 -pedantic | struct s { int a; } x = { a: 1 };
+warned  -std=c17 -pedantic | int x[2] = { [0 ... 1] = 3 };
+warned  -std=c17 -pedantic | int x[2] = { [0] 3 };
+warned  -std=c17 -pedantic | void f(void) { __label__ a; a: ; }
+warned  -std=c17 -pedantic | void f(void) { void g(void) { } }
+warned  -std=c17 -pedantic | int x = sizeof(void);
+warned  -std=c17 -pedantic | int f(void) { return sizeof(f); }
+warned  -std=c17 -pedantic | void *f(void *p) { return p + 1; }
+warned  -std=c17 -pedantic | int a = '\e';
+silent  -std=c17 -pedantic | int $a;
+warned  -std=c17 -pedantic | int a;;
+warned  -std=c17 -pedantic | struct s { int a;; };
+warned  -std=c17 -pedantic | struct s { int a };
+silent  -std=c17 -pedantic | enum { A, };
+warned  -std=c90 -pedantic | enum { A, };
+refused -std=c17 -pedantic | asm("nop");
+refused -std=c17 -pedantic | __extension__ asm("nop");
+warned  -std=c17 -pedantic | void f(void) { void (*p)(void) = (void *) 0; void *q = (void *) p; q = p; }
+warned  -std=c17 -pedantic | void g(void); void *q = g;
+warned  -std=c17 -pedantic | void f(int x) { return x ? (void) 0 : 1; }
+warned  -std=c17 -pedantic | void g(void); void f(void) { return g(); }
+warned  -std=c17 -pedantic | int f(int x) { return ({ x; }); }
+warned  -std=c17 -pedantic | long long x = 1i;
+warned  -std=c17 -pedantic | double x = 1.0i;
+warned  -std=c17 -pedantic | double x = 0x1.p3q;
+warned  -std=c17 -pedantic | __int128 x;
+warned  -std=c17 -pedantic | typedef int T; T; int x;
+warned  -std=c17 -pedantic | int x; ;
+warned  -std=c17 -pedantic | #warning hello⏎int a;
+warned  -std=c17 -pedantic | #include_next <stdio.h>⏎
+warned  -std=c17 -pedantic | #ident "x"⏎int a;
+warned  -std=c17 -pedantic | #assert a(b)⏎int a;  //! npkcee has no #assert
+warned  -std=c17 -pedantic | #define F(x...) x⏎int a = F(1);
+warned  -std=c17 -pedantic | #define F(x, ...) x⏎int a = F(1);
+warned  -std=c17 -pedantic | #define F(...) __VA_OPT__(1)⏎int a = F(1);
+warned  -std=c17 -pedantic | #define __VA_ARGS__ 1⏎int a;  //! no macro can be called that
+warned  -std=c17 -pedantic | #if 1⏎#else x⏎#endif y⏎int a;
+silent  -std=c17 -pedantic | #ifdef X⏎#elifdef Y⏎#endif⏎int a;
+warned  -std=c17 -pedantic | #if 1 , 2⏎#endif⏎int a;
+warned  -std=c17 -pedantic | #if (2 == 2, 1)⏎#endif⏎int a;
+warned  -std=c17 -pedantic | #line 3000000000⏎int a;
+warned  -std=c17 -pedantic | #undef __FILE__⏎int a;
+warned  -std=c17 -pedantic | #define __STDC__ 2⏎int a;
+refused -std=c17 -pedantic | #define defined 1⏎int a;
+warned  -std=c17 -pedantic | #define X defined Y⏎#if X⏎#endif⏎int a;
+warned  -std=c23 -pedantic | [[deprecated]] struct s { int a; };
+warned  -std=c23 -pedantic | [[nodiscard]] struct s { int a; };
+silent  -std=c23 -pedantic | [[]];
+warned  -std=c23 -pedantic | [[noreturn]];
+silent  -std=c23 -pedantic | [[noreturn, noreturn]] void f(void);
+silent  -std=c23 -pedantic | [[deprecated("a"), deprecated]] void f(void);
+silent  -std=c23 -pedantic | [[nodiscard, nodiscard]] int f(void);
+silent  -std=c23 -pedantic | [[maybe_unused, maybe_unused]] int f(void);
+silent  -std=c23 -pedantic | [[nodiscard]] [[nodiscard]] int f(void);
+refused -std=c23 -pedantic | [[deprecated()]] int f(void);
+refused -std=c23 -pedantic | [[nodiscard()]] int f(void);
+refused -std=c23 -pedantic | [[deprecated(3)]] int f(void);
+refused -std=c23 -pedantic | [[deprecated("a", "b")]] int f(void);
+warned  -std=c23 -pedantic | void f(void) { x: [[nodiscard]] ; }
+warned  -std=c23 -pedantic | void f(void) { [[nodiscard]] x: ; }
+silent  -std=c23 -pedantic | void f(int x) { switch (x) { [[maybe_unused]] case 1: ; } }
+warned  -std=c23 -pedantic | void f(int x) { switch (x) { [[deprecated]] default: ; } }
+refused -std=c23 -pedantic | void f(int x) { switch (x) { __attribute__((unused)) case 1: ; } }  //! it does no harm there
+warned  -std=c23 -pedantic | void f(int x) { [[nodiscard]] x = 1; }
+warned  -std=c23 -pedantic | void f(int x) { [[deprecated]] return; }
+warned  -std=c23 -pedantic | void f(int x) { [[maybe_unused]] if (x) ; }
+warned  -std=c23 -pedantic | void f(int x) { [[gnu::unused]] x = 1; }
+warned  -std=c23 -pedantic | void f(int x) { [[noreturn]] { } }
+warned  -std=c23 -pedantic | void f(int x) { [[what]] x = 3; }
+refused -std=c23 -pedantic | void f(int x) { __attribute__((unused)) x = 3; }  //! it's a warning, as with Clang
+warned  -std=c23 -pedantic | void f(int x) { __attribute__((unused)); }
+refused -std=c23 -pedantic | void f(int x) { [[fallthrough]]; }
+warned  -std=c23 -pedantic | void f(int x) { [[fallthrough]] x = 1; }
+warned  -std=c23 -pedantic | int x [[noreturn]];
+warned  -std=c23 -pedantic | struct s { [[noreturn]] void (*p)(void); };
+warned  -std=c23 -pedantic | void f([[noreturn]] void g(void));
+warned  -std=c23 -pedantic | [[noreturn]] typedef void F(void);
+warned  -std=c23 -pedantic | typedef void F [[noreturn]] (void);
+warned  -std=c23 -pedantic | int [[noreturn]] f(void);
+warned  -std=c23 -pedantic | int [[maybe_unused]] x;
+warned  -std=c23 -pedantic | int [[deprecated]] x;
+warned  -std=c23 -pedantic | void f(void) [[noreturn]];
+warned  -std=c23 -pedantic | void f(void) [[nodiscard]];
+warned  -std=c23 -pedantic | int f(void) [[deprecated]];
+warned  -std=c23 -pedantic | int *[[deprecated]] x;
+warned  -std=c23 -pedantic | int x[3] [[deprecated]];
+silent  -std=c23 -pedantic | enum [[deprecated]] e { A [[deprecated]] = 1 };
+warned  -std=c23 -pedantic | enum e { A [[nodiscard]] = 1 };
+warned  -std=c23 -pedantic | enum e { A [[noreturn]] = 1 };
+warned  -std=c23 -pedantic | struct [[noreturn]] s { int a; };
+warned  -std=c23 -pedantic | struct s { int a [[nodiscard]]; };
+warned  -std=c23 -pedantic | struct s { int a [[noreturn]]; };
+silent  -std=c23 -pedantic | struct s { int a [[maybe_unused]]; };
+warned  -std=c23 -pedantic | struct s { int a [[fallthrough]]; };
+warned  -std=c23 -pedantic | int a [[fallthrough]];
+warned  -std=c23 -pedantic | int f [[fallthrough]] (void);
+warned  -std=c23 -pedantic | [[gnu::packed]] int x;
+warned  -std=c23 -pedantic | [[gnu::aligned(0)]] int x;
+warned  -std=c17 -pedantic | __attribute__((aligned(0))) int x;
+warned  -std=c17 -pedantic | struct __attribute__((aligned(0))) s { int x; };
+warned  -std=c23 -pedantic | [[clang::foo]] int x;
+warned  -std=c23 -pedantic | [[omp::directive(parallel)]] int x;
+refused -std=c17 -pedantic | __attribute__((noreturn(1))) void f(void);
+silent  -std=c17 -pedantic | __attribute__((noreturn())) void f(void);
+warned  -std=c17 -pedantic | __attribute__((noreturn)) int x;
+warned  -std=c17 -pedantic | __attribute__((pure)) int x;
+warned  -std=c17 -pedantic | __attribute__((nonnull(1))) void f(int x);
+warned  -std=c17 -pedantic | __attribute__((nonnull(2))) void f(int *x);
+silent  -std=c17 -pedantic | __attribute__((nonnull)) void f(int x);
+warned  -std=c17 -pedantic | __attribute__((malloc)) void f(int x);
+warned  -std=c17 -pedantic | __attribute__((section("a"))) int f(int x); int f(int x) __attribute__((section("b")));
+refused -std=c17 -pedantic | __attribute__((vector_size(3))) int x;
+refused -std=c17 -pedantic | __attribute__((vector_size(0))) int x;
+refused -std=c17 -pedantic | __attribute__((vector_size(16))) struct s { int x; } a;
+warned  -std=c17 -pedantic | __attribute__((packed)) int x;
+silent  -std=c17 -pedantic | struct s { int x; } __attribute__((packed)) a;
+warned  -std=c17 -pedantic | struct s { char x __attribute__((packed)); };
+warned  -std=c17 -pedantic | __attribute__((visibility("hidden"))) static int x;
+refused -std=c17 -pedantic | __attribute__((weak)) static int x;
+refused -std=c17 -pedantic | __attribute__((alias("y"))) int x = 1;
+refused -std=c17 -pedantic | extern int x __attribute__((alias("nowhere")));
+warned  -std=c17 -pedantic | __attribute__((constructor)) int x;
+silent  -std=c17 -pedantic | __attribute__((constructor)) void f(int x) { }
+refused -std=c17 -pedantic | void f(void) { __attribute__((cleanup(f))) int x; }
+refused -std=c17 -pedantic | void g(int *p); void f(void) { __attribute__((cleanup(g))) char x; }  //! it's a warning, as with Clang
+warned  -std=c17 -pedantic | __attribute__((sentinel)) void f(int x);
+silent  -std=c17 -pedantic | __attribute__((sentinel)) void f(int x, ...);
+refused -std=c17 -pedantic | __attribute__((format(printf, 1, 2))) void f(int x, ...);
+refused -std=c17 -pedantic | __attribute__((format(printf, 1, 3))) void f(const char *x, ...);
+refused -std=c17 -pedantic | __attribute__((format(printf, 1, 2))) void f(const char *x);
+refused -std=c17 -pedantic | __attribute__((format_arg(1))) char *f(int x);
+refused -std=c17 -pedantic | __attribute__((format_arg(1))) int f(const char *x);
+warned  -std=c17 -pedantic | __attribute__((alloc_size(1))) void *f(char *x);
+warned  -std=c17 -pedantic | __attribute__((alloc_size(2))) void *f(int x);
+warned  -std=c17 -pedantic | __attribute__((alloc_size(1))) int f(int x);
+warned  -std=c17 -pedantic | __attribute__((alloc_align(1))) void *f(char *x);
+warned  -std=c17 -pedantic | __attribute__((assume_aligned(3))) void *f(int x);
+refused -std=c17 -pedantic | __attribute__((returns_nonnull)) int f(int x);
+refused -std=c17 -pedantic | __attribute__((access(read_only, 1))) void f(int x);
+refused -std=c17 -pedantic | __attribute__((access(read_only, 2))) void f(int *x);
+refused -std=c17 -pedantic | __attribute__((access(foo, 1))) void f(int *x);
+silent  -std=c17 -pedantic | __attribute__((optimize("O2", 3))) void f(int *x);
+refused -std=c17 -pedantic | __attribute__((target("foo"))) void f(int *x);  //! it's a warning, as with Clang
+refused -std=c17 -pedantic | __attribute__((mode(DI))) float x;
+refused -std=c17 -pedantic | __attribute__((mode(FOO))) int x;
+warned  -std=c17 -pedantic | __attribute__((transparent_union)) int x;
+warned  -std=c17 -pedantic | typedef union { int i; double d; } U __attribute__((transparent_union));
+silent  -std=c17 -pedantic | void f(void) { goto a; a: __attribute__((hot)); }
+silent  -std=c17 -pedantic | void f(void) { goto a; a: __attribute__((cold, unused)); }
+warned  -std=c17 -pedantic | void f(void) { goto a; a: __attribute__((deprecated)); }
+refused -std=c17 -pedantic | extern void f(void) __attribute__((error("x"))); void g(void) { f(); }
+refused -std=c17 -pedantic | __attribute__((copy(3))) int x;
+warned  -std=c17 -pedantic | __attribute__((nonstring)) int x[3];
+warned  -std=c17 -pedantic | __attribute__((no_sanitize("foo"))) void f(void);
+silent  -std=c17 -pedantic | __attribute__((common)) static int x;
+silent  -std=c17 -pedantic | __attribute__((common)) int x = 3;
+refused -std=c17 -pedantic | __attribute__((tls_model("foo"))) _Thread_local int x;
+warned  -std=c17 -pedantic | __attribute__((used)) extern int x;
+warned  -std=c17 -pedantic | void f(void) { __attribute__((used)) int x; }
+refused -std=c17 -pedantic | void f(void) { __attribute__((section("a"))) int x; }
+refused -std=c17 -pedantic | void f(void) { __attribute__((weak)) int x; }
+warned  -std=c17 -pedantic | void f(void) { __attribute__((visibility("hidden"))) int x; }
+silent  -std=c17 | typedef union { int i; float d; } U __attribute__((transparent_union));
+silent  -std=c17 | typedef union { int *i; long d; } U __attribute__((transparent_union));
+silent  -std=c17 | typedef union { long i; int d; } U __attribute__((transparent_union));
+silent  -std=c17 | typedef union { struct { int a, b; } i; long d; } U __attribute__((transparent_union));
+warned  -std=c17 | typedef union { double d; long i; } U __attribute__((transparent_union));
+warned  -std=c17 | typedef union { struct { double d; } a; long i; } U __attribute__((transparent_union));
+silent  -std=c17 | typedef union { struct { float d, e; } a; long i; } U __attribute__((transparent_union));
+warned  -std=c17 | typedef union { long double d; long i; } U __attribute__((transparent_union));
+silent  -std=c17 | typedef union { struct { long d, e, f; } a; long i; } U __attribute__((transparent_union));
+silent  -std=c17 | typedef union { __int128 a; long i; } U __attribute__((transparent_union));
+warned  -std=c17 | typedef union { float a[1]; int i; } U __attribute__((transparent_union));
+silent  -std=c17 | typedef union { char a[3]; int i; } U __attribute__((transparent_union));
+silent  -std=c17 | typedef union { char a[3]; char i; } U __attribute__((transparent_union));
+silent  -std=c17 | typedef union { union { float f; } a; char i; } U __attribute__((transparent_union));
+warned  -std=c17 | typedef union { float f; } U __attribute__((transparent_union));
+warned  -std=c17 | typedef union { _Complex float f; } U __attribute__((transparent_union));
+warned  -std=c17 | typedef union { } U __attribute__((transparent_union));
+warned  -std=c17 | union { int i; double d; } __attribute__((transparent_union)) x;
+warned  -std=c17 | union U; typedef union U V __attribute__((transparent_union)); union U { int i; };
+silent  -std=c17 | union U { int *a; const int *b; } __attribute__((transparent_union));
+warned  -std=c17 | void f(void) { __attribute__((deprecated)) int x = 1; x++; }
+silent  -std=c17 | __attribute__((visibility("default"))) int x;
+silent  -std=c17 | int f(int x) { __attribute__((musttail)) return f(x); }
+silent  -std=c17 | int f(int x) { __attribute__((assume(x > 1))); return f(x); }
+silent  -std=c17 | int f(int x) { switch (x) { case 1: x++; __attribute__((fallthrough)); case 2: ; } return f(x); }
+silent  -std=c23 | int f(int x) { switch (x) { case 1: x++; [[gnu::fallthrough]]; case 2: ; } return f(x); }
+refused -std=c23 | int f(int x) { if (x) [[assume(x)]]; else [[maybe_unused]] x = 2; return f(x); }  //! C has no such attribute, and it does nothing
+warned  -std=c23 | int f(int x) { if (x) [[deprecated]] return 1; return f(x); }
+silent  -std=c17 | extern __typeof(int) x __attribute__((visibility("hidden"))); int x;
+silent  -std=c17 | #pragma GCC visibility push(hidden)⏎static int x; int *f(void) { return &x; }
+refused -std=c23 -pedantic | constexpr int a = (int)-1.0;
+refused -std=c23 -pedantic | constexpr int a = (int)+1.0;
+silent  -std=c23 -pedantic | constexpr int a = (int)(1.0);
+refused -std=c23 -pedantic | constexpr int a = (int)(1.0 + 1.0);
+silent  -std=c23 -pedantic | constexpr int a = (int)1.0f;
+warned  -std=c23 -pedantic | constexpr int a = -1 << 2;
+silent  -std=c23 -pedantic | constexpr double a = __builtin_exp(0);
+warned  -std=c23 -pedantic | double exp(double); constexpr double a = exp(0);
+silent  -std=c23 -pedantic | constexpr double a = 1.0 + 2.0;
+silent  -std=c23 -pedantic | constexpr double a = (double)(int)3.0;
+warned  -std=c23 -pedantic | constexpr double a = (1, 2.0);  //! a constexpr has no comma
+warned  -std=c23 -pedantic | constexpr int a = 1 << 31;
+silent  -std=c23 -pedantic | constexpr int a = __builtin_popcount(3);
+warned  -std=c17 -pedantic | void f(void *v, int *p) { if (v < p) ; }
+silent  -std=c17 -pedantic | void f(void *v, int *p) { if (v == p) ; }
+warned  -std=c17 -pedantic | void f(int *p) { if (p > (void*)1) ; }
+warned  -std=c17 -pedantic | signed char c = 128;
+warned  -std=c17 -pedantic | void f(void) { signed char c; c = 128; }
+warned  -std=c17 -pedantic | signed char f(void) { return 128; }
+warned  -std=c17 -pedantic | void fsc(signed char); void f(void) { fsc(128); }
+warned  -std=c17 -pedantic | void fsc(unsigned char); void f(void) { fsc(256); }
+silent  -std=c17 -pedantic | void fsc(unsigned char); void f(void) { fsc(-1); }
+warned  -std=c17 -pedantic | void fsc(unsigned char); void f(void) { fsc(-1000); }
+warned  -std=c17 -pedantic | void fsc(signed char); void f(void) { fsc(255); }
+warned  -std=c17 -pedantic | void fsc(signed char); void f(void) { fsc(0xffu); }
+warned  -std=c17 -pedantic | void fsc(int); void f(void) { fsc(1ull << 40); }
+silent  -std=c17 -pedantic | void fsc(float); void f(void) { fsc(1e300); }
+silent  -std=c17 -pedantic | void fsc(int); void f(void) { fsc(1e10); }  //! that's no int
+silent  -std=c17 -pedantic | void f(signed char c) { c += 1000; }
+warned  -std=c17 -pedantic | struct { signed char c; } x = { 128 };
+warned  -std=c17 -pedantic | struct { unsigned c : 3; } x = { 8 };
+warned  -std=c17 -pedantic | struct { int c : 3; } x = { 4 };
+warned  -std=c17 -pedantic | struct { int c : 3; } x; void f(void) { x.c = 4; }
+warned  -std=c17 -pedantic | signed char a[2] = { 128, 1 };
+silent  -std=c17 -pedantic | _Thread_local int a; _Thread_local int a;
+silent  -std=c17 -pedantic | static _Thread_local int a; static _Thread_local int a;
+silent  -std=c17 -pedantic | extern _Thread_local int a; _Thread_local int a;
+silent  -std=c17 -pedantic | _Thread_local int a; extern _Thread_local int a;
+silent  -std=gnu17 -pedantic | __thread int a; __thread int a;
+silent  -std=gnu17 | __thread int a; __thread int a;
+silent  -std=c17 -pedantic | static int a; static int a;
+refused -std=c17 -pedantic | static int a[]; static int a[3];  //! it's a warning, as with Clang
+refused -std=c17 -pedantic | static int a[];  //! it's a warning, as with Clang
+silent  -std=c17 -pedantic | static struct s a; struct s { int x; };
+warned  -std=c17 -pedantic | int a[];
+refused -std=c17 -pedantic | static struct s a;
+refused -std=c17 -pedantic | struct s a;
+refused -std=c17 -pedantic | int x[] = {};  //! it's a warning, as with Clang
+silent  -std=gnu17 | int x[] = {};
+silent  -std=gnu17 | void f(void) { int x[] = {}; }
+silent  -std=gnu17 | int x[][3] = {};
+refused -std=c23 -pedantic | void f(void) { int x[] = {}; }  //! it's a warning, as with Clang
+warned  -std=c23 -pedantic | int *x = (int[]) {};
+warned  -std=c17 -pedantic | int x[2] = {};
+warned  -std=c17 -pedantic | void f(int x[]) { x = (int[]) {}; }
+warned  -std=c17 -pedantic | enum e { A = 9223372036854775807, B };
+warned  -std=c17 -pedantic | enum e { A = -1, B = 18446744073709551615u };
+warned  -std=c17 -pedantic | enum e { A = 4294967296 };
+refused -std=c23 -pedantic | enum e34 : int; enum e34 { A };
+silent  -std=c23 -pedantic | enum e34 : int { A }; enum e34 x;
+refused -std=c23 -pedantic | enum e34 : int { A }; enum e34 : int x;
+refused -std=c23 -pedantic | enum e34 : int { A }; enum e34 : long;
+silent  -std=c23 -pedantic | enum e34 : int { A }; enum e34 : int;
+silent  -std=c23 -pedantic | enum e34 : int; enum e34 : int { A }; enum e34 : int;
+refused -std=c23 -pedantic | enum e34 { A }; enum e34 : unsigned;
+silent  -std=c23 -pedantic | enum : int { A }; enum : int { B } x;
+refused -std=c23 -pedantic | enum : int;
+refused -std=c23 -pedantic | struct s { enum e : 3; };
+refused -std=c23 -pedantic | struct s { enum e : int x; };
+warned  -std=c23 -pedantic | struct s { enum e : int; };
+refused -std=c23 -pedantic | int f(void) { return sizeof(enum e : int); }
+silent  -std=c23 -pedantic | int f(void) { return sizeof(enum e : int { A }); }
+refused -std=c23 -pedantic | typedef enum e : int T;
+refused -std=c23 -pedantic | enum e : float { A };
+silent  -std=c23 -pedantic | enum e : const int { A };
+refused -std=c23 -pedantic | enum e : int *{ A };
+refused -std=c23 -pedantic | enum e : _BitInt(4) { A };
+refused -std=c23 -pedantic | enum e : _Bool { A, B, C };
+refused -std=c23 -pedantic | enum e : unsigned char { A = 255, B };
+refused -std=c23 -pedantic | enum e : signed char { A = 128 };
+warned  -Wall | #include <string.h>⏎void f(void) { memcpy(0, 0, 0); }
+warned  -Wall | #include <string.h>⏎void f(int n) { memcpy(0, 0, n); }
+warned  -Wall | #include <string.h>⏎void f(char *p) { memset(0, 0, 4); }
+warned  -Wall | #include <string.h>⏎int f(void) { return strcmp(0, "a"); }
+silent  -Wall | #include <string.h>⏎unsigned long f(void) { const char *p = 0; return strlen(p); }
+warned  -Wall -O2 | #include <string.h>⏎unsigned long f(void) { const char *p = 0; return strlen(p); }  //! nobody follows the null pointer to where it's used
+warned  -Wall | int f(int n, char [static n]); int g(void) { return f(3, 0); }  //! a length that isn't constant isn't gone by
+warned  -Wall | int f(char [static 3]); int g(void) { return f(0); }
+warned  -Wall | int f(char [static 3]); int g(void) { char a[2] = {0}; return f(a); }
+silent  -Wall | int f(int n, char [n]); int g(void) { return f(3, 0); }
+warned  -Wall | int f(int n, char [n]); int g(void) { return f(-3, 0); }  //! nor one below 0
+warned  -Wall | void f(void) { __builtin_malloc(1); }
+warned  -Wall | #include <stdlib.h>⏎void f(void) { malloc(1); }
+warned  -Wall | #include <stdlib.h>⏎void f(void *p) { realloc(p, 1); }
+warned  -Wall | int a = 10 << 31;
+silent  -Wall | int f(void) { const int a = 10, b = 31; int k = a << b; return k; }
+warned  -Wshift-overflow=2 | int a = 1 << 31;
+silent  -Wshift-overflow=1 | int a = 1 << 31;
+warned  -Wall | long long a = 10LL << 63;
+warned  -Wall | int f(int x) { return x << 32; }
+warned  -Wall | int f(int x) { return x >> -1; }
+warned  -Wall | #include <stdlib.h>⏎void f(char *p) { char *q = p; free(q + 1); }
+warned  -Wall | #include <stdlib.h>⏎void f(void) { char *p = malloc(4); free(p + 1); }
+warned  -Wall | #include <stdlib.h>⏎void f(void) { char a[3]; free(a); }
+warned  -Wall | #include <stdlib.h>⏎void f(void) { char a[3], *p = a; free(p); }
+warned  -Wall | #include <stdlib.h>⏎int g; void f(void) { free(&g); }
+warned  -Wall | #include <stdlib.h>⏎void f(void) { free("a"); }
+warned  -Wall | #include <stdlib.h>⏎void g(void); void f(void) { free(g); }
+warned  -Wall | #include <stdlib.h>⏎char *f(char *p) { free(p); return p; }
+warned  -Wall | #include <stdlib.h>⏎int f(char *p) { free(p); return *p; }
+warned  -Wall | #include <stdlib.h>⏎void f(char *p) { free(p); free(p); }
+silent  -Wall | #include <stdlib.h>⏎int f(char *p) { char *q = realloc(p, 10); return p == q; }
+warned  -Wuse-after-free=3 | #include <stdlib.h>⏎int f(char *p) { char *q = realloc(p, 10); return p == q; }  //! with realloc nobody looks
+warned  -Wall | char *f(void) { char a[4]; return a; }
+silent  -Wall | char *f(void) { char a[4]; char *p = a; return p; }  //! GCC tells of it when it optimizes
+silent  -Wall | char *f(int x) { char a[4]; char *p = 0; if (x) p = a; return p; }  //! GCC tells of it when it optimizes
+warned  -Wall | int *f(int a) { return &a; }
+silent  -Wall | char *f(void) { return __builtin_alloca(3); }
+silent  -Wall | int *f(void) { return (int[]){1}; }  //! Clang tells of it too
+warned  -Wall | #include <string.h>⏎void f(char *p) { strcpy(p, p); }
+warned  -Wall | #include <string.h>⏎void f(char *p) { memcpy(p, p + 1, 4); }
+warned  -Wall | #include <string.h>⏎void f(char *p) { strcat(p, p); }
+warned  -Wall | #include <stdio.h>⏎void f(char *p) { sprintf(p, "%s", p); }
+warned  -Wall | #include <stdio.h>⏎void f(char *p) { snprintf(p, 4, "%sa", p); }
+warned  -Wall | #include <string.h>⏎void f(char *p) { memset(p, 0, sizeof p); }
+warned  -Wall | #include <string.h>⏎void f(char *p) { memset(p, 0, sizeof(char *)); }
+warned  -Wall | #include <string.h>⏎struct s { int a[9]; }; void f(struct s *p) { memset(p, 0, sizeof p); memset(p, 0, sizeof(struct s *)); }
+warned  -Wall | #include <string.h>⏎void f(char *d, char *p) { strncpy(d, p, sizeof p); }
+warned  -Wall | #include <string.h>⏎void f(char *d, char *p) { memcpy(d, p, sizeof d); }
+warned  -Wall | #include <string.h>⏎int f(char *d, char *p) { return memcmp(d, p, sizeof d); }
+warned  -Wall | #include <string.h>⏎char d[9]; void f(char *p) { strncat(d, p, sizeof d); }
+silent  -Wall | #include <string.h>⏎char d[9]; void f(char *p) { strncpy(d, p, strlen(p)); }
+warned  -Wall -O2 | #include <string.h>⏎char d[9]; void f(char *p) { strncpy(d, "abcdefghijk", 9); }
+warned  -Wall | #include <string.h>⏎void f(char *p, int n) { memset(p, n, 0); }
+warned  -Wall | #include <string.h>⏎int a[9]; void f(void) { memset(a, 0, 9); }
+silent  -Wall | int f(int a, int b) { return a && a; }
+warned  -Wlogical-op | int f(int a, int b) { return a && a; }
+warned  -Wlogical-op | int f(int a, int b) { return a == 1 || a == 1; }
+warned  -Wlogical-op | int f(int a, int b) { return a && 2; }
+warned  -Wlogical-op | int f(int a, int b) { return a > 3 && a < 2; }
+warned  -Wlogical-op | int f(int a, int b) { return a != 3 || a != 2; }
+silent  -Wall -O2 | int f(float *p) { return *(int *)p; }
+warned  -Wall -O2 | int f(void) { float x = 1; return *(int *)&x; }
+silent  -Wall -O2 -Wstrict-aliasing=2 | int f(float *p) { return *(int *)p; }
+warned  -Wall | void g(int *); void f(const int *p) { g(p); }
+warned  -Wall | int *f(const int *p) { return p; }
+refused -Wall | void f(const char **p) { char **q = p; }  //! it's a warning, as with Clang
+silent  -Wall | void g(int); void f(void) { g(1.5); }
+warned  -Wconversion | void f(int x) { char c = x; }
+warned  -Wconversion | void f(long x) { int c = x; }
+warned  -Wconversion | void f(int x) { float c = x; }
+warned  -Wconversion | void f(double x) { float c = x; }
+warned  -Wconversion | void f(int x) { unsigned c = x; }
+warned  -Wconversion | void f(unsigned x) { int c = x; }
+warned  -Wsign-conversion | void f(int x) { unsigned c = x; }
+warned  -Wconversion | void f(char x, int y) { x += y; }
+silent  -Wconversion | void f(short x, short y) { x = x + y; }
+silent  -Wconversion | unsigned char f(unsigned char x) { return x << 1; }
+silent  -Wconversion | unsigned char f(unsigned char x) { return x & 0xf0; }
+warned  -Wconversion | unsigned char f(int x) { return x & 0xf0; }  //! nothing of it is lost but what a program wants to lose
+warned  -Wconversion | unsigned char f(int x) { return x % 5; }
+warned  -Wconversion | unsigned char f(int x, int y) { return x ? 3 : y; }
+warned  -Wconversion | float f(void) { return 0.1; }
+warned  -Wfloat-conversion | int f(double x) { return x; }
+warned  -Wfloat-conversion | int f(void) { return 1.5; }
+warned  -Wextra | int f(int a, unsigned b) { return a < b; }
+warned  -Wextra | int f(int a) { return a < 3u; }
+warned  -Wextra | int f(unsigned char a) { return a < 0; }
+warned  -Wextra | int f(unsigned a) { return a >= 0; }
+warned  -Wextra | int f(unsigned char a) { return a > 300; }
+silent  -Wall | int f(int a) { if (a) ; return 1; }
+warned  -Wextra | int f(int a) { if (a) ; return 1; }
+warned  -Wextra | int f(int a) { if (a) return 1; else ; return 1; }
+silent  -Wall | int f(int a) { while (a) ; { a--; } return 1; }
+warned  -Wall | int f(int a) { if (a = 3) return 1; return 0; }
+warned  -Wall | int f(int a, int b, int c) { return a && b || c; }
+warned  -Wall | int f(int a, int b, int c) { return a < b < c; }
+warned  -Wall | int f(int a, int b, int c) { if (a) if (b) return 1; else return 2; return 3; }
+warned  -Wall | int f(int a, int b, int c) { return a & b == c; }
+warned  -Wall | int f(int a, int b, int c) { return !a == b; }
+warned  -Wall | int f(int a, int b, int c) { return a << b + c; }
+warned  -Wall | int f(int a, int b, int c) { return !a & b; }
+silent  -Wall | int f(int a) { switch (a) { case 1: a = 2; case 2: a = 3; } return a; }
+warned  -Wextra | int f(int a) { switch (a) { case 1: a = 2; case 2: a = 3; } return a; }
+warned  -Wall | enum e { A, B }; int f(enum e a) { switch (a) { case A: return 1; } return 2; }
+warned  -Wall | enum e { A, B }; int f(enum e a) { switch (a) { case A: return 1; case 7: return 3; default: ; } return 2; }
+warned  -Wswitch-enum | enum e { A, B }; int f(enum e a) { switch (a) { case A: return 1; default: ; } return 2; }
+warned  -Wswitch-default | enum e { A, B }; int f(enum e a) { switch (a) { case A: return 1; case B: ; } return 2; }
+silent  -w | double ceil(void); float f(void) { return ceil(); }
+silent  -w | double ceil(int, int); float f(void) { return ceil(1, 2); }
+silent  -w | int memcpy(int); int f(void) { return memcpy(3); }
+silent  -w | char *strlen(char *, int); char *f(void) { return strlen("a", 1); }
+silent  -w | void *malloc(void); void *f(void) { return malloc(); }
+silent  -w -std=gnu17 | double ceil(); float f(void) { return ceil(); }
+silent  -w | extern int snprintf(char *, __SIZE_TYPE__, const char *, ...); int f(char *p) { return snprintf(p, 3, "a"); } extern int snprintf (char *, __SIZE_TYPE__, const char *, ...) __asm ("mysnprintf");
+silent  -w | int f(char *p) { return __builtin_snprintf(p, 3, "a"); } extern int snprintf (char *, __SIZE_TYPE__, const char *, ...) __asm ("mysnprintf"); int g(char *p) { return snprintf(p, 3, "%d", 3); }
+warned  -fno-builtin-abs -pedantic | #if __has_builtin(abs)⏎#error a⏎#endif
+warned  -fno-builtin -pedantic | #if __has_builtin(abs)⏎#error a⏎#endif
+warned  -fno-builtin -pedantic | #if !__has_builtin(__builtin_abs)⏎#error a⏎#endif
+silent  -w | struct s { _Bool n; int a[] __attribute__((counted_by(n))); };
+silent  -w | struct s { enum e {A} n; int a[] __attribute__((counted_by(n))); };
+silent  -w | int b\u{f3}x; int f(void) { return b\u{f3}x; }
+silent  -w | int a; int b = sizeof(int (*)[a]);
+refused -w | int a; int b = sizeof(int [a]);
+refused -w | int n, sa[9]; static int (*a2)[n] = (int (*)[n])sa;
+silent  -w | int n, sa[9]; static int (*a2)[] = (int (*)[n])sa;
+refused -w | int n; int (*a2)[n];
+refused -w | int n; typedef int T[n];
+silent  -w | int n; int f(int a[n]);
+silent  -w | int n; int f(int (*a)[n]);
+refused -w | int n; int (*f(void))[n];
+refused -w | int n; struct s { int a[n]; };
+silent  -w | int n; int f(void) { return sizeof(int[n]); }
+refused -w | int n; __typeof__(int (*)[n]) x;
+silent  -w | int f(void) { int a = 1, b = 2; typedef void FN(int (*p)[a]); typedef void FN(int (*p)[b]); return 0; }  //! it's another length
+refused -w | int f(void) { int a = 1, b = 2; typedef int (*T)[a]; typedef int (*T)[b]; return 0; }
+silent  -w | void f(void *v, _Atomic void *u) { _Static_assert(_Generic(1 ? u : v, _Atomic void*: 0, void*: 1), ""); }
+silent  -w | void f(int *p) { static long b = p - (p - 1); static long c = &p[3] - &p[1]; }
+silent  -w | void f(char a[9][9]) { static long b = &a[1][2] - &a[0][1]; }
+silent  -w | void f(char a[9][9]) { asm("" : : "i"(&a[1][2] - &a[0][1])); }
+silent  -w | void f(int y) { asm("" : : "i"(y * 0)); }
+silent  -w -std=c90 | #define foo //⏎int a;
+silent  -w -std=c90 | #if 0⏎// it's⏎#endif⏎int a;
+refused -w -std=c90 | int a; // b
+refused -w -std=c90 | #if 1 // a⏎#endif⏎int a;
+silent  -w -std=c90 | #define F(x) #x⏎#define G(x) F(x)⏎#define foo //⏎char a[sizeof(G(foo)) == 3 ? 1 : -1];
+silent  -w -fpermissive | a[]; b; c() { return a[0]; }
+silent  -w -fpermissive | c() { return g(); }
+silent  -w -fpermissive -std=gnu17 | c() { return g(); }
+silent  -w | static void Wf(void) __attribute__((weakref)); extern void Wf(void) __attribute__((alias("wf1"))); void g(void) { Wf(); }  //! a weakref needs its name at once
+silent  -w -ffreestanding -std=c11 | #define __STDC_WANT_IEC_60559_BFP_EXT__⏎#include <stdint.h>⏎int a = INT8_WIDTH;
+refused -w -std=c23 | #include <float.h>⏎#ifndef CR_DECIMAL_DIG⏎#error⏎#endif
+silent  -w | #pragma GCC optimize("-fno-associative-math")⏎#ifdef __OPTIMIZE__⏎#error a⏎#endif
+silent  -w | #pragma GCC optimize("O2")⏎#ifndef __OPTIMIZE__⏎#error a⏎#endif
+silent  -w | #pragma GCC push_options⏎#pragma GCC optimize("O2")⏎#pragma GCC pop_options⏎#ifdef __OPTIMIZE__⏎#error a⏎#endif
+silent  -w | #pragma GCC optimize("fast-math")⏎#ifndef __FAST_MATH__⏎#error a⏎#endif  //! npkcee doesn't do it, and says so
+silent  -w | struct s { char c[17]; } foo(void); char v[sizeof(0, foo().c) == 8 ? 1 : -1];
+refused -w | extern int e[]; int f(void) { return sizeof(*(&e + 0)) ; }
+silent  -w | char b[0x0ffffffff0000000L];  //! no program has that much room
+silent  -w | typedef char T[__PTRDIFF_MAX__ - 1]; extern T x;  //! no program has that much room
+silent  -w | typedef char T[__PTRDIFF_MAX__]; extern T x;  //! no program has that much room
+refused -w | typedef char T[(unsigned long)__PTRDIFF_MAX__ + 1]; extern T x;

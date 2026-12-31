@@ -422,6 +422,7 @@ func:read_body = bool(Session->:s, Macro->:m) never fails {
             int64:n = raw param_number(s, <-m, t.sym);
             if (n >= 0i64) { t.kind = Tok.MacroArg; t.flags |= n << 8i64; m.plain = false; }
             else if (s.syms[t.sym.i].word == Word.VaOpt && m.variadic) {
+                drop tell_newer(s, 23i64, t.loc, PP + 75i64, "__VA_OPT__");
                 if (opt_at >= 0i64) { drop err(s, t.loc, PP + 23i64, "a __VA_OPT__ can't be inside another"); pass false; }
                 if ((raw lex(s)).kind != Tok.LParen) { drop err(s, t.loc, PP + 24i64, "__VA_OPT__ needs a ( after it"); pass false; }
                 opt_at = m.count;
@@ -471,6 +472,12 @@ func:macro_name = SymId(Session->:s, string:directive) never fails {
         pass NO_SYM;
     }
     pass t.sym;
+};
+
+// Is it one that the standard has, such as __FILE__ and __STDC__?
+func:is_standard = bool(Session->:s, MacroId:m) never fails {
+    Macro:x = s.macros[m.i];
+    pass x.special != Special.Ordinary || raw sym_reads(s, x.name, "__STDC__") || raw sym_reads(s, x.name, "__STDC_VERSION__") || raw sym_reads(s, x.name, "__STDC_HOSTED__");
 };
 
 // A macro of the main file goes, and nobody has used it. What a header has is for others too.
@@ -710,7 +717,13 @@ func:directive = Token(Session->:s, Token:hash) never fails {
         (Word.Define)  { drop define(s); },
         (Word.Undef)   {
             SymId:name = raw macro_name(s, "#undef");
-            if (name.i != 0i64) { drop tell_unused_macro(s, s.syms[name.i].macro_id); s.syms[name.i].macro_id = NO_MACRO; drop nothing_after(s, "the name"); }
+            if (name.i != 0i64) {
+                MacroId:was = s.syms[name.i].macro_id;
+                drop tell_unused_macro(s, was);
+                if (was.i != 0i64 && raw is_standard(s, was)) { drop warn_as(s, hash.loc, " builtin-macro-redefined ", PP + 74i64, `"&{raw name_of(s, name)}" is no macro after this, and it's one that C has`); }
+                s.syms[name.i].macro_id = NO_MACRO;
+                drop nothing_after(s, "the name");
+            }
             else { drop finish_line(s); }
         },
         (Word.Include) { drop include(s, hash, false, false); },

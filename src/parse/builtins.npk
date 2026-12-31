@@ -173,8 +173,8 @@ func:rest_of_them = NIL(Session->:s) never fails {
     for (int64:i in 0i64...4i64) { drop library(s, one[i] + "", "ii"); }
     drop library(s, "fegetexceptflag", "ipi"); drop library(s, "fesetexceptflag", "iPi");
     string[6]:ends = [ "f16", "f32", "f64", "f128", "f32x", "f64x" ];
-    string[6]:letters = [ "k", "G", "C", "K", "C", "X" ];
-    string[6]:parts = [ "H", "f", "d", "Q", "d", "L" ];
+    string[6]:letters = [ "k", "5", "6", "K", "7", "8" ];
+    string[6]:parts = [ "H", "1", "2", "Q", "3", "4" ];
     string[16]:lone = [ "csqrt", "cexp", "clog", "csin", "ccos", "ctan", "cproj", "casin", "cacos", "catan", "csinh", "ccosh", "ctanh", "casinh", "cacosh", "catanh" ];
     for (int64:k in 0i64...6i64) {
         for (int64:i in 0i64...16i64) { drop library(s, lone[i] + ends[k], letters[k] + letters[k]); }
@@ -182,7 +182,7 @@ func:rest_of_them = NIL(Session->:s) never fails {
     }
     drop name_it(s, "clzimax", Builtin.Clzl); drop name_it(s, "ctzimax", Builtin.Ctzl); drop name_it(s, "popcountimax", Builtin.Popcountl); drop name_it(s, "parityimax", Builtin.Parityl);
     drop name_it(s, "ffsimax", Builtin.Ffsl); drop name_it(s, "clrsbimax", Builtin.Clrsbl);
-    drop name_it(s, "thread_pointer", Builtin.ThreadPointer); drop name_it(s, "dwarf_cfa", Builtin.FrameEnd); drop name_it(s, "unwind_init", Builtin.UnwindInit); drop name_it(s, "eh_return", Builtin.EhReturn);
+    drop name_it(s, "call_with_static_chain", Builtin.WithChain); drop name_it(s, "thread_pointer", Builtin.ThreadPointer); drop name_it(s, "dwarf_cfa", Builtin.FrameEnd); drop name_it(s, "unwind_init", Builtin.UnwindInit); drop name_it(s, "eh_return", Builtin.EhReturn);
     drop name_it(s, "eh_return_data_regno", Builtin.EhRegister); drop name_it(s, "dwarf_sp_column", Builtin.StackColumn); drop name_it(s, "init_dwarf_reg_size_table", Builtin.RegisterSizes);
     drop name_it(s, "extend_pointer", Builtin.ExtendPointer);
     pass NIL;
@@ -191,7 +191,8 @@ func:rest_of_them = NIL(Session->:s) never fails {
 // The names for _Float16 and its like, and what GCC has for __float128 under an older name.
 func:sized_library = NIL(Session->:s) never fails {
     string[7]:ends = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q" ];
-    string[7]:letters = [ "H", "f", "d", "Q", "d", "L", "Q" ];
+    string[7]:letters = [ "H", "1", "2", "Q", "3", "4", "Q" ];
+    string[7]:places = [ "h", "a", "b", "q", "c", "e", "q" ];
     string[41]:one = [ "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "log2", "log10", "floor", "ceil", "trunc", "round", "rint", "nearbyint", "cbrt", "exp2",
         "sinh", "cosh", "tanh", "asinh", "acosh", "atanh", "exp10", "expm1", "log1p", "logb", "erf", "erfc", "j0", "j1", "y0", "y1", "tgamma", "lgamma", "roundeven", "exp2m1", "sinpi", "cospi" ];
     string[10]:two = [ "pow", "atan2", "fmod", "fmin", "fmax", "hypot", "remainder", "nextafter", "fdim", "fmaximum" ];
@@ -206,7 +207,7 @@ func:sized_library = NIL(Session->:s) never fails {
         for (int64:k in 0i64...10i64) { drop library(s, two[k] + e, x + x + x); }
         for (int64:k in 0i64...4i64) { drop library(s, whole[k] + e, (is (k > 1i64) : "W" + "" : "l" + "") + x); }
         drop library(s, "ilogb" + e, "i" + x); drop library(s, "fma" + e, x + x + x + x); drop library(s, "ldexp" + e, x + x + "i"); drop library(s, "scalbn" + e, x + x + "i"); drop library(s, "scalbln" + e, x + x + "l");
-        drop library(s, "frexp" + e, x + x + "I"); drop library(s, "remquo" + e, x + x + x + "I"); drop library(s, "modf" + e, x + x + (is (i == 0i64) : "h" : (is (i == 1i64) : "F" : (is (i == 3i64) : "q" : (is (i == 5i64) : "M" : "D")))));
+        drop library(s, "frexp" + e, x + x + "I"); drop library(s, "remquo" + e, x + x + x + "I"); drop library(s, "modf" + e, x + x + places[i]);
     }
     pass NIL;
 };
@@ -214,9 +215,9 @@ func:sized_library = NIL(Session->:s) never fails {
 // The type that the end of such a name says.
 func:type_at_end = TypeId(Session->:s, string:name) never fails {
     string[11]:ends = [ "f16", "f32", "f64", "f128", "f32x", "f64x", "q", "d32", "d64", "d128", "d64x" ];
-    TypeId[11]:types = [ T_HALF, T_FLOAT, T_DOUBLE, T_QUAD, T_DOUBLE, T_LDOUBLE, T_QUAD, T_DEC32, T_DEC64, T_DEC128, T_DEC128 ];
+    TypeId[11]:types = [ T_HALF, T_F32, T_F64, T_QUAD, T_F32X, T_F64X, T_QUAD, T_DEC32, T_DEC64, T_DEC128, T_D64X ];
     for (int64:i in 0i64...11i64) {
-        if (name.len > ends[i].len && raw (string_slice(name, name.len - ends[i].len, name.len) ?| "").eq(ends[i])) { pass raw as_told(s, types[i], i == 5i64); }
+        if (name.len > ends[i].len && raw (string_slice(name, name.len - ends[i].len, name.len) ?| "").eq(ends[i])) { pass raw as_told(s, types[i]); }
     }
     pass T_DOUBLE;
 };
@@ -431,6 +432,10 @@ func:type_for = QT(Session->:s, uint8:c) never fails {
         (115u8) { pass raw pointer_to(s, raw plain(T_CHAR)); }, (83u8) { pass raw pointer_to(s, QT{ t: T_CHAR, q: Q_CONST }); },
         (104u8) { pass raw pointer_to(s, raw plain(T_HALF)); }, (113u8) { pass raw pointer_to(s, raw plain(T_QUAD)); },
         (73u8) { pass raw pointer_to(s, raw plain(T_INT)); }, (68u8) { pass raw pointer_to(s, raw plain(T_DOUBLE)); }, (77u8) { pass raw pointer_to(s, raw plain(T_LDOUBLE)); },
+        // _Float32, _Float64, _Float32x and _Float64x, complex numbers of them, and pointers to them.
+        (49u8) { pass raw plain(T_F32); }, (50u8) { pass raw plain(T_F64); }, (51u8) { pass raw plain(T_F32X); }, (52u8) { pass raw plain(T_F64X); },
+        (53u8) { pass raw complex_of(s, raw plain(T_F32)); }, (54u8) { pass raw complex_of(s, raw plain(T_F64)); }, (55u8) { pass raw complex_of(s, raw plain(T_F32X)); }, (56u8) { pass raw complex_of(s, raw plain(T_F64X)); },
+        (97u8) { pass raw pointer_to(s, raw plain(T_F32)); }, (98u8) { pass raw pointer_to(s, raw plain(T_F64)); }, (99u8) { pass raw pointer_to(s, raw plain(T_F32X)); }, (101u8) { pass raw pointer_to(s, raw plain(T_F64X)); },
         (*) { pass raw pointer_to(s, raw plain(T_FLOAT)); }
     }
 };
@@ -505,6 +510,8 @@ pub func:doubt_library = NIL(Session->:s, Decl:v) never fails {
             files = files && !(raw name.eq("free")) || raw name.eq("strftime");
             if (!s.opt.gnu && raw is_gnus(name)) { pass NIL; }
             alike = raw goes_for(s, a.elem, b.elem, files);
+            // `float sqrtf();` is called with a "double".
+            if (a.proto == Proto.Open) { for (int64:k in 0i64...b.count) { QT:one = raw unqual(s.params[b.first + k]); if ((raw default_promoted(s, one)).t.i != one.t.i) { alike = false; } } }
             if (a.proto != Proto.Open) {
                 alike = alike && a.count == b.count && a.proto == b.proto;
                 if (alike) { for (int64:k in 0i64...a.count) { if (!(raw goes_for(s, s.params[a.first + k], s.params[b.first + k], files))) { alike = false; } } }
@@ -688,7 +695,8 @@ func:not_a_number = ExprId(Session->:s, List<ExprId>->:args, TypeId:ty, bool:qui
             if (d < 0i64 || d >= 16i64) { break; }
             v = v *% base +% (d =>! uint128);
         }
-        int64:p = is (ty.i == T_FLOAT.i) : 24i64 : (is (ty.i == T_DOUBLE.i) : 53i64 : (is (ty.i == T_HALF.i) : 11i64 : (is (ty.i == T_BRAIN.i) : 8i64 : (is (ty.i == T_QUAD.i) : 113i64 : 64i64))));
+        TKind:k = raw kind_of(s, raw plain(ty));
+        int64:p = is (k == TKind.Float) : 24i64 : (is (k == TKind.Double) : 53i64 : (is (k == TKind.Half) : 11i64 : (is (k == TKind.Brain) : 8i64 : (is (k == TKind.Quad) : 113i64 : 64i64))));
         v = v & ((1u128 << ((p - 2i64) =>! uint128)) - 1u128);
         uint128:whole = 1u128 << 127u128;
         if (quiet) { whole = whole | (1u128 << 126u128); }
@@ -1141,6 +1149,7 @@ func:by_type = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
         }
     }
     int64:rank = 0i64;
+    QT:want = NO_QT;                    // the type that all of them have in common
     bool:cplx = false;
     int64:goes_by = -1i64;
     for (int64:i in 0i64...n) {
@@ -1153,15 +1162,29 @@ func:by_type = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
         // A whole number is as good as a double, or as a _Decimal64 where all of them are decimal, or one of the arguments is.
         bool:others = false;
         bool:decimal = true;
-        for (int64:k in 0i64...n) { if (raw is_decimal(s, raw type_of(s, (<-args)[functions + k]))) { others = true; } }
+        bool:extended = false;              // and beside a _Float32x or _Float64x it's a _Float32x
+        for (int64:k in 0i64...n) {
+            QT:its = raw type_of(s, (<-args)[functions + k]);
+            if (raw is_decimal(s, its)) { others = true; }
+            if (raw is_complex(s, its)) { its = raw elem_of(s, its); }
+            if (its.t.i == T_F32X.i || its.t.i == T_F64X.i) { extended = true; }
+        }
         for (int64:k in 0i64...functions) { if (!(raw is_decimal(s, raw parameter_of(s, (<-args)[k], i)))) { decimal = false; } }
         int64:one = is (raw is_float(s, ty)) : raw float_rank(raw kind_of(s, ty)) : raw float_rank(is (decimal || others) : TKind.Dec64 : TKind.Double);
         if (one > rank) { rank = one; }
+        if (!(raw is_float(s, ty))) { ty = raw plain(is (decimal || others) : T_DEC64 : (is (extended) : T_F32X : T_DOUBLE)); }
+        if (want.t.i == 0i64 || raw wins(s, ty, want)) { want = ty; }
     }
-    // The one with the least that has all of it. Where there's only one for complex numbers, or only for real ones, that has to do.
+    // The one for that type, or else the one with the least that has all of it. Where there's only one for complex numbers, or only for real ones, that has to do.
     int64:best = -1i64;
     int64:best_rank = 0i64;
+    for (int64:k in 0i64...functions) {
+        QT:ty = is (goes_by >= 0i64) : raw parameter_of(s, (<-args)[k], goes_by) : NO_QT;
+        bool:both = raw is_complex(s, ty);
+        if (both == cplx && want.t.i != 0i64 && (is (both) : raw elem_of(s, ty) : ty).t.i == want.t.i) { best = k; break; }
+    }
     for (int64:turn in 0i64...2i64) {
+        if (best >= 0i64) { break; }
         for (int64:k in 0i64...functions) {
             if (goes_by < 0i64) { best = 0i64; break; }
             QT:ty = raw parameter_of(s, (<-args)[k], goes_by);
@@ -1256,7 +1279,8 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             if (weighed) {
                 drop converted(s, args, 2i64, raw plain(T_DOUBLE));
                 if (!(raw is_constant(s, (<-args)[2i64])) && !(raw is_bad(raw type_of(s, (<-args)[2i64])))) { drop err(s, loc, TYP + 180i64, "how likely it is has to be a constant"); }
-                else { weighed = s.exprs[(<-args)[2i64].i].v <= 4607182418800017408u128; }            // from 0 to 1, as its bits say
+                // From 0 to 1, as its bits say.
+                else if (s.opt.optimize && s.exprs[(<-args)[2i64].i].v > 4607182418800017408u128) { drop err(s, loc, TYP + 180i64, "how likely it is goes from 0 to 1"); weighed = false; }
             }
             if (raw is_quiet(s, (<-args)[1i64])) {
                 drop converted(s, args, 1i64, raw plain(T_LONG));
@@ -1310,6 +1334,15 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             for (int64:i in 0i64...lit.len - 1i64) { drop list_push(@s.text, s.bytes[lit.at + i]); }
             SymId:what = raw intern_at(s, at, lit.len - 1i64);
             pass is (b == Builtin.CpuIs) : raw cpu_is(s, what, loc) : raw cpu_supports(s, what, loc);
+        },
+        // A call that gives the function the pointer that one inside another gets to the variables around it.
+        (Builtin.WithChain) {
+            relay count_args(s, args, 2i64, 2i64, loc);
+            Expr:call = s.exprs[(<-args)[0i64].i];
+            if (call.op != EOp.Call) { drop err(s, loc, TYP + 432i64, "the first argument of this is a call, of a function that isn't built in"); fail BadArguments; }
+            if (!(raw is_pointer(s, raw type_of(s, (<-args)[1i64])))) { drop err(s, loc, TYP + 432i64, "the second argument of this is a pointer"); fail BadArguments; }
+            call.c = raw cast_to(s, (<-args)[1i64], raw pointer_to(s, raw plain(T_VOID)));
+            pass raw add_expr(s, call);
         },
         (Builtin.ThreadPointer) {
             relay count_args(s, args, 0i64, 0i64, loc);
@@ -1609,6 +1642,10 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         (Builtin.Complex) {
             relay count_args(s, args, 2i64, 2i64, loc);
             QT:part = raw joined_type(s, raw type_of(s, (<-args)[0i64]), raw type_of(s, (<-args)[1i64]));
+            drop tell_newer(s, 9i64, loc, SYN + 102i64, "a complex number");
+            if ((raw type_of(s, (<-args)[0i64])).t.i != (raw type_of(s, (<-args)[1i64])).t.i && raw is_float(s, raw type_of(s, (<-args)[0i64])) && raw is_float(s, raw type_of(s, (<-args)[1i64]))) {
+                drop err(s, loc, TYP + 167i64, `this takes two of one type, and not a "&{raw type_text(s, raw type_of(s, (<-args)[0i64]))}" and a "&{raw type_text(s, raw type_of(s, (<-args)[1i64]))}"`);
+            }
             if (!(raw is_float(s, raw type_of(s, (<-args)[0i64]))) || !(raw is_float(s, raw type_of(s, (<-args)[1i64]))) || raw is_decimal(s, part)) {
                 drop err(s, loc, TYP + 167i64, "this takes two floating-point numbers");
                 pass raw bad_expr(s, loc);

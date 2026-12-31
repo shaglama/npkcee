@@ -31,6 +31,7 @@ use "./pp/directives.npk".*;
 use "./pp/emit_e.npk".*;
 use "./pp/macro_expand.npk".*;
 use "./pp/pragmas.npk".show_cpu;
+use "./pp/pragmas.npk".show_speed;
 use "./pp/signs.npk".doubt_text;
 use "./sema/beside_cpp.npk".CPP;
 use "./sema/types.npk".*;
@@ -220,6 +221,8 @@ func:read_wish = NIL(Session->:s, string:a) never fails {
     if (what == Said.Warning) { w.what = what; }            // -Wno-error= is about errors alone, whatever the level
     if (raw a.eq("-W")) { w = Wish{ what: Said.On, name: raw intern(s, "extra") }; }            // which is what it was called before
     drop list_push(@s.opt.wishes, w);
+    if (raw a.eq("-Wshift-overflow=2")) { drop list_push(@s.opt.wishes, Wish{ what: Said.On, name: raw intern(s, "shift-overflow-2") }); }
+    if (raw a.eq("-Wuse-after-free=3")) { drop list_push(@s.opt.wishes, Wish{ what: Said.On, name: raw intern(s, "use-after-free-3") }); }
     if (raw a.eq("-Wformat=2")) { drop list_push(@s.opt.wishes, Wish{ what: Said.On, name: raw intern(s, "format-2") }); }
     if (raw starts(a, "-Wimplicit-fallthrough=") && a.len == 24i64) { s.opt.comment_level = (a.ptr[23i64] => int64) - 48i64; }
     if (raw starts(a, "-Walloc-size-larger-than=")) { s.opt.most_room = raw bytes_in(raw part(a, 25i64, a.len)); }
@@ -733,6 +736,7 @@ func:start = NIL(Session->:s, Job->:job) never fails {
     s.base_cpu = s.opt.cpu;
     s.cpu_here = s.opt.cpu;
     drop show_cpu(s);
+    if (!s.opt.preprocessed) { drop show_speed(s, 0i64); }
     // The C library has something to say of itself before a program begins, and only its headers know what. The macros that they use don't count
     // among those that --max-expansions is about.
     s.steps = -1000i64;

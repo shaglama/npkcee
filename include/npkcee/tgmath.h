@@ -1,5 +1,5 @@
-/* C17 7.25: the names of <math.h> and <complex.h> for every type of argument. The C library's
-   own header only knows compilers with a __float128.
+/* C17 7.25: the names of <math.h> and <complex.h> for every type of argument. glibc's own header
+   has them for _Float32 and its like as well, by __builtin_tgmath. For another library they're here.
 
    An integer counts as a double. No argument is worked out more than once: what's asked in a
    _Generic isn't worked out at all. */
@@ -7,6 +7,15 @@
 #define __NPKCEE_TGMATH_H
 #include <math.h>
 #include <complex.h>
+
+#if defined __GLIBC__ && defined __GNUC_PREREQ && defined __GLIBC_PREREQ
+#if __GNUC_PREREQ(8, 0) && __GLIBC_PREREQ(2, 27)
+#define __NPKCEE_TGMATH_NEXT 1
+#endif
+#endif
+#ifdef __NPKCEE_TGMATH_NEXT
+#include_next <tgmath.h>
+#else
 
 /* A zero of the real type that an argument is worth. */
 #define __npkcee_real(x) _Generic((x), float: 0.0f, _Complex float: 0.0f, long double: 0.0L, _Complex long double: 0.0L, default: 0.0)
@@ -140,4 +149,5 @@
 #undef creal
 #define creal(z) __npkcee_1(creal, z)(z)
 
+#endif
 #endif

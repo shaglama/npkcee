@@ -15,6 +15,7 @@ use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "./changes.npk".*;
 use "./convert.npk".*;
+use "./library.npk".makes_room;
 use "./operators.npk".*;
 use "./slips.npk".*;
 use "./types.npk".*;
@@ -588,7 +589,7 @@ func:doubt_left = NIL(Session->:s, ExprId:e) never fails {
             pass raw warn_as(s, x.loc, " unused-result ", TYP + 266i64, `nobody looks at the "&{raw type_text(s, x.ty)}" that this returns, and that says that somebody has to`);
         }
     }
-    if (d.i == 0i64 || !s.decls[d.i].must_use || raw is_void(s, x.ty)) { pass NIL; }
+    if (d.i == 0i64 || !s.decls[d.i].must_use && !(raw makes_room(s, s.decls[d.i])) || raw is_void(s, x.ty)) { pass NIL; }
     pass raw warn_as(s, x.loc, " unused-result ", TYP + 266i64, `nobody looks at what "&{raw name_of(s, s.decls[d.i].name)}" returns, and it says that somebody has to`);
 };
 
@@ -720,7 +721,10 @@ pub func:doubt_number = NIL(Session->:s, ExprId:e, QT:to, int64:width) never fai
     int64:bits = is (width > 0i64) : width : raw bits_of(s, to);
     bool:uns = raw is_unsigned(s, to);
     uint128:v = raw extended(x.v, bits, uns);
-    if (v == x.v || raw extended(x.v, bits, !uns) == x.v) { pass NIL; }
+    if (v == x.v) { pass NIL; }
+    // GCC tells of the first of those with -pedantic, though not of 0xffffffff for an `int`.
+    bool:usual = raw extended(x.v, bits, !uns) == x.v;
+    if (usual && (uns || raw bits_of(s, x.ty) == bits || !(raw is_asked(s, x.loc, " pedantic ")))) { pass NIL; }
     string:room = is (width > 0i64) : `&{width} bits` : `"&{raw type_text(s, raw unqual(to))}"`;
     pass raw warn_as(s, x.loc, TOO_LARGE, TYP + 225i64, `&{raw number_text(x.v, raw is_unsigned(s, x.ty))} doesn't fit in &{room}, and becomes &{raw number_text(v, uns)}`);
 };

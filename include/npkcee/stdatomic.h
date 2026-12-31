@@ -1,8 +1,14 @@
 /* npkcee: atomics. C17 7.17. */
 #ifndef __NPKCEE_STDATOMIC_H
 #define __NPKCEE_STDATOMIC_H
+#ifndef _STDATOMIC_H
+#define _STDATOMIC_H                 /* what GCC's has, and what some programs look for */
+#endif
 #include <stddef.h>
 #include <stdint.h>
+#if __STDC_VERSION__ >= 202311L
+#define __STDC_VERSION_STDATOMIC_H__ 202311L
+#endif
 #define ATOMIC_BOOL_LOCK_FREE __GCC_ATOMIC_BOOL_LOCK_FREE
 #define ATOMIC_CHAR_LOCK_FREE __GCC_ATOMIC_CHAR_LOCK_FREE
 #define ATOMIC_CHAR16_T_LOCK_FREE __GCC_ATOMIC_CHAR16_T_LOCK_FREE

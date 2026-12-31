@@ -57,7 +57,7 @@ func:pointer_words = int64(Session->:s, Attrs->:a) {
             // What's after a `*` is the pointer's. If that's no place for it, nobody minds: GCC gives most of them to what's declared.
             int64:attrs = a.d.attrs;
             int64:attrs_too = a.d.attrs_too;
-            relay attributes(s, a);
+            relay type_attributes(s, a);
             a.d.attrs = attrs;
             a.d.attrs_too = attrs_too;
             continue;
@@ -94,8 +94,9 @@ func:array_suffix = NIL(Session->:s) {
     if (raw at(s, Tok.Star) && (raw peek(s)).kind == Tok.RBracket) {
         // [*], in a prototype: its length depends on something, and nobody asks on what
         s.stars += 1i64;
+        if (s.lists == 0i64) { drop err(s, op.loc, SYN + 23i64, "`*` for a length belongs in a function's list of parameters"); }
         if (at_least) { drop err(s, op.loc, SYN + 23i64, `"static" needs a length after it here, and "*" is none`); }
-        op.len = VLA_LEN;
+        op.len = is (s.lists == 0i64) : 1i64 : VLA_LEN;
         op.e = raw int_of(s, 1i64, T_INT, s.tok.loc);
         drop advance(s);
     }
@@ -112,6 +113,8 @@ func:array_suffix = NIL(Session->:s) {
         }
         else if (raw is_int(s, e)) {
             op.len = raw small_value(s, e);
+            if (op.len == 0i64) { drop tell_extension(s, loc, TYP + 426i64, "only GNU C has arrays without any elements"); }
+            if (s.scope == 0i64 && raw is_loose(s, e)) { drop warn_as(s, loc, " gnu-folding-constant ", TYP + 427i64, "this isn't what C calls a constant, as an array's length has to be outside of a function. It can be worked out all the same"); }
             if (op.len < 0i64) {
                 drop err(s, loc, TYP + 81i64, "an array can't have fewer elements than none");
                 op.len = 1i64;
@@ -201,6 +204,7 @@ func:parameter = DeclId(Session->:s) {
     if (raw is_variable(s, d.ty) && !(raw is_asked(s, d.loc, " vla "))) { drop tell_newer_as(s, 9i64, d.loc, TYP + 280i64, "an array whose length isn't constant", "vla"); }
     if (raw is_variable(s, d.ty) && raw is_asked(s, d.loc, " vla ")) { drop warn_as(s, d.loc, " vla ", TYP + 280i64, "the length of this array is only known when the program runs"); }
     v.format = is (a.d.format != 0i64) : a.d.format : p.at.d.format;
+    a.functions_only = a.functions_only || p.at.functions_only;
     a.d.attrs = a.d.attrs | p.at.d.attrs;
     a.d.attrs_too = a.d.attrs_too | p.at.d.attrs_too;
     drop check_places(s, @a, raw sort_for(s, v.ty, Sort.Param, Sort.ParamFuncPointer), d.loc);
@@ -260,7 +264,9 @@ func:function_suffix = NIL(Session->:s) {
     int64:records = s.records.count;
     int64:stars = s.stars;
     s.stars = 0i64;
+    s.lists += 1i64;
     Result<NIL>:r = parameter_list(s, @op, @mine);
+    s.lists -= 1i64;
     op.starred = s.stars > 0i64;
     s.stars = stars;
     if (!r.is_error) { drop tell_hidden_tags(s, mark, records); }
@@ -378,7 +384,7 @@ func:steps_of = NIL(Session->:s, Declared->:d, bool:named, Attrs->:a) {
     relay attributes(s, a);
     while (true) unbounded {                    // each turn reads a suffix
         if (raw at(s, Tok.LBracket)) {
-            if ((raw peek(s)).kind == Tok.LBracket) { relay attributes(s, a); } else { relay array_suffix(s); }
+            if ((raw peek(s)).kind == Tok.LBracket) { relay type_attributes(s, a); } else { relay array_suffix(s); }
         }
         else if (raw at(s, Tok.LParen)) { relay function_suffix(s); }
         else { break; }
@@ -403,11 +409,13 @@ pub func:kept = NIL(Session->:s, DeclId:in_what, ExprId:e, Loc:loc) never fails 
 
 // The size of an array whose length isn't constant is kept in a variable that nothing names.
 func:variable_array = QT(Session->:s, QT:elem, ExprId:length, Loc:loc) never fails {
-    if (s.scope == 0i64) {
+    if (s.scope == 0i64 && !s.only_named) {
         drop err(s, loc, TYP + 84i64, "an array outside of any function has to have a constant length");
         pass raw array_of(s, elem, 1i64);
     }
     DeclId:keeper = raw hidden_variable(s, raw plain(raw t_u64(s)), loc);
+    if (s.scope == 0i64 && s.aside == 0i64 && !(raw is_quiet(s, length))) { s.liberties += 1i64; }              // nobody works it out
+    if (s.scope == 0i64) { pass raw make_array(s, elem, VLA_LEN, keeper); }          // GNU has `sizeof(int (*)[n])`, where nobody asks for the length
     ExprId:sure = length;
     if ((s.opt.sanitize & SAN_LENGTH) != 0i64) {
         List<ExprId>:one = raw list_init::<ExprId>(1i64);
@@ -475,10 +483,10 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
                     ty = raw plain(T_INT);
                 }
                 if ((ty.q & (Q_CONST | Q_VOLATILE | Q_RESTRICT)) != 0i64 && raw is_asked(s, op.loc, NOTHING)) { drop warn_as(s, op.loc, NOTHING, TYP + 284i64, `what a function returns is a value, so "const" and the like say nothing of it`); }
-                if (op.names_only) { ty = raw function_of(s, raw unqual(ty), Proto.Open, 0i64); }
+                if (op.names_only) { ty = raw function_of(s, QT{ t: ty.t, q: ty.q & Q_ATOMIC }, Proto.Open, 0i64); }
                 else {
                     for (int64:k in 0i64...op.count) { drop list_push(@s.params, raw as_parameter(s.decls[s.pdecls[op.first + k].i].ty)); }
-                    ty = raw function_of(s, raw unqual(ty), op.proto, op.count);
+                    ty = raw function_of(s, QT{ t: ty.t, q: ty.q & Q_ATOMIC }, op.proto, op.count);
                 }
             }
         }
@@ -525,7 +533,7 @@ pub func:type_name = QT(Session->:s) {
 
 // No storage class was written where only a type can be.
 pub func:only_a_type = NIL(Session->:s, Spec->:p) never fails {
-    if (p.storage != Storage.None || p.is_inline || p.is_noreturn || p.tls || p.is_constexpr || p.stated > 0i64) { drop err(s, p.loc, SYN + 17i64, "only a type belongs here"); }
+    if (p.storage != Storage.None || p.is_inline || p.is_noreturn || p.tls || p.is_constexpr || p.stated != 0i64) { drop err(s, p.loc, SYN + 17i64, "only a type belongs here"); }
     pass NIL;
 };
 
@@ -536,9 +544,18 @@ pub func:type_with = QT(Session->:s, Spec->:with_it) {
     <-with_it = p;
     if (p.infer) { relay wrong(s, 15i64, "there's no type here"); }
     Attrs:a = raw no_attrs();
-    Declared:d = relay declarator(s, p.ty, p.written, false, @a);
+    bool:only_named = s.only_named;
+    s.only_named = true;
+    Result<Declared>:r = declarator(s, p.ty, p.written, false, @a);
+    s.only_named = only_named;
+    if (r.is_error) { fail Syntax; }
+    Declared:d = r.value;
     drop no_words(s, d.first_op, d.op_count);
     drop list_truncate(@s.dops, d.first_op);
+    if (d.op_count > 0i64 && raw is_variable(s, d.ty)) {
+        if (raw is_asked(s, d.loc, " vla ")) { drop warn_as(s, d.loc, " vla ", TYP + 280i64, "the length of this array is only known when the program runs"); }
+        else { drop tell_newer_as(s, 9i64, d.loc, TYP + 280i64, "an array whose length isn't constant", "vla"); }
+    }
     if (a.vector != 0i64) { d.ty = raw vector_over(s, d.ty, a.vector, d.loc); }
     // `int __attribute__((aligned(16)))` is another type than `int`. With a `*` after it GCC says nothing of what that points at.
     int64:align = is (a.d.align > p.at.d.align) : a.d.align : p.at.d.align;

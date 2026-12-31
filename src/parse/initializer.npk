@@ -524,6 +524,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
                 if (raw is_bad_expr(s, e)) { drop list_push(@f.items, Item{ offset: spot.offset, ty: raw plain(T_VOID), bit: 0i64, width: 0i64, e: e, next: 0i64 }); }
                 else {
                     zero = raw is_int(s, e) && s.exprs[e.i].v == 0u128;
+                    if (bracketed && s.exprs[e.i].op == EOp.Str && raw is_array(s, spot.ty) && raw string_for(s, spot.ty, e)) { drop tell_extension(s, its, SYN + 103i64, "only GNU C fills an array from a string in brackets"); }
                     int64:deep = steps.count;
                     drop put_value(s, f, @steps, spot, e);
                     deeper = deeper || steps.count > deep;
@@ -625,6 +626,7 @@ pub func:initializer = int64(Session->:s, QT->:ty) {
                     drop err(s, s.exprs[e.i].loc, TYP + 125i64, `a "&{raw type_text(s, raw type_of(s, e))}" can't be the first value of a "&{raw type_text(s, whole.ty)}"`);
                     pass 0i64;
                 }
+                drop tell_extension(s, its, SYN + 103i64, "only GNU C fills an array from another one, and that has to be a literal");
                 if (d.len == UNKNOWN_LEN) { <-ty = raw type_of(s, e); }
                 pass s.exprs[e.i].count;
             }
@@ -641,7 +643,10 @@ pub func:initializer = int64(Session->:s, QT->:ty) {
             drop put_item(s, @f, @whole, v);
         }
     }
-    if (d.kind == TKind.Array && d.len == UNKNOWN_LEN) { <-ty = raw array_of(s, d.elem, count); }
+    if (d.kind == TKind.Array && d.len == UNKNOWN_LEN) {
+        if (count == 0i64 && !(raw is_bad(d.elem))) { drop tell_extension(s, s.tok.loc, TYP + 426i64, "only GNU C has arrays without any elements"); }
+        <-ty = raw array_of(s, d.elem, count);
+    }
     s.extent = f.extent;
     if (raw is_record(s, whole.ty) && raw is_complete(s, whole.ty) && s.extent > raw size_of(s, whole.ty)) { drop tell_extension(s, s.tok.loc, SYN + 103i64, "only GNU C gives values to an array of no stated length in a struct"); }
     pass raw keep_items(s, @f);
@@ -655,6 +660,11 @@ pub func:fits_the_stack = NIL(Session->:s, QT:ty, Loc:loc) never fails {
     pass NIL;
 };
 
+// Something in the value of what lasts is a constant because npkcee can work it out, such as `sqrt(2.0)` and `-1 << 3`.
+pub func:tell_liberty = NIL(Session->:s, Loc:loc) never fails {
+    pass raw tell_extension(s, loc, TYP + 360i64, "what lasts has to start with what C calls a constant. This is only one because it can be worked out");
+};
+
 // `(type){ ... }`. The parser is at the `{`.
 pub func:compound_literal = ExprId(Session->:s, QT:given, Spec->:p, Loc:loc) {
     if (p.is_inline || p.is_noreturn) { drop err(s, loc, SYN + 17i64, "what's made this way is no function"); }
@@ -665,6 +675,7 @@ pub func:compound_literal = ExprId(Session->:s, QT:given, Spec->:p, Loc:loc) {
         drop skip_brackets(s);
         pass raw bad_expr(s, loc);
     }
+    int64:liberties = s.liberties;
     bool:lasts = s.scope == 0i64 || p.storage == Storage.Static || p.tls;
     bool:rounds = s.rounds;
     s.rounds = rounds && !lasts && !p.is_constexpr;
@@ -693,6 +704,8 @@ pub func:compound_literal = ExprId(Session->:s, QT:given, Spec->:p, Loc:loc) {
         SymId:name = raw unique_name(s, NO_SYM, ".literal.");
         s.decls[v.i].link_name = name;
         drop fill_static(s, v, first);
+        if (s.liberties != liberties) { drop tell_liberty(s, loc); s.liberties = liberties; }
+        if (s.decls[s.fun.i].only_inline && p.storage == Storage.Static && !(raw has_q(raw innermost(s, ty), Q_CONST))) { drop list_push(@s.odd_uses, OddUse{ by: s.fun, name: NO_SYM, its_own: true, loc: loc }); }
         drop list_push(@s.globals, v);
     }
     if (p.is_constexpr) { drop settle(s, v, first, loc); }
