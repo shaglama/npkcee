@@ -45,7 +45,7 @@ pub struct:Attrs = {
     int64:layout;       // where a struct's bit-fields go: 1 for `gcc_struct` and 2 for `ms_struct`, or 0
     bool:anywhere;      // `may_alias`
     int64:order;        // scalar_storage_order: 1 for "little-endian" and 2 for "big-endian", or 0
-    int64:calls;        // how the function is called: 1 for `sysv_abi` and 2 for `ms_abi`, or 0
+    int64:calls;        // how the function is called: 1 more than its type has, so 1 for `sysv_abi` and `cdecl`, and 2 for `ms_abi`; or 0
     SymId:counted;      // counted_by(NAME)
     Loc:counted_at;
     Loc:loc;
@@ -183,6 +183,7 @@ func:mode_size = NIL(Session->:s, Attrs->:a, SymId:name) never fails {
     if (raw sym_reads(s, name, "HI") || raw sym_reads(s, name, "__HI__")) { a.mode = 2i64; }
     if (raw sym_reads(s, name, "SI") || raw sym_reads(s, name, "__SI__") || raw sym_reads(s, name, "SF") || raw sym_reads(s, name, "__SF__") || raw sym_reads(s, name, "SC") || raw sym_reads(s, name, "__SC__")) { a.mode = 4i64; }
     if (raw sym_reads(s, name, "DI") || raw sym_reads(s, name, "__DI__") || raw sym_reads(s, name, "DF") || raw sym_reads(s, name, "__DF__") || raw sym_reads(s, name, "DC") || raw sym_reads(s, name, "__DC__") || raw sym_reads(s, name, "word") || raw sym_reads(s, name, "__word__") || raw sym_reads(s, name, "pointer") || raw sym_reads(s, name, "__pointer__")) { a.mode = 8i64; }
+    if (s.opt.bits == 32i64 && (raw sym_reads(s, name, "word") || raw sym_reads(s, name, "__word__") || raw sym_reads(s, name, "pointer") || raw sym_reads(s, name, "__pointer__"))) { a.mode = 4i64; }
     if (raw sym_reads(s, name, "TI") || raw sym_reads(s, name, "__TI__") || raw sym_reads(s, name, "XF") || raw sym_reads(s, name, "__XF__") || raw sym_reads(s, name, "XC") || raw sym_reads(s, name, "__XC__")) { a.mode = 16i64; }
     if (raw sym_reads(s, name, "HF") || raw sym_reads(s, name, "__HF__") || raw sym_reads(s, name, "HC") || raw sym_reads(s, name, "__HC__")) { a.mode = 2i64; }
     // Of the two with 16 bytes this is the one that has more digits.
@@ -315,10 +316,12 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
         },
         (Word.MsStruct, Word.GccStruct) { a.layout = is (w == Word.MsStruct) : 2i64 : 1i64; },
         (Word.MsAbi, Word.SysvAbi) {
+            if (s.opt.bits == 32i64) { pass NIL; }              // there's only the one way
             int64:calls = is (w == Word.MsAbi) : 2i64 : 1i64;
             if (a.calls != 0i64 && a.calls != calls) { drop err(s, name.loc, TYP + 352i64, "a function can't be called in both ways, that of Windows and that of the others"); }
             a.calls = calls;
         },
+        (Word.HowCalled) { pass relay calls_attribute(s, a, name); },
         (Word.Beyond) {
             drop err(s, name.loc, TYP + 52i64, `npkcee can't do what the attribute "&{raw name_of(s, name.sym)}" asks for`);
         },
@@ -580,8 +583,7 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     to.d.attrs = to.d.attrs | from.d.attrs;
     to.d.attrs_too = to.d.attrs_too | from.d.attrs_too;
     if (from.d.align > to.d.align) { to.d.align = from.d.align; }
-    if (from.calls != 0i64 && to.calls != 0i64 && from.calls != to.calls) { drop err(s, loc, TYP + 352i64, "a function can't be called in both ways, that of Windows and that of the others"); }
-    if (to.calls == 0i64) { to.calls = from.calls; }
+    drop add_calls(s, to, from.calls, loc);
     if (to.order == 0i64) { to.order = from.order; }
     to.anywhere = to.anywhere || from.anywhere;
     to.d.noreturn = to.d.noreturn || from.d.noreturn;
@@ -631,5 +633,34 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
 // The type of what's declared, called as the attributes say.
 pub func:with_calls = QT(Session->:s, QT:ty, int64:calls) never fails {
     if (calls == 0i64 || raw is_bad(ty)) { pass ty; }
-    pass raw called_as(s, ty, is (calls == 2i64) : MS_CALLS : 0i64);
+    pass raw called_as(s, ty, calls - 1i64);
+};
+
+// With -m32 a function can take its arguments off the stack itself, or have some in registers: `stdcall`, `fastcall`, `thiscall`, `cdecl` and `regparm(N)`. They say nothing
+// where there's only one way to call.
+func:calls_attribute = NIL(Session->:s, Attrs->:a, Token:name) {
+    int64:n = 0i64;
+    bool:some = raw sym_reads(s, name.sym, "regparm") || raw sym_reads(s, name.sym, "__regparm__");
+    if (some) {
+        n = relay number_argument(s, 0i64);
+        if (n < 0i64 || n > 3i64) { drop warn(s, name.loc, TYP + 52i64, `there are three registers for arguments, and not &{n}`); n = 0i64; some = false; }
+    }
+    if (s.opt.bits == 64i64) { pass raw warn(s, name.loc, TYP + 52i64, `the attribute "&{raw name_of(s, name.sym)}" says nothing without -m32: there's one way to call a function`); }
+    string:word = raw name_of(s, name.sym);
+    uint8:c = word.ptr[is (raw starts_low_name(word)) : 2i64 : 0i64];
+    int64:calls = is (c == 115u8) : CALLS_STD : (is (c == 102u8) : CALLS_FAST : (is (c == 116u8) : CALLS_THIS : (is (some && n > 0i64) : CALLS_REGPARM + n : 0i64)));
+    pass raw add_calls(s, a, calls + 1i64, name.loc);
+};
+
+func:starts_low_name = bool(string:t) never fails { pass t.len > 2i64 && t.ptr[0i64] == 95u8 && t.ptr[1i64] == 95u8; };
+
+// One more way to call it. Only `stdcall` and `regparm` go together.
+func:add_calls = NIL(Session->:s, Attrs->:a, int64:calls, Loc:loc) never fails {
+    if (calls == 0i64 || calls == a.calls) { pass NIL; }
+    if (a.calls == 0i64) { a.calls = calls; pass NIL; }
+    int64:low = is (a.calls < calls) : a.calls : calls;
+    int64:high = is (a.calls < calls) : calls : a.calls;
+    if (low == CALLS_STD + 1i64 && high > CALLS_REGPARM && high <= CALLS_REGPARM + 4i64) { a.calls = high + 4i64; pass NIL; }
+    if (s.opt.bits == 64i64) { pass raw err(s, loc, TYP + 352i64, "a function can't be called in both ways, that of Windows and that of the others"); }
+    pass raw err(s, loc, TYP + 352i64, "a function can only be called in one of these ways: `stdcall`, `fastcall`, `thiscall`, `cdecl` and `regparm`");
 };

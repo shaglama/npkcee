@@ -117,6 +117,10 @@ pub struct:Options = {
     bool:freestanding;
     bool:no_headers;            // -nostdinc
     bool:nameless;              // -undef: only the macros are there that C itself speaks of
+    int64:bits;                 // 64, or 32 with -m32 and -m16: how large a pointer is, and a `long`
+    bool:code16;                // -m16: the same for a processor that has just been started
+    int64:calls;                // -mregparm= and -mrtd: how a function is called that doesn't say, as CALLS_* in c_types.npk
+    bool:small_back;            // -freg-struct-return: a struct as large as a number comes back as one, with -m32
     int64:cpu;                  // which instructions it's for, as src/driver/processor.npk has them
     bool:no_tables;             // -fno-asynchronous-unwind-tables: nobody can find their way from a function to what called it
     bool:exceptions;            // -fexceptions: what a function has to clean up is also cleaned up when a call in it doesn't come back
@@ -181,6 +185,7 @@ pub struct:Options = {
     bool:no_sse;                // -mno-sse: no register for floating point is touched
     bool:no_sse2;
     bool:no_x87;                // -mno-80387 and -msoft-float: nor the older ones
+    string:llvm_cpu;            // the processor in LLVM's words, whose sets of instructions are the least that there is
     string:model;               // what macros call the processor, from src/driver/processor.npk, and the one that -mtune= names
     string:tuned;
     int64:rarer;                // and what else it has that only macros tell of
@@ -501,7 +506,7 @@ pub struct:Session = {
 
 pub func:new_options = Options() never fails {
     pass Options{
-        std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, no_headers: false, nameless: false, cpu: 0i64, no_tables: false, exceptions: false, no_cfi: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), comment_level: 3i64, aliases: 0i64, goes_far: false, most_room: -1i64, most_size: -1i64, at_end: 0i64, at_start: 0i64, tab: 8i64, bidi_off: false, bidi_any: false, bidi_numbers: false, const_strings: false, of_system: false, keep_pragmas: false,
+        llvm_cpu: "x86-64", bits: 64i64, code16: false, calls: 0i64, small_back: false, std: 17i64, gnu: true, assembly: false, preprocessed: false, trigraphs: false, freestanding: false, no_headers: false, nameless: false, cpu: 0i64, no_tables: false, exceptions: false, no_cfi: false, show_columns: true, quiet: false, strict: false, permissive: false, wishes: raw list_init::<Wish>(4i64), comment_level: 3i64, aliases: 0i64, goes_far: false, most_room: -1i64, most_size: -1i64, at_end: 0i64, at_start: 0i64, tab: 8i64, bidi_off: false, bidi_any: false, bidi_numbers: false, const_strings: false, of_system: false, keep_pragmas: false,
         max_errors: 20i64, max_steps: 50000000i64, pic: true, pie: true, small_pic: false, optimize: false,
         wrapv: false, trapv: false, openmp: false, openmp_simd: false, heap_ways: false, ms_calls: false, intel: false, gnuc: "15.2.0", ms_layout: false, swapped: false, long_double: 80i64, c94: false, c89: false, gnu_inline: false, hides: false, protects_names: false, old_inline: false, no_red_zone: false, ms: false, common: false, debug: false, variables: false, dwarf: 5i64, wide_dwarf: false, name_list: "None", folder: "/", macro_paths: raw list_init::<PathMap>(2i64), debug_paths: raw list_init::<PathMap>(2i64), no_builtin: false, rounding: false, direct: false, keep_defines: false, missing: Missing.Wrong, reads_all: false, not_built_in: "", plain_unsigned: false, files_in: Charset.Utf8, strings_in: Charset.Utf8, strings_named: "UTF-8", bits_unsigned: false, comments: false, no_sse: false, no_sse2: false, no_x87: false, model: "", tuned: "", rarer: 3i64, features: "", more_words: "", more_flags: raw list_init::<string>(2i64), thunk: false, padded: 0i64, padded_before: 0i64, no_dollars: false, all_in_memory: false, null_is_place: false, pedantic_errors: false, no_plt: false, tls_model: 0i64, fast: 0i64, fused: 0i64, no_errno: false, no_trap: false, rounds_too: false, asks_traps: false, unsafe: false, limited: false, never_inline: false, align_functions: 0i64, interposed: false, small: 0i64, protector: "", protects_asked: false, code_model: 0i64, short_enums: false, short_wchar: false, single: false, packs: false, pack: 0i64, asm_words: 0i64, realigns: false, counts: "", frames: "", shows_files: false, probes: false, clears: "", fills: 0i64, guards_jumps: false, guards_returns: false, gcov: "", notes_to: "", counts_to: "", gcov_atomic: false, watched: "", unwatched: "", unwatched_files: "", sanitize: 0i64, goes_on: 0i64, traps: 0i64, minimal: false, scopes: false, strict_ends: 0i64, now: 0i64, zone: "", is_told: false, told: "", typed_in: ""
     };
@@ -580,7 +585,7 @@ pub func:new_session = Session(move Options:opt) never fails {
     drop list_push(@s.exps, Expansion{ which: NO_MACRO, loc: NO_LOC });
     drop list_push(@s.params, NO_QT);
     drop list_push(@s.records, Record{
-        tag: NO_SYM, ty: NO_TYPE, is_union: false, is_enum: false, complete: false, packed: false, squeezed: false, swapped: false, anywhere: false, inside: false, flexible: false, transparent: false,
+        tag: NO_SYM, ty: NO_TYPE, is_union: false, is_enum: false, complete: false, packed: false, squeezed: false, swapped: false, anywhere: false, inside: false, flexible: false, transparent: false, as_number: false,
         first: 0i64, count: 0i64, depth: 0i64, loc: NO_LOC, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, attrs: 0i64, attrs_too: 0i64, varies: false, modified: false, size_in: NO_DECL });
     drop list_push(@s.members, Member{
         name: NO_SYM, ty: NO_QT, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL });

@@ -1,0 +1,9 @@
+# Of the torture tests, what goes otherwise with -m32 than torture_known.txt says. These don't go, since the i386 has no __int128:
+pr105613.c
+pr84748.c
+pr93213.c
+
+# And these do, with a `-` in front: the struct isn't too large there, the frame isn't asked for in a way that depends on the optimizer, and rbx is no register
+- 991014-1.c
+- frame-address.c
+- pr51447.c

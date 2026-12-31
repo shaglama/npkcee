@@ -2,6 +2,7 @@
 
 mod:calls;
 
+use "../abi/i386.npk".*;
 use "../abi/sysv.npk".*;
 use "../abi/windows.npk".*;
 use "../contracts/c_ast.npk".*;
@@ -30,7 +31,7 @@ use "./values.npk".*;
 use "./vectors.npk".*;
 
 pub func:pass_of = Pass(int64:val, int64:ty) never fails {
-    pass Pass{ val: val, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false, chain: false };
+    pass Pass{ val: val, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false, given: false, chain: false };
 };
 
 // Where the variables of the function around the one that's called are.
@@ -39,8 +40,6 @@ pub func:chain_pass = Pass(int64:val) never fails {
     p.chain = true;
     pass p;
 };
-
-pub func:stack_align = int64(int64:align) pure never fails { pass is (align < 8i64) : 8i64 : align; };
 
 // `t` from `offset` of the struct at `at`, which has `size` bytes. Never reads past its end.
 func:read_piece = int64(Session->:s, int64:at, int64:offset, int64:t, int64:size, int64:align) never fails {
@@ -54,18 +53,22 @@ func:read_piece = int64(Session->:s, int64:at, int64:offset, int64:t, int64:size
 };
 
 // The value `v` of type `ty`, as arguments that go the way `h` says.
-func:push_argument = NIL(Session->:s, List<Pass>->:to, int64:v, How:h) never fails {
+pub func:push_argument = NIL(Session->:s, List<Pass>->:to, int64:v, How:h) never fails {
+    if (h.skips) { Pass:nothing = raw pass_of(raw number_m(s, M_I32, 0i64), M_I32); nothing.given = true; drop list_push(to, nothing); }
     pick (h.way) {
         (Way.Nothing) { },
         (Way.Plain) {
             Pass:p = raw pass_of(raw same_bits(s, v, h.t1), h.t1);
             p.ext = h.ext;
+            p.given = h.given;
             drop list_push(to, p);
         },
         (Way.Pieces) {
             int64:from = raw in_memory(s, v);
-            drop list_push(to, raw pass_of(raw read_piece(s, from, h.at1, h.t1, h.size, h.align), h.t1));
-            if (h.t2 != M_NONE) { drop list_push(to, raw pass_of(raw read_piece(s, from, h.at2, h.t2, h.size, h.align), h.t2)); }
+            Pass:p = raw pass_of(raw read_piece(s, from, h.at1, h.t1, h.size, h.align), h.t1);
+            p.given = h.given;
+            drop list_push(to, p);
+            if (h.t2 != M_NONE) { p = raw pass_of(raw read_piece(s, from, h.at2, h.t2, h.size, h.align), h.t2); p.given = h.given; drop list_push(to, p); }
         },
         (Way.Reference) {
             // A copy of its own, which the function that's called can change.
@@ -77,7 +80,7 @@ func:push_argument = NIL(Session->:s, List<Pass>->:to, int64:v, How:h) never fai
         (Way.Memory) {
             Pass:p = raw pass_of(raw in_memory(s, v), M_PTR);
             p.byval = h.size;
-            p.align = raw stack_align(h.align);
+            p.align = h.footing;
             drop list_push(to, p);
         }
     }
@@ -90,7 +93,7 @@ func:known_copy = IOp(Session->:s, int64:f, Pass[]:args) never fails {
     if (s.opt.no_builtin || s.cir.ins[f].op != IOp.Global || args.len != 3i64) { pass IOp.Call; }
     Decl:d = s.decls[s.cir.ins[f].n];
     if (d.linkage != Linkage.External || d.link_name.i != 0i64 && d.link_name.i != d.name.i) { pass IOp.Call; }
-    if (args[0i64].ty != M_PTR || args[2i64].ty != M_I64) { pass IOp.Call; }
+    if (args[0i64].ty != M_PTR || args[2i64].ty != s.opt.bits) { pass IOp.Call; }
     if (args[1i64].ty == M_I32 && raw sym_reads(s, d.name, "memset")) { pass IOp.LibFill; }
     if (args[1i64].ty == M_PTR && raw sym_reads(s, d.name, "memcpy")) { pass IOp.LibCopy; }
     if (args[1i64].ty == M_PTR && raw sym_reads(s, d.name, "memmove")) { pass IOp.LibMove; }
@@ -110,7 +113,7 @@ func:is_abs = bool(Session->:s, int64:f, Pass:a, int64:back) never fails {
     if (!s.opt.trapv && !(raw wants(s, SAN_SIGNED)) || s.opt.no_builtin || s.cir.ins[f].op != IOp.Global || a.ty != back) { pass false; }
     Decl:d = s.decls[s.cir.ins[f].n];
     if (d.linkage != Linkage.External || d.defined || d.link_name.i != 0i64 && d.link_name.i != d.name.i) { pass false; }
-    pass back == M_I32 && raw sym_reads(s, d.name, "abs") || back == M_I64 && (raw sym_reads(s, d.name, "labs") || raw sym_reads(s, d.name, "llabs") || raw sym_reads(s, d.name, "imaxabs"));
+    pass back == M_I32 && raw sym_reads(s, d.name, "abs") || back == s.opt.bits && raw sym_reads(s, d.name, "labs") || back == M_I64 && (raw sym_reads(s, d.name, "llabs") || raw sym_reads(s, d.name, "imaxabs"));
 };
 
 // Is the library's own function meant, as in __builtin_strcpy(a, b)?
@@ -146,7 +149,7 @@ func:push_rooms = NIL(Session->:s, List<Pass>->:to, Expr:x, int64:whom) never fa
 // What a `counted_by` says of the room there, or -1.
 func:count_at = int64(Session->:s, ExprId:e, Loc:loc) never fails {
     ExprId:room = is (raw is_quiet(s, e)) : raw counted_room(s, e, loc) : NO_EXPR;
-    pass is (room.i == 0i64) : raw number_m(s, M_I64, -1i64) : raw value(s, room);
+    pass is (room.i == 0i64) : raw number_m(s, M_I64, -1i64) : raw resized(s, raw value(s, room), M_I64, true);
 };
 
 // Without SSE there's no register for a floating-point number to be passed or returned in, and the C library's functions expect it in one all the same.
@@ -183,16 +186,18 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     if (back.way == Way.Memory) {
         room = is (tail) : s.cir.back_as : is (raw is_variable(s, ret)) : raw space_for(s, ret) : raw slot_address(s, raw new_slot(s, back.size, back.align, 0i64, 0i64));
         Pass:p = raw pass_of(room, M_PTR);
-        p.sret = back.size;
+        p.sret = is (back.size > 0i64) : back.size : 1i64;          // an empty struct has a place too
         p.align = back.align;
+        p.given = raw pointer_given(s, fty);
         drop list_push(@args, p);
     }
     int64:chain = is (n != 0i64) : raw chain_for(s, n) : 0i64;
     if (chain != 0i64) { drop list_push(@args, raw chain_pass(chain)); }
     int64:before = args.count;
-    Left:left = raw all_registers(back.way == Way.Memory);
+    Left:left = raw all_registers(s, fty, back.way == Way.Memory);
     Ins:c = raw step(IOp.Call, back.t1, f, 0i64);
     c.sig.fixed_count = 0i64;
+    c.sig.calls = raw calls_of(s, fty);
     int64:filler = raw filler_of(s, x, 0i64);
     int64[8]:steps = [ 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64 ];          // what the first arguments are
     for (int64:i in 0i64...x.count) {
@@ -206,8 +211,12 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         }
         if (i < 8i64) { steps[i] = v; }
         if (i < 62i64 && ((s.decls[n].nonnull >> i) & 1i64) == 1i64 && raw is_pointer(s, s.exprs[e.i].ty) && raw wants(s, SAN_NONNULL_ARG)) { drop check_argument(s, n, i, v, s.exprs[e.i].loc); }
-        How:h = raw take(@left, raw how_for(s, fty, s.exprs[e.i].ty, false));
+        How:h = raw take(s, @left, raw how_for(s, fty, s.exprs[e.i].ty, false));
         drop check_registers(s, h, s.exprs[e.i].loc);
+        // LLVM takes it that such a function takes a multiple of 16 bytes off the stack then, and it doesn't.
+        if (h.way == Way.Memory && h.footing > 4i64 && s.opt.bits == 32i64 && c.sig.calls != 0i64 && (c.sig.calls < CALLS_REGPARM || c.sig.calls >= CALLS_REGPARM + 4i64)) {
+            drop err(s, s.exprs[e.i].loc, TYP + 352i64, `npkcee can't pass a "&{raw type_text(s, s.exprs[e.i].ty)}" to a function that takes its arguments off the stack itself, by an attribute such as "stdcall"`);
+        }
         drop push_argument(s, @args, v, h);
     }
     c.sig.real = raw is_real(s, x.a);
@@ -223,7 +232,6 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     if (d.proto == Proto.Open) { c.sig.fixed_count = before; }
     c.sig.variadic = d.proto != Proto.Fixed;
     c.sig.ext = back.ext;
-    c.sig.ms = raw is_ms(s, fty);
     if (s.cir.ins[f].op == IOp.Global) {
         c.sig.noreturn = s.decls[s.cir.ins[f].n].noreturn;
         c.sig.returns_twice = s.decls[s.cir.ins[f].n].returns_twice;
@@ -232,6 +240,8 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         c.sig.math = !s.opt.no_builtin && !s.rounds_somewhere && !s.opt.rounding && s.syms[whom.name.i].math > (is (s.opt.no_errno) : 0i64 : 1i64) && whom.linkage == Linkage.External && !whom.defined && (whom.link_name.i == 0i64 || whom.link_name.i == whom.name.i);
         c.sig.merged = (s.decls[s.fun.i].hints & HINT_FLAT) != 0i64 && !s.decls[s.cir.ins[f].n].inline_never && s.cir.ins[f].n != s.fun.i;
     }
+    // One that's passed or returned in memory does something to that.
+    for (int64:i in 0i64...args.count) { if (args[i].byval > 0i64 || args[i].sret > 0i64) { c.sig.math = false; } }
     if (args.count == 1i64 && back.way == Way.Plain && raw is_fabs(s, f, args[0i64], back.t1)) { pass raw intrinsic(s, Intrin.Fabs, back.t1, args[0i64].val, 0i64, 0i64); }
     if (args.count == 1i64 && back.way == Way.Plain && raw is_abs(s, f, args[0i64], back.t1)) {
         if (raw wants(s, SAN_SIGNED) && !s.opt.wrapv) { s.cir.doing = x.loc; drop check_negated(s, args[0i64].val, ret); }
@@ -244,7 +254,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         if (how != IOp.Call) {
             Ins:k = raw step(how, M_NONE, args[0i64].val, args[1i64].val);
             if (how == IOp.LibFill) { k.b = raw op2(s, IOp.Trunc, M_I8, k.b, 0i64); }
-            k.c = args[2i64].val;
+            k.c = raw resized(s, args[2i64].val, M_I64, true);
             k.loc = x.loc;
             discard(raw add(s, k));
             pass args[0i64].val;
@@ -311,7 +321,7 @@ pub func:call_with_address = NIL(Session->:s, DeclId:f, int64:at) never fails {
     c.count = is (chain != 0i64) : 2i64 : 1i64;
     c.sig.fixed_count = c.count;
     c.sig.nothrow = s.decls[f.i].nothrow;
-    c.sig.ms = raw is_ms(s, s.decls[f.i].ty);
+    c.sig.calls = raw calls_of(s, s.decls[f.i].ty);
     if (chain != 0i64) { drop list_push(@s.cir.args, raw chain_pass(chain)); }
     drop list_push(@s.cir.args, raw pass_of(at, M_PTR));
     discard(raw add_call(s, c));
@@ -371,13 +381,7 @@ pub func:return_value = NIL(Session->:s, ExprId:e) never fails {
 func:from_stack = int64(Session->:s, int64:list, How:h) never fails {
     int64:next = raw offset_m(s, list, 8i64);
     int64:at = raw load_m(s, M_PTR, next, 8i64, false);
-    if (h.align > 8i64) {
-        int64:n = raw op2(s, IOp.PToI, M_I64, at, 0i64);
-        n = raw op2(s, IOp.Add, M_I64, n, raw number_m(s, M_I64, h.align - 1i64));
-        s.cir.ins[n].wraps = true;
-        n = raw op2(s, IOp.And, M_I64, n, raw number_m(s, M_I64, 0i64 - h.align));
-        at = raw op2(s, IOp.IToP, M_PTR, n, 0i64);
-    }
+    if (h.align > 8i64) { at = raw onward(s, at, h.align); }
     drop store_m(s, next, raw offset_m(s, at, (h.size + 7i64) / 8i64 * 8i64), 8i64, false);
     pass at;
 };
@@ -392,8 +396,34 @@ func:next_of_ms = int64(Session->:s, int64:list, QT:ty) never fails {
     pass is (m == M_NONE) : at : raw load_m(s, m, at, is (h.way == Way.Reference) : h.align : raw m_bytes(m), false);
 };
 
+// And with -m32, where each has a multiple of four, and only what SSE's registers hold is aligned to more.
+func:next_of_32 = int64(Session->:s, int64:list, QT:ty) never fails {
+    How:h = raw how_32(s, ty, false, 0i64);
+    int64:m = raw machine(s, ty);
+    if (h.way == Way.Nothing) { pass raw slot_address(s, raw new_slot(s, h.size, h.align, 0i64, 0i64)); }
+    int64:at = raw load_m(s, M_PTR, list, 4i64, false);
+    if (h.footing > 4i64) { at = raw onward(s, at, h.footing); }
+    drop store_m(s, list, raw offset_m(s, at, (h.size + 3i64) / 4i64 * 4i64), 4i64, false);
+    if (m != M_NONE) { pass raw load_m(s, m, at, h.footing, false); }
+    // It may want to be aligned to more than it is there.
+    if (h.align <= h.footing) { pass at; }
+    int64:better = raw slot_address(s, raw new_slot(s, h.size, h.align, 0i64, 0i64));
+    drop copy_bytes(s, better, at, h.size, h.footing, false);
+    pass better;
+};
+
+// The next address from `at` on that's a multiple of `align`.
+func:onward = int64(Session->:s, int64:at, int64:align) never fails {
+    int64:n = raw op2(s, IOp.PToI, M_I64, at, 0i64);
+    n = raw op2(s, IOp.Add, M_I64, n, raw number_m(s, M_I64, align - 1i64));
+    s.cir.ins[n].wraps = true;
+    n = raw op2(s, IOp.And, M_I64, n, raw number_m(s, M_I64, 0i64 - align));
+    pass raw op2(s, IOp.IToP, M_PTR, n, 0i64);
+};
+
 pub func:next_argument = int64(Session->:s, Expr:x) never fails {
     int64:list = raw value(s, x.a);
+    if (s.opt.bits == 32i64) { pass raw next_of_32(s, list, x.ty); }
     if ((raw elem_of(s, s.exprs[x.a.i].ty)).t.i != s.va_tag.i) { pass raw next_of_ms(s, list, x.ty); }
     How:h = raw how(s, x.ty, false);
     int64:m = raw machine(s, x.ty);

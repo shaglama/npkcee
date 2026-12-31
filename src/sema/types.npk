@@ -16,9 +16,11 @@ fixed int64:MAX_TYPE_DEPTH = 1000i64;
 
 fixed int64:HASH_SLOTS = 1024i64;
 
+// With -m32 nothing but SSE's numbers is aligned to more than 4 bytes, as the ABI for the i386 has it.
 func:basic = NIL(Session->:s, TKind:k, int64:size, bool:uns) never fails {
+    bool:low = s.opt.bits == 32i64 && (size == 8i64 && k != TKind.Dec64 || size == 12i64);
     drop list_push(@s.types, TypeDesc{
-        kind: k, elem: NO_QT, len: 0i64, rec: NO_RECORD, size: size, align: is (size > 0i64) : size : 1i64,
+        kind: k, elem: NO_QT, len: 0i64, rec: NO_RECORD, size: size, align: is (low) : 4i64 : (is (size > 0i64) : size : 1i64),
         complete: size > 0i64, uns: uns, proto: Proto.Fixed, first: 0i64, count: 0i64, next: 0i64, vla: NO_DECL, depth: 0i64 });
     pass NIL;
 };
@@ -36,26 +38,36 @@ pub func:fill_types = NIL(Session->:s) never fails {
     drop basic(s, TKind.UShort, 2i64, true);
     drop basic(s, TKind.Int, 4i64, false);
     drop basic(s, TKind.UInt, 4i64, true);
-    drop basic(s, TKind.Long, 8i64, false);
-    drop basic(s, TKind.ULong, 8i64, true);
+    int64:word = s.opt.bits / 8i64;
+    int64:x87 = is (word == 8i64) : 16i64 : 12i64;
+    drop basic(s, TKind.Long, word, false);
+    drop basic(s, TKind.ULong, word, true);
     drop basic(s, TKind.LLong, 8i64, false);
     drop basic(s, TKind.ULLong, 8i64, true);
     drop basic(s, TKind.Int128, 16i64, false);
     drop basic(s, TKind.UInt128, 16i64, true);
     drop basic(s, TKind.Float, 4i64, false);
     drop basic(s, TKind.Double, 8i64, false);
-    drop basic(s, is (s.opt.long_double == 64i64) : TKind.Double : (is (s.opt.long_double == 128i64) : TKind.Quad : TKind.LDouble), is (s.opt.long_double == 64i64) : 8i64 : 16i64, false);
-    drop basic(s, TKind.Nullptr, 8i64, true);
+    drop basic(s, is (s.opt.long_double == 64i64) : TKind.Double : (is (s.opt.long_double == 128i64) : TKind.Quad : TKind.LDouble), is (s.opt.long_double == 64i64) : 8i64 : (is (s.opt.long_double == 128i64) : 16i64 : x87), false);
+    drop basic(s, TKind.Nullptr, word, true);
     drop basic(s, TKind.Half, 2i64, false);
     drop basic(s, TKind.Quad, 16i64, false);
     drop basic(s, TKind.Bad, 4i64, false);
-    drop basic(s, TKind.LDouble, 16i64, false);
+    drop basic(s, TKind.LDouble, x87, false);
     drop basic(s, TKind.Dec32, 4i64, false);
     drop basic(s, TKind.Dec64, 8i64, false);
     drop basic(s, TKind.Dec128, 16i64, false);
     drop basic(s, TKind.Brain, 2i64, false);
     pass NIL;
 };
+
+// What `sizeof` gives, what one pointer less another is, and a whole number of 64 bits with a sign and without one. A `long` has 32 of them with -m32.
+pub func:t_size = TypeId(Session->:s) never fails { pass is (s.opt.bits == 32i64) : T_UINT : T_ULONG; };
+pub func:t_diff = TypeId(Session->:s) never fails { pass is (s.opt.bits == 32i64) : T_INT : T_LONG; };
+pub func:t_64 = TypeId(Session->:s) never fails { pass is (s.opt.bits == 32i64) : T_LLONG : T_LONG; };
+pub func:t_u64 = TypeId(Session->:s) never fails { pass is (s.opt.bits == 32i64) : T_ULLONG : T_ULONG; };
+
+pub func:t_wchar = TypeId(Session->:s) never fails { pass is (s.opt.short_wchar) : T_USHORT : (is (s.opt.bits == 32i64) : T_LONG : T_INT); };
 
 pub func:plain = QT(TypeId:t) pure never fails { pass QT{ t: t, q: 0i64 }; };
 pub func:unqual = QT(QT:t) pure never fails { pass QT{ t: t.t, q: 0i64 }; };
@@ -149,7 +161,7 @@ func:find_type = TypeId(Session->:s, TypeDesc:d) never fails {
 
 func:made_of = TypeDesc(Session->:s, TKind:k, QT:elem) never fails {
     pass TypeDesc{
-        kind: k, elem: elem, len: 0i64, rec: NO_RECORD, size: 8i64, align: 8i64, complete: true, uns: true, proto: Proto.Fixed,
+        kind: k, elem: elem, len: 0i64, rec: NO_RECORD, size: s.opt.bits / 8i64, align: s.opt.bits / 8i64, complete: true, uns: true, proto: Proto.Fixed,
         first: 0i64, count: 0i64, next: 0i64, vla: NO_DECL, depth: s.types[elem.t.i].depth + 1i64 };
 };
 
@@ -204,7 +216,7 @@ pub func:bare_but_atomic = QT(Session->:s, QT:t) never fails decreases t.t.i {
 pub func:function_of = QT(Session->:s, QT:ret, Proto:proto, int64:count) never fails {
     TypeDesc:d = raw made_of(s, TKind.Function, ret);
     d.proto = proto;
-    d.len = is (s.opt.ms_calls) : MS_CALLS : 0i64;
+    d.len = is (s.opt.ms_calls) : MS_CALLS : s.opt.calls;
     d.first = s.params.count - count;
     d.count = count;
     d.size = 1i64;                      // GNU's sizeof says so
@@ -249,7 +261,7 @@ pub func:new_record = RecordId(Session->:s, SymId:tag, bool:is_union, bool:is_en
     drop list_push(@s.types, d);
     drop list_push(@s.records, Record{
         tag: tag, ty: TypeId{ i: s.types.count - 1i64 }, is_union: is_union, is_enum: is_enum, complete: false, packed: false, squeezed: false, swapped: false, anywhere: false, inside: false,
-        flexible: false, transparent: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, attrs: 0i64, attrs_too: 0i64, varies: false, modified: false, size_in: NO_DECL });
+        flexible: false, transparent: false, as_number: false, first: 0i64, count: 0i64, depth: s.scope, loc: loc, known_as: NO_SYM, shunned: 0i64, advice: NO_SYM, open: false, hints: 0i64, attrs: 0i64, attrs_too: 0i64, varies: false, modified: false, size_in: NO_DECL });
     pass RecordId{ i: r };
 };
 
@@ -321,12 +333,32 @@ pub func:atomic_record = bool(Session->:s, QT:t) never fails {
 
 pub func:align_of = int64(Session->:s, QT:t) never fails {
     TypeDesc:d = s.types[t.t.i];
-    if (raw has_q(t, Q_ATOMIC) && d.size > d.align && (raw atomic_record(s, t) || d.kind == TKind.Complex && d.size <= 16i64)) { pass d.size; }
+    if (raw has_q(t, Q_ATOMIC) && d.size > d.align && (raw atomic_record(s, t) || d.kind == TKind.Complex && d.size <= 16i64 || s.opt.bits == 32i64 && d.size == 8i64 && raw is_number_kind(d.kind))) { pass d.size; }
     if (d.kind == TKind.Array) { pass raw align_of(s, d.elem); }
     int64:asked = (t.q & Q_ALIGN) / Q_ALIGN_1;
     if (asked > 0i64) { pass 1i64 << (asked - 1i64); }
     pass d.align;
 };
+
+// How a member of this type is aligned, which is what `_Alignof` says.
+pub func:own_align = int64(Session->:s, QT:ty) never fails {
+    int64:n = raw align_of(s, ty);
+    if (s.opt.bits == 64i64 || n != 8i64 || (ty.q & Q_ALIGN) > Q_ANYWHERE) { pass n; }
+    QT:e = ty;
+    while (raw is_array(s, e)) unbounded { e = raw elem_of(s, e); }             // a type has only so many levels
+    pass is (raw is_record(s, e) && s.records[(raw desc(s, e)).rec.i].as_number) : 4i64 : n;
+};
+
+// What GNU's __alignof__ says, which is how it's best aligned: a `double` alone has 8 bytes for that with -m32 too, and in a struct only 4.
+pub func:best_align = int64(Session->:s, QT:t) never fails {
+    TypeDesc:d = s.types[t.t.i];
+    int64:own = raw align_of(s, t);
+    if (s.opt.bits == 64i64 || (t.q & Q_ALIGN) > Q_ANYWHERE) { pass own; }
+    if (d.kind == TKind.Array || d.kind == TKind.Complex) { int64:n = raw best_align(s, d.elem); pass is (n > own) : n : own; }
+    pass is (d.size == 8i64 && own == 4i64 && raw is_number_kind(d.kind)) : 8i64 : own;
+};
+
+func:is_number_kind = bool(TKind:k) pure never fails { pass k == TKind.Double || k == TKind.LLong || k == TKind.ULLong || k == TKind.Enum || k == TKind.BitInt; };
 
 // The type `t` with another alignment.
 pub func:aligned_as = QT(Session->:s, QT:t, int64:align) never fails {
@@ -352,8 +384,9 @@ pub func:bit_int = QT(Session->:s, int64:bits, bool:uns) never fails {
     d.uns = uns;
     d.count = 0i64;
     d.proto = is (uns) : Proto.Open : Proto.Fixed;      // only to tell the two apart
-    d.size = is (bits <= 8i64) : 1i64 : (is (bits <= 16i64) : 2i64 : (is (bits <= 32i64) : 4i64 : (is (bits <= 64i64) : 8i64 : (bits + 63i64) / 64i64 * 8i64)));
-    d.align = is (d.size > 8i64) : 8i64 : d.size;
+    int64:word = s.opt.bits;
+    d.size = is (bits <= 8i64) : 1i64 : (is (bits <= 16i64) : 2i64 : (is (bits <= 32i64) : 4i64 : (is (bits <= 64i64) : 8i64 : (bits + word - 1i64) / word * (word / 8i64))));
+    d.align = is (d.size > word / 8i64) : word / 8i64 : d.size;
     pass raw plain(raw find_type(s, d));
 };
 
@@ -570,7 +603,7 @@ func:text_around = string(Session->:s, QT:t, string:inner, int64:deep) never fai
             }
             if (d.proto == Proto.Variadic) { list = list + (is (d.count > 0i64) : ", ..." : "..."); }
             if (d.proto == Proto.Fixed && d.count == 0i64) { list = "void"; }
-            string:way = is ((d.len == MS_CALLS) == s.opt.ms_calls) : "" : (is (s.opt.ms_calls) : " __attribute__((sysv_abi))" : " __attribute__((ms_abi))");
+            string:way = is (d.len == (is (s.opt.ms_calls) : MS_CALLS : s.opt.calls)) : "" : (is (s.opt.bits == 32i64) : raw calls_text(d.len) : (is (s.opt.ms_calls) : " __attribute__((sysv_abi))" : " __attribute__((ms_abi))"));
             pass raw text_around(s, d.elem, `&{inner}(&{list})&{way}`, deep);
         },
         (TKind.Record, TKind.Enum) {
@@ -585,6 +618,11 @@ func:text_around = string(Session->:s, QT:t, string:inner, int64:deep) never fai
         (TKind.BitInt) { pass raw joined_text(`&{q}&{is (d.uns) : "unsigned " : ""}_BitInt(&{d.len})`, inner); },
         (*) { pass raw joined_text(q + raw basic_name(d.kind), inner); }
     }
+};
+
+func:calls_text = string(int64:calls) never fails {
+    if (calls < CALLS_REGPARM) { pass is (calls == CALLS_FAST) : " __attribute__((fastcall))" + "" : (is (calls == CALLS_THIS) : " __attribute__((thiscall))" + "" : (is (calls == CALLS_STD) : " __attribute__((stdcall))" : " __attribute__((cdecl))")); }
+    pass ` __attribute__((&{is (calls >= CALLS_REGPARM + 4i64) : "stdcall, " : ""}regparm(&{calls % 4i64})))`;
 };
 
 func:star_text = string(int64:q, string:inner) never fails {

@@ -489,26 +489,32 @@ __NPKCEE_FP16 int _mm_cvtsh_i32(__m128h __a) { int __r; __asm__("vcvtsh2si %1, %
 #define _mm_cvt_roundsh_i32(__a, __n) (__extension__({ int __r; __asm__("vcvtsh2si %R2%1, %0" : "=r"(__r) : "v"((__m128h)(__a)), "i"(__n)); __r; }))
 __NPKCEE_FP16 unsigned int _mm_cvtsh_u32(__m128h __a) { unsigned int __r; __asm__("vcvtsh2usi %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvt_roundsh_u32(__a, __n) (__extension__({ unsigned int __r; __asm__("vcvtsh2usi %R2%1, %0" : "=r"(__r) : "v"((__m128h)(__a)), "i"(__n)); __r; }))
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_FP16 long long _mm_cvtsh_i64(__m128h __a) { long long __r; __asm__("vcvtsh2si %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvt_roundsh_i64(__a, __n) (__extension__({ long long __r; __asm__("vcvtsh2si %R2%1, %0" : "=r"(__r) : "v"((__m128h)(__a)), "i"(__n)); __r; }))
 __NPKCEE_FP16 unsigned long long _mm_cvtsh_u64(__m128h __a) { unsigned long long __r; __asm__("vcvtsh2usi %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvt_roundsh_u64(__a, __n) (__extension__({ unsigned long long __r; __asm__("vcvtsh2usi %R2%1, %0" : "=r"(__r) : "v"((__m128h)(__a)), "i"(__n)); __r; }))
+#endif
 __NPKCEE_FP16 int _mm_cvttsh_i32(__m128h __a) { int __r; __asm__("vcvttsh2si %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtt_roundsh_i32(__a, __n) (__extension__({ int __r; __asm__("vcvttsh2si %r2%1, %0" : "=r"(__r) : "v"((__m128h)(__a)), "i"(__n)); __r; }))
 __NPKCEE_FP16 unsigned int _mm_cvttsh_u32(__m128h __a) { unsigned int __r; __asm__("vcvttsh2usi %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtt_roundsh_u32(__a, __n) (__extension__({ unsigned int __r; __asm__("vcvttsh2usi %r2%1, %0" : "=r"(__r) : "v"((__m128h)(__a)), "i"(__n)); __r; }))
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_FP16 long long _mm_cvttsh_i64(__m128h __a) { long long __r; __asm__("vcvttsh2si %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtt_roundsh_i64(__a, __n) (__extension__({ long long __r; __asm__("vcvttsh2si %r2%1, %0" : "=r"(__r) : "v"((__m128h)(__a)), "i"(__n)); __r; }))
 __NPKCEE_FP16 unsigned long long _mm_cvttsh_u64(__m128h __a) { unsigned long long __r; __asm__("vcvttsh2usi %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtt_roundsh_u64(__a, __n) (__extension__({ unsigned long long __r; __asm__("vcvttsh2usi %r2%1, %0" : "=r"(__r) : "v"((__m128h)(__a)), "i"(__n)); __r; }))
+#endif
 __NPKCEE_FP16 __m128h _mm_cvti32_sh(__m128h __a, int __b) { __m128h __r; __asm__("vcvtsi2shl %2, %1, %0" : "=v"(__r) : "v"(__a), "r"(__b)); return __r; }
 #define _mm_cvt_roundi32_sh(__a, __b, __n) (__extension__({ __m128h __r; __asm__("vcvtsi2shl %2, %R3%1, %0" : "=v"(__r) : "v"((__m128h)(__a)), "r"((int)(__b)), "i"(__n)); __r; }))
 __NPKCEE_FP16 __m128h _mm_cvtu32_sh(__m128h __a, unsigned int __b) { __m128h __r; __asm__("vcvtusi2shl %2, %1, %0" : "=v"(__r) : "v"(__a), "r"(__b)); return __r; }
 #define _mm_cvt_roundu32_sh(__a, __b, __n) (__extension__({ __m128h __r; __asm__("vcvtusi2shl %2, %R3%1, %0" : "=v"(__r) : "v"((__m128h)(__a)), "r"((unsigned int)(__b)), "i"(__n)); __r; }))
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_FP16 __m128h _mm_cvti64_sh(__m128h __a, long long __b) { __m128h __r; __asm__("vcvtsi2shq %2, %1, %0" : "=v"(__r) : "v"(__a), "r"(__b)); return __r; }
 #define _mm_cvt_roundi64_sh(__a, __b, __n) (__extension__({ __m128h __r; __asm__("vcvtsi2shq %2, %R3%1, %0" : "=v"(__r) : "v"((__m128h)(__a)), "r"((long long)(__b)), "i"(__n)); __r; }))
 __NPKCEE_FP16 __m128h _mm_cvtu64_sh(__m128h __a, unsigned long long __b) { __m128h __r; __asm__("vcvtusi2shq %2, %1, %0" : "=v"(__r) : "v"(__a), "r"(__b)); return __r; }
 #define _mm_cvt_roundu64_sh(__a, __b, __n) (__extension__({ __m128h __r; __asm__("vcvtusi2shq %2, %R3%1, %0" : "=v"(__r) : "v"((__m128h)(__a)), "r"((unsigned long long)(__b)), "i"(__n)); __r; }))
+#endif
 #define _mm_reduce_sh(__a, __b, __n) __NPKCEE_2N(__m128h, "vreducesh %[n], ", (__m128h)(__a), (__m128h)(__b), (__n))
 #define _mm_mask_reduce_sh(__w, __u, __a, __b, __n) __NPKCEE_2NM(__m128h, "vreducesh %[n], ", (__m128h)(__w), (__mmask8)(__u), (__m128h)(__a), (__m128h)(__b), (__n))
 #define _mm_maskz_reduce_sh(__u, __a, __b, __n) __NPKCEE_2NZ(__m128h, "vreducesh %[n], ", (__mmask8)(__u), (__m128h)(__a), (__m128h)(__b), (__n))

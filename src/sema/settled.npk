@@ -68,7 +68,7 @@ func:fixed_from = Fixed(Session->:s, ExprId:e, bool:reading) never fails {
                 uint128:v = raw fitted(s, (f.add => int128) =>! uint128, x.ty);
                 pass raw further(raw standing_on(Base.Nothing, 0i64), v =>! int64);
             }
-            if (raw size_of(s, x.ty) == 8i64 && !(raw is_float(s, x.ty)) || f.fine && f.minus != 0i64 && raw size_of(s, x.ty) < 8i64) { pass f; }
+            if (raw size_of(s, x.ty) == s.opt.bits / 8i64 && !(raw is_float(s, x.ty)) || f.fine && f.minus != 0i64 && raw size_of(s, x.ty) < 8i64) { pass f; }
             pass NOT_FIXED;
         },
         (EOp.PtrAdd) {
@@ -332,7 +332,7 @@ pub func:library_value_as = ExprId(Session->:s, ExprId:e, QT:ty) never fails {
     Fixed:a = raw fixed_value(s, s.elist[x.n]);
     if (x.count == 1i64 && raw sym_reads(s, name, "strlen")) {
         int64:len = raw text_length(s, s.elist[x.n]);
-        pass is (len >= 0i64) : raw int_of(s, len, T_ULONG, x.loc) : e;
+        pass is (len >= 0i64) : raw int_of(s, len, raw t_size(s), x.loc) : e;
     }
     bool:memory = raw sym_reads(s, name, "memcmp");
     bool:some = memory || raw sym_reads(s, name, "strncmp");
@@ -372,7 +372,7 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
     pick (x.op) {
         (EOp.BuiltinCall) {
             if (x.bi == Builtin.ConstantP) { pass raw int_of(s, 0i64, T_INT, x.loc); }
-            if (x.bi == Builtin.ObjectSize || x.bi == Builtin.DynamicObjectSize) { pass raw int_of(s, is (s.exprs[s.elist[x.n + 1i64].i].v == 2u128) : 0i64 : -1i64, T_ULONG, x.loc); }
+            if (x.bi == Builtin.ObjectSize || x.bi == Builtin.DynamicObjectSize) { pass raw int_of(s, is (s.exprs[s.elist[x.n + 1i64].i].v == 2u128) : 0i64 : -1i64, raw t_size(s), x.loc); }
         },
         (EOp.Call) {
             if (s.opt.no_builtin || s.for_length) { pass e; }

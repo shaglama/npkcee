@@ -60,14 +60,14 @@ pub func:counter_place = ExprId(Session->:s, ExprId:e, Loc:loc) never fails {
 pub func:counted_room = ExprId(Session->:s, ExprId:e, Loc:loc) never fails {
     ExprId:p = e;
     ExprId:by = NO_EXPR;                        // how many bytes further than the first element it is
-    QT:ty = raw plain(T_LONG);
+    QT:ty = raw plain(raw t_64(s));
     int64:left = s.exprs[e.i].height + 1i64;
     while (left > 0i64) decreases left {
         left -= 1i64;
         Expr:x = s.exprs[p.i];
         if (x.op == EOp.Cast && raw is_pointer(s, x.ty) && raw is_pointer(s, raw type_of(s, x.a))) { p = x.a; continue; }
         if (x.op == EOp.PtrAdd && x.c.i == 0i64) {
-            ExprId:step = raw made(s, EOp.Mul, x.b, raw int_of(s, x.n, T_LONG, loc), ty, loc);
+            ExprId:step = raw made(s, EOp.Mul, x.b, raw int_of(s, x.n, raw t_64(s), loc), ty, loc);
             by = is (by.i == 0i64) : step : raw made(s, EOp.Add, by, step, ty, loc);
             p = x.a;
             continue;
@@ -81,12 +81,12 @@ pub func:counted_room = ExprId(Session->:s, ExprId:e, Loc:loc) never fails {
     if (m.counted.i == 0i64 || (x.op == EOp.AddrOf) != (raw is_array(s, m.ty))) { pass NO_EXPR; }
     int64:size = is (raw is_void(s, raw elem_of(s, m.ty))) : 1i64 : raw size_of(s, raw elem_of(s, m.ty));
     ExprId:n = raw cast_to(s, raw value_of(s, raw find_member(s, its.a, m.counted, loc)), ty);
-    ExprId:zero = raw int_of(s, 0i64, T_LONG, loc);
-    ExprId:room = raw made(s, EOp.Mul, n, raw int_of(s, size, T_LONG, loc), ty, loc);
+    ExprId:zero = raw int_of(s, 0i64, raw t_64(s), loc);
+    ExprId:room = raw made(s, EOp.Mul, n, raw int_of(s, size, raw t_64(s), loc), ty, loc);
     ExprId:fine = raw made(s, EOp.Gt, n, zero, raw plain(T_INT), loc);
     if (by.i != 0i64) {
         room = raw made(s, EOp.Sub, room, by, ty, loc);
         fine = raw logical(s, EOp.LogAnd, fine, raw logical(s, EOp.LogAnd, raw made(s, EOp.Ge, by, zero, raw plain(T_INT), loc), raw made(s, EOp.Gt, room, zero, raw plain(T_INT), loc), loc), loc);
     }
-    pass raw cast_to(s, raw choice(s, fine, room, zero, loc), raw plain(T_ULONG));
+    pass raw cast_to(s, raw choice(s, fine, room, zero, loc), raw plain(raw t_size(s)));
 };

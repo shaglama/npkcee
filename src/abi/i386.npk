@@ -1,0 +1,127 @@
+// How values are passed and returned with -m32: the System V ABI for the i386, and what GCC does where that's silent.
+//
+// Arguments are on the stack, the first one lowest, and each takes a multiple of four bytes. Structs are copied there whole. A struct or a union comes back
+// where the caller says, whatever its size: that address is a first argument that nobody wrote, and the function takes it off the stack itself, which LLVM
+// sees to. Numbers come back in eax and edx, or on the x87's stack.
+//
+// `regparm(N)` has up to three arguments in eax, edx and ecx, as does -mregparm=N, which kernels are built with. `fastcall` has two in ecx and edx.
+
+mod:i386;
+
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+use "./sysv.npk".*;
+
+// Everything has a multiple of 4 bytes for a place, but for what has a vector of 16 bytes in it, a _Decimal128 or a __float128, or a type that asks for as much:
+// that's aligned on the stack as it is anywhere else. A member that asks for it itself doesn't count.
+func:footing_of = int64(Session->:s, QT:ty) never fails {
+    TypeDesc:d = raw desc(s, ty);
+    int64:own = raw align_of(s, ty);
+    if (own < 16i64 || d.kind == TKind.LDouble || d.kind == TKind.Complex && raw kind_of(s, d.elem) == TKind.LDouble) { pass 4i64; }
+    if (d.kind == TKind.Array) { pass is (raw footing_of(s, d.elem) > 4i64) : own : 4i64; }
+    if (d.kind != TKind.Record) { pass own; }
+    Record:r = s.records[d.rec.i];
+    for (int64:i in 0i64...r.count) { if (raw footing_of(s, s.members[r.first + i].ty) > 4i64) { pass own; } }
+    pass 4i64;
+};
+
+// The number that fills all of a struct, or nothing. GCC goes by this in what has a register: `struct { double d; }` is one, and a union never is.
+func:filler = QT(Session->:s, QT:ty) never fails {
+    TypeDesc:d = raw desc(s, ty);
+    if (d.kind == TKind.Array && d.len == 1i64) { pass raw filler(s, d.elem); }
+    if (d.kind != TKind.Record) { pass ty; }
+    Record:r = s.records[d.rec.i];
+    for (int64:i in 0i64...(is (r.is_union) : 0i64 : r.count)) {
+        Member:m = s.members[r.first + i];
+        if (!m.is_bits && raw is_complete(s, m.ty) && raw size_of(s, m.ty) == d.size) { pass raw filler(s, m.ty); }
+    }
+    pass NO_QT;
+};
+
+func:is_filled_by_float = bool(Session->:s, QT:ty) never fails { QT:one = raw filler(s, ty); pass one.t.i != 0i64 && (raw is_float(s, one) || raw is_vector(s, one) || raw is_complex(s, one)); };
+
+// `calls` is how the function is called: see CALLS_* in contracts/c_types.npk.
+pub func:how_32 = How(Session->:s, QT:ty, bool:returned, int64:calls) never fails {
+    int64:m = raw machine(s, ty);
+    int64:size = raw size_of(s, ty);
+    How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 4i64, at1: 0i64, whole: 0i64, sse: 0i64, size: size, align: raw align_of(s, ty), ext: 0i64, footing: raw footing_of(s, ty), given: false, only_counts: false, skips: false };
+    if (raw is_void(s, ty)) { h.way = Way.Nothing; h.size = 0i64; pass h; }
+    if (raw is_variable(s, ty)) {
+        if (returned) { h.way = Way.Memory; h.t1 = M_NONE; } else { h.t1 = M_PTR; }
+        pass h;
+    }
+    if (raw is_vector(s, ty)) {
+        // Up to three of them have a register each. One of 8 bytes would have one of MMX's with GCC, which LLVM doesn't pass anything in: it goes as Clang has it.
+        bool:fits = size == 16i64 && !s.opt.no_sse || raw in_wide(s, size);
+        if (size == 8i64) { h.t1 = M_I64; }
+        else if (size < 8i64) { h.t1 = size * 8i64; }
+        else if (!fits) { h.way = Way.Memory; h.t1 = M_NONE; }
+        else { h.sse = 1i64; }
+        pass h;
+    }
+    bool:cplx = raw is_complex(s, ty);
+    if (raw is_record(s, ty) || cplx || size > 12i64 || size > 8i64 && raw kind_of(s, ty) == TKind.BitInt) {
+        if (size == 0i64 && !returned) { h.way = Way.Nothing; pass h; }
+        // A complex number of up to 8 bytes comes back as a whole number does, and one of two _Float16 in xmm0.
+        bool:of_halves = cplx && raw kind_of(s, raw elem_of(s, ty)) == TKind.Half;
+        if (returned && cplx && size <= 8i64) { h.way = Way.Pieces; h.t1 = is (of_halves) : raw vector_m(2i64, M_F16) : size * 8i64; pass h; }
+        // GNU's option for structs that are as large as a number.
+        if (returned && !cplx && s.opt.small_back && (size == 1i64 || size == 2i64 || size == 4i64 || size == 8i64)) {
+            h.way = Way.Pieces;
+            h.t1 = is (raw is_filled_by_float(s, ty) && raw machine(s, raw filler(s, ty)) != M_NONE) : raw machine(s, raw filler(s, ty)) : size * 8i64;
+            pass h;
+        }
+        if (!cplx && raw is_record(s, ty) && s.records[(raw desc(s, ty)).rec.i].transparent && s.records[(raw desc(s, ty)).rec.i].count > 0i64) {
+            How:one = raw how_32(s, s.members[s.records[(raw desc(s, ty)).rec.i].first].ty, returned, calls);
+            one.way = Way.Pieces;
+            one.size = h.size;
+            one.align = h.align;
+            pass one;
+        }
+        h.way = Way.Memory;
+        h.t1 = M_NONE;
+        // One that finds enough registers is in them, unless it's a float with a name. And one that doesn't leaves none to those after it.
+        if (!returned && !cplx && raw registers_of(calls) > 0i64 && !(raw is_filled_by_float(s, ty)) && !(raw is_float(s, ty))) { h.whole = (size + 3i64) / 4i64; h.only_counts = calls < CALLS_REGPARM; }
+        pass h;
+    }
+    if (raw kind_of(s, ty) == TKind.Dec64 && returned) { h.t1 = M_I64; pass h; }
+    if (raw kind_of(s, ty) == TKind.Dec32 && returned) { h.t1 = M_I32; pass h; }
+    if (m == M_PTR || raw is_int_m(m)) {
+        if (m < 32i64) { h.ext = is (raw is_unsigned(s, ty)) : 1i64 : 2i64; }
+        h.whole = is (size > 4i64) : 2i64 : 1i64;
+        h.only_counts = size > 4i64 && calls < CALLS_REGPARM;
+    }
+    pass h;
+};
+
+// How many arguments, of four bytes each, have a register.
+pub func:registers_of = int64(int64:calls) pure never fails {
+    if (calls >= CALLS_REGPARM) { pass calls % 4i64; }
+    pass is (calls == CALLS_FAST) : 2i64 : (is (calls == CALLS_THIS) : 1i64 : 0i64);
+};
+
+// Takes the registers for one argument. After one that finds too few of them, nothing else has any.
+pub func:take_32 = How(Left->:left, How:wanted) never fails {
+    How:h = wanted;
+    if (h.whole > 0i64) {
+        bool:fits = h.whole <= left.whole;
+        left.whole = is (fits) : left.whole - h.whole : 0i64;
+        // With `fastcall` a struct is on the stack, and still counts as if it had taken its registers: the first of the two is left empty then.
+        if (h.only_counts) { h.skips = left.whole > 0i64; pass h; }
+        h.given = fits;
+        if (fits && h.way == Way.Memory) {
+            h.way = Way.Pieces;
+            h.t1 = is (h.whole > 1i64) : M_I64 : M_I32;
+            h.t2 = is (h.whole > 2i64) : M_I32 : M_NONE;
+            h.at2 = 8i64;
+        }
+    }
+    if (h.sse > 0i64) {
+        if (left.sse > 0i64) { left.sse -= 1i64; }
+        else { h.way = Way.Memory; h.sse = 0i64; }
+    }
+    pass h;
+};

@@ -144,7 +144,8 @@ def writing(r, types):
     if call.startswith("strncat("):         # it always puts a 0 at the end, and what it copies stops where the text does. GCC and Clang only look at how much it may be
         known = "T, 99" in call
         past = past or n > part and (known or n == 1)
-        fine = known and (n <= part or loose and (whole is None or n <= whole))
+        # Of a row of an array GCC counts what's in the others as well.
+        fine = known and (n <= part or whole is not None and n <= whole or loose and whole is None)
     return f"{before} {around % text}", past, by_member and n > part, fine
 
 

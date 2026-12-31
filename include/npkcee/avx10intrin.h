@@ -747,24 +747,29 @@ __NPKCEE_TEN int _mm_cvtts_sd_epi32(__m128d __a) { int __r; __asm__("vcvttsd2sis
 #define _mm_cvtts_roundsd_epi32(__a, __n) (__extension__({ int __r; __asm__("vcvttsd2sis %r[n]%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), [n] "i"(__n)); __r; }))
 __NPKCEE_TEN unsigned _mm_cvtts_sd_epu32(__m128d __a) { unsigned __r; __asm__("vcvttsd2usis %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtts_roundsd_epu32(__a, __n) (__extension__({ unsigned __r; __asm__("vcvttsd2usis %r[n]%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), [n] "i"(__n)); __r; }))
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_TEN long long _mm_cvtts_sd_epi64(__m128d __a) { long long __r; __asm__("vcvttsd2sis %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtts_roundsd_epi64(__a, __n) (__extension__({ long long __r; __asm__("vcvttsd2sis %r[n]%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), [n] "i"(__n)); __r; }))
 __NPKCEE_TEN unsigned long long _mm_cvtts_sd_epu64(__m128d __a) { unsigned long long __r; __asm__("vcvttsd2usis %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtts_roundsd_epu64(__a, __n) (__extension__({ unsigned long long __r; __asm__("vcvttsd2usis %r[n]%1, %0" : "=r"(__r) : "v"((__m128d)(__a)), [n] "i"(__n)); __r; }))
+#endif
 __NPKCEE_TEN int _mm_cvtts_ss_epi32(__m128 __a) { int __r; __asm__("vcvttss2sis %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtts_roundss_epi32(__a, __n) (__extension__({ int __r; __asm__("vcvttss2sis %r[n]%1, %0" : "=r"(__r) : "v"((__m128)(__a)), [n] "i"(__n)); __r; }))
 __NPKCEE_TEN unsigned _mm_cvtts_ss_epu32(__m128 __a) { unsigned __r; __asm__("vcvttss2usis %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtts_roundss_epu32(__a, __n) (__extension__({ unsigned __r; __asm__("vcvttss2usis %r[n]%1, %0" : "=r"(__r) : "v"((__m128)(__a)), [n] "i"(__n)); __r; }))
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_TEN long long _mm_cvtts_ss_epi64(__m128 __a) { long long __r; __asm__("vcvttss2sis %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtts_roundss_epi64(__a, __n) (__extension__({ long long __r; __asm__("vcvttss2sis %r[n]%1, %0" : "=r"(__r) : "v"((__m128)(__a)), [n] "i"(__n)); __r; }))
 __NPKCEE_TEN unsigned long long _mm_cvtts_ss_epu64(__m128 __a) { unsigned long long __r; __asm__("vcvttss2usis %1, %0" : "=r"(__r) : "v"(__a)); return __r; }
 #define _mm_cvtts_roundss_epu64(__a, __n) (__extension__({ unsigned long long __r; __asm__("vcvttss2usis %r[n]%1, %0" : "=r"(__r) : "v"((__m128)(__a)), [n] "i"(__n)); __r; }))
+#endif
 
 // --- one element, with zeros above it -----------------------------------------------------------------------------
 __NPKCEE_TEN __m128i _mm_move_epi32(__m128i __a) { return (__m128i)(__v4si){ ((__v4si)__a)[0], 0, 0, 0 }; }
 __NPKCEE_TEN __m128i _mm_move_epi16(__m128i __a) { return (__m128i)(__v8hi){ ((__v8hi)__a)[0], 0, 0, 0, 0, 0, 0, 0 }; }
 
 // --- MOVRS: from memory that others read too, and SM4 -------------------------------------------------------------
+#ifdef __x86_64__          // a register of 64 bits
 __NPKCEE_MOVRS __m512i _mm512_loadrs_epi8(const void *__p) { __m512i __r; __asm__("vmovrsb %1, %0" : "=v"(__r) : "m"(*(const __m512i_u *)__p)); return __r; }
 __NPKCEE_MOVRS __m512i _mm512_mask_loadrs_epi8(__m512i __w, __mmask64 __u, const void *__p) { __NPKCEE_LM(__m512i_u, "vmovrsb ") }
 __NPKCEE_MOVRS __m512i _mm512_maskz_loadrs_epi8(__mmask64 __u, const void *__p) { __NPKCEE_LZ(__m512i, "vmovrsb ", __m512i_u) }
@@ -801,6 +806,7 @@ __NPKCEE_MOVRSVL __m128i _mm_maskz_loadrs_epi32(__mmask8 __u, const void *__p) {
 __NPKCEE_MOVRSVL __m128i _mm_loadrs_epi64(const void *__p) { __m128i __r; __asm__("vmovrsq %1, %0" : "=v"(__r) : "m"(*(const __m128i_u *)__p)); return __r; }
 __NPKCEE_MOVRSVL __m128i _mm_mask_loadrs_epi64(__m128i __w, __mmask8 __u, const void *__p) { __NPKCEE_LM(__m128i_u, "vmovrsq ") }
 __NPKCEE_MOVRSVL __m128i _mm_maskz_loadrs_epi64(__mmask8 __u, const void *__p) { __NPKCEE_LZ(__m128i, "vmovrsq ", __m128i_u) }
+#endif
 __NPKCEE_SM4 __m512i _mm512_sm4key4_epi32(__m512i __a, __m512i __b) { __NPKCEE_2(__m512i, "vsm4key4 ") }
 __NPKCEE_SM4 __m512i _mm512_sm4rnds4_epi32(__m512i __a, __m512i __b) { __NPKCEE_2(__m512i, "vsm4rnds4 ") }
 

@@ -47,6 +47,11 @@ pub enum:TKind = {
 pub fixed int64:UNKNOWN_LEN = -1i64;
 pub fixed int64:VLA_LEN = -2i64;
 pub fixed int64:MS_CALLS = 1i64;            // the function is called as Windows' are: the attribute `ms_abi`
+// And with -m32, by the attributes `stdcall`, `fastcall` and `thiscall`. With `regparm(N)` it's N more, and with `stdcall` as well 4 more than that.
+pub fixed int64:CALLS_STD = 2i64;
+pub fixed int64:CALLS_FAST = 3i64;
+pub fixed int64:CALLS_THIS = 4i64;
+pub fixed int64:CALLS_REGPARM = 8i64;
 
 #[derive(Copy)]
 pub enum:Proto = {
@@ -59,7 +64,7 @@ pub enum:Proto = {
 pub struct:TypeDesc = {
     TKind:kind;
     QT:elem;
-    int64:len;          // an array's or a vector's length, a _BitInt's width, and of a function MS_CALLS or 0
+    int64:len;          // an array's or a vector's length, a _BitInt's width, and of a function MS_CALLS or another way to call it, or 0
     RecordId:rec;
     int64:size;         // 0 until it's complete
     int64:align;
@@ -133,6 +138,7 @@ pub struct:Record = {
     bool:inside;        // it was written among another one's members
     bool:flexible;      // its last member is an array of no stated length
     bool:transparent;   // a transparent_union: passed as its first member is
+    bool:as_number;     // with -m32: its 8 bytes are aligned to 4 in another struct, as a number's are, though it's aligned to 8 itself
     int64:first;        // in the session's `members`
     int64:count;
     int64:depth;        // of the scope it's in

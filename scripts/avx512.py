@@ -10,6 +10,8 @@ tests/avx512.py tries all of them against Clang's.
 """
 import os, re, sys
 
+import only64
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = ROOT + "/include/npkcee/"
 SIZES = (512, 256, 128)
@@ -1186,7 +1188,7 @@ def main():
     write_avx10()
     bad = 0
     for name, lines in files.items():
-        text = "\n".join(lines) + "\n\n#endif\n"
+        text = only64.guarded("\n".join(lines) + "\n\n#endif\n")
         if "--check" in sys.argv:
             if open(HERE + name).read() != text: print(f"{name} isn't what this script writes"); bad = 1
         else: open(HERE + name, "w").write(text)

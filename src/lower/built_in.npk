@@ -247,7 +247,7 @@ func:whole_type = int64(Session->:s, TypeId:ty) never fails { pass raw size_of(s
 pub func:to_whole = int64(Session->:s, int64:v) never fails {
     int64:m = raw type_m(s, v);
     if (raw is_int_m(m)) { pass v; }
-    if (m == M_PTR) { pass raw op2(s, IOp.PToI, M_I64, v, 0i64); }
+    if (m == M_PTR) { pass raw op2(s, IOp.PToI, s.opt.bits, v, 0i64); }          // as many bits as it has: M_I64 or M_I32
     int64:slot = raw scratch(s, m);
     if (m == M_F80) { drop clear_bytes(s, slot, raw m_bytes(m), raw m_bytes(m), false); }          // it has 6 bytes more than it uses
     drop store_m(s, slot, v, raw m_bytes(m), false);
@@ -287,7 +287,13 @@ pub func:exchange = int64(Session->:s, Intrin:which, int64:at, int64:v, Order:o)
 
 // If `was` is there, `new` goes there. The answer is a pair: what was there, and whether it did.
 // Can the processor work on so many bytes in one step?
-pub func:is_lock_size = bool(int64:n) pure never fails { pass n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64 || n == 16i64; };
+pub func:is_lock_size = bool(Session->:s, int64:n) never fails { pass n == 1i64 || n == 2i64 || n == 4i64 || n == 8i64 || n == 16i64 && s.opt.bits == 64i64; };
+
+// How many bytes an atomic number is worked on by. A long double has 12 with -m32, and 16 without.
+pub func:atomic_bytes = int64(Session->:s, int64:m) never fails { pass is (m == M_F80 && s.opt.bits == 32i64) : 12i64 : raw m_bytes(m); };
+
+// Is it no number that LLVM has a step for, but bytes that go there as a whole number does, or by the library's function?
+pub func:goes_as_bytes = bool(Session->:s, int64:m) never fails { pass m < 0i64 || raw lanes_m(m) > 0i64 || m == M_F80 || m == M_F128 && s.opt.bits == 32i64; };
 
 // For other sizes there's libatomic, which takes a lock. All of its values are behind pointers.
 pub func:big_atomic = int64(Session->:s, Intrin:which, int64:size, int64:at, int64:b, int64:c, Order:o, Order:otherwise) never fails {
@@ -382,7 +388,7 @@ func:at_once = int64(Session->:s, Expr:x) never fails {
         drop end_tries(s, tries, after, ty);
         pass is (raw gives_new(x.bi)) : after : before;
     }
-    if (!(raw is_lock_size(size))) {
+    if (!(raw is_lock_size(s, size))) {
         int64:b = raw arg(s, x, 1i64);
         pick (x.bi) {
             (Builtin.AtomicLoad) { discard(raw big_atomic(s, Intrin.BigLoad, size, at, b, 0i64, raw order_of(s, s.elist[x.n + 2i64]), o)); pass 0i64; },
@@ -469,7 +475,7 @@ struct:Tries = { int64:at; int64:seen; int64:size; int64:align; int64:again; };
 
 func:begin_tries = Tries(Session->:s, int64:at, QT:ty) never fails {
     int64:size = raw size_of(s, ty);
-    bool:steps = raw is_lock_size(size);
+    bool:steps = raw is_lock_size(s, size);
     int64:align = is (steps && size > raw align_of(s, ty)) : size : raw align_of(s, ty);
     int64:seen = raw slot_address(s, raw new_slot(s, size, align, 0i64, 0i64));
     if (steps) { drop store_m(s, seen, raw atomic_load(s, at, size * 8i64, Order.SeqCst), align, false); }
@@ -495,7 +501,7 @@ func:end_tries = NIL(Session->:s, Tries:t, int64:now, QT:ty) never fails {
     if (m == M_NONE) { drop write_parts(s, new, raw read_parts(s, now, ty), ty, t.align, false); }
     else { drop store_m(s, new, now, t.align, false); }
     int64:done = raw new_block(s);
-    if (!(raw is_lock_size(t.size))) {
+    if (!(raw is_lock_size(s, t.size))) {
         drop go_if(s, raw big_atomic(s, Intrin.BigSwap, t.size, t.at, t.seen, new, Order.SeqCst, Order.SeqCst), done, t.again);
         drop start_block(s, done);
         pass NIL;
@@ -534,7 +540,7 @@ func:updated_at_once = int64(Session->:s, Expr:x, Place:p, int64:b, bool:post) n
         i.wraps = true;
         pass raw add(s, i);
     }
-    if (t == M_NONE || t < 0i64 || raw lanes_m(t) > 0i64 || raw kind_of(s, ty) == TKind.BitInt) {
+    if (t == M_NONE || t < 0i64 || raw lanes_m(t) > 0i64 || raw kind_of(s, ty) == TKind.BitInt || s.opt.bits == 32i64 && raw goes_as_bytes(s, t)) {
         Tries:tries = raw begin_tries(s, p.at, ty);
         int64:before = raw seen_value(s, tries, ty);
         int64:after = raw next_value(s, x, before, b, ty);
@@ -632,9 +638,9 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
         (Builtin.ExpectWithProbability) {
             int64:a = raw arg(s, x, 0i64);
             int64:b = raw arg(s, x, 1i64);
-            pass raw intrinsic(s, Intrin.ExpectSo, M_I64, a, b, raw arg(s, x, 2i64));
+            pass raw intrinsic(s, Intrin.ExpectSo, raw type_m(s, a), a, b, raw arg(s, x, 2i64));
         },
-        (Builtin.Expect) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Expect, M_I64, a, raw arg(s, x, 1i64), 0i64); },
+        (Builtin.Expect) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Expect, raw type_m(s, a), a, raw arg(s, x, 1i64), 0i64); },
         (Builtin.Fabs) { int64:a = raw arg(s, x, 0i64); pass raw intrinsic(s, Intrin.Fabs, raw type_m(s, a), a, 0i64, 0i64); },
         (Builtin.Copysign) {
             int64:a = raw arg(s, x, 0i64);
@@ -655,10 +661,11 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
             i.m = is (x.bi == Builtin.DynamicObjectSize) : 1i64 : 0i64;
             int64:all = raw add(s, i);
             int64:d = is (which < 2i64) : raw parameter_in(s, s.elist[x.n]) : 0i64;
-            if (d == 0i64) { pass all; }
+            int64:size = raw machine(s, x.ty);
+            if (d == 0i64) { pass raw resized(s, all, size, true); }
             // Up to the end of the member, which the caller knows, or of it all if that's nearer.
             if (which == 1i64) { all = raw smaller(s, all, s.decls[d].room); }
-            pass is (x.bi == Builtin.DynamicObjectSize) : raw smaller(s, all, s.decls[d].in_all) : all;
+            pass raw resized(s, is (x.bi == Builtin.DynamicObjectSize) : raw smaller(s, all, s.decls[d].in_all) : all, size, true);
         },
         (Builtin.ConstantP) { pass raw as_int(s, raw intrinsic(s, Intrin.IsConstant, M_I1, raw arg(s, x, 0i64), 0i64, 0i64), M_I32); },
         (Builtin.ShuffleVector) { pass raw shuffled(s, x, raw arg(s, x, 0i64), raw arg(s, x, 1i64)); },
@@ -676,7 +683,7 @@ pub func:built_in = int64(Session->:s, Expr:x) never fails {
             Ins:f = raw step(IOp.Intrinsic, M_PTR, raw number_m(s, M_I32, 0i64), 0i64);
             f.which = Intrin.FrameAddress;
             drop store_m(s, words, raw add(s, f), 8i64, false);
-            drop store_m(s, raw offset_m(s, words, 16i64), raw op2(s, IOp.StackSave, M_PTR, 0i64, 0i64), 8i64, false);
+            drop store_m(s, raw offset_m(s, words, s.opt.bits / 4i64), raw op2(s, IOp.StackSave, M_PTR, 0i64, 0i64), 8i64, false);
             pass raw intrinsic(s, Intrin.Setjmp, M_I32, words, 0i64, 0i64);
         },
         (Builtin.Longjmp) {

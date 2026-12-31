@@ -133,8 +133,13 @@ pub func:check_alone = NIL(Session->:s, Decl:d, Expr:call) never fails {
 fixed string:SMALL = " stringop-overflow all ";
 
 // Does lower/overflows.npk know this function by its name, and what it does where that argument points? It has a message of its own for that.
-func:is_filled = bool(Session->:s, SymId:name, int64:argument) never fails {
-    for (int64:i in 0i64...s.fillers.count) { if (s.fillers[i].name.i == name.i && s.fillers[i].to == argument) { pass true; } }
+// strncat stops where the text does, and that one says nothing if it's a short one, whatever else is asked for.
+func:is_filled = bool(Session->:s, SymId:name, int64:argument, Expr:call, int64:want) never fails {
+    for (int64:i in 0i64...s.fillers.count) {
+        if (s.fillers[i].name.i != name.i || s.fillers[i].to != argument) { continue; }
+        int64:len = is (s.fillers[i].how == Amount.OneMore && call.count > 1i64) : raw text_length(s, s.elist[call.n + 1i64]) : -1i64;
+        pass len < 0i64 || len >= want;
+    }
     pass false;
 };
 
@@ -164,7 +169,7 @@ pub func:check_asked = NIL(Session->:s, Decl:d, Expr:call) never fails {
             continue;
         }
         Room:r = raw room_for(s, e, true);
-        if (r.all < 0i64 || r.all >= want || by_number && raw is_filled(s, d.name, p.n - 1i64)) { continue; }
+        if (r.all < 0i64 || r.all >= want || by_number && raw is_filled(s, d.name, p.n - 1i64, call, want)) { continue; }
         string:names = is (p.says == Promise.Reads) : READS + "" : SMALL + "";
         string:left = is (r.all == 0i64) : "nothing" + "" : `only &{r.all}`;
         drop warn_as(s, call.loc, names, TYP + 367i64, `"&{raw name_of(s, d.name)}" wants &{want} byte&{is (want == 1i64) : "" : "s"} where argument &{p.n} points, and there's &{left}`);

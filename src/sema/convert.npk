@@ -73,7 +73,7 @@ pub func:extended = uint128(uint128:v, int64:bits, bool:uns) pure never fails {
 pub func:fitted = uint128(Session->:s, uint128:v, QT:ty) never fails {
     if (raw number_kind(s, ty) == TKind.Bool) { pass is (v != 0u128) : 1u128 : 0u128; }
     if (raw is_integer(s, ty)) { pass raw extended(v, raw bits_of(s, ty), raw is_unsigned(s, ty)); }
-    pass raw extended(v, 64i64, true);          // a pointer
+    pass raw extended(v, s.opt.bits, true);          // a pointer
 };
 
 pub func:int_expr = ExprId(Session->:s, uint128:v, QT:ty, Loc:loc) never fails {

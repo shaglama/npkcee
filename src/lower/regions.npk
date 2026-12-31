@@ -150,7 +150,9 @@ func:library_call = int64(Session->:s, string:name, int64:given, int64:its, int6
     c.count = 1i64;
     c.sig.fixed_count = 1i64;
     c.sig.nothrow = true;
-    drop list_push(@s.cir.args, raw pass_of(given, its));
+    // What says how large something is has 32 bits with -m32.
+    bool:low = s.opt.bits == 32i64 && its == M_I64;
+    drop list_push(@s.cir.args, raw pass_of(is (low) : raw resized(s, given, M_I32, true) : given, is (low) : M_I32 : its));
     pass raw add_call(s, c);
 };
 

@@ -153,7 +153,7 @@ pub func:note_top = NIL(Session->:s) never fails {
     int64:top = raw op2(s, IOp.StackSave, M_PTR, 0i64, 0i64);
     for (int64:i in 0i64...s.links.count) {
         Link:l = s.links[i];
-        if (l.home == s.fun.i && l.kind == LinkKind.Label) { drop store_m(s, raw offset_m(s, raw slot_address(s, s.labels[l.n].words), 16i64), top, 8i64, false); }
+        if (l.home == s.fun.i && l.kind == LinkKind.Label) { drop store_m(s, raw offset_m(s, raw slot_address(s, s.labels[l.n].words), s.opt.bits / 4i64), top, 8i64, false); }
     }
     pass NIL;
 };

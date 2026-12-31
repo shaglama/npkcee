@@ -114,7 +114,7 @@ func:read_trait = NIL(Session->:s, string:set, int64:i, int64:stop, Selector->:x
             x.kind = true;
             if (!(raw word.eq("host")) && !(raw word.eq("cpu"))) { x.out = true; }
         }
-        else if (device && raw name.eq("arch")) { x.arch = true; if (!(raw word.eq("x86_64")) && !(raw word.eq("x86"))) { x.out = true; } }
+        else if (device && raw name.eq("arch")) { x.arch = true; bool:low = raw word.eq("i386") || raw word.eq("ia32") || raw word.eq("i486") || raw word.eq("i586") || raw word.eq("i686"); if (!(raw word.eq("x86")) && !(raw word.eq("x86_64") && s.opt.bits == 64i64) && !(low && s.opt.bits == 32i64)) { x.out = true; } }
         else if (device && raw name.eq("isa")) {
             string:unknown = "";
             int64:bits = raw cpu_after(0i64, word, @unknown);

@@ -32,6 +32,7 @@ alone "build the command" scripts/build.sh src/npkcee.npk
 alone "build the number tests" scripts/build.sh tests/tools/softfloat_bits.npk
 [ -e "$out/bad" ] && { rm -r "$out"; exit 1; }
 step "npkcee's own programs" tests/programs.py tests/run/*.c
+step "programs for the i386, with -m32" tests/i386.py $(pick 1/20 1/1)
 step "the command" tests/command.py
 step "npkcee stopped half way" tests/stopping.py $(pick 6 40)
 step "mistakes in C" tests/errors.py
@@ -44,6 +45,7 @@ step "floating constants, against Clang" tests/softfloat.py $(pick 20000 1000000
 step "what <math.h> gives in a constant, against GCC" tests/mathematics.py $(pick 2000 40000)
 step "structs and calls, against Clang" tests/abi.py $(pick 200 10000)
 step "structs and calls, against GCC" tests/abi.py $(pick 50 1000) 5000 --other gcc
+step "structs and calls with -m32, against GCC" tests/abi.py $(pick 50 5000) 1 --m32 --other gcc
 step "structs and calls in Windows' way, against GCC" tests/abi.py $(pick 50 1500) 1 --other gcc --ms
 step "structs and calls with AVX, against Clang" tests/abi.py $(pick 100 3000) 1 --avx
 step "structs and calls with AVX, against GCC" tests/abi.py $(pick 50 1000) 5000 --avx --other gcc
@@ -79,6 +81,7 @@ step "the values of bit-fields, against Clang" tests/bitfields.py
 step "structs that are packed and aligned, against Clang and GCC" tests/layouts.py $(pick 400 10000)
 step "structs with Windows' bit-fields, against GCC" tests/layouts.py $(pick 400 10000) 1 ms
 step "structs whose size varies, against GCC" tests/varying.py $(pick 200 5000)
+step "where the members of a struct are with -m32, against GCC" tests/layouts.py $(pick 400 10000) 1 low
 step "structs whose highest bytes come first, against GCC" tests/storage.py $(pick 100 3000)
 step "MMX, SSE and AES, against Clang" tests/sse.py $(pick 4 30)
 step "AVX, AVX2, FMA and F16C, against Clang" tests/avx.py $(pick 4 30)
@@ -86,6 +89,7 @@ step "AVX-512 and later, against Clang" tests/avx512.py $(pick 3 30)
 step "all elements of a vector as one, against GCC" tests/avx512.py $(pick 6 40) 1 --other gcc --only reduce_
 step "GCC's own names for instructions, and rare ones" tests/gnu_names.py $(pick 1 20)
 step "the headers for AVX-512, as the script writes them" scripts/avx512.py --check
+step "what the headers have only for x86-64" scripts/only64.py --check
 step "every way out of a block, against Clang and GCC" tests/leaving.py $(pick 150 1500)
 step "work with vectors, against Clang" tests/vectors.py $(pick 2000 40000)
 step "how far things are promised to be aligned, against Clang" tests/aligned.py $(pick 2000 20000)

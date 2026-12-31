@@ -126,7 +126,7 @@ pub func:takes_vector = bool(Session->:s, EOp:op, QT:ty) never fails {
 func:answer_type = QT(Session->:s, QT:ty) never fails {
     TypeDesc:d = raw desc(s, ty);
     int64:size = d.size / d.len;
-    TypeId:t = is (size == 1i64) : T_SCHAR : (is (size == 2i64) : T_SHORT : (is (size == 4i64) : T_INT : (is (size == 8i64) : T_LONG : T_INT128)));
+    TypeId:t = is (size == 1i64) : T_SCHAR : (is (size == 2i64) : T_SHORT : (is (size == 4i64) : T_INT : (is (size == 8i64) : raw t_64(s) : T_INT128)));
     pass raw vector_of(s, raw plain(t), d.len);
 };
 

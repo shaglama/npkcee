@@ -54,6 +54,8 @@ if [[ "$SKIP_APT" != 1 ]]; then
     # Clang is on the image already: what's in the checked packages takes its place, also if the image's is newer.
     sudo apt-get install -y -qq --no-install-recommends --reinstall --allow-downgrades "${debs[@]}" > /dev/null
     [[ -f /usr/lib/x86_64-linux-musl/crti.o ]] || die "musl isn't there, and tests/command.py would skip it"
+    # What -m32 needs is as old or new as the image's GCC, which gets updates too.
+    sudo apt-get install -y -qq --no-install-recommends gcc-multilib > /dev/null
     say "installed"
 fi
 for tool in opt-20 llc-20 llvm-mc-20 llvm-dwarfdump-20 llvm-objcopy-20 ld.lld-20 clang-20; do
@@ -63,6 +65,11 @@ done
 [[ "$(gcc -dumpversion)" == "$GCC_MAJOR" ]] || die "gcc is version $(gcc -dumpversion) and not $GCC_MAJOR: the image has changed"
 dpkg-query -W -f '    ${Package} ${Version}\n' clang-20 llvm-20 lld-20 gdb gcc-15 libc6-dev binutils linux-libc-dev tzdata python3
 echo "    gcc compiles for $(gcc -Q --help=target | awk '$1 == "-march=" { print $2 }')"
+
+if [[ "$SKIP_APT" != 1 ]]; then
+    printf '#include <stdio.h>\nint main(void) { puts("-m32 works"); }\n' > "$T/low.c"
+    gcc -m32 "$T/low.c" -o "$T/low" && [[ "$("$T/low")" == "-m32 works" ]] || die "gcc can't make a program with -m32, and the tests for that would be skipped"
+fi
 
 # 2. A user namespace, in which tests/command.py makes a small disk and fills it. Ubuntu lets no program do that at first.
 if ! unshare -Urm mount -t tmpfs none /mnt 2> /dev/null && [[ "$SKIP_APT" != 1 ]]; then

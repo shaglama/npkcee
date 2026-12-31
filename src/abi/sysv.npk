@@ -132,6 +132,10 @@ pub struct:How = {
     int64:size;
     int64:align;
     int64:ext;          // for a narrow number: 1 zero-extended, 2 sign-extended
+    int64:footing;      // how it's aligned on the stack
+    bool:given;         // it has a register because the function asks for that: only with -m32
+    bool:only_counts;   // it's on the stack, and takes them from what comes after it
+    bool:skips;         // which leaves one empty
 };
 
 func:piece = int64(Class8:c, int64:bytes) pure never fails {
@@ -203,7 +207,8 @@ func:is_wide = bool(Session->:s, QT:ty) never fails {
 
 pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
     int64:m = raw machine(s, ty);
-    How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 8i64, at1: 0i64, whole: 0i64, sse: 0i64, size: raw size_of(s, ty), align: raw align_of(s, ty), ext: 0i64 };
+    How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 8i64, at1: 0i64, whole: 0i64, sse: 0i64, size: raw size_of(s, ty), align: raw align_of(s, ty), ext: 0i64, footing: 8i64, given: false, only_counts: false, skips: false };
+    if (h.align > 8i64) { h.footing = h.align; }
     if (raw is_vector(s, ty)) {
         // As one register, if it's one's. With no AVX, those with more than 16 bytes go in memory, as GCC has it.
         if (raw in_wide(s, h.size) && raw elem_m(m) != M_I128) { h.sse = 1i64; pass h; }
@@ -282,13 +287,13 @@ pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
 #[derive(Copy)]
 pub struct:Left = { int64:whole; int64:sse; };
 
-pub func:all_registers = Left(bool:hidden_pointer) pure never fails {
+pub func:all_of_64 = Left(bool:hidden_pointer) pure never fails {
     pass Left{ whole: is (hidden_pointer) : 5i64 : 6i64, sse: 8i64 };
 };
 
 // Takes the registers for one argument. A struct that finds too few of them goes on the
 // stack whole, and leaves those there are to the arguments after it.
-pub func:take = How(Left->:left, How:wanted) never fails {
+pub func:take_64 = How(Left->:left, How:wanted) never fails {
     How:h = wanted;
     if (h.whole <= left.whole && h.sse <= left.sse) {
         left.whole -= h.whole;

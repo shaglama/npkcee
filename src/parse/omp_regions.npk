@@ -364,8 +364,10 @@ pub func:put_taskloop = NIL(Session->:s, Directive->:d) {
     if (d.varies) { drop put_state(s, d); }
     relay put_turns(s, d);
     drop put(s, "}");
-    drop put(s, "{ extern void GOMP_taskloop(void (*)(void *), void *, void (*)(void *, void *), long, long, unsigned, unsigned long, int, long, long, long);");
-    drop put(s, `if (__omp_n_&{k} != 0) GOMP_taskloop(` + raw called(region) + `, 0, __builtin_omp_size(&{region}), __builtin_omp_align(&{region}), 0`);
+    string:wide = is (s.opt.bits == 32i64) : "unsigned long long" + "" : "long";
+    string:ull = is (s.opt.bits == 32i64) : "_ull" + "" : "";
+    drop put(s, `{ extern void GOMP_taskloop&{ull}(void (*)(void *), void *, void (*)(void *, void *), long, long, unsigned, unsigned long, int, &{wide}, &{wide}, &{wide});`);
+    drop put(s, `if (__omp_n_&{k} != 0) GOMP_taskloop&{ull}(` + raw called(region) + `, 0, __builtin_omp_size(&{region}), __builtin_omp_align(&{region}), &{is (s.opt.bits == 32i64) : 256i64 : 0i64}`);              // 256: it counts up
     drop put(s, " | (");
     drop put_condition(s, d, "taskloop", "1");
     drop put(s, " ? 1024 : 0)");

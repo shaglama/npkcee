@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/shaglama/npkcee/actions/workflows/ci.yml/badge.svg)](https://github.com/shaglama/npkcee/actions/workflows/ci.yml)
 
-A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick). It reads C, writes LLVM IR, and LLVM 20 makes the program from that. It's for 64-bit x86 Linux only.
+A C compiler written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick). It reads C, writes LLVM IR, and LLVM 20 makes the program from that. It's for Linux on x86-64, and with `-m32` on the i386.
 
 **Experimental:** it compiles real programs and passes their tests, but it's a week old. [An audit](roadmap/AUDIT-ANSWERS.md) of its second day found seven mistakes, which are corrected. There's [a brief](roadmap/AUDIT.md) for whoever wants to look for more.
 
@@ -127,8 +127,8 @@ Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed
 
 ## What it doesn't do
 
-- What `-m32` and `-fopenacc` ask for. An option that would change what a program does is refused, and not left out without a word.
-- Anything but x86-64 Linux.
+- What `-fopenacc` asks for. An option that would change what a program does is refused, and not left out without a word.
+- Anything but Linux on x86 processors.
 
 It says so when a program needs one of these: it doesn't guess.
 

@@ -70,10 +70,10 @@ pub func:decimal_converted = int64(Session->:s, int64:v, QT:from, QT:to) never f
     // Whole numbers go by way of one with 4, 8 or 16 bytes.
     bool:is_from = raw is_decimal_kind(j);
     QT:whole = is (is_from) : q : p;
-    if (raw bits_of(s, whole) > 128i64) { pass is (is_from) : raw float_to_long(s, v, p, q) : raw long_to_float(s, v, p, q); }
+    if (raw bits_of(s, whole) > s.opt.bits * 2i64) { pass is (is_from) : raw float_to_long(s, v, p, q) : raw long_to_float(s, v, p, q); }
     bool:uns = raw is_unsigned(s, whole);
     int64:bits = raw bits_of(s, whole);
-    QT:by = raw plain(is (bits < 32i64 || bits == 32i64 && !uns) : T_INT : (is (bits == 32i64) : T_UINT : (is (bits <= 64i64) : (is (uns) : T_ULONG : T_LONG) : (is (uns) : T_UINT128 : T_INT128))));
+    QT:by = raw plain(is (bits < 32i64 || bits == 32i64 && !uns) : T_INT : (is (bits == 32i64) : T_UINT : (is (bits <= 64i64) : (is (uns) : raw t_u64(s) : raw t_64(s)) : (is (uns) : T_UINT128 : T_INT128))));
     bool:plus = raw is_unsigned(s, by);
     string:size = is (raw size_of(s, by) == 4i64) : "si" : (is (raw size_of(s, by) == 8i64) : "di" : "ti");
     if (is_from) {

@@ -282,7 +282,7 @@ func:type_node = int64(Session->:s, QT:t) never fails {
     if (!alone) { s.dbg.types[t.t.i] = n; }
     string:text = "";
     pick (d.kind) {
-        (TKind.Pointer) { text = `!DIDerivedType(tag: DW_TAG_pointer_type, baseType: &{raw node(raw type_node(s, d.elem))}, size: 64)`; },
+        (TKind.Pointer) { text = `!DIDerivedType(tag: DW_TAG_pointer_type, baseType: &{raw node(raw type_node(s, d.elem))}, size: &{s.opt.bits})`; },
         (TKind.Array, TKind.Vector) { text = raw array_text(s, raw unqual(t), 0i64); },
         (TKind.Function) { text = raw function_type_text(s, d, t, 0i64); },
         (TKind.Record, TKind.Enum) {
@@ -335,7 +335,7 @@ func:new_written_node = int64(Session->:s, int64:w, QT:t) never fails {
         if (d.kind == TKind.Pointer && d.elem.t.i == named.ty.t.i && was == TKind.Function && q == 0i64) {
             int64:to = raw written_node(s, w, d.elem);
             int64:n = raw new_node(s);
-            drop for_type(s, t, n, `!DIDerivedType(tag: DW_TAG_pointer_type, baseType: &{raw node(to)}, size: 64)`);
+            drop for_type(s, t, n, `!DIDerivedType(tag: DW_TAG_pointer_type, baseType: &{raw node(to)}, size: &{s.opt.bits})`);
             pass n;
         }
         if (named.ty.t.i != t.t.i || (named.ty.q & ~t.q) != 0i64) { pass raw type_node(s, t); }
@@ -358,7 +358,7 @@ func:new_written_node = int64(Session->:s, int64:w, QT:t) never fails {
     if (d.kind == TKind.Pointer) {
         // A parameter that was written as an array or a function is a pointer to what that has, or to that.
         int64:to = is (x.kind == WKind.Function) : w : x.base;
-        text = `!DIDerivedType(tag: DW_TAG_pointer_type, baseType: &{raw node(raw written_node(s, to, d.elem))}, size: 64)`;
+        text = `!DIDerivedType(tag: DW_TAG_pointer_type, baseType: &{raw node(raw written_node(s, to, d.elem))}, size: &{s.opt.bits})`;
     }
     else if (d.kind == TKind.Array && x.kind == WKind.Array) { text = raw array_text(s, raw unqual(t), w); }
     else if (d.kind == TKind.Function && x.kind == WKind.Function) { text = raw function_type_text(s, d, t, w); }

@@ -310,7 +310,7 @@ func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:
     // `register long x __asm__("r10")`
     Expr:e = s.exprs[o.e.i];
     if (e.op == EOp.Load) { e = s.exprs[e.a.i]; }
-    if (reg && e.op == EOp.Var && s.decls[e.n].in_rsp) { w.text = `&{"{"}rsp&{"}"}`; }
+    if (reg && e.op == EOp.Var && s.decls[e.n].in_rsp) { w.text = `&{"{"}&{is (s.opt.bits == 32i64) : "e" : "r"}sp&{"}"}`; }
     if (reg && e.op == EOp.Var && !s.decls[e.n].lasting && s.decls[e.n].link_name.i != 0i64) { w.text = `&{"{"}&{raw as_wide(raw register_called(s, s.decls[e.n].link_name), raw size_of(s, ty))}&{"}"}`; }
     if (early) { w.text = "&" + w.text; }
     pass w;
@@ -353,7 +353,7 @@ func:operand_machine = int64(Session->:s, AsmOperand:o) never fails {
 // The vector `v` as what a register takes, and back.
 func:as_held = int64(Session->:s, int64:v, int64:m) never fails {
     int64:is_now = raw type_m(s, v);
-    if (is_now == M_I64 && m == M_PTR) { pass raw op2(s, IOp.IToP, M_PTR, v, 0i64); }
+    if (is_now == s.opt.bits && m == M_PTR) { pass raw op2(s, IOp.IToP, M_PTR, v, 0i64); }
     if (raw lanes_m(is_now) == 0i64 && raw lanes_m(m) == 0i64) { pass v; }
     if (raw m_bytes(is_now) == raw m_bytes(m)) { pass raw same_bits(s, v, m); }
     // A number at the start of a vector, or a vector's start.
@@ -399,15 +399,17 @@ func:tied_to = int64(Session->:s, AsmStmt:x, AsmOperand:o) never fails {
 
 func:is_whole = bool(int64:m) pure never fails { pass raw is_int_m(m) || m == M_PTR; };
 
+func:register_bytes = int64(Session->:s, int64:m) never fails { pass is (m == M_PTR) : s.opt.bits / 8i64 : raw m_bytes(m); };
+
 // What the result `n` comes in. An `int` whose place is a pointer's before that has a register with room for the pointer.
 func:result_machine = int64(Session->:s, AsmStmt:x, int64:n) never fails {
     int64:m = raw operand_machine(s, s.asm_operands[x.first + n]);
-    if (!(raw is_whole(m)) || raw m_bytes(m) >= 8i64) { pass m; }
+    if (!(raw is_whole(m)) || raw register_bytes(s, m) >= 8i64) { pass m; }
     for (int64:i in 0i64...x.ins) {
         AsmOperand:o = s.asm_operands[x.first + x.outs + i];
         if ((raw tied_to(s, x, o)) != n) { continue; }
         int64:its = raw operand_machine(s, o);
-        if (raw is_whole(its) && raw m_bytes(its) > raw m_bytes(m) && raw m_bytes(its) <= 8i64) { m = is (its == M_PTR) : M_I64 : its; }
+        if (raw is_whole(its) && raw register_bytes(s, its) > raw register_bytes(s, m) && raw register_bytes(s, its) <= 8i64) { m = is (its == M_PTR) : s.opt.bits : its; }
     }
     pass m;
 };
@@ -487,7 +489,7 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
         v = raw as_held(s, v, held);
         // One that's tied to a result has to be as wide.
         if (which >= 0i64 && raw is_int_m(into)) {
-            if (raw type_m(s, v) == M_PTR) { v = raw op2(s, IOp.PToI, M_I64, v, 0i64); }
+            if (raw type_m(s, v) == M_PTR) { v = raw op2(s, IOp.PToI, s.opt.bits, v, 0i64); }          // M_I64 or M_I32
             if (raw is_int_m(raw type_m(s, v))) { v = raw resized(s, v, into, raw is_unsigned(s, s.exprs[o.e.i].ty)); }
         }
         drop list_push(@args, raw pass_of(v, raw type_m(s, v)));

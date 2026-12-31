@@ -7,11 +7,13 @@ use "./contracts/c_tokens.npk".*;
 use "./contracts/debug_words.npk".*;
 use "./contracts/diag_catalog.npk".*;
 use "./contracts/handles.npk".*;
+use "./contracts/c_types.npk".*;
 use "./contracts/session.npk".*;
 use "./contracts/source.npk".*;
 use "./driver/floating.npk".*;
 use "./driver/dependencies.npk".*;
 use "./driver/machine.npk".*;
+use "./driver/older.npk".*;
 use "./driver/predefined.npk".*;
 use "./driver/processor.npk".*;
 use "./driver/sanitizers.npk".*;
@@ -516,6 +518,14 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-ftabstop=")) { s.opt.tab = raw number_after(s, a, 10i64); if (s.opt.tab < 1i64) { s.opt.tab = 8i64; } }
         else if (raw a.eq("-fstrict-aliasing") || raw a.eq("-fno-strict-aliasing")) { s.opt.aliases = is (raw a.eq("-fstrict-aliasing")) : 1i64 : 2i64; }
         else if (raw a.eq("-mstackrealign") || raw a.eq("-mno-stackrealign")) { s.opt.realigns = raw a.eq("-mstackrealign"); }
+        else if (raw a.eq("-m64")) { s.opt.bits = 64i64; s.opt.code16 = false; }
+        else if (raw a.eq("-m32") || raw a.eq("-m16")) { s.opt.bits = 32i64; s.opt.code16 = raw a.eq("-m16"); }
+        else if (s.opt.bits == 32i64 && (raw a.eq("-mrtd") || raw a.eq("-mno-rtd"))) { s.opt.calls = is (raw a.eq("-mrtd")) : CALLS_STD : 0i64; }
+        else if (s.opt.bits == 32i64 && raw starts(a, "-mregparm=")) {
+            int64:n = raw number_after(s, a, 10i64);
+            if (n < 0i64 || n > 3i64) { drop complain(s, `"&{a}" isn't -mregparm= with 0 to 3 after it`); n = 0i64; }
+            s.opt.calls = is (n > 0i64) : CALLS_REGPARM + n : 0i64;
+        }
         // They're about how a 32-bit program calls a function. GCC says so too.
         else if (raw a.eq("-mrtd") || raw starts(a, "-mregparm=")) { drop warn(s, NO_LOC, 2i64, `"&{a}" changes nothing, since this is for x86-64`); }
         else if (raw starts(a, "-mcmodel=")) {
@@ -582,7 +592,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw read_machine(@machine, a)) { }
         else if (raw starts(a, "-m") && raw ask_cpu(@cpu, a)) { }
         else if (raw a.eq("-fdollars-in-identifiers") || raw a.eq("-fno-dollars-in-identifiers")) { s.opt.no_dollars = raw a.eq("-fno-dollars-in-identifiers"); }
-        else if (raw a.eq("-fpcc-struct-return") || raw a.eq("-freg-struct-return")) { s.opt.all_in_memory = raw a.eq("-fpcc-struct-return"); }
+        else if (raw a.eq("-fpcc-struct-return") || raw a.eq("-freg-struct-return")) { s.opt.all_in_memory = raw a.eq("-fpcc-struct-return"); s.opt.small_back = !s.opt.all_in_memory; }
         else if (raw starts(a, "-fstack-check") && !(raw a.eq("-fstack-check=no"))) { s.opt.probes = true; }
         else if (raw a.eq("-undef")) { s.opt.nameless = true; }
         else if (raw a.eq("-nostdinc")) { s.opt.no_headers = true; }
@@ -614,6 +624,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     string:clashing = raw clash(@checks);
     if (clashing.len > 0i64) { drop complain(s, clashing); }
     s.opt.sanitize = checks.asked;
+    // What the libraries for these are given is a number as large as a pointer, and LLVM has them for few 32-bit systems.
+    if (s.opt.bits == 32i64 && ((checks.asked & ~checks.traps) != 0i64 || checks.watch.len > 0i64)) { drop complain(s, "with -m32 there's no -fsanitize= but with -fsanitize-trap=, which ends the program without a word"); }
     s.opt.goes_on = checks.goes_on;
     s.opt.traps = checks.traps;
     s.opt.minimal = checks.minimal;
@@ -626,6 +638,11 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     if (s.opt.asks_traps && !s.opt.no_trap) { s.opt.rounding = true; s.rounds = true; }
     if (only_directives && job.only_pp) { drop complain(s, "with -E npkcee always puts in what macros stand for, so it can't do what -fdirectives-only asks for"); }
     if (machine.wrong.len > 0i64) { drop complain(s, machine.wrong); }
+    // With -m32 there are processors without SSE, which count in floating point as the x87 does. If none is named, it's any that has 64 bits as well.
+    Older:older = raw older_one(cpu.model);
+    bool:is_older = s.opt.bits == 32i64 && older.known;
+    if (is_older) { drop make_older(@machine, older.sets); s.opt.llvm_cpu = older.llvm + ""; }
+    bool:tuned_for_older = s.opt.bits == 32i64 && (raw older_one(cpu.tuned)).known;
     s.opt.no_sse = machine.no_sse;
     s.opt.no_sse2 = machine.no_sse2;
     s.opt.no_x87 = machine.no_x87;
@@ -641,7 +658,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.padded = machine.padded;
     s.opt.padded_before = machine.padded_before;
     s.opt.cpu = is (machine.no_sse2) : 0i64 : raw cpu_has(@cpu);
-    s.opt.model = raw macro_names(cpu.model);
+    s.opt.model = is (is_older) : older.names + "" : raw macro_names(cpu.model);
     s.opt.rarer = (raw cpu_rarer(@cpu, machine.no_sse2)) & (is (machine.no_mmx) : ~13i64 : -1i64);       // mmx, 3dnow and 3dnowa
     s.opt.tuned = raw macro_names(is (cpu.tuned.len > 0i64) : cpu.tuned + "" : cpu.model + "");
     if (counted) { s.opt.counts = is (at_entry) : ` "fentry-call"="true"` : ` "instrument-function-entry-inlined"="mcount"`; }
@@ -649,8 +666,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     if (without_leaves && raw s.opt.frames.eq("all")) { s.opt.frames = "non-leaf"; }
     if (counted && !at_entry) { s.opt.frames = "all"; }             // which is how mcount finds out who called
     if (s.opt.code_model == 3i64 && s.opt.pic) { drop complain(s, "-mcmodel=kernel is only for code that isn't moved: it needs -fno-pie"); }
-    if ((raw of_model(cpu.model)) < 0i64) { drop complain(s, `"-march=&{cpu.model}" is no processor for x86-64 that npkcee knows`); }
-    if (!(raw can_tune_for(cpu.tuned))) { drop complain(s, `"-mtune=&{cpu.tuned}" is no processor for x86-64 that npkcee knows`); }
+    if (!is_older && (raw of_model(cpu.model)) < 0i64) { drop complain(s, `"-march=&{cpu.model}" is no processor for x86-64 that npkcee knows`); }
+    if (!tuned_for_older && !(raw can_tune_for(cpu.tuned))) { drop complain(s, `"-mtune=&{cpu.tuned}" is no processor for x86-64 that npkcee knows`); }
     s.opt.debug = raw debug_level(@debug) > 0i64;
     s.opt.variables = raw debug_level(@debug) > 1i64;
     s.opt.dwarf = debug.version;

@@ -136,7 +136,7 @@ func:size_at_end = TypeId(Session->:s, SymId:name) never fails {
     bool:two = s.text[stop - 2i64] == 49u8 && s.text[stop - 1i64] == 54u8 && s.text[stop - 3i64] == 95u8;
     if (!two && s.text[stop - 2i64] != 95u8) { pass T_BAD; }
     pick (s.text[stop - 1i64]) {
-        (49u8) { pass T_UCHAR; }, (50u8) { pass T_USHORT; }, (52u8) { pass T_UINT; }, (56u8) { pass T_ULONG; }, (54u8) { pass is (two) : T_UINT128 : T_BAD; }, (*) { pass T_BAD; }
+        (49u8) { pass T_UCHAR; }, (50u8) { pass T_USHORT; }, (52u8) { pass T_UINT; }, (56u8) { pass raw t_u64(s); }, (54u8) { pass is (two) : T_UINT128 : T_BAD; }, (*) { pass T_BAD; }
     }
 };
 
@@ -378,6 +378,9 @@ pub func:fill_builtins = NIL(Session->:s) never fails {
     pass NIL;
 };
 
+// A va_list only goes along the arguments where all of them are on the stack.
+func:list_is_pointer = bool(Session->:s) never fails { pass s.opt.ms_calls || s.opt.bits == 32i64; };
+
 // `__builtin_va_list`, and the types that GCC has without being asked.
 pub func:fill_named_types = NIL(Session->:s) never fails {
     RecordId:r = raw new_record(s, raw intern(s, "__va_list_tag"), false, false, NO_LOC);
@@ -394,9 +397,10 @@ pub func:fill_named_types = NIL(Session->:s) never fails {
     s.types[s.va_tag.i].size = 24i64;
     s.types[s.va_tag.i].align = 8i64;
     s.types[s.va_tag.i].complete = true;
-    drop typedef(s, "__builtin_va_list", is (s.opt.ms_calls) : raw pointer_to(s, raw plain(T_CHAR)) : raw array_of(s, raw plain(s.va_tag), 1i64));
+    drop typedef(s, "__builtin_va_list", is (raw list_is_pointer(s)) : raw pointer_to(s, raw plain(T_CHAR)) : raw array_of(s, raw plain(s.va_tag), 1i64));
     drop typedef(s, "__builtin_sysv_va_list", raw array_of(s, raw plain(s.va_tag), 1i64));
     drop typedef(s, "__builtin_ms_va_list", raw pointer_to(s, raw plain(T_CHAR)));
+    if (s.opt.bits == 32i64) { pass NIL; }              // it has no __int128
     drop typedef(s, "__int128_t", raw plain(T_INT128));
     drop typedef(s, "__uint128_t", raw plain(T_UINT128));
     pass NIL;
@@ -416,10 +420,10 @@ func:typedef = NIL(Session->:s, string:name, QT:ty) never fails {
 func:type_for = QT(Session->:s, uint8:c) never fails {
     pick (c) {
         (118u8) { pass raw plain(T_VOID); }, (105u8) { pass raw plain(T_INT); }, (108u8) { pass raw plain(T_LONG); }, (87u8) { pass raw plain(T_LLONG); },
-        (122u8, 85u8) { pass raw plain(T_ULONG); }, (117u8) { pass raw plain(T_UINT); }, (100u8) { pass raw plain(T_DOUBLE); },
+        (122u8) { pass raw plain(raw t_size(s)); }, (85u8) { pass raw plain(T_ULONG); }, (117u8) { pass raw plain(T_UINT); }, (100u8) { pass raw plain(T_DOUBLE); },
         (102u8) { pass raw plain(T_FLOAT); }, (72u8) { pass raw plain(T_HALF); }, (81u8) { pass raw plain(T_QUAD); }, (76u8) { pass raw plain(T_LDOUBLE); },
         (112u8) { pass raw pointer_to(s, raw plain(T_VOID)); }, (80u8) { pass raw pointer_to(s, QT{ t: T_VOID, q: Q_CONST }); },
-        (86u8) { pass raw pointer_to(s, raw plain(s.va_tag)); },
+        (86u8) { pass raw pointer_to(s, raw plain(is (raw list_is_pointer(s)) : T_CHAR : s.va_tag)); },
         (67u8) { pass raw complex_of(s, raw plain(T_DOUBLE)); }, (71u8) { pass raw complex_of(s, raw plain(T_FLOAT)); }, (88u8) { pass raw complex_of(s, raw plain(T_LDOUBLE)); },
         (107u8) { pass raw complex_of(s, raw plain(T_HALF)); }, (75u8) { pass raw complex_of(s, raw plain(T_QUAD)); },
         (115u8) { pass raw pointer_to(s, raw plain(T_CHAR)); }, (83u8) { pass raw pointer_to(s, QT{ t: T_CHAR, q: Q_CONST }); },
@@ -593,7 +597,7 @@ func:ms_list = ExprId(Session->:s, ExprId:e) never fails {
 func:check_loose = NIL(Session->:s, bool:ms, Loc:loc) never fails {
     QT:fty = s.decls[s.fun.i].ty;
     if (s.fun.i == 0i64 || (raw desc(s, fty)).proto != Proto.Variadic) { pass raw err(s, loc, TYP + 166i64, `this function has no "..."`); }
-    if (raw is_ms(s, fty) == ms) { pass NIL; }
+    if (raw is_ms(s, fty) == ms || s.opt.bits == 32i64) { pass NIL; }
     pass raw err(s, loc, TYP + 353i64, is (ms) : "only a function with the attribute \"ms_abi\" is called with arguments that __builtin_ms_va_start looks at" : "in a function with the attribute \"ms_abi\" it takes __builtin_ms_va_start");
 };
 
@@ -870,7 +874,7 @@ func:atomic_call = ExprId(Session->:s, Builtin:b, List<ExprId>->:args, int64:cou
         drop err(s, loc, TYP + 165i64, "a \"_Bool\" is only 0 or 1, so this can't change it in one step");
         fail BadArguments;
     }
-    for (int64:i in 1i64..values) { drop converted(s, args, i, is (raw is_pointer(s, ty) && raw is_integer(s, raw type_of(s, (<-args)[i]))) : raw plain(T_LONG) : ty); }
+    for (int64:i in 1i64..values) { drop converted(s, args, i, is (raw is_pointer(s, ty) && raw is_integer(s, raw type_of(s, (<-args)[i]))) : raw plain(raw t_64(s)) : ty); }
     for (int64:i in values + 1i64...count) { if (raw is_integer(s, raw type_of(s, (<-args)[i]))) { drop converted(s, args, i, raw plain(T_INT)); } }
     pass raw call_builtin(s, b, args, is (ret.t.i == 0i64) : ty : ret, ty.t, loc);
 };
@@ -1000,7 +1004,7 @@ func:mask_of_signs = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
         pass raw bad_expr(s, loc);
     }
     int64:lanes = (raw desc(s, ty)).len;
-    TypeId:t = is (lanes <= 8i64) : T_UCHAR : (is (lanes == 16i64) : T_USHORT : (is (lanes == 32i64) : T_UINT : T_ULONG));
+    TypeId:t = is (lanes <= 8i64) : T_UCHAR : (is (lanes == 16i64) : T_USHORT : (is (lanes == 32i64) : T_UINT : raw t_u64(s)));
     pass raw call_builtin(s, Builtin.MaskOf, args, raw plain(t), ty.t, loc);
 };
 
@@ -1152,9 +1156,9 @@ func:by_type = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
 // Those of <stdarg.h> are for the usual way to call functions, which -mabi=ms makes Windows'.
 func:meant = Builtin(Session->:s, Builtin:b) never fails {
     pick (b) {
-        (Builtin.VaStart) { pass is (s.opt.ms_calls) : Builtin.MsVaStart : b; },
-        (Builtin.VaEnd) { pass is (s.opt.ms_calls) : Builtin.MsVaEnd : b; },
-        (Builtin.VaCopy) { pass is (s.opt.ms_calls) : Builtin.MsVaCopy : b; },
+        (Builtin.VaStart) { pass is (raw list_is_pointer(s)) : Builtin.MsVaStart : b; },
+        (Builtin.VaEnd) { pass is (raw list_is_pointer(s)) : Builtin.MsVaEnd : b; },
+        (Builtin.VaCopy) { pass is (raw list_is_pointer(s)) : Builtin.MsVaCopy : b; },
         (Builtin.UnixVaStart) { pass Builtin.VaStart; },
         (Builtin.UnixVaEnd) { pass Builtin.VaEnd; },
         (Builtin.UnixVaCopy) { pass Builtin.VaCopy; },
@@ -1287,7 +1291,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             relay count_args(s, args, 0i64, 0i64, loc);
             // The first word of what %fs points to is its own address.
             QT:there = raw pointer_to(s, QT{ t: p.t, q: Q_FS });
-            pass raw value_of(s, raw target(s, raw cast_to(s, raw int_of(s, 0i64, T_LONG, loc), there), loc));
+            pass raw value_of(s, raw target(s, raw cast_to(s, raw int_of(s, 0i64, raw t_64(s), loc), there), loc));
         },
         (Builtin.FrameEnd, Builtin.UnwindInit) {
             relay count_args(s, args, 0i64, 0i64, loc);
@@ -1295,7 +1299,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         },
         (Builtin.EhReturn) {
             relay count_args(s, args, 2i64, 2i64, loc);
-            drop converted(s, args, 0i64, raw plain(T_LONG));
+            drop converted(s, args, 0i64, raw plain(raw t_64(s)));
             drop converted(s, args, 1i64, p);
             pass raw call_builtin(s, b, args, none, T_VOID, loc);
         },
@@ -1310,13 +1314,13 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             relay count_args(s, args, 1i64, 1i64, loc);
             // 16 registers and the address to go back to, of 8 bytes each
             drop converted(s, args, 0i64, p);
-            drop list_push(args, raw int_of(s, 8i64, T_INT, loc)); drop list_push(args, raw int_of(s, 17i64, T_ULONG, loc));
+            drop list_push(args, raw int_of(s, 8i64, T_INT, loc)); drop list_push(args, raw int_of(s, 17i64, raw t_size(s), loc));
             pass raw cast_to(s, raw call_with(s, raw library_node(s, raw intern(s, "__builtin_memset"), loc), args, loc), none);
         },
         (Builtin.ExtendPointer) {
             relay count_args(s, args, 1i64, 1i64, loc);
             drop converted(s, args, 0i64, p);
-            pass raw cast_to(s, (<-args)[0i64], raw plain(T_ULONG));
+            pass raw cast_to(s, (<-args)[0i64], raw plain(raw t_u64(s)));
         },
         (Builtin.TimeStamp) {
             relay count_args(s, args, 0i64, 0i64, loc);
@@ -1331,17 +1335,17 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         },
         (Builtin.Bswap16) { pass relay swap_bytes(s, args, T_USHORT, loc); },
         (Builtin.Bswap32) { pass relay swap_bytes(s, args, T_UINT, loc); },
-        (Builtin.Bswap64) { pass relay swap_bytes(s, args, T_ULONG, loc); },
+        (Builtin.Bswap64) { pass relay swap_bytes(s, args, raw t_u64(s), loc); },
         (Builtin.Clz) { pass relay count_bits(s, Builtin.Clz, args, T_UINT, loc); },
-        (Builtin.Clzl, Builtin.Clzll) { pass relay count_bits(s, Builtin.Clz, args, T_ULONG, loc); },
+        (Builtin.Clzl, Builtin.Clzll) { pass relay count_bits(s, Builtin.Clz, args, is (b == Builtin.Clzl) : T_ULONG : T_ULLONG, loc); },
         (Builtin.Ctz) { pass relay count_bits(s, Builtin.Ctz, args, T_UINT, loc); },
-        (Builtin.Ctzl, Builtin.Ctzll) { pass relay count_bits(s, Builtin.Ctz, args, T_ULONG, loc); },
+        (Builtin.Ctzl, Builtin.Ctzll) { pass relay count_bits(s, Builtin.Ctz, args, is (b == Builtin.Ctzl) : T_ULONG : T_ULLONG, loc); },
         (Builtin.Popcount) { pass relay count_bits(s, Builtin.Popcount, args, T_UINT, loc); },
-        (Builtin.Popcountl, Builtin.Popcountll) { pass relay count_bits(s, Builtin.Popcount, args, T_ULONG, loc); },
+        (Builtin.Popcountl, Builtin.Popcountll) { pass relay count_bits(s, Builtin.Popcount, args, is (b == Builtin.Popcountl) : T_ULONG : T_ULLONG, loc); },
         (Builtin.Ffs) { pass relay count_bits(s, Builtin.Ffs, args, T_UINT, loc); },
-        (Builtin.Ffsl, Builtin.Ffsll) { pass relay count_bits(s, Builtin.Ffs, args, T_ULONG, loc); },
+        (Builtin.Ffsl, Builtin.Ffsll) { pass relay count_bits(s, Builtin.Ffs, args, is (b == Builtin.Ffsl) : T_ULONG : T_ULLONG, loc); },
         (Builtin.Parity) { pass relay count_bits(s, Builtin.Parity, args, T_UINT, loc); },
-        (Builtin.Parityl, Builtin.Parityll) { pass relay count_bits(s, Builtin.Parity, args, T_ULONG, loc); },
+        (Builtin.Parityl, Builtin.Parityll) { pass relay count_bits(s, Builtin.Parity, args, is (b == Builtin.Parityl) : T_ULONG : T_ULLONG, loc); },
         (Builtin.InfOf) { pass raw infinite(s, raw type_at_end(s, raw name_of(s, name)), loc); },
         (Builtin.NanOf, Builtin.NansOf) { pass relay not_a_number(s, args, raw type_at_end(s, raw name_of(s, name)), b == Builtin.NanOf, loc); },
         (Builtin.FabsOf) { pass relay float_function(s, Builtin.Fabs, args, 1i64, raw type_at_end(s, raw name_of(s, name)), loc); },
@@ -1383,7 +1387,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             pass raw call_builtin(s, b, args, raw plain(T_BOOL), third.t, loc);
         },
         (Builtin.Clrsb) { pass relay count_bits(s, Builtin.Clrsb, args, T_INT, loc); },
-        (Builtin.Clrsbl, Builtin.Clrsbll) { pass relay count_bits(s, Builtin.Clrsb, args, T_LONG, loc); },
+        (Builtin.Clrsbl, Builtin.Clrsbll) { pass relay count_bits(s, Builtin.Clrsb, args, is (b == Builtin.Clrsbl) : T_LONG : T_LLONG, loc); },
         (Builtin.Setjmp, Builtin.Longjmp) {
             relay count_args(s, args, is (b == Builtin.Setjmp) : 1i64 : 2i64, 2i64, loc);
             drop converted(s, args, 0i64, p);
@@ -1391,13 +1395,13 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
         },
         (Builtin.Alloca) {
             relay count_args(s, args, 1i64, 1i64, loc);
-            drop converted(s, args, 0i64, raw plain(T_ULONG));
+            drop converted(s, args, 0i64, raw plain(raw t_size(s)));
             pass raw call_builtin(s, b, args, p, T_VOID, loc);
         },
         (Builtin.AllocaAligned) {
             relay count_args(s, args, 2i64, 2i64, loc);
-            drop converted(s, args, 0i64, raw plain(T_ULONG));
-            drop converted(s, args, 1i64, raw plain(T_ULONG));
+            drop converted(s, args, 0i64, raw plain(raw t_size(s)));
+            drop converted(s, args, 1i64, raw plain(raw t_size(s)));
             ExprId:by = (<-args)[1i64];
             uint128:n = s.exprs[by.i].v;
             if (!(raw is_int(s, by)) || n < 8u128 || (n & (n - 1u128)) != 0u128 || n > 1073741824u128) {
@@ -1410,7 +1414,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             relay count_args(s, args, 1i64, 1i64, loc);
             int64:part = raw small_value(s, (<-args)[0i64]);
             if (part < 0i64 || part > 1i64 || !s.regions[s.decls[s.fun.i].region].has_numbers) { drop err(s, loc, CEV + 1i64, "only a task of a loop has parts"); fail BadArguments; }
-            pass raw call_builtin(s, b, args, raw plain(T_LONG), T_VOID, loc);
+            pass raw call_builtin(s, b, args, raw plain(raw t_64(s)), T_VOID, loc);
         },
         (Builtin.OmpCode, Builtin.OmpData, Builtin.OmpSize, Builtin.OmpAlign) {
             // What npkcee makes of a #pragma omp has these: the number is a region's.
@@ -1421,7 +1425,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
                 QT:way = raw function_of(s, raw plain(T_VOID), Proto.Open, 0i64);
                 pass raw call_builtin(s, b, args, raw pointer_to(s, way), T_VOID, loc);
             }
-            pass raw call_builtin(s, b, args, is (b == Builtin.OmpData) : p : raw plain(T_LONG), T_VOID, loc);
+            pass raw call_builtin(s, b, args, is (b == Builtin.OmpData) : p : raw plain(raw t_64(s)), T_VOID, loc);
         },
         (Builtin.FrameAddress, Builtin.ReturnAddress) {
             relay count_args(s, args, 1i64, 1i64, loc);
@@ -1442,7 +1446,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
             Room:left = raw room_at(s, (<-args)[0i64]);
             int64[4]:n_of = [ left.all, left.part, left.sure, left.least ];
             int64:n = n_of[which];
-            if (n >= 0i64) { pass raw int_of(s, n, T_ULONG, loc); }
+            if (n >= 0i64) { pass raw int_of(s, n, raw t_size(s), loc); }
             if (b == Builtin.DynamicObjectSize && s.scope > 0i64 && raw is_quiet(s, (<-args)[0i64])) {
                 ExprId:counted = raw counted_room(s, (<-args)[0i64], loc);
                 if (counted.i != 0i64) { pass counted; }
@@ -1453,9 +1457,9 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
                 int64:d = raw parameter_in(s, (<-args)[0i64]);
                 if (which == 1i64) { s.decls[d].measured = true; }
                 if (which < 2i64 && b == Builtin.DynamicObjectSize) { s.decls[d].counts = true; }
-                pass raw call_builtin(s, b, args, raw plain(T_ULONG), T_VOID, loc);
+                pass raw call_builtin(s, b, args, raw plain(raw t_size(s)), T_VOID, loc);
             }
-            pass raw int_of(s, is (which >= 2i64) : 0i64 : -1i64, T_ULONG, loc);
+            pass raw int_of(s, is (which >= 2i64) : 0i64 : -1i64, raw t_size(s), loc);
         },
         (Builtin.Prefetch) {
             // where, whether it's to be written, and how long it's going to be of use, from 0 to 3
@@ -1530,7 +1534,7 @@ func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:args,
                 fail BadArguments;
             }
             if (raw ends_open(s, ty)) { drop err(s, loc, TYP + 339i64, "nobody knows where the array at the end of this ends, so what's unused can't be told from it"); fail BadArguments; }
-            if (raw is_variable(s, ty)) { drop list_push(args, raw cast_to(s, raw size_expr(s, ty, loc), raw plain(T_LONG))); }
+            if (raw is_variable(s, ty)) { drop list_push(args, raw cast_to(s, raw size_expr(s, ty, loc), raw plain(raw t_64(s)))); }
             pass raw call_builtin(s, b, args, none, ty.t, loc);
         },
         (Builtin.CountedByRef) {
@@ -1677,7 +1681,7 @@ pub func:taken_for_granted = ExprId(Session->:s, ExprId:e, Loc:loc) never fails 
 func:crc_call = ExprId(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args, Loc:loc) {
     relay count_args(s, args, 3i64, 3i64, loc);
     string:word = raw name_of(s, name);
-    TypeId[4]:types = [ T_UCHAR, T_USHORT, T_UINT, T_ULONG ];
+    TypeId[4]:types = [ T_UCHAR, T_USHORT, T_UINT, raw t_u64(s) ];
     string[4]:sizes = [ "8", "16", "32", "64" ];
     TypeId:sum = T_UCHAR;
     TypeId:data = T_UCHAR;

@@ -46,7 +46,7 @@ pub func:brain_converted = int64(Session->:s, int64:v, QT:from, QT:to) never fai
     int64:m = raw type_m(s, v);
     if (raw is_float_m(raw elem_m(m))) { pass raw down_to_brain(s, v); }
     bool:uns = raw is_unsigned(s, from);
-    if (raw bits_m(m) > 128i64) { pass raw long_to_float(s, v, from, to); }
+    if (raw bits_m(m) > s.opt.bits * 2i64) { pass raw long_to_float(s, v, from, to); }
     if (raw bits_m(m) == 128i64) {
         List<Given>:args = raw list_init::<Given>(1i64);
         drop list_push(@args, Given{ v: v, ty: raw plain(is (uns) : T_UINT128 : T_INT128) });

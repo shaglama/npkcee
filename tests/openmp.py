@@ -20,7 +20,7 @@ MOST = 0
 # Tasks that read a variable which the thread that made them goes on to change: what comes of it depends on who's first.
 RACES = {"pr80809-1.c", "pr80809-2.c", "pr80809-3.c", "task-reduction-1.c"}
 # What isn't one program in C for this machine and its processor.
-SKIP = re.compile(r"dg-require-effective-target (offload|omp_usm|non_shared_as|hwloc|vect_simd_clones|tls_runtime_x|avx)|dg-do (compile|link)|dg-shouldfail|oacc|dg-skip-if \"\" \{ \*-\*-\* \}")
+SKIP = re.compile(r"dg-require-effective-target (offload|omp_usm|non_shared_as|hwloc|vect_simd_clones|tls_runtime_x|avx)|dg-do (compile|link|preprocess)|dg-shouldfail|oacc|dg-skip-if \"\" \{ \*-\*-\* \}")
 
 
 def run(words, folder, seconds):
@@ -74,7 +74,7 @@ def taken(path):
     if "a mistake in npkcee itself" in said[1][1] or said[1][0] is None:
         return path, "npkcee fails", said[1][1][:300]
     theirs, mine = (code == 0 for code, _ in said)
-    if theirs == mine:
+    if theirs == mine or "dg-do preprocess" in text:
         return path, "", ""
     return path, "npkcee refuses it" if theirs else "npkcee takes it", (re.findall(r"(?:error|sorry, unimplemented): .*", said[1 if theirs else 0][1]) or [""])[0][:160]
 

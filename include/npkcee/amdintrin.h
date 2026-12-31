@@ -216,6 +216,7 @@ __NPKCEE_AMD unsigned __blsfill_u32(unsigned __a) { return __a | (__a - 1); }
 __NPKCEE_AMD unsigned __blsic_u32(unsigned __a) { return ~__a | (__a - 1); }
 __NPKCEE_AMD unsigned __t1mskc_u32(unsigned __a) { return ~__a | (__a + 1); }
 __NPKCEE_AMD unsigned __tzmsk_u32(unsigned __a) { return ~__a & (__a - 1); }
+#ifdef __x86_64__          // a register of 64 bits
 #define __bextri_u64(__a, __n) (__extension__({ unsigned long long __r; __asm__("bextrq %2, %1, %0" : "=r"(__r) : "rm"((unsigned long long)(__a)), "i"((unsigned)(__n)) : "cc"); __r; }))
 __NPKCEE_AMD unsigned long long __blcfill_u64(unsigned long long __a) { return __a & (__a + 1); }
 __NPKCEE_AMD unsigned long long __blci_u64(unsigned long long __a) { return __a | ~(__a + 1); }
@@ -226,17 +227,22 @@ __NPKCEE_AMD unsigned long long __blsfill_u64(unsigned long long __a) { return _
 __NPKCEE_AMD unsigned long long __blsic_u64(unsigned long long __a) { return ~__a | (__a - 1); }
 __NPKCEE_AMD unsigned long long __t1mskc_u64(unsigned long long __a) { return ~__a | (__a + 1); }
 __NPKCEE_AMD unsigned long long __tzmsk_u64(unsigned long long __a) { return ~__a & (__a - 1); }
+#endif
 
 // --- LWP ----------------------------------------------------------------------------------------------------------
 __NPKCEE_AMD void __llwpcb(void *__p) { __asm__ __volatile__("llwpcb %0" : : "r"(__p) : "memory"); }
 __NPKCEE_AMD void *__slwpcb(void) { void *__r; __asm__ __volatile__("slwpcb %0" : "=r"(__r) : : "memory"); return __r; }
 #define __lwpval32(__a, __b, __n) \
     (__extension__({ __asm__ __volatile__("lwpval %2, %1, %0" : : "r"((unsigned)(__a)), "rm"((unsigned)(__b)), "i"((unsigned)(__n)) : "memory"); (void)0; }))
+#ifdef __x86_64__          // a register of 64 bits
 #define __lwpval64(__a, __b, __n) \
     (__extension__({ __asm__ __volatile__("lwpval %2, %k1, %0" : : "r"((unsigned long long)(__a)), "r"((unsigned)(__b)), "i"((unsigned)(__n)) : "memory"); (void)0; }))
+#endif
 #define __lwpins32(__a, __b, __n) \
     (__extension__({ unsigned char __r; __asm__ __volatile__("lwpins %3, %2, %1" : "=@ccc"(__r) : "r"((unsigned)(__a)), "rm"((unsigned)(__b)), "i"((unsigned)(__n)) : "memory"); __r; }))
+#ifdef __x86_64__          // a register of 64 bits
 #define __lwpins64(__a, __b, __n) \
     (__extension__({ unsigned char __r; __asm__ __volatile__("lwpins %3, %k2, %1" : "=@ccc"(__r) : "r"((unsigned long long)(__a)), "r"((unsigned)(__b)), "i"((unsigned)(__n)) : "memory"); __r; }))
+#endif
 
 #endif

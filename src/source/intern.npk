@@ -192,6 +192,8 @@ pub func:fill_words = NIL(Session->:s) never fails {
     drop word_both(s, "no_sanitize_undefined", Word.NoSanitize); drop word_both(s, "no_sanitize_coverage", Word.NoSanitize); drop word_both(s, "no_address_safety_analysis", Word.NoSanitize); drop word_both(s, "disable_sanitizer_instrumentation", Word.NoSanitize);
     drop word_both(s, "counted_by", Word.CountedBy); drop word(s, "__error__", Word.Err); drop word(s, "__warning__", Word.Warn);
     drop word_both(s, "no_stack_protector", Word.Unprotected); drop word_both(s, "uninitialized", Word.LeftAlone); drop word_both(s, "zero_call_used_regs", Word.Clears); drop word_both(s, "sysv_abi", Word.SysvAbi); drop word_both(s, "gcc_struct", Word.GccStruct); drop word_both(s, "ifunc", Word.Ifunc);
+    drop word_both(s, "stdcall", Word.HowCalled); drop word_both(s, "fastcall", Word.HowCalled); drop word_both(s, "thiscall", Word.HowCalled);
+    drop word_both(s, "cdecl", Word.HowCalled); drop word_both(s, "regparm", Word.HowCalled);
     drop word_both(s, "ms_abi", Word.MsAbi); drop word_both(s, "ms_struct", Word.MsStruct); drop word_both(s, "vectorcall", Word.Beyond); drop word_both(s, "naked", Word.Naked);
     drop word_both(s, "scalar_storage_order", Word.StorageOrder); drop word_both(s, "address_space", Word.Beyond); drop word_both(s, "symver", Word.Symver);
     drop known(s, "externally_visible");

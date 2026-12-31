@@ -11,12 +11,14 @@ use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/types.npk".*;
+use "./i386.npk".*;
 use "./sysv.npk".*;
 
 pub func:how_ms = How(Session->:s, QT:ty, bool:returned) never fails {
     int64:m = raw machine(s, ty);
     int64:size = raw size_of(s, ty);
-    How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 8i64, at1: 0i64, whole: 0i64, sse: 0i64, size: size, align: raw align_of(s, ty), ext: 0i64 };
+    How:h = How{ way: Way.Plain, t1: m, t2: M_NONE, at2: 8i64, at1: 0i64, whole: 0i64, sse: 0i64, size: size, align: raw align_of(s, ty), ext: 0i64, footing: 8i64, given: false, only_counts: false, skips: false };
+    if (h.align > 8i64) { h.footing = h.align; }
     if (raw is_void(s, ty)) { h.way = Way.Nothing; h.size = 0i64; pass h; }
     if (raw is_variable(s, ty)) { pass raw how(s, ty, returned); }
     if (size != 1i64 && size != 2i64 && size != 4i64 && size != 8i64) {
@@ -38,9 +40,36 @@ pub func:how_ms = How(Session->:s, QT:ty, bool:returned) never fails {
 
 // The way that a function of type `fty` has for it.
 pub func:how_for = How(Session->:s, QT:fty, QT:ty, bool:returned) never fails {
+    if (s.opt.bits == 32i64) { pass raw how_32(s, ty, returned, raw calls_of(s, fty)); }
     if (raw is_ms(s, fty)) { pass raw how_ms(s, ty, returned); }
     How:h = raw how(s, ty, returned);
     // Where there's a `...`, what fills one of the wide registers goes on the stack, and takes none of them from what comes after it.
     if (!returned && h.size >= 32i64 && h.sse == 1i64 && (raw desc(s, fty)).proto != Proto.Fixed) { h.sse = 0i64; }
     pass h;
+};
+
+// How a function of type `fty` is called: 0, or what c_types.npk has for it. One that takes any number of arguments has them all on the stack.
+pub func:calls_of = int64(Session->:s, QT:fty) never fails {
+    TypeDesc:d = raw desc(s, fty);
+    pass is (s.opt.bits == 32i64 && d.proto == Proto.Variadic) : 0i64 : d.len;
+};
+
+// The registers for its arguments. Where a struct is returned, the address for it is an argument as well.
+pub func:all_registers = Left(Session->:s, QT:fty, bool:hidden_pointer) never fails {
+    if (s.opt.bits == 64i64) { pass raw all_of_64(hidden_pointer); }
+    int64:n = raw registers_of(raw calls_of(s, fty));
+    pass Left{ whole: is (hidden_pointer && n > 0i64) : n - 1i64 : n, sse: is ((raw desc(s, fty)).proto == Proto.Variadic) : 0i64 : 3i64 };
+};
+
+pub func:take = How(Session->:s, Left->:left, How:wanted) never fails { pass is (s.opt.bits == 64i64) : raw take_64(left, wanted) : raw take_32(left, wanted); };
+
+// With -m32 the pointer to where a struct is to be returned has a register if any argument has.
+pub func:pointer_given = bool(Session->:s, QT:fty) never fails { pass s.opt.bits == 32i64 && raw registers_of(raw calls_of(s, fty)) > 0i64; };
+
+// LLVM's word for that, and a space.
+pub func:calls_word = string(Session->:s, int64:n) never fails {
+    if (s.opt.bits == 64i64) { pass is (n == MS_CALLS) : "win64cc " + "" : ""; }
+    // LLVM's own `thiscall` has the first argument in ecx even where that's the address of a struct to copy.
+    if (n == CALLS_FAST || n == CALLS_THIS) { pass "x86_fastcallcc "; }
+    pass is (n == CALLS_STD || n > CALLS_REGPARM + 3i64) : "x86_stdcallcc " + "" : "";
 };

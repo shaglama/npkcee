@@ -55,6 +55,9 @@ typedef __WINT_TYPE__ wint_t;
 typedef struct {
     long long __a __attribute__((__aligned__(__alignof__(long long))));
     long double __b __attribute__((__aligned__(__alignof__(long double))));
+#ifdef __i386__
+    __float128 __c __attribute__((__aligned__(__alignof__(__float128))));
+#endif
 } max_align_t;
 #if __STDC_VERSION__ >= 202311L
 #define __STDC_VERSION_STDDEF_H__ 202311L

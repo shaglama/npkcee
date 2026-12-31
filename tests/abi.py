@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Do functions compiled by npkcee and by Clang understand each other?
 
-    tests/abi.py [COUNT] [SEED] [-j N] [--other gcc] [--ms]
+    tests/abi.py [COUNT] [SEED] [-j N] [--other gcc] [--ms] [--m32]
 
 Makes COUNT random functions (10,000 if not said), 50 to a program: with records of
 every shape, bit-fields, packed and aligned ones, long doubles and __int128s, some of
@@ -10,9 +10,13 @@ on, except by Clang, which can't do that. Each program is in two halves, one wit
 functions and one that calls them, and every value that crosses is printed on both sides.
 It's built four ways, with npkcee and the other compiler on either side, and all four
 have to print the same. The sizes and offsets that each half sees are printed too. With --ms
-most of the functions are called as Windows' are, with the attribute `ms_abi`.
+most of the functions are called as Windows' are, with the attribute `ms_abi`, and with --m32
+as on the i386, some of them with an attribute that has arguments in registers.
 """
 import argparse, concurrent.futures, os, random, shutil, subprocess, sys, tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
+import low
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 NPKCEE = os.path.join(ROOT, "build", "npkcee")
@@ -36,6 +40,12 @@ OTHERS = {"half": "_Float16", "brain": "__bf16", "quad": "__float128", "chalf": 
 SCALARS += list(OTHERS)
 DECIMAL = {"float": "dec32", "double": "dec64", "quad": "dec128", "long double": "dec128"}
 WEIGHTS += [3, 2, 4, 2, 2]
+M32 = "--m32" in sys.argv
+WAYS = ["stdcall", "fastcall", "thiscall", "cdecl", "regparm(0)", "regparm(1)", "regparm(2)", "regparm(3)", "regparm(3)", "stdcall, regparm(2)"]
+if M32:
+    # There's no __int128. Vectors of 8 bytes and less go in MMX's registers with GCC, where neither npkcee nor Clang puts them, and not all of the others are there.
+    KEPT = [i for i, t in enumerate(SCALARS) if "int128" not in t and t not in ("_Complex long double", "cquad", "brain") and (t not in VECTORS or SIZES[VECTORS[t][0]] * VECTORS[t][1] == 16 and VECTORS[t][0] not in ("__int128", "half"))]
+    SCALARS, WEIGHTS = [SCALARS[i] for i in KEPT], [WEIGHTS[i] for i in KEPT]
 SMALL = ["int", "unsigned", "long", "unsigned long", "long long", "double", "void *", "_Complex float", "_Complex int", "v2si", "v2sf", "v4hi", "bits7", "half"]
 WHOLE = {"signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16, "int": 32, "unsigned": 32, "long": 64, "unsigned long": 64, "long long": 64}
 
@@ -45,6 +55,12 @@ WHOLE = {"signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16
 TELLING = [["double", ("int", 8), ("int", 8)], [("long", 33), "float"], ["float", ("int", 20), ("int", 20)], [("int", 31), ("int", 2), "double"],
            ["double", ("long", 40)], [("unsigned", 1), "float", "float", "float"], ["float", "float", ("short", 9), ("short", 9)], [("long", 60), ("long", 60)],
            ["float", ("char", 3), "float", "float"], [("int", 32), ("int", 32), "double"], ["double", "float", ("int", 1)]]
+
+if M32:
+    WHOLE["long"] = WHOLE["unsigned long"] = 32
+    TELLING = [[("long long", m[1]) if m[0] == "long" else m for m in one] for one in TELLING]
+    VECTORS = {v: ("long long" if t == "long" else t, n) for v, (t, n) in VECTORS.items() if v in SCALARS}
+    SIZES["long long"] = 8
 
 
 class Maker:
@@ -227,6 +243,11 @@ class Maker:
             return t in VECTORS and SIZES[VECTORS[t][0]] * VECTORS[t][1] >= 32
         return any(self.has_wide(m[1]) for m in t[2])
 
+    # Is there something in it that's aligned to 16 bytes on the i386's stack?
+    def has_even(self, t):
+        if isinstance(t, str): return t in VECTORS or t in ("quad", "dec128", "cquad")
+        return any(self.has_even(m[1]) for m in t[2])
+
     def program(self):
         r = self.r
         self.lines += ["#include <stdio.h>", "#include <string.h>", "#include <stddef.h>", "#include <stdarg.h>",
@@ -277,6 +298,9 @@ class Maker:
             sig = "%s f%d(%s)" % (self.name(ret) if ret else "void", f, ", ".join("%s a%d" % (self.name(t), i) for i, t in enumerate(params)) + (", ..." if rest is not None else "") or "void")
             ms = self.ms and r.random() < 0.8
             if ms: sig = "__attribute__((ms_abi)) " + sig
+            # LLVM miscounts where one of these is aligned to 16 bytes and the function takes it off the stack itself, so npkcee refuses that.
+            even = any(self.has_even(t) for t in params)
+            if M32 and rest is None and not even and r.random() < 0.5: sig = "__attribute__((%s)) " % r.choice(WAYS) + sig
             header.append(sig + ";")
             body = ['printf("f%d gets");' % f]
             for i, t in enumerate(params):
@@ -338,6 +362,8 @@ def check(seed, other, keep, avx, ms):
         # Some builds of GCC are for a newer processor if nothing is said, and pass vectors of 32 bytes in one register.
         plain = ["-march=x86-64"] if "gcc" in other else []
         level = [level, ["", "-mavx2", "-mavx512f"][avx]] if avx else [level]
+        said = " ".join(level) + (" -m32" if M32 else "")
+        if M32: level = [*level, *low.words(), "-msse2"]
         for who, command in (("npkcee", [NPKCEE, "-w", *level]), ("other", [other, "-w", "-std=gnu17", *plain, *level])):
             for half in "ab":
                 r = subprocess.run(command + ["-c", half + ".c", "-o", "%s-%s.o" % (who, half)], cwd=folder, capture_output=True, timeout=120)
@@ -347,12 +373,12 @@ def check(seed, other, keep, avx, ms):
                     return seed, "%s can't compile %s.c: %s" % (who, half, r.stderr.decode(errors="replace")[:500])
         wanted = None
         for x, y in (("other", "other"), ("npkcee", "npkcee"), ("npkcee", "other"), ("other", "npkcee")):
-            subprocess.run(["clang-20", x + "-a.o", y + "-b.o", "-o", "p"], cwd=folder, check=True, capture_output=True)
+            subprocess.run(["clang-20", *(low.words() if M32 else []), x + "-a.o", y + "-b.o", "-o", "p"], cwd=folder, check=True, capture_output=True)
             r = subprocess.run(["./p"], cwd=folder, capture_output=True, timeout=20)
             got = (r.returncode, r.stdout.decode(errors="replace").split("\n"))
             if got[0] != 0:
                 if x == y == "other" and avx: return seed, None
-                return seed, "functions by %s, calls by %s (%s): stopped with %d" % (x, y, " ".join(level), got[0])
+                return seed, "functions by %s, calls by %s (%s): stopped with %d" % (x, y, said, got[0])
             # Each value has to arrive as it was sent, too: or all four could be wrong.
             if x == y == "other":
                 at = next((i for i, line in enumerate(got[1]) if " given" in line and got[1][i + 1] != line.replace(" given", " gets")), None)
@@ -361,7 +387,7 @@ def check(seed, other, keep, avx, ms):
             wanted = wanted or got
             if got != wanted:
                 at = next((i for i in range(len(wanted[1])) if got[1][i:i + 1] != wanted[1][i:i + 1]), -1)
-                return seed, "functions by %s, calls by %s (%s): returned %d; line %d is\n    %s\nand should be\n    %s" % (x, y, " ".join(level), got[0], at + 1, "".join(got[1][at:at + 1]), wanted[1][at])
+                return seed, "functions by %s, calls by %s (%s): returned %d; line %d is\n    %s\nand should be\n    %s" % (x, y, said, got[0], at + 1, "".join(got[1][at:at + 1]), wanted[1][at])
         return seed, None
     finally:
         if keep:
@@ -376,11 +402,14 @@ def main():
     p.add_argument("seed", nargs="?", type=int, default=1)
     p.add_argument("-j", type=int, default=os.cpu_count())
     p.add_argument("--other", default="clang-20")
+    p.add_argument("--m32", action="store_true", help="for the i386")
     p.add_argument("--avx", action="store_true", help="for processors with AVX2, where vectors of 32 bytes go in one register")
     p.add_argument("--avx512", action="store_true", help="and for those with AVX-512, where vectors of 64 bytes do too")
     p.add_argument("--ms", action="store_true", help="Windows' way to call functions")
     p.add_argument("--keep", action="store_true")
     a = p.parse_args()
+    why = low.missing() if a.m32 else ""
+    if why: print(f"nothing is tested: {why}"); return
     files = (a.count + PER_FILE - 1) // PER_FILE
     bad = 0
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:

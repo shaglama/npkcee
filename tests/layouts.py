@@ -1,19 +1,30 @@
 #!/usr/bin/env python3
 """Random structs and unions whose members are where someone wants them, against GCC, with Clang's answer beside it.
 
-    tests/layouts.py [HOW MANY] [SEED] [ms]
+    tests/layouts.py [HOW MANY] [SEED] [ms] [low]
 
 Bit-fields of every type with and without a name, `packed` and `aligned` on the whole and on a
 member, and `#pragma pack`: how large each is, how it's aligned, and which bits each member has.
 Where the two don't agree it's GCC's that counts, since that's what a system's libraries are compiled with, and it says how many those are.
-With `ms` they have Windows' bit-fields, by the attribute `ms_struct`.
+With `ms` they have Windows' bit-fields, by the attribute `ms_struct`, and with `low` it's all for -m32.
 """
 import concurrent.futures, os, random, subprocess, sys, tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools"))
+import low
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WAYS = ([ROOT + "/build/npkcee"], [ROOT + "/build/npkcee", "-O2"], ["clang-20"], ["gcc"])
 TYPES = [("char", 8), ("unsigned char", 8), ("short", 16), ("unsigned", 32), ("int", 32), ("long", 64), ("unsigned long long", 64), ("_Bool", 1), ("enum few", 32), ("__int128", 128)]
+LOW = "low" in sys.argv
+if LOW:
+    WAYS = tuple([*way, *low.words()] + (["-msse2"] if way[0] != "gcc" else ["-march=x86-64"]) for way in WAYS)
+    TYPES = TYPES[:-1] + [("long", 32), ("long long", 64)]
+    TYPES.remove(("long", 64))
 OTHERS = ["char", "short", "int", "long", "double", "void *", "long double", "char [3]", "short [3]", "struct odd", "float", "__int128"]
+
+
+if LOW: OTHERS = [t for t in OTHERS if t != "__int128"] + ["long long", "_Complex double", "_Complex long long", "double [2]"]
 
 
 def member(r, k, deep):
@@ -86,6 +97,8 @@ def main():
     many = int(sys.argv[1]) if len(sys.argv) > 1 else 1000
     seed = int(sys.argv[2]) if len(sys.argv) > 2 else 1
     bad = unlike = 0
+    why = low.missing() if LOW else ""
+    if why: print(f"nothing is tested: {why}"); return False
     with tempfile.TemporaryDirectory() as folder, concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         for s, u, said in pool.map(lambda s: one(s, 100, folder, "ms" in sys.argv), range(seed, seed + max(1, many // 100))):
             unlike += u or 0

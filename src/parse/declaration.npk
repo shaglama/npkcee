@@ -919,7 +919,7 @@ func:check_interrupt = NIL(Session->:s, DeclId:f) never fails {
     Decl:d = s.decls[f.i];
     QT:ret = raw elem_of(s, d.ty);
     bool:fine = raw is_void(s, ret) && s.param_count >= 1i64 && s.param_count <= 2i64 && raw is_pointer(s, s.decls[s.pdecls[s.first_param].i].ty);
-    if (fine && s.param_count == 2i64) { QT:ty = s.decls[s.pdecls[s.first_param + 1i64].i].ty; fine = raw is_integer(s, ty) && raw size_of(s, ty) == 8i64; }
+    if (fine && s.param_count == 2i64) { QT:ty = s.decls[s.pdecls[s.first_param + 1i64].i].ty; fine = raw is_integer(s, ty) && raw size_of(s, ty) == s.opt.bits / 8i64; }
     if (!fine) { drop err(s, d.loc, TYP + 344i64, "a function with the attribute \"interrupt\" returns nothing, and takes a pointer and maybe an unsigned long"); }
     pass NIL;
 };

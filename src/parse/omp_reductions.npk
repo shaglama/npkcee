@@ -370,17 +370,21 @@ pub func:put_shared_loop = NIL(Session->:s, Directive->:d, bool:joined, bool:red
     }
     string:name = is (how == Share.Dynamic) : "dynamic" : (is (how == Share.Guided) : "guided" : (is (how == Share.Runtime) : "runtime" : "static"));
     bool:sized = how != Share.Runtime;
-    string:takes = is (sized) : "long, " : "";
-    string:begin = is (across) : "GOMP_loop_doacross_" + name : "GOMP_loop_" + (is (ordered >= 0i64) : "ordered_" : "") + name;
-    string:next = "GOMP_loop_" + (is (ordered >= 0i64 && !across) : "ordered_" : "") + name;
+    // libgomp has these for a `long` and for an `unsigned long long`, which counts further with -m32.
+    bool:low = s.opt.bits == 32i64;
+    string:wide = is (low) : "unsigned long long" + "" : "long";
+    string:ull = is (low) : "ull_" + "" : "";
+    string:takes = is (sized) : wide + ", " : "";
+    string:begin = "GOMP_loop_" + ull + (is (across) : "doacross_" : (is (ordered >= 0i64) : "ordered_" : "")) + name;
+    string:next = "GOMP_loop_" + ull + (is (ordered >= 0i64 && !across) : "ordered_" : "") + name;
     if (across) {
-        drop put(s, `extern _Bool &{begin}_start(unsigned, long *, &{takes}long *, long *); long __omp_many_&{k}[] = { __omp_n_&{k}`);
+        drop put(s, `extern _Bool &{begin}_start(unsigned, &{wide} *, &{takes}&{wide} *, &{wide} *); &{wide} __omp_many_&{k}[] = { __omp_n_&{k}`);
         for (int64:j in d.together...d.loops.count) { drop put(s, `, __omp_n_&{k}_&{j}`); }
         drop put(s, " };");
     }
-    else { drop put(s, `extern _Bool &{begin}_start(long, long, long, &{takes}long *, long *);`); }
-    drop put(s, `extern _Bool &{next}_next(long *, long *); extern void GOMP_loop_end_nowait(void);`);
-    drop put(s, `long __omp_l_&{k}, __omp_h_&{k}; if (&{begin}_start(` + (is (across) : `&{d.loops.count - d.together + 1i64}, __omp_many_&{k}, ` : `&{f}, &{t}, 1, `));
+    else { drop put(s, `extern _Bool &{begin}_start(&{is (low) : "_Bool, " : ""}&{wide}, &{wide}, &{wide}, &{takes}&{wide} *, &{wide} *);`); }
+    drop put(s, `extern _Bool &{next}_next(&{wide} *, &{wide} *); extern void GOMP_loop_end_nowait(void);`);
+    drop put(s, `&{wide} __omp_l_&{k}, __omp_h_&{k}; if (&{begin}_start(` + (is (across) : `&{d.loops.count - d.together + 1i64}, __omp_many_&{k}, ` : (is (low) : "1, " : "") + `&{f}, &{t}, 1, `));
     if (sized) { if (how == Share.Even) { drop put(s, "0"); } else { drop put_chunk(s, chunk, count); } drop put(s, ", "); }
     drop put(s, `&__omp_l_&{k}, &__omp_h_&{k})) do { unsigned long long __omp_lo_&{k} = __omp_l_&{k}, __omp_hi_&{k} = __omp_h_&{k};`);
     relay put_turns(s, d);
@@ -398,15 +402,18 @@ pub func:put_across = NIL(Session->:s, Directive->:d) {
     if (id < 0i64 || s.omp_bodies[id].head_count == 0i64) { drop err(s, d.loc, SYN + 112i64, "npkcee can only do this in a loop whose directive has `ordered(n)`"); fail Syntax; }
     OmpBody:b = s.omp_bodies[id];
     string:k = `&{b.k}`;
+    // As in begin_loop: with -m32 a turn's number has 64 bits all the same.
+    string:wide = is (s.opt.bits == 32i64) : "long long" + "" : "long";
+    string:ull = is (s.opt.bits == 32i64) : "ull_" + "" : "";
     drop put(s, "{");
     for (int64:i in 0i64...d.clauses.count) {
         Clause:c = d.clauses[i];
         if (c.of != Of.Depend && c.of != Of.Doacross) { continue; }
         int64:stop = c.first + c.count;
         if (raw reads(s, c.first, stop, "source")) {
-            drop put(s, `extern void GOMP_doacross_post(long *); long __omp_now_&{k}[] = { __omp_it_&{k}`);
+            drop put(s, `extern void GOMP_doacross_&{ull}post(&{wide} *); &{wide} __omp_now_&{k}[] = { __omp_it_&{k}`);
             for (int64:j in b.together...b.head_count) { drop put(s, `, __omp_c_&{k}_&{j}`); }
-            drop put(s, ` }; GOMP_doacross_post(__omp_now_&{k});`);
+            drop put(s, ` }; GOMP_doacross_&{ull}post(__omp_now_&{k});`);
             continue;
         }
         if (!(raw reads(s, c.first, stop, "sink")) || !(raw is_kind(s, c.first + 1i64, stop, Tok.Colon))) { drop err(s, c.loc, SYN + 111i64, "with `ordered` there's `depend(source)` and `depend(sink: ...)`"); fail Syntax; }
@@ -419,13 +426,13 @@ pub func:put_across = NIL(Session->:s, Directive->:d) {
             for (int64:j in b.together...b.head_count) {
                 here = here + ` || __omp_c_&{k}_&{j} > 0`;
             }
-            drop put(s, `extern void GOMP_doacross_wait(long, ...); if (&{here}) { long __omp_to_0 = __omp_it_&{k}; _Bool __omp_less = 1;`);
+            drop put(s, `extern void GOMP_doacross_&{ull}wait(&{wide}, ...); if (&{here}) { &{wide} __omp_to_0 = __omp_it_&{k}; _Bool __omp_less = 1;`);
             int64:j = b.head_count;
             while (j > b.together) decreases j {
                 j -= 1i64;
-                drop put(s, `long __omp_to_&{j - b.together + 1i64} = __omp_c_&{k}_&{j}; if (__omp_less) { if (__omp_to_&{j - b.together + 1i64} > 0) { __omp_to_&{j - b.together + 1i64}--; __omp_less = 0; } else __omp_to_&{j - b.together + 1i64} = __omp_n_&{k}_&{j} - 1; }`);
+                drop put(s, `&{wide} __omp_to_&{j - b.together + 1i64} = __omp_c_&{k}_&{j}; if (__omp_less) { if (__omp_to_&{j - b.together + 1i64} > 0) { __omp_to_&{j - b.together + 1i64}--; __omp_less = 0; } else __omp_to_&{j - b.together + 1i64} = __omp_n_&{k}_&{j} - 1; }`);
             }
-            drop put(s, "if (__omp_less) __omp_to_0--; GOMP_doacross_wait(__omp_to_0");
+            drop put(s, `if (__omp_less) __omp_to_0--; GOMP_doacross_&{ull}wait(__omp_to_0`);
             for (int64:m in b.together...b.head_count) { drop put(s, `, __omp_to_&{m - b.together + 1i64}`); }
             drop put(s, "); } }");
             continue;
@@ -439,17 +446,17 @@ pub func:put_across = NIL(Session->:s, Directive->:d) {
             if (at >= stop || !(raw is_name(s, at, comma, h.name))) { drop err(s, c.loc, SYN + 111i64, `a turn is named by the variables of its loops, and "&{raw name_of(s, h.name)}" should be here`); fail Syntax; }
             string:own = `&{k}_&{j}`;
             // How many turns of loop `j` it is after the first, and whether there is such a one.
-            drop put(s, `long __omp_to_&{n}_&{j} = (long) `);
+            drop put(s, `&{wide} __omp_to_&{n}_&{j} = (&{wide}) `);
             drop put(s, is (h.down) : `(__omp_a_&{own} - (` : "((");
             drop put_own(s, at, comma - at);
-            drop put(s, is (h.down) : ")) / (long) " : `) - __omp_a_&{own}) / (long) `);
+            drop put(s, is (h.down) : `)) / (&{wide}) ` : `) - __omp_a_&{own}) / (&{wide}) `);
             drop put(s, `__omp_s_&{own};`);
-            there = there + (is (j > 0i64) : " && " : "") + `__omp_to_&{n}_&{j} >= 0 && __omp_to_&{n}_&{j} < (long) __omp_n_&{own}`;
-            if (j < b.together) { values = is (j == 0i64) : `__omp_to_&{n}_0` : `(&{values}) * (long) __omp_n_&{own} + __omp_to_&{n}_&{j}`; } else { values = values + `, __omp_to_&{n}_&{j}`; }
+            there = there + (is (j > 0i64) : " && " : "") + `__omp_to_&{n}_&{j} >= 0 && __omp_to_&{n}_&{j} < (&{wide}) __omp_n_&{own}`;
+            if (j < b.together) { values = is (j == 0i64) : `__omp_to_&{n}_0` : `(&{values}) * (&{wide}) __omp_n_&{own} + __omp_to_&{n}_&{j}`; } else { values = values + `, __omp_to_&{n}_&{j}`; }
             at = comma + 1i64;
         }
         if (at < stop) { drop err(s, c.loc, SYN + 111i64, "there are fewer loops than this names variables"); fail Syntax; }
-        drop put(s, `extern void GOMP_doacross_wait(long, ...); if (&{there}) GOMP_doacross_wait(&{values});`);
+        drop put(s, `extern void GOMP_doacross_&{ull}wait(&{wide}, ...); if (&{there}) GOMP_doacross_&{ull}wait(&{values});`);
     }
     pass raw put(s, "}");
 };
