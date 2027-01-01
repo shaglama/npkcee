@@ -504,8 +504,12 @@ func:tell_missing = NIL(Session->:s, List<Step>->:steps, bool:named, bool:zeros)
         if (i < steps.count - 1i64) { drop go_on(s, @p); }          // what's above it is that member
         if (!(raw is_record(s, p.ty)) || p.next >= p.count || i == 0i64 && named || p.named) { continue; }
         Record:r = s.records[(raw desc(s, p.ty)).rec.i];
-        Member:m = s.members[r.first + p.next];
-        if (r.is_union || m.name.i == 0i64 || raw is_array(s, m.ty) && !(raw is_complete(s, m.ty))) { continue; }
+        int64:next = p.next;
+        // What takes no room needs no value.
+        while (next < p.count && (!(raw is_complete(s, s.members[r.first + next].ty)) || (raw size_of(s, s.members[r.first + next].ty)) == 0i64)) decreases p.count - next { next += 1i64; }
+        if (next >= p.count) { continue; }
+        Member:m = s.members[r.first + next];
+        if (r.is_union || m.name.i == 0i64) { continue; }
         drop warn_as(s, s.tok.loc, NOT_ALL, TYP + 271i64, `there's no value here for "&{raw name_of(s, m.name)}" in "&{raw type_text(s, raw unqual(p.ty))}"`);
     }
     pass NIL;

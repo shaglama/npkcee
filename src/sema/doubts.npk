@@ -321,11 +321,13 @@ func:whose_address = string(Session->:s, ExprId:e) never fails {
     pass "this address is never null" + "";
 };
 
+func:is_byte = bool(TKind:k) pure never fails { pass k == TKind.Char || k == TKind.SChar || k == TKind.UChar; };
+
 // `(char)0`
 func:is_null_letter = bool(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     TKind:k = raw kind_of(s, x.ty);
-    pass x.op == EOp.Int && x.v == 0u128 && x.written == EOp.Cast && (k == TKind.Char || k == TKind.SChar || k == TKind.UChar);
+    pass x.op == EOp.Int && x.v == 0u128 && x.written == EOp.Cast && raw is_byte(k);
 };
 
 // Both sides as they were written, `x` and `y`, and their values, `a` and `b`.
@@ -508,7 +510,7 @@ func:places_compared = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, Ex
     pass raw warn_as(s, loc, PLACES, TYP + 218i64, `&{raw whose_address(s, other)}, so this is &{raw always(op == EOp.Ne)}`);
 };
 
-// sizeof a / sizeof *a is how many elements an array has, and nothing like it for a pointer.
+// sizeof a / sizeof *a is how many elements an array has, and nothing like it for a pointer. Of bytes anything can be made.
 func:sizes_divided = NIL(Session->:s, ExprId:x, ExprId:y, Loc:loc) never fails {
     Sized:a = s.sized[0i64 - s.exprs[x.i].n];
     Sized:b = s.sized[0i64 - s.exprs[y.i].n];
@@ -518,7 +520,7 @@ func:sizes_divided = NIL(Session->:s, ExprId:x, ExprId:y, Loc:loc) never fails {
     }
     if (!(raw is_array(s, a.ty)) || s.exprs[y.i].paren) { pass NIL; }
     QT:elem = raw unqual(raw elem_of(s, a.ty));
-    if (raw is_array(s, elem) || raw size_of(s, elem) == raw size_of(s, b.ty) || raw number_kind(s, elem) == TKind.Char || !(raw is_asked(s, loc, " sizeof-array-div all "))) { pass NIL; }
+    if (raw is_array(s, elem) || raw size_of(s, elem) == raw size_of(s, b.ty) || raw is_byte(raw number_kind(s, elem)) || !(raw is_asked(s, loc, " sizeof-array-div all "))) { pass NIL; }
     pass raw warn_as(s, loc, " sizeof-array-div all ", TYP + 292i64, `this isn't how many elements the array has: they're of the type "&{raw type_text(s, elem)}", and not "&{raw type_text(s, raw unqual(b.ty))}"`);
 };
 

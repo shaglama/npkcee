@@ -132,9 +132,6 @@ pub func:predefined = string(Session->:s) never fails {
         begun = i + 1i64;
     }
     t = t + raw rarer_macros(s.opt.rarer);
-    if (!s.opt.no_sse2 && !low) { t = t + raw ones("__MMX_WITH_SSE__"); }
-    if (!s.opt.no_sse) { t = t + raw ones("__SSE__ __SSE_MATH__"); }
-    if (!s.opt.no_sse2) { t = t + raw ones("__SSE2__ __SSE2_MATH__"); }
     if (s.opt.no_x87) { t = t + raw ones("_SOFT_FLOAT"); }
     // GNU's modes have names that a program could want for itself.
     if (s.opt.gnu) { t = t + raw ones(is (low) : "linux unix i386" : "linux unix"); }

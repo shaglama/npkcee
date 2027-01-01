@@ -87,6 +87,7 @@ pub func:global_name = string(Session->:s, int64:d) never fails {
         for (int64:i in 0i64...7i64) { if (raw own[i].eq(plain)) { pass `@"__gcov_&{plain}"`; } }
     }
     SymId:name = is (s.decls[d].link_name.i != 0i64) : s.decls[d].link_name : s.decls[d].name;
+    if (s.decls[d].verbatim) { pass `@"\\01&{raw quoted(raw name_of(s, name))}"`; }
     pass `@"&{raw quoted(raw name_of(s, name))}"`;
 };
 

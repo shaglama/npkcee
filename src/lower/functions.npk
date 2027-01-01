@@ -13,6 +13,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../emit/debug.npk".*;
 use "../emit/function_text.npk".*;
+use "../driver/processor.npk".lacks_sse2;
 use "../driver/sanitizers.npk".*;
 use "../sema/room.npk".*;
 use "../sema/types.npk".*;
@@ -175,7 +176,7 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         }
     }
     else {
-        for (int64:i in 0i64...(is (s.opt.no_sse2 || s.opt.no_x87) : s.param_count : 0i64)) { Decl:p = s.decls[s.pdecls[s.first_param + i].i]; drop check_registers(s, raw how_for(s, s.decls[f.i].ty, raw unqual(p.ty), false), p.loc); }
+        for (int64:i in 0i64...(is (raw lacks_sse2(s.cpu_here) || s.opt.no_x87) : s.param_count : 0i64)) { Decl:p = s.decls[s.pdecls[s.first_param + i].i]; drop check_registers(s, raw how_for(s, s.decls[f.i].ty, raw unqual(p.ty), false), p.loc); }
         for (int64:i in 0i64...s.param_count) {
             int64:first = s.cir.params.count;
             drop receive(s, s.pdecls[s.first_param + i], @left, s.decls[f.i].old_style);

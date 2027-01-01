@@ -363,6 +363,15 @@ func:is_referred_to = bool(Session->:s, DeclId:d) never fails {
     pass false;
 };
 
+// The function `name` of this file is put into each of its callers. What was declared before with its name for the linker, and a name of its own in C, can have that.
+pub func:leave_name = NIL(Session->:s, SymId:name) never fails {
+    for (int64:i in 0i64...s.labeled.count) {
+        DeclId:d = s.labeled[i];
+        if (s.decls[d.i].link_name.i == name.i && s.decls[d.i].linkage == Linkage.External && !(raw is_referred_to(s, d))) { s.decls[d.i].verbatim = true; }
+    }
+    pass NIL;
+};
+
 // A function, or a variable that has linkage: every declaration of it is about the same
 // thing, wherever it stands. `new.linkage` is what this one says, and None when it says
 // neither `static` nor anything that settles it.
@@ -400,9 +409,14 @@ pub func:declare_shared = DeclId(Session->:s, Decl:given) never fails {
         d.depth = 0i64;
         if (d.linkage == Linkage.None) { d.linkage = Linkage.External; }
         if (d.link_name.i == 0i64) { d.link_name = d.name; }
+        else if (d.link_name.i != d.name.i && d.kind == DKind.Func && d.linkage == Linkage.External && s.syms[d.link_name.i].shared.i != 0i64) {
+            Decl:own = s.decls[s.syms[d.link_name.i].shared.i];
+            d.verbatim = own.kind == DKind.Func && own.defined && own.inline_always && own.linkage == Linkage.Internal && own.link_name.i == own.name.i;
+        }
         DeclId:id = raw add_decl(s, d);
         s.syms[new.name.i].shared = id;
         drop list_push(@s.globals, id);
+        if (d.kind == DKind.Func && d.link_name.i != d.name.i) { drop list_push(@s.labeled, id); }
         drop bind(s, new.name, id);
         drop heed(s, id, new.loc);
         pass id;

@@ -719,7 +719,7 @@ warned  -Wextra | int g(int); int f(int i) { switch (i) { case 1: if (i > 5) ret
 warned  -Wextra | int g(int); int f(int i) { switch (i) { case 1: if (i > 5) return 1; else g(1); case 2: return 2; } return 0; }
 warned  -Wextra | int g(int); int f(int i) { switch (i) { case 1: { int j = i; g(j); j++; } case 2: return 2; } return 0; }
 warned  -Wextra | int g(int); int f(int i) { switch (i) { case 1: { return 3; g(1); } case 2: return 2; } return 0; }  //! nobody comes there
-silent  -Wextra | int g(int); int f(int i) { switch (i) { case 1: for (;;) { if (g(1)) break; } case 2: return 2; } return 0; }  //! that's one way on into the next case
+silent  -Wextra | int g(int); int f(int i) { switch (i) { case 1: for (;;) { if (g(1)) break; } case 2: return 2; } return 0; }
 silent  -Wextra | int g(int); int f(int i) { switch (i) { case 1: while (1) g(2); case 2: return 2; } return 0; }
 silent  -Wextra | int g(int); int f(int i) { switch (i) { case 1: g(2); goto l; l: case 2: return 2; } return 0; }
 silent  -Wextra | int g(int); int f(int i) { switch (i) { case 1: ; case 2: return 2; } return 0; }
@@ -1668,7 +1668,7 @@ refused -pedantic | typedef float v2 __attribute__((vector_size(8))); v2 f(v2 a,
 silent  -pedantic | typedef float v2 __attribute__((vector_size(8))); v2 f(v2 a, short n) { return a + n; }
 silent  -pedantic | __attribute__((function_return("thunk-extern"))) int f(int a) { return a; }
 silent  -pedantic | __attribute__((indirect_branch("thunk-extern"))) int f(int (*p)(void)) { return p() + 1; }
-silent  -O2 -pedantic | int __attribute__((target("no-sse2"))) f(int a) { return a; }  //! every function here has SSE2
+silent  -O2 -pedantic | int __attribute__((target("no-sse2"))) f(int a) { return a; }
 silent  -O2 -pedantic | int __attribute__((target("no-avx"))) f(int a) { return a; }
 silent  -O2 -pedantic | #pragma GCC target("general-regs-only")⏎int f(int a) { return a; }
 silent  -O2 -pedantic | #pragma GCC push_options⏎#pragma GCC target("avx2")⏎int f(int a) { return a; }⏎#pragma GCC pop_options⏎int g(int a) { return a; }
@@ -1977,3 +1977,147 @@ warned  -std=gnu17 -Wswitch-unreachable | int a(int x) { switch (x) { if (x) x++
 silent  -std=gnu17 -Wswitch-unreachable | int a(int x) { switch (x) { break; case 1: return x; } return 0; }
 silent  -std=gnu11 -Wall -Wextra -Wno-deprecated-non-prototype | typedef int D[50]; int b(D x, int z); int b(x, z) D x; int z; { return x[0] + z; }
 warned  -std=gnu11 -Wall -Wextra | typedef char S[31]; int d(S, S); int d(char *x, char y[]) { return x[0] + y[0]; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: while (y) y--; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: while (1) y += g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: for (; y; ) y--; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: for (y = 0; y < 3; y++) g(y); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: do y--; while (y); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: for (;;) y += g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: ((void)0); case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: 0; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: (void)y; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: y; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: ;; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: {}; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: return y; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: return g(3); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: break; } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: { break; }; } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: { while (y) y--; }; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: if (y) g(3); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: ;; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: { int k = 3; g(k); }; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: { int k; while (y) y--; }; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: (void)*w; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: *w; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: if (0) g(1); case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: while (0) g(1); case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: do { } while (0); case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: do { g(1); } while (0); case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: do { } while (0); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: do { break; } while (0); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: sizeof(int); case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: y + 1; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: (void)(y ? 1 : 2); case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: return g(3) + y; } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: goto l; l: g(4); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: while (0) g(3); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: ((void)0); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: ((void)0); g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: *p; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: (void)q->b[1]; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: if (y) ;; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: if (y) { }; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: int k; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: int k = 3; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: static int k = 3; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: static int k = 3; g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: switch (y) { case 3: g(3); }; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: v(); case 2: y = 2; } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: if (1) __builtin_abort(); case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: if (1) return 1; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: for (;;) ;; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: for (;;) { if (y) break; }; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: while (1) g(1); case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: while (g(3)) y--; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: for (; 1; ) g(3); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: _Static_assert(1, ""); case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: extern int ee; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: (void)(x && y); case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: x && y; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: (void)!y; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: (void)&y; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: x || g(1); case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); (void)0; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); y; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: while (y) y--; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: while (y) { if (x) break; y--; }; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: while (1) { if (x) break; y--; }; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: while (1) { g(1); if (x) break; }; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: while (1) { if (x) break; else g(1); }; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: for (;;) { if (g(1)) break; }; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: for (;;) { if (x) { g(2); break; } }; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: for (;;) { g(2); break; }; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: do { if (x) break; } while (1); case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: do { if (x) break; g(1); } while (0); case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: do { if (x) break; } while (0); case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: do { if (x) break; } while (y); case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: do { break; } while (0); case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: for (; y; ) ;; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: for (; y; ) break; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: if (x) g(1); case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: if (x) { }; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: switch (y) { case 1: break; }; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: switch (y) { case 1: g(1); }; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: switch (y) { case 1: g(1); break; default: return 1; }; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: { }; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: { int k; }; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: { int k = 1; }; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: { int k = 1; (void)k; }; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: (void)0; (void)1; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: x ? 1 : 2; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: (void)({ g(1); 1; }); case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: x == y; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: (void)q->a; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: (void)*q; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: (void)p[g(1)]; case 2: g(2); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: while (1) { switch (x) { case 9: return 1; } break; }; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: for (y = 0; y < 3; y++) ;; case 2: g(2); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: if (x) while (y) y--; } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: { { while (y) y--; } }; } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: do { while (y) y--; } while (x); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: do { return y; } while (x); } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: do { goto l; } while (x); l: ;; } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: (void)0; while (y) y--; } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: y; while (y) y--; } return z + y; }
+silent  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: y; break; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: ({ return 1; }); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: if (0) ; return y; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: if (1) break; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: if (1) while (y) y--; } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: for (int k = 0; k < 3; k++) g(1); } return z + y; }
+warned  -std=gnu23 -Wimplicit-fallthrough | int g(int); void v(void); struct s { int a, b[3]; }; int f(int x, int y, int *p, struct s *q, volatile int *w) { int z = 0; switch (x) { case 1: g(1); case 2: for (int k; y; ) g(1); } return z + y; }
+silent  -Wextra | struct e { }; struct a { int x; int z[0]; }; struct c { int x; struct e e; int y; }; struct d { int x; struct e e; }; struct f { int x; int z[0]; int y; }; struct a a1 = { 1 };
+warned  -Wextra | struct e { }; struct a { int x; int z[0]; }; struct c { int x; struct e e; int y; }; struct d { int x; struct e e; }; struct f { int x; int z[0]; int y; }; struct c c1 = { 1 };
+silent  -Wextra | struct e { }; struct a { int x; int z[0]; }; struct c { int x; struct e e; int y; }; struct d { int x; struct e e; }; struct f { int x; int z[0]; int y; }; struct d d1 = { 1 };
+warned  -Wextra | struct e { }; struct a { int x; int z[0]; }; struct c { int x; struct e e; int y; }; struct d { int x; struct e e; }; struct f { int x; int z[0]; int y; }; struct f f1 = { 1 };
+silent  -Wredundant-decls | int one(void); int one(void) __attribute__((alias("two"))); int two(void) { return 1; }
+warned  -Wredundant-decls | extern int v1; extern int v1 __attribute__((alias("v2"))); int v2 = 3;
+silent  -Wall | unsigned char a[10]; int n = sizeof a / sizeof(short);
+silent  -Wall | signed char a[10]; int n = sizeof(a) / sizeof(int);
+warned  -Wall | short a[10]; int n = sizeof a / sizeof(int);
+warned  -Wall | __attribute__((ms_abi)) void (**p)(int);
+warned  -Wall | void (**p)(int) __attribute__((ms_abi));
+warned  -Wall | void (* * __attribute__((ms_abi)) p)(int);
+silent  -Wall | void (__attribute__((ms_abi)) **p)(int);
+silent  -Wall | void (__attribute__((ms_abi, force_align_arg_pointer)) *p[3])(int);
+silent  -Wall | void (* __attribute__((ms_abi)) *p)(int);
+silent  -Wall | typedef void (__attribute__((ms_abi)) ***p)(int);
+silent  -Wall | struct s { void (__attribute__((ms_abi)) **p)(int); };
+silent  -Wall | void f(void (__attribute__((ms_abi, force_align_arg_pointer)) **p)(int));
+silent  -Wall | void f(void) { static void (__attribute__((ms_abi)) *const t[])(int) = { 0 }; (void)t; }
+silent  -Wall | void * __attribute__((ms_abi)) f(int);
+warned  -Wall | void * __attribute__((ms_abi)) (**p)(int);
+warned  -Wall | void (__attribute__((noreturn)) **p)(int); int (__attribute__((const)) **r)(int);
+silent  -Wall | char *(__attribute__((nonnull(1), returns_nonnull, warn_unused_result)) **p)(int *);
+silent  -O1 -Wall | int g(void); void h(long); union u { long l; struct { int a, b; } s; }; void f(void) { union u x; if (g()) { x.s.a = g(); x.s.b = g(); } h(x.l); }
+silent  -O1 -Wall | int g(void); void h(long); void f(void) { int x[3]; if (g()) x[g()] = g(); h(x[1]); }
+silent  -O1 -Wall | int g(void); void h(long); void f(void) { struct { int a[40], b; } x, y = { { 1 }, 2 }; if (g()) x = y; h(x.b); }
+silent  -O1 -Wall | int g(void); void h(long); int in(int *); void f(void) { struct { int a, b; } x; if (g()) in(&x.a); h(x.a); }
+warned  -O1 -Wall | int g(void); void h(long); void f(void) { struct { int a, b; } x; if (g()) x.a = g(); h(x.a); }
+warned  -O1 -Wall | int g(void); void h(long); void f(void) { union { long l; int a; } x; if (g()) x.l = g(); h(x.l); }
+silent  -O2 -Wall | int g(int); void f(unsigned n, unsigned m) { unsigned b; for (unsigned i = 0; i < n; i++) { if (i % m == 0) { b = g(i); } g(i - b); } }
+silent  -O2 -Wall | int g(int); void f(int n) { int b; for (int i = 0; i < n; i++) { if (!(i & 7)) { b = g(i); } g(i - b); } }
+silent  -O2 -Wall | int g(int); void f(int n, int w) { int b; for (int i = 0; i < n; i++) { if (i * w == 0) { b = g(i); } g(i - b); } }
+silent  -O2 -Wall | int g(int); void f(int n, int w) { int b; for (int i = 0; i < n; i++) { if (i / w < 1) { b = g(i); } g(i - b); } }
+warned  -O2 -Wall | int g(int); void f(int n, int w) { int b; for (int i = 1; i < n; i++) { if (i % w == 0) { b = g(i); } g(i - b); } }

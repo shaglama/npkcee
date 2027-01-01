@@ -277,7 +277,7 @@ func:length_text = string(Session->:s, TypeDesc:f, int64:promise) never fails {
 
 // It's declared once more, and nothing new is said.
 func:doubt_again = NIL(Session->:s, Decl:v, Decl:o, bool:existed) never fails {
-    if (!existed || o.implied || o.kind != v.kind || !(raw is_asked(s, v.loc, AGAIN))) { pass NIL; }
+    if (!existed || o.implied || o.kind != v.kind || v.kind == DKind.Func && v.alias.i != 0i64 || !(raw is_asked(s, v.loc, AGAIN))) { pass NIL; }          // a function's alias is as good as a body
     if (v.kind == DKind.Var && o.is_extern && !v.is_extern || !(raw same(o.ty, v.ty))) { pass NIL; }
     drop warn_as(s, v.loc, AGAIN, TYP + 277i64, `"&{raw name_of(s, v.name)}" is declared already, just like this`);
     if (s.said) { drop note(s, o.loc, "here"); }
@@ -672,7 +672,7 @@ pub func:defer_statement = StmtId(Session->:s, bool:in_list) {
     given.unused = true;
     given.ty = raw pointer_to(s, raw plain(T_VOID));
     DOp:op = DOp{
-        kind: DOpKind.Function, q: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: s.pdecls.count, count: 1i64, names_only: false, at_least: false, starred: false,
+        kind: DOpKind.Function, q: 0i64, calls: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: s.pdecls.count, count: 1i64, names_only: false, at_least: false, starred: false,
         sizes: 0i64, size_count: 0i64, kept: 0i64, kept_count: 0i64, made: 0i64, made_count: 0i64, loc: loc };
     drop list_push(@s.pdecls, raw add_decl(s, given));
     drop list_push(@s.params, given.ty);
@@ -717,7 +717,7 @@ pub func:region_function = NIL(Session->:s, int64:region) {
     drop advance(s);
     int64:decls = s.decls.count;
     DOp:op = DOp{
-        kind: DOpKind.Function, q: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: s.pdecls.count, count: 0i64, names_only: false, at_least: false, starred: false,
+        kind: DOpKind.Function, q: 0i64, calls: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: s.pdecls.count, count: 0i64, names_only: false, at_least: false, starred: false,
         sizes: 0i64, size_count: 0i64, kept: 0i64, kept_count: 0i64, made: 0i64, made_count: 0i64, loc: loc };
     int64:of = s.fun.i;
     while (s.decls[of].region != 0i64) unbounded { of = s.decls[of].home; }         // each is in one more
@@ -1081,6 +1081,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     s.decls[f.i].copy_only = p.is_inline && p.storage == Storage.Extern;
     s.decls[f.i].defined = true;
     s.decls[f.i].loc = v.loc;
+    if (s.decls[f.i].inline_always && s.decls[f.i].linkage == Linkage.Internal && s.decls[f.i].link_name.i == v.name.i) { drop leave_name(s, v.name); }
     s.decls[f.i].written = v.written;
     s.decls[f.i].old_style = open;
     s.decls[f.i].named = is (open || op.proto == Proto.Open) : op.count + 1i64 : 0i64;
