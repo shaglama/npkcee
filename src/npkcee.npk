@@ -95,6 +95,7 @@ struct:Work = {
     bool:no_libraries;
     bool:openmp;
     bool:openacc;
+    bool:splits;                // -fsplit-stack
     bool:no_start;
     string:output;
     string:level;                   // 0, 1, 2, 3, s or z
@@ -678,6 +679,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("-nodefaultlibs") || raw a.eq("-nolibc")) { w.no_libraries = true; }
         else if (raw a.eq("-nostartfiles")) { w.no_start = true; }
         else if (raw a.eq("-fopenmp")) { drop list_push(@w.core, "-fopenmp"); drop list_push(@w.core, "-D_REENTRANT"); w.openmp = true; }
+        else if (raw a.eq("-fsplit-stack") || raw a.eq("-fno-split-stack")) { drop list_push(@w.core, a + ""); w.splits = raw a.eq("-fsplit-stack"); }
         else if (raw a.eq("-fopenacc")) { drop list_push(@w.core, "-fopenacc"); drop list_push(@w.core, "-D_REENTRANT"); w.openacc = true; }
         else if (raw a.eq("-fno-openacc")) { drop list_push(@w.core, "-fno-openacc"); w.openacc = false; }
         else if (raw a.eq("-fno-openmp")) { drop list_push(@w.core, "-fno-openmp"); w.openmp = false; }
@@ -1681,6 +1683,7 @@ func:link = NIL(Work->:w, List<string>->:made) {
     }
     // GCC's library runs the threads and tasks of OpenMP.
     if ((w.openmp || w.openacc) && !w.only_joined && !w.no_libraries) { drop list_push(@words, "-lgomp"); drop list_push(@words, "-lpthread"); }
+    if (w.splits && !w.only_joined) { drop list_push(@words, "--wrap=pthread_create"); }            // libgcc's has the new thread's stack grow as well
     if (!w.no_libraries) {
         string[7]:group = [ "--start-group", "-lgcc", "-lgcc_eh", "-lc", "--end-group", "", "" ];
         string[7]:plain = [ "-lgcc", "--as-needed", "-lgcc_s", "--no-as-needed", "-lc", "-lgcc", "" ];
@@ -1952,7 +1955,7 @@ func:all_of_it = NIL(Work->:w) {
 
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
-        stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, openmp: false, openacc: false, no_start: false,
+        stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, openmp: false, openacc: false, splits: false, no_start: false,
         output: "", level: "0", intel: false, keep: "", counted: false, for_linker: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, graph: "", graph_to: "", prefix: "", traditional: false, stack_usage: false, limits: raw no_limits(), measures: false, functions_apart: false, data_apart: false, records: false, asked: "", frame_sizes: false, zeros_written: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", low: false, musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };

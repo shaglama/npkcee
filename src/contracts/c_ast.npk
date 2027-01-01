@@ -325,6 +325,7 @@ pub fixed int64:HINT_NO_INIT = 65536i64;        // of a variable, `noinit` and `
 pub fixed int64:HINT_PERSISTENT = 131072i64;
 pub fixed int64:HINT_SAVES_NONE = 524288i64;    // `no_callee_saved_registers`: whoever calls it keeps what it needs
 pub fixed int64:HINT_CF = 1048576i64;           // `cf_check`: code can come here from anywhere, which -mmanual-endbr leaves to the program to say
+pub fixed int64:HINT_ONE_STACK = 2097152i64;    // `no_split_stack`
 pub fixed int64:HINT_DEVICE = 262144i64;        // OpenMP's `declare target`: another device has it as well, and a region doesn't get a copy
 
 #[derive(Copy)]
