@@ -735,3 +735,10 @@ The documents in [research/](../research) are the plan as it was written, and st
     - `c ? 4 : 5` with two constants has no jump, as in Clang's optimized code. It does when each way is counted (`--coverage`, `-fcondition-coverage`).
     - `p - q` is a shift where an item's size is a power of two. Otherwise it's known to leave nothing over.
 254. **Pointers stay in what they point into.** C says that `p + n` can't leave its array, and LLVM is now told so, as by Clang: `p + n >= p` is true for an `n` that isn't negative, and loops over arrays are measured better. Also as with GCC and Clang, `-fwrapv` has no say in it, and `-fwrapv-pointer` and `-fno-strict-overflow` take the promise back. `tests/steps.py` has random programs whose pointers move by every type of number, and 628 comparisons of pointers that must be settled where Clang's are, and no others.
+255. **Warnings that Emacs got from npkcee alone.** In its 251 files they come in the same places as GCC's now, but for two that GCC leaves out by accident.
+    - `-Wtrailing-whitespace` and `-Wleading-whitespace` heed `#pragma GCC diagnostic`. They were told when a file was opened, and now as its lines are read.
+    - `-Wmaybe-uninitialized` sees that `if (first) { x = f(); first = 0; }` in a loop gives `x` its value the first time round, where it's known what `first` starts with.
+    - `-Wduplicated-cond` is quiet about conditions that come to the same always, as the macros for what a system doesn't have do, and `-Wlogical-op` where one side alone is always true.
+    - `+RED` is a number and not one of an enum, which is how a program tells `-Wenum-compare` that it means to compare two kinds.
+    - `-Wsuggest-attribute=noreturn` is about functions that other files call, and not `static` or `inline` ones.
+256. **Options that only begin like one that there is**, such as `-ftree-nothing`, are refused. A configure script that tried `-fno-keep-inline-dllexport`, which GCC has for Windows, took it for a good one.

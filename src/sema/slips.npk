@@ -165,6 +165,8 @@ pub func:doubt_reaches = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) n
     int128:reaches = is (first_low) : p.high : q.high;
     int128:goes_on = is (first_low) : q.low : p.low;
     int128:high = is (p.high > q.high) : p.high : q.high;
+    // One of them alone is so for each number, as `0 <= u` in a macro that also takes signed ones: -Wtype-limits is about that.
+    if (p.low <= raw lowest_of(s, ty) && p.high >= raw highest_of(s, ty) || q.low <= raw lowest_of(s, ty) && q.high >= raw highest_of(s, ty)) { pass NIL; }
     if (low > raw lowest_of(s, ty) || high < raw highest_of(s, ty) || goes_on > reaches + 1i128) { pass NIL; }
     pass raw warn_as(s, loc, " logical-op ", TYP + 322i64, "every number is one or the other, so this is always true");
 };

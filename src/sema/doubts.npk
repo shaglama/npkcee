@@ -78,6 +78,19 @@ pub func:same_expression = bool(Session->:s, ExprId:a, ExprId:b) never fails {
     }
 };
 
+// Does this come to the same always? A constant does, and `x - x` or `x & 0`, which a macro may come to where there's nothing to ask.
+pub func:comes_to_one = bool(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    pick (x.op) {
+        (EOp.Sub, EOp.BitXor, EOp.Ne, EOp.Eq, EOp.Lt, EOp.Gt, EOp.Le, EOp.Ge) {
+            pass raw same_expression(s, x.a, x.b) && !(raw is_float(s, raw type_of(s, x.a))) || raw comes_to_one(s, x.a) && raw comes_to_one(s, x.b);
+        },
+        (EOp.BitAnd, EOp.Mul) { pass raw is_int(s, x.a) && s.exprs[x.a.i].v == 0u128 || raw is_int(s, x.b) && s.exprs[x.b.i].v == 0u128; },
+        (EOp.Cast, EOp.LogNot, EOp.Neg, EOp.BitNot) { pass raw comes_to_one(s, x.a); },
+        (*) { pass raw is_constant(s, e); }
+    }
+};
+
 // How many bits a number without a sign takes: a known one those that it has.
 func:width_of = int64(Session->:s, ExprId:e) never fails {
     int64:n = raw bits_of(s, raw type_of(s, e));

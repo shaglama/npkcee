@@ -99,6 +99,7 @@ pub func:leave_file = NIL(Session->:s) never fails {
         drop err(s, c.loc, PP + 2i64, "there's no #endif for this");
     }
     if (s.now.guard == Fence.Closed) { s.files[s.now.file.i].guard = s.now.guard_name; drop doubt_guard(s, s.now.file, s.now.guard_name); }
+    drop tell_signs(s);
     bool:unseen = s.files[s.now.file.i].unseen;
     if (s.outer.count > 0i64) { s.now = raw list_pop(@s.outer); if (!unseen) { drop note_passage(s, 2i64); } }
     pass NIL;
@@ -933,7 +934,7 @@ pub func:next_from_file = Token(Session->:s) never fails {
         Token:t = raw lex(s);
         if (s.in_directive) { pass t; }
         if (t.kind == Tok.Eof) {
-            if (s.collecting > 0i64 || s.outer.count == 0i64 && s.conds.count == 0i64) { pass t; }
+            if (s.collecting > 0i64 || s.outer.count == 0i64 && s.conds.count == 0i64) { if (s.outer.count == 0i64) { drop tell_signs(s); } pass t; }
             bool:last = s.outer.count == 0i64;
             drop leave_file(s);
             if (last || s.outer.count == s.alone) { pass t; }

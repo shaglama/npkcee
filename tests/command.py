@@ -1835,6 +1835,9 @@ check("a comparison is made once", not [w for w in made("int f(int a, long b) { 
 CHOICE = "int f(int c) { return c ? 4 : 5; }\n"
 for words, jumps in ([], False), (["--coverage"], True), (["-fprofile-arcs"], True):
     check("a choice of two numbers " + " ".join(words), any(w.startswith("j") and w != "jmp" for w in made(CHOICE, "-O0", *words)) == jumps, str(made(CHOICE, "-O0", *words)))
+# An option that only begins like one that there is. GCC has the first one for Windows alone.
+for o in "-fno-keep-inline-dllexport", "-ftree-nothing", "-fsched-nothing", "-finline-nothing", "-fipa-nothing", "-funroll-nothing", "-falign-nothing=8":
+    check("no such option " + o, "DRV-001" in typed("int a;\n", NPKCEE, o, "-x", "c", "-c", "-", "-o", "/dev/null")[2])
 # Two pointers into one array are a whole number of items apart.
 for o, n in ("-O0", 2), ("-O2", 2), ("-O2", 3):
     apart = made("struct s { long a[%d]; }; long f(struct s *p, struct s *q) { return p - q; }\n" % n, o)
