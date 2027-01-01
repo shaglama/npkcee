@@ -59,7 +59,7 @@ pub func:m_bytes = int64(int64:m) pure never fails {
 pub func:all_bits = int64(int64:m) pure never fails {
     int64:lanes = is (m > M_LANE) : raw lanes_m(m) : 1i64;
     int64:e = is (m > M_LANE) : raw elem_m(m) : m;
-    pass lanes * (is (e == M_I1) : 1i64 : raw m_bytes(e) * 8i64);
+    pass lanes * (is (e == M_I1) : 1i64 : (is (e == M_F80) : 80i64 : raw m_bytes(e) * 8i64));
 };
 
 // --- steps ----------------------------------------------------------------------------------------

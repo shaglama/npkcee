@@ -19,6 +19,10 @@ struct:Wanted = {
     bool:fine;
     bool:limited;
     uint64:most;
+    uint64:skips;               // gnu::offset, and Clang's: so many bytes are left out first
+    bool:coded;                 // gnu::base64: the bytes are in the line itself, and by now at `at` in the session's text
+    int64:at;
+    int64:len;
     // The tokens of prefix(), suffix() and if_empty(), in the session's `out`.
     int64:prefix; int64:prefix_count;
     int64:suffix; int64:suffix_count;
@@ -40,14 +44,71 @@ func:in_brackets = int64(Session->:s) never fails {
     pass -1i64;
 };
 
+// A parameter with two names, such as gnu::offset: the letter of the second one if npkcee has it. `vendor` is its first, and what's read comes back in `shown`.
+func:of_vendor = uint8(Session->:s, Token:vendor, string->:shown) never fails {
+    Token:t = raw next_plain(s);
+    if (t.kind != Tok.ColonColon) { drop put_back(s, t); pass 0u8; }
+    Token:name = raw next_plain(s);
+    if (name.kind != Tok.Ident) { drop put_back(s, name); pass 0u8; }
+    string:who = raw spelling(s, vendor) + "";
+    string:what = raw spelling(s, name) + "";
+    <-shown = who + "::" + what;
+    bool:gnu = raw who.eq("gnu") || raw who.eq("__gnu__");
+    bool:clang = raw who.eq("clang") || raw who.eq("__clang__") || raw who.eq("_Clang");
+    if ((gnu || clang) && (raw what.eq("offset") || raw what.eq("__offset__"))) { pass 111u8; }
+    if (gnu && (raw what.eq("base64") || raw what.eq("__base64__"))) { pass 98u8; }
+    pass 0u8;
+};
+
+// What a letter of base64 stands for, or -1.
+func:six_bits = int64(uint8:c) pure never fails {
+    if (c >= 65u8 && c <= 90u8) { pass (c => int64) - 65i64; }
+    if (c >= 97u8 && c <= 122u8) { pass (c => int64) - 71i64; }
+    if (c >= 48u8 && c <= 57u8) { pass (c => int64) + 4i64; }
+    pass is (c == 43u8) : 62i64 : (is (c == 47u8) : 63i64 : -1i64);
+};
+
+// gnu::base64("SGVsbG8="), which is how GCC's -E passes on the bytes of an #embed. They go to the end of the session's text. False when that's no base64.
+func:decoded = bool(Session->:s, Wanted->:w) never fails {
+    w.coded = true;
+    w.at = s.text.count;
+    int64:bits = 0i64;
+    int64:have = 0i64;
+    int64:letters = 0i64;
+    int64:ends = 0i64;                          // the `=`s, which make the last four letters full
+    Token:t = raw next_plain(s);
+    while (t.kind == Tok.Str) unbounded {       // the line has an end
+        string:one = raw text_of(s, t.at + 1i64, t.len - 2i64);
+        for (int64:i in 0i64...one.len) {
+            letters += 1i64;
+            if (one.ptr[i] == 61u8) { ends += 1i64; continue; }
+            int64:six = raw six_bits(one.ptr[i]);
+            if (six < 0i64 || ends > 0i64) { pass false; }
+            bits = (bits << 6i64 | six) & 65535i64;
+            have += 6i64;
+            if (have >= 8i64) { have -= 8i64; drop list_push(@s.text, ((bits >> have) & 255i64) =>! uint8); }
+        }
+        t = raw next_plain(s);
+    }
+    w.len = s.text.count - w.at;
+    pass t.kind == Tok.RParen && letters > 0i64 && letters % 4i64 == 0i64 && ends <= 2i64;
+};
+
 // The parameters after the file's name, up to `last`.
 func:parameters = Wanted(Session->:s, Tok:last) never fails {
-    Wanted:w = Wanted{ fine: true, limited: false, most: 0u64, prefix: 0i64, prefix_count: 0i64, suffix: 0i64, suffix_count: 0i64, empty: 0i64, empty_count: 0i64 };
+    Wanted:w = Wanted{ fine: true, limited: false, most: 0u64, skips: 0u64, coded: false, at: 0i64, len: 0i64, prefix: 0i64, prefix_count: 0i64, suffix: 0i64, suffix_count: 0i64, empty: 0i64, empty_count: 0i64 };
+    int64:had = 0i64;                           // a bit for each that has been there
     while (true) unbounded {                    // to the end of the line at most
         Token:t = raw next_plain(s);
-        if (t.kind == last) { pass w; }
+        if (t.kind == last) {
+            if (w.coded && (had & 3i64) != 0i64) { drop err(s, t.loc, PP + 60i64, "gnu::base64 has all of the bytes, so there can't be a limit or an offset beside it"); w.fine = false; }
+            pass w;
+        }
         Word:which = is (t.kind == Tok.Ident) : s.syms[t.sym.i].word : Word.Plain;
         bool:known = which == Word.LimitWord || which == Word.Prefix || which == Word.Suffix || which == Word.IfEmpty;
+        string:name = raw spelling(s, t) + "";
+        uint8:own = is (!known && t.kind == Tok.Ident) : raw of_vendor(s, t, @name) : 0u8;
+        known = known || own != 0u8;
         if (!known && last == Tok.RParen) {
             // __has_embed says no to one that nobody knows, such as `x::y(z)`.
             int64:deep = 1i64;
@@ -61,13 +122,21 @@ func:parameters = Wanted(Session->:s, Tok:last) never fails {
             pass w;
         }
         if (!known || (raw next_plain(s)).kind != Tok.LParen) {
-            drop err(s, t.loc, PP + 60i64, `"&{raw spelling(s, t)}" isn't a parameter of #embed that npkcee knows`);
+            drop err(s, t.loc, PP + 60i64, `"&{name}" isn't a parameter of #embed that npkcee knows`);
             w.fine = false;
             pass w;
         }
-        if (which == Word.LimitWord) {
+        int64:bit = is (own == 98u8) : 4i64 : (is (own != 0u8) : 2i64 : (is (which == Word.LimitWord) : 1i64 : (is (which == Word.Prefix) : 8i64 : (is (which == Word.Suffix) : 16i64 : 32i64))));
+        if ((had & bit) != 0i64) { drop err(s, t.loc, PP + 60i64, `"&{name}" can only be here once`); w.fine = false; pass w; }
+        had = had | bit;
+        if (own == 98u8) {
+            if (!(raw decoded(s, @w))) { drop err(s, t.loc, PP + 60i64, "this needs a string in base64: letters, digits, + and /, four for each three bytes, with = at the end"); w.fine = false; pass w; }
+            continue;
+        }
+        if (which == Word.LimitWord || own != 0u8) {
             uint64?:n = raw bracketed_number(s);
             if (n == NIL) { w.fine = false; pass w; }
+            if (own != 0u8) { w.skips = n ?? 0u64; continue; }
             w.limited = true;
             w.most = n ?? 0u64;
             continue;
@@ -90,21 +159,23 @@ pub func:embed = Token(Session->:s, Token:hash) never fails {
     if (!h.fine) { drop err(s, hash.loc, PP + 62i64, "#embed needs a \"file\" or a <file>"); drop finish_embed(s); pass none; }
     Wanted:w = raw parameters(s, Tok.Newline);
     if (!w.fine) { drop finish_embed(s); drop list_truncate(@s.out, out); pass none; }
-    FoundFile:f = raw find_embed(s, h.name, h.quoted);
-    if (!f.found) {
+    if (w.coded && !(raw h.name.eq("."))) { drop err(s, hash.loc, PP + 60i64, "gnu::base64 has the bytes itself, so the file's name has to be \".\""); drop list_truncate(@s.out, out); pass none; }
+    FoundFile:f = is (w.coded) : raw not_found() : raw find_embed(s, h.name, h.quoted);
+    if (!f.found && !w.coded) {
         if (raw can_miss(s, h)) { pass none; }
         drop unreadable(s, hash.loc, PP + 5i64, `there's no file "&{h.name}" &{is (h.quoted) : "beside this one or " : ""}in the folders that --embed-dir= names`);
         pass none;
     }
-    drop list_push(@s.embedded, Embedded{ path: raw intern(s, f.path), before: s.files.count });
-    int64:len = f.content.len;
+    if (!w.coded) { drop list_push(@s.embedded, Embedded{ path: raw intern(s, f.path), before: s.files.count }); }
+    int64:from = is (w.skips < (f.content.len =>! uint64)) : w.skips =>! int64 : f.content.len;
+    int64:len = is (w.coded) : w.len : f.content.len - from;
     if (w.limited && w.most < (len =>! uint64)) { len = w.most =>! int64; }
     if (s.text.count + len > MAX_TEXT) { drop unreadable(s, hash.loc, SRC + 1i64, "this is more source text than npkcee can hold: 1 GiB"); pass none; }
     int64:first = s.pool.count;
     if (len == 0i64) { for (int64:i in w.empty...w.empty + w.empty_count) { drop list_push(@s.pool, s.out[i]); } }
     else {
-        int64:at = s.text.count;
-        for (int64:i in 0i64...len) { drop list_push(@s.text, f.content.ptr[i]); }
+        int64:at = is (w.coded) : w.at : s.text.count;
+        if (!w.coded) { for (int64:i in from...from + len) { drop list_push(@s.text, f.content.ptr[i]); } }
         drop list_push(@s.blobs, Blob{ at: at, len: len });
         for (int64:i in w.prefix...w.prefix + w.prefix_count) { drop list_push(@s.pool, s.out[i]); }
         drop list_push(@s.pool, Token{ kind: Tok.Blob, flags: AFTER_WS, sym: NO_SYM, at: s.blobs.count - 1i64, len: 0i64, loc: hash.loc });
@@ -130,7 +201,8 @@ pub func:look_for_embed = int64(Session->:s, string:name, bool:quoted) never fai
     Wanted:w = raw parameters(s, Tok.RParen);
     drop list_truncate(@s.out, out);
     if (!w.fine) { pass 0i64; }
+    if (w.coded) { pass is (!(raw name.eq("."))) : 0i64 : (is (w.len == 0i64) : 2i64 : 1i64); }
     FoundFile:f = raw find_embed(s, name, quoted);
     if (!f.found) { pass 0i64; }
-    pass is (f.content.len == 0i64 || w.limited && w.most == 0u64) : 2i64 : 1i64;
+    pass is (w.skips >= (f.content.len =>! uint64) || w.limited && w.most == 0u64) : 2i64 : 1i64;
 };

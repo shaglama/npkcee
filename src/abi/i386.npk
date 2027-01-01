@@ -89,14 +89,21 @@ pub func:how_32 = How(Session->:s, QT:ty, bool:returned, int64:given) never fail
         if (!returned && !cplx && raw registers_of(calls) > 0i64 && !(raw is_filled_by_float(s, ty)) && !(raw is_float(s, ty))) { h.whole = (size + 3i64) / 4i64; h.only_counts = calls < CALLS_REGPARM; }
         pass h;
     }
-    if (raw kind_of(s, ty) == TKind.Dec64 && returned) { h.t1 = M_I64; pass h; }
-    if (raw kind_of(s, ty) == TKind.Dec32 && returned) { h.t1 = M_I32; pass h; }
+    TKind:k = raw kind_of(s, ty);
+    if (returned && s.opt.whole_back) {
+        // The 10 bytes of this one are in eax, edx and cx, and it never goes in SSE's registers.
+        if (k == TKind.LDouble) { h.t1 = 80i64; pass h; }
+        if (k == TKind.Float && given < CALLS_SSE) { h.t1 = M_I32; pass h; }
+        if (k == TKind.Double && given < CALLS_SSE) { h.t1 = M_I64; pass h; }
+    }
+    if (k == TKind.Dec64 && returned) { h.t1 = M_I64; pass h; }
+    if (k == TKind.Dec32 && returned) { h.t1 = M_I32; pass h; }
     if (m == M_PTR || raw is_int_m(m)) {
         if (m < 32i64) { h.ext = is (raw is_unsigned(s, ty)) : 1i64 : 2i64; }
         h.whole = is (size > 4i64) : 2i64 : 1i64;
         h.only_counts = size > 4i64 && calls < CALLS_REGPARM;
     }
-    if ((raw kind_of(s, ty) == TKind.Float || raw kind_of(s, ty) == TKind.Double) && given >= CALLS_SSE) { h.given = !returned; h.ext = is (returned) : 3i64 : 0i64; }
+    if ((k == TKind.Float || k == TKind.Double) && given >= CALLS_SSE) { h.given = !returned; h.ext = is (returned) : 3i64 : 0i64; }
     pass h;
 };
 

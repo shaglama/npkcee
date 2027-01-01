@@ -7,4 +7,9 @@ int one = {
 };
 #embed "c23.c" suffix([1        //~ error PP-061
 #embed "c23.c" limit(-1)        //~ error PP-063
+#embed "c23.c" gnu::offset(-1)  //~ error PP-063
+#embed "c23.c" gnu::offset(1) __gnu__::offset(2) //~ error PP-060
+#embed "c23.c" gnu::nosuch(1)   //~ error PP-060
+#embed "." gnu::base64("SGV#")  //~ error PP-060
+#embed "c23.c" gnu::base64("SGVs") //~ error PP-060
 [[123]] int oddly;             //~ error SYN-003

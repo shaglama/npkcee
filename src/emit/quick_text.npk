@@ -6,6 +6,7 @@ mod:quick_text;
 use "../contracts/cir.npk".*;
 use "../contracts/session.npk".*;
 use "./function_text.npk".*;
+use "../lower/kinds.npk".alias_word;
 
 pub func:put_number = NIL(Session->:s, uint64:n) never fails {
     uint64:p = 1u64;
@@ -68,6 +69,7 @@ pub func:quick_step = bool(Session->:s, int64:n, Ins:x) never fails {
             drop put_typed(s, x.a);
             drop put_code(s, ", align ");
             drop put_count(s, x.n);
+            if (x.count > 0i64) { drop put_code(s, raw alias_word(x.count)); }
         },
         (IOp.Store) {
             drop put_code(s, is (x.is_volatile) : "  store volatile " : "  store ");
@@ -76,6 +78,7 @@ pub func:quick_step = bool(Session->:s, int64:n, Ins:x) never fails {
             drop put_typed(s, x.a);
             drop put_code(s, ", align ");
             drop put_count(s, x.n);
+            if (x.count > 0i64) { drop put_code(s, raw alias_word(x.count)); }
         },
         (IOp.Add, IOp.Sub, IOp.Mul, IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr) {
             drop put_result(s, n, raw two_name(x.op));

@@ -26,6 +26,20 @@ static int nothing[] = { 4
 static char two[2][20] = {
 #embed F limit(35)
 };
+// GCC's own words: where to begin, and the bytes themselves, which is how its -E writes a long file.
+static unsigned char later[] = {
+#embed F gnu::offset(5) limit(3)
+}, late[] = {
+#embed F __gnu__::__offset__(1 + 2) __limit__(4) prefix(7,) suffix(, 8)
+}, past[] = { 1
+#embed F gnu::offset(1000000) if_empty(, 5)
+};
+static char given[] = {
+#embed "." __gnu__::__base64__("SGVsbG8gd29ybGQ=") suffix(, 0)
+};
+#if __has_embed(F gnu::offset(5)) != __STDC_EMBED_FOUND__ || __has_embed(F gnu::offset(1000000)) != __STDC_EMBED_EMPTY__ || __has_embed(F gnu::other(5)) != __STDC_EMBED_NOT_FOUND__
+#error __has_embed
+#endif
 static int sum(int a, int b, int c) { return a * 10000 + b * 100 + c; }
 int main(void) {
     unsigned char here[] = {
@@ -44,6 +58,7 @@ int main(void) {
     ),
 #embed F limit(1)
     );
+    printf("%zu %d %d; %zu %d %d %d %d; %zu %d; %s\n", sizeof later, later[0] == all[5], later[2] == all[7], sizeof late, late[0], late[1] == all[3], late[4] == all[6], late[5], sizeof past, past[1], given);
     printf("%zu %zu %d\n", sizeof nothing, sizeof only, only[0]);
     return 0;
 }

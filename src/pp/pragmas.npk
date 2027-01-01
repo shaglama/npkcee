@@ -462,6 +462,7 @@ func:optimize_pragma = NIL(Session->:s, Loc:loc) never fails {
             string:one = (string_slice(all, from, i) ?| "") + "";
             from = i + 1i64;
             if (one.len > 1i64 && one.ptr[0i64] == 45u8) { one = (string_slice(one, 1i64, one.len) ?| "") + ""; }
+            if (raw one.eq("no-strict-aliasing") || raw one.eq("fno-strict-aliasing")) { s.any_kind = true; }
             if (one.len > 0i64 && one.ptr[0i64] == 79u8) { one = "0" + (string_slice(one, 1i64, one.len) ?| ""); }               // O2, and O alone
             else if (one.len == 0i64 || one.ptr[0i64] < 48u8 || one.ptr[0i64] > 57u8) { continue; }
             uint8:last = one.ptr[one.len - 1i64];

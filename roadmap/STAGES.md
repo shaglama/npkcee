@@ -16,10 +16,11 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 1. Planted faults: mistakes put into npkcee on purpose, to see that the tests notice. In the second round of 111 they noticed 59 of the 107 that built. Tests for what got past them found seven mistakes of npkcee's own, all corrected: in `#embed`, the types of an enum's constants, `typeof_unqual` of arrays, the spaces that `#` shows, transparent unions, `goto` in a `({ })` with cleanups, and `__float128`. In the third round of 130, with those tests, they noticed 94 of the 123 that built (76 %), and in the fourth, other ones again, 92 of 124 (74 %). Tests for the rest that can matter are in `tests/run/small_things.c`, `tests/precedence.py`, `tests/type_texts.py`, `tests/long.py`, `tests/run/round_four.c`, `tests/run/letters.c` and `tests/command.py`.
 2. Proofs with Z3: the operators, bit-fields and conversions of constants are done. Not yet: adding, multiplying and dividing constants, and the calling rules.
 3. More random programs: 10,000 of npkcee's own have been compared, and 1,400 of Csmith's.
+4. `-fstrict-aliasing` from `-O2` on without being asked, as in GCC and Clang? It makes loops over arrays in structs quicker, and programs that break C's rule about it do something else then, without a word. Now it's only there for those who ask.
 
 ## Open
 
-What's known to be missing, on 31 December 2026. npkcee gives an error for what it doesn't have, but for the ones marked *quiet*.
+What's known to be missing, on 1 January 2027. npkcee gives an error for what it doesn't have, but for the ones marked *quiet*.
 
 | What | State |
 |---|---|
@@ -35,7 +36,7 @@ What's known to be missing, on 31 December 2026. npkcee gives an error for what 
 | OpenMP | there, with what GCC 15 has of 5.1, 5.2 and 6.0. Not yet, and not in GCC either: `interchange`, `begin declare variant`, and tiles of loops of which an inner one isn't as long every time |
 | OpenACC | there, for the processor that the program runs on. Not yet: a vector of `long double`, which one of GCC's tests has |
 | `-m32` and `-m16` | there. A `__float128`, `_Decimal128` or vector on the stack of a `stdcall` function is refused, since LLVM miscounts there |
-| What's refused with a message: `-fsplit-stack`, `-fgnu-tm`, `-fharden-control-flow-redundancy`, `-fstrub=`, `-gctf`, `-mx32` | not there. LLVM can split the stack, but not of a function with `...` |
+| What's refused with a message: `-fgnu-tm`, `-fharden-control-flow-redundancy`, `-fstrub=`, `-gctf`, `-gbtf`, `-fstack-limit-register=`, `-mrecord-mcount`, `-mx32` and a few more | not there, mostly since LLVM has no words for them |
 | GCC's `__builtin_apply`, `__builtin_apply_args` and `__builtin_return` | not there |
 | The tests in `tests/*_known.txt` | each has its reason beside it |
 

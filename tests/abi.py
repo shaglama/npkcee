@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Do functions compiled by npkcee and by Clang understand each other?
 
-    tests/abi.py [COUNT] [SEED] [-j N] [--other gcc] [--ms] [--m32]
+    tests/abi.py [COUNT] [SEED] [-j N] [--other gcc] [--ms] [--m32] [--no-387]
 
 Makes COUNT random functions (10,000 if not said), 50 to a program: with records of
 every shape, bit-fields, packed and aligned ones, long doubles and __int128s, some of
@@ -11,7 +11,8 @@ functions and one that calls them, and every value that crosses is printed on bo
 It's built four ways, with npkcee and the other compiler on either side, and all four
 have to print the same. The sizes and offsets that each half sees are printed too. With --ms
 most of the functions are called as Windows' are, with the attribute `ms_abi`, and with --m32
-as on the i386, some of them with an attribute that has arguments in registers.
+as on the i386, some of them with an attribute that has arguments in registers. --no-387 is beside that one:
+floating-point numbers come back in whole registers, as -mno-fp-ret-in-387 asks for.
 """
 import argparse, concurrent.futures, os, random, shutil, subprocess, sys, tempfile
 
@@ -41,6 +42,9 @@ SCALARS += list(OTHERS)
 DECIMAL = {"float": "dec32", "double": "dec64", "quad": "dec128", "long double": "dec128"}
 WEIGHTS += [3, 2, 4, 2, 2]
 M32 = "--m32" in sys.argv
+# With it GCC looks for what libgcc's functions give back in the wrong place, so there's nothing here that needs one.
+NO_387 = "--no-387" in sys.argv
+NEED_LIBGCC = {"half": "float", "quad": "double", "chalf": "_Complex float"}
 WAYS = ["stdcall", "fastcall", "thiscall", "cdecl", "regparm(0)", "regparm(1)", "regparm(2)", "regparm(3)", "regparm(3)", "stdcall, regparm(2)", "cdecl, regparm(1)"]
 if M32:
     # There's no __int128. Vectors of 8 bytes and less go in MMX's registers with GCC, where neither npkcee nor Clang puts them, and not all of the others are there.
@@ -72,6 +76,7 @@ class Maker:
 
     def scalar(self):
         t = self.r.choices(SCALARS, WEIGHTS)[0]
+        if NO_387: return NEED_LIBGCC.get(t, t)
         # Clang has no decimal numbers.
         if self.gcc and not self.ms and t in DECIMAL and self.r.random() < 0.2:
             return DECIMAL[t]
@@ -278,6 +283,8 @@ class Maker:
         header, callee, caller = self.lines, [], []
         for f in range(PER_FILE):
             ret = None if r.random() < 0.1 else self.type(0.55)
+            # GCC's own functions lose one of these where they have to align the stack, as ecx says where it was.
+            if NO_387 and ret == "long double": ret = "double"
             # Without AVX, GCC returns the large vectors in memory and Clang in several registers. A vector of
             # one float is GCC's in memory and Clang's in a register: see scalar(). npkcee does as GCC, both times.
             if not self.gcc and isinstance(ret, str) and (ret == "v1df" or ret in VECTORS and SIZES[VECTORS[ret][0]] * VECTORS[ret][1] > (64 if self.avx == 2 else 32 if self.avx else 16)):
@@ -366,6 +373,7 @@ def check(seed, other, keep, avx, ms):
         level = [level, ["", "-mavx2", "-mavx512f"][avx]] if avx else [level]
         said = " ".join(level) + (" -m32" if M32 else "")
         if M32: level = [*level, *low.words(), "-msse2"]
+        if NO_387: level, said = [*level, "-mno-fp-ret-in-387"], said + " -mno-fp-ret-in-387"
         for who, command in (("npkcee", [NPKCEE, "-w", *level]), ("other", [other, "-w", "-std=gnu17", *plain, *level])):
             for half in "ab":
                 r = subprocess.run(command + ["-c", half + ".c", "-o", "%s-%s.o" % (who, half)], cwd=folder, capture_output=True, timeout=120)
@@ -405,6 +413,7 @@ def main():
     p.add_argument("-j", type=int, default=os.cpu_count())
     p.add_argument("--other", default="clang-20")
     p.add_argument("--m32", action="store_true", help="for the i386")
+    p.add_argument("--no-387", action="store_true", help="with -mno-fp-ret-in-387")
     p.add_argument("--avx", action="store_true", help="for processors with AVX2, where vectors of 32 bytes go in one register")
     p.add_argument("--avx512", action="store_true", help="and for those with AVX-512, where vectors of 64 bytes do too")
     p.add_argument("--ms", action="store_true", help="Windows' way to call functions")

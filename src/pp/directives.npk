@@ -115,7 +115,7 @@ error:NoFile;
 
 pub struct:FoundFile = { bool:found; string:content; string:path; int64:root; bool:system; };
 
-func:not_found = FoundFile() never fails { pass FoundFile{ found: false, content: "", path: "", root: -1i64, system: false }; };
+pub func:not_found = FoundFile() never fails { pass FoundFile{ found: false, content: "", path: "", root: -1i64, system: false }; };
 
 func:look_at = FoundFile(string:path, int64:root, bool:system) never fails {
     Result<string>:r = read_whole(path);

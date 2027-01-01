@@ -27,6 +27,7 @@ use "./built_in.npk".*;
 use "./checks.npk".*;
 use "./decimals.npk".*;
 use "./halves.npk".*;
+use "./kinds.npk".*;
 use "./libgcc.npk".*;
 use "./nested.npk".*;
 use "./orders.npk".*;
@@ -42,6 +43,7 @@ pub struct:Place = {
     int64:width;        // a bit-field's, or 0
     int64:bit;
     int64:cell;         // the bits that are read and written with it in one go, or 0 where that doesn't matter
+    int64:kind;         // what LLVM is told that it is, or 0: see kinds.npk
 };
 
 // --- places -----------------------------------------------------------------------------------------
@@ -104,7 +106,7 @@ func:variable_place = Place(Session->:s, int64:n, QT:ty) never fails {
         at = raw variable_slot(s, n);
         if (raw is_variable(s, d.ty)) { at = raw load_m(s, M_PTR, at, 8i64, false); }
     }
-    pass Place{ at: at, ty: ty, align: align, width: 0i64, bit: 0i64, cell: 0i64 };
+    pass Place{ at: at, ty: ty, align: align, width: 0i64, bit: 0i64, cell: 0i64, kind: 0i64 };
 };
 
 func:height_of = int64(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].height; };
@@ -175,12 +177,13 @@ func:behind_row = ExprId(Session->:s, ExprId:e) never fails {
 pub func:place_of = Place(Session->:s, ExprId:e) never fails {
     Place:p = raw place_found(s, e);
     if ((s.exprs[e.i].ty.q & (Q_FS | Q_GS)) != 0i64) { p.at = raw in_segment(s, p.at, s.exprs[e.i].ty.q); }
+    p.kind = raw kind_of_place(s, e);
     pass p;
 };
 
 func:place_found = Place(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
-    Place:p = Place{ at: 0i64, ty: x.ty, align: raw align_of(s, x.ty), width: 0i64, bit: 0i64, cell: 0i64 };
+    Place:p = Place{ at: 0i64, ty: x.ty, align: raw align_of(s, x.ty), width: 0i64, bit: 0i64, cell: 0i64, kind: 0i64 };
     int64:how = s.cir.touch;
     s.cir.touch = 0i64;
     pick (x.op) {
@@ -239,7 +242,7 @@ func:thing = Place(Session->:s, ExprId:e) never fails {
     s.cir.touch = 0i64;
     int64:at = raw in_memory(s, raw value(s, e));
     QT:ty = s.exprs[e.i].ty;
-    pass Place{ at: at, ty: ty, align: raw align_of(s, ty), width: 0i64, bit: 0i64, cell: 0i64 };
+    pass Place{ at: at, ty: ty, align: raw align_of(s, ty), width: 0i64, bit: 0i64, cell: 0i64, kind: 0i64 };
 };
 
 // --- reading and writing ---------------------------------------------------------------------------------
@@ -328,6 +331,7 @@ pub func:read_place = int64(Session->:s, Place:p) never fails {
         pass raw fit_bits(s, raw load_m(s, m, copy, 16i64, false), p.ty);
     }
     int64:v = raw load_m(s, m, p.at, p.align, is_volatile);
+    s.cir.ins[v].count = p.kind;
     if (raw has_q(p.ty, Q_ATOMIC)) { drop atomic_order(s, p.ty); }
     if (raw number_kind(s, p.ty) == TKind.Bool && raw wants(s, SAN_BOOL)) { drop check_truth(s, v, p.ty); }
     pass raw fit_bits(s, v, p.ty);                 // other compilers leave anything in what a _BitInt doesn't use
@@ -410,6 +414,7 @@ func:write_there = int64(Session->:s, Place:p, int64:v) never fails {
         pass v;
     }
     drop store_m(s, p.at, v, p.align, is_volatile);
+    s.cir.ins[s.cir.ins.count - 1i64].count = p.kind;
     if (raw has_q(p.ty, Q_ATOMIC)) { drop atomic_order(s, p.ty); }
     pass v;
 };
@@ -1069,7 +1074,7 @@ pub func:fill_place = NIL(Session->:s, Place:p, int64:first) never fails {
         Expr:e = s.exprs[it.e.i];
         if (raw is_void(s, it.ty)) { discard(raw value(s, it.e)); continue; }
         Place:to = Place{
-            at: 0i64, ty: QT{ t: it.ty.t, q: (is (watched || raw has_q(it.ty, Q_VOLATILE)) : Q_VOLATILE : 0i64) | it.ty.q & Q_SWAPPED }, align: raw lowest_bit(p.align | it.offset | 1073741824i64), width: it.width, bit: it.bit, cell: 0i64 };
+            at: 0i64, ty: QT{ t: it.ty.t, q: (is (watched || raw has_q(it.ty, Q_VOLATILE)) : Q_VOLATILE : 0i64) | it.ty.q & Q_SWAPPED }, align: raw lowest_bit(p.align | it.offset | 1073741824i64), width: it.width, bit: it.bit, cell: 0i64, kind: 0i64 };
         if (e.op == EOp.Str) {
             int64:n = s.strs[e.n].len;
             if (raw is_complete(s, it.ty) && raw size_of(s, it.ty) < n) { n = raw size_of(s, it.ty); }

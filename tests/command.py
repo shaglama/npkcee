@@ -1835,6 +1835,30 @@ check("a comparison is made once", not [w for w in made("int f(int a, long b) { 
 CHOICE = "int f(int c) { return c ? 4 : 5; }\n"
 for words, jumps in ([], False), (["--coverage"], True), (["-fprofile-arcs"], True):
     check("a choice of two numbers " + " ".join(words), any(w.startswith("j") and w != "jmp" for w in made(CHOICE, "-O0", *words)) == jumps, str(made(CHOICE, "-O0", *words)))
+# The kernel's 32-bit vDSO is built with -mno-fp-ret-in-387, though no function there has such a number.
+for ty, whole in ("float", 1), ("double", 2):
+    for words, x87 in ([], True), (["-mno-fp-ret-in-387"], False), (["-mno-fp-ret-in-387", "-mfp-ret-in-387"], True):
+        code = made("%s f(%s *p) { return *p; }\n" % (ty, ty), "-O2", "-m32", *words)
+        check("%s comes back %s" % (ty, " ".join(words)), any(w.startswith("fld") for w in code) == x87 and (x87 or code.count("movl") == 1 + whole), str(code))
+for before in "", "__attribute__((sseregparm)) ":
+    code = made(before + "long double f(long double *p) { return *p; }\n", "-O2", "-m32", "-mno-fp-ret-in-387")
+    check("%slong double comes back in whole registers" % before, not any(w.startswith("f") for w in code) and len(code) == 5, str(code))
+# An inline function of a header, such as <stdlib.h>'s atoi, comes from a library where it isn't put in: it isn't this file's, nor hidden.
+ATOI = "int h(int); extern inline __attribute__((gnu_inline)) int g(int a) { return h(a) + 1; } int f(int *p) { return g(*p) + g(p[1]); }\n"
+for words in ["-m32", "-fPIE"], ["-m32", "-fPIC"], ["-fPIC", "-fvisibility=hidden"], ["-fPIC", "-fvisibility=protected"]:
+    out = typed(ATOI, NPKCEE, "-O1", "-fno-inline", *words, "-x", "c", "-S", "-", "-o", "-")[1]
+    check("a header's inline function " + " ".join(words), not re.search(r"\.(hidden|protected)\s+g\b", out) and ("-m32" not in words or "g@PLT" in out), out)
+check("a header's inline function -fno-plt", "GOTPCREL" in typed(ATOI, NPKCEE, "-O1", "-fno-inline", "-fPIC", "-fno-plt", "-x", "c", "-S", "-", "-o", "-")[1])
+# -fstrict-aliasing: writing a double changes no int and no pointer, so a loop over m->d reads `m` once. Without the option nobody counts on that.
+SCALE = "struct m { int n; double *d; }; void f(struct m *m, double k) { for (int i = 0; i < m->n; i++) m->d[i] *= k; }\n"
+for words, counts in ([], False), (["-fstrict-aliasing"], True), (["-fstrict-aliasing", "-fno-strict-aliasing"], False), (["-fno-strict-aliasing", "-fstrict-aliasing"], True):
+    check("aliasing " + " ".join(words), ("mulpd" in made(SCALE, "-O2", *words)) == counts)
+for before in '__attribute__((optimize("no-strict-aliasing"))) ', '#pragma GCC optimize("no-strict-aliasing")\n':
+    check("aliasing after " + before, "mulpd" not in made(before + SCALE if "#" in before else SCALE.replace("void f", before + "void f"), "-O2", "-fstrict-aliasing"))
+for text in ("union u { int i; float f; }; int f(union u *a, union u *b) { a->i = 1; b->f = 2; return a->i; }", "union u { int i[2]; float f[2]; }; int f(union u *a, union u *b, int j) { a->i[j] = 1; b->f[j] = 2; return a->i[j]; }",
+             "typedef int any __attribute__((may_alias)); int f(any *a, float *b) { *a = 1; *b = 2; return *a; }", "struct __attribute__((may_alias)) s { int i; }; int f(struct s *a, float *b) { a->i = 1; *b = 2; return a->i; }",
+             "int f(int *a, char *b) { *a = 1; *b = 2; return *a; }", "int f(int *a, unsigned *b) { *a = 1; *b = 2; return *a; }"):
+    check("what can be in the same place: " + text, "$1, %eax" not in typed(text, NPKCEE, "-O2", "-fstrict-aliasing", "-x", "c", "-S", "-", "-o", "-")[1])
 # An option that only begins like one that there is. GCC has the first one for Windows alone.
 for o in "-fno-keep-inline-dllexport", "-ftree-nothing", "-fsched-nothing", "-finline-nothing", "-fipa-nothing", "-funroll-nothing", "-falign-nothing=8":
     check("no such option " + o, "DRV-001" in typed("int a;\n", NPKCEE, o, "-x", "c", "-c", "-", "-o", "/dev/null")[2])
