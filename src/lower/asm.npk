@@ -332,8 +332,8 @@ func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:
     if (!reg && !w.tied && !w.memory) {
         if (raw is_int(s, o.e)) { room = room && (raw extended(s.exprs[o.e.i].v, 64i64, true) == s.exprs[o.e.i].v || raw extended(s.exprs[o.e.i].v, 64i64, false) == s.exprs[o.e.i].v); }
         if (!immediate || is_out) { drop err(s, loc, SYN + 91i64, `npkcee doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
-        else if (!s.opt.optimize && !(raw is_constant(s, o.e)) && !(raw fixed_value(s, o.e)).fine) { drop err(s, loc, SYN + 93i64, "this has to be a constant, and it isn't one that's known now"); }
-        else if (!room) { drop err(s, loc, SYN + 93i64, `this constant is outside of what "&{raw text_of(s, o.at, o.len)}" stands for`); }
+        else if (!s.opt.optimize && !(raw is_constant(s, o.e)) && !(raw fixed_value(s, o.e)).fine) { drop list_push(@s.misfits, Misfit{ block: s.cir.now, loc: loc, text: "this has to be a constant, and it isn't one that's known now" }); }
+        else if (!room) { drop list_push(@s.misfits, Misfit{ block: s.cir.now, loc: loc, text: `this constant is outside of what "&{raw text_of(s, o.at, o.len)}" stands for` }); }
         w.text = "i";
     }
     if (immediate && room && reg && raw is_constant(s, o.e)) { w.text = "i"; }

@@ -153,6 +153,13 @@ func:goes_with = bool(Session->:s, QT:want, QT:have) never fails {
     pass raw is_integer(s, have) && raw signless(raw number_kind(s, want)) == raw signless(raw number_kind(s, have));
 };
 
+// An `unsigned char` is passed as an int, and "%u" shows it as it is.
+func:was_unsigned = bool(Session->:s, ExprId:e, QT:want) never fails {
+    if (!(raw is_unsigned(s, want)) || s.exprs[e.i].op != EOp.Cast) { pass false; }
+    QT:from = raw type_of(s, s.exprs[e.i].a);
+    pass raw is_integer(s, from) && raw is_unsigned(s, from) && raw kind_of(s, from) != TKind.Bool && raw size_of(s, from) < raw size_of(s, want);
+};
+
 func:compare = NIL(Session->:s, Course->:r, ExprId:e, QT:want) never fails {
     if (e.i == 0i64 || raw is_bad_expr(s, e)) { pass NIL; }
     QT:have = raw unqual(raw type_of(s, e));
@@ -160,7 +167,7 @@ func:compare = NIL(Session->:s, Course->:r, ExprId:e, QT:want) never fails {
         bool:places = r.reads && raw is_pointer(s, want) && raw is_pointer(s, have);
         QT:p = is (places) : raw elem_of(s, want) : want;
         QT:q = is (places) : raw unqual(raw elem_of(s, have)) : have;
-        bool:differ = raw is_integer(s, p) && raw is_integer(s, q) && raw kind_of(s, p) != TKind.Char && raw is_unsigned(s, p) != raw is_unsigned(s, q) && !(raw is_int(s, e) && (s.exprs[e.i].v =>! int128) >= 0i128);
+        bool:differ = raw is_integer(s, p) && raw is_integer(s, q) && raw kind_of(s, p) != TKind.Char && raw is_unsigned(s, p) != raw is_unsigned(s, q) && !(raw was_unsigned(s, e, p));
         if (differ && raw is_asked(s, r.loc, SIGNS)) { drop warn_as(s, r.loc, SIGNS, TYP + 251i64, `"&{raw as_written(s, r)}" in this format is for a "&{raw type_text(s, want)}", and its argument is a "&{raw type_text(s, have)}"`); }
         if (r.reads && raw is_pointer(s, have) && raw has_q(raw elem_of(s, have), Q_CONST)) { drop say(s, r, 252i64, `"&{raw as_written(s, r)}" in this format writes to where its argument points, and that's const`); }
         pass NIL;

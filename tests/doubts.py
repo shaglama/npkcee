@@ -31,7 +31,7 @@ CONSTANTS = """0 1 2 -1 3 127 128 -128 -129 255 256 -256 32767 32768 65535 65536
 SAME = {"sometimes-uninitialized": "maybe-uninitialized", "conditional-uninitialized": "maybe-uninitialized", "constant-conversion": "overflow", "integer-overflow": "overflow", "literal-conversion": "overflow",
         "implicit-int-conversion": "conversion", "shorten-64-to-32": "conversion", "implicit-const-int-float-conversion": "conversion", "implicit-int-float-conversion": "conversion",
         "bitwise-op-parentheses": "parentheses", "logical-op-parentheses": "parentheses", "shift-op-parentheses": "parentheses", "unsequenced": "sequence-point", "division-by-zero": "div-by-zero",
-        "format-insufficient-args": "format", "format-invalid-specifier": "format", "format-extra-args": "format-extra-args", "uninitialized": "maybe-uninitialized"}
+        "format-insufficient-args": "format", "format-invalid-specifier": "format", "format-extra-args": "format-extra-args", "format-signedness": "format", "uninitialized": "maybe-uninitialized"}
 
 
 class Lines:
@@ -141,7 +141,13 @@ class Lines:
         return "switch (i) { " + " ".join(f"case {k}: {one()}" for k in range(r.randint(2, 4))) + r.choice([" default: ;", " default: break;", ""]) + " } out: return i;"
 
 
-KINDS = ["comparison", "value", "bare", "condition", "statement", "format", "flow", "cases"]
+    def signs(self):
+        r = self.r
+        places = [(r.choice(["", "", "h", "hh", "l", "ll", "z"]) + r.choice("dixXuo"), r.choice([*TYPES, "z", "e", "ff", "st.f3", "st.g3", "5", "-5", "5u", "7l", "EA", "FA", "i & 15", "uc + 1", "(int)uc", "(unsigned)i"])) for _ in range(r.randint(1, 3))]
+        return f"""printf("{' '.join('%' + f for f, _ in places)}", {', '.join(v for _, v in places)}); return 0;"""
+
+
+KINDS = ["comparison", "value", "bare", "condition", "statement", "format", "signs", "flow", "cases"]
 
 
 def said(words):
@@ -158,15 +164,16 @@ def one(kind, count, seed):
     r = random.Random(f"{kind} {seed}")
     lines = Lines(r)
     # What the functions return is of a type that anything goes into, but for what's asked about.
-    made = [f"{'int' if kind in ('flow', 'cases', 'format', 'statement') else 'long double'} q{i}(void) {{ {getattr(lines, kind)()} }}" for i in range(count)]
+    made = [f"{'int' if kind in ('flow', 'cases', 'format', 'signs', 'statement') else 'long double'} q{i}(void) {{ {getattr(lines, kind)()} }}" for i in range(count)]
     text = HEAD + "\n".join(made) + "\n"
     first = HEAD.count("\n") + 1
     with tempfile.TemporaryDirectory(prefix="npkcee-doubts-") as folder:
         path = folder + "/x.c"
         open(path, "w").write(text)
-        n = said([NPKCEE, *OPTIONS, "-ferror-limit=0", "-fsyntax-only", path])
-        g = said(["gcc", *OPTIONS, "-c", path, "-o", "/dev/null"])
-        c = said(["clang-20", *OPTIONS, "-Wno-unknown-warning-option", "-ferror-limit=0", "-fsyntax-only", path])
+        more = ["-Wformat-signedness"] if kind == "signs" else []
+        n = said([NPKCEE, *OPTIONS, *more, "-ferror-limit=0", "-fsyntax-only", path])
+        g = said(["gcc", *OPTIONS, *more, "-c", path, "-o", "/dev/null"])
+        c = said(["clang-20", *OPTIONS, *more, "-Wno-unknown-warning-option", "-ferror-limit=0", "-fsyntax-only", path])
     alone, missing, all_of_ours, all_of_both = [], [], 0, 0
     for i in range(count):
         at = first + i

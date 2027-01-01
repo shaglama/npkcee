@@ -1773,3 +1773,19 @@ warned  -Wtraditional-conversion -std=gnu17 | void f(_Complex double); void g(do
 warned  -Wtraditional-conversion -std=gnu17 | void f(_Bool); void g(int a, _Bool b) { f(a); f(b); f(1); }
 warned  -Wtraditional-conversion -std=gnu17 | void f(unsigned long); void g(int a, unsigned b) { f(a); f(b); f(sizeof a); f(1); }
 warned  -Wtraditional-conversion -std=gnu17 | void f(int, ...); void g(int a) { f(a, 1L); f(1L, 2); }
+silent  | int f(void) { return _Generic(0, int: __builtin_popcount, long: __builtin_popcountl)(7); }
+silent  | int f(void) { return ((__extension__ __builtin_popcount))(7) + __builtin_choose_expr(1, __builtin_ctz, __builtin_clz)(8); }
+refused | int f(void) { return _Generic(0, int: __builtin_popcount, long: __builtin_popcountl) ? 1 : 0; }
+refused | int f(void) { return !(__builtin_popcount); }
+refused | int f(void) { return (__builtin_popcount) + 1; }
+silent  | void f(int s) { if (__builtin_constant_p(s)) asm("# %0" : : "i"(s)); }
+silent  | void f(int s) { if (0) asm("# %0" : : "I"(300)); }
+refused | void f(int s) { goto in; if (0) { in: asm("# %0" : : "I"(300)); } }
+silent  -Wformat -Wformat-signedness | #include <stdio.h>⏎void f(unsigned char c, unsigned short s) { printf("%u %x %02X %d", c, s, c, c); }
+warned  -Wformat -Wformat-signedness | #include <stdio.h>⏎void f(signed char c) { printf("%u", c); }
+warned  -Wformat -Wformat-signedness | #include <stdio.h>⏎void f(void) { printf("%u", 5); }
+warned  -Wformat -Wformat-signedness | #include <stdio.h>⏎void f(void) { printf("%d", 5u); }
+warned  -Wformat -Wformat-signedness | #include <stdio.h>⏎void f(unsigned char c) { printf("%u", c & 15); }
+silent  -Wshadow | #include <unistd.h>⏎void f(int (*read)(void)) { read(); }
+warned  -Wshadow | int read(void);⏎void f(int (*read)(void)) { read(); }
+warned  -Wshadow -Wsystem-headers | #include <unistd.h>⏎void f(int (*read)(void)) { read(); }

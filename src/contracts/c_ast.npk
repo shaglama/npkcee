@@ -17,7 +17,7 @@ use "./handles.npk".*;
 
 #[derive(Copy)]
 pub enum:EOp = {
-    Bad;                // it was wrong, which has been said
+    Bad;                // it was wrong, which has been said. Or `n` is the name of a built-in function that's about to be called, as in `(__builtin_popcount)(x)`
     Int;                // `v`, for a pointer's type too
     Big;                // a _BitInt's with more than 128 bits: the `count` limbs from `n` in the session's `limbs`
     Flt;                // `v` is its bits

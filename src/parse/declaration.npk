@@ -180,6 +180,7 @@ func:doubt_shadow = NIL(Session->:s, SymId:name, DeclId:was, QT:ty, Loc:loc) nev
     string:names = is (!own) : SHADES + "" : (is (raw compatible(s, raw unqual(o.ty), raw unqual(ty))) : " shadow shadow-local shadow-compatible-local " + "" : " shadow shadow-local " + "");
     if (!(raw is_asked(s, loc, names))) { pass NIL; }
     if (o.kind == DKind.None || o.implied || o.depth >= s.scope && s.scope > 0i64 || raw is_bad(o.ty)) { pass NIL; }
+    if (!own && !s.opt.of_system && raw is_systems(s, o.loc)) { pass NIL; }              // nobody knows all of the names that <unistd.h> has
     // A variable called like a function is no surprise, unless it can be called too.
     if (o.kind == DKind.Func && !(raw is_function(s, ty) || raw is_pointer(s, ty) && raw is_function(s, raw elem_of(s, ty)))) { pass NIL; }
     string:what = is (o.kind == DKind.Typedef) : "a type" + "" : (is (o.kind == DKind.EnumConst) : "a constant" + "" : (is (o.kind == DKind.Func) : "a function" + "" : (is (o.param) : "a parameter" + "" : (is (o.depth == 0i64) : "a variable of the whole file" + "" : "another variable of this function" + ""))));
