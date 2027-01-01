@@ -22,7 +22,7 @@ void f11(char *b) { sprintf(b, "%s", b); } //~ warning TYP-302
 void f12(char *b) { snprintf(b, 4, "%d%s", 1, b); } //~ warning TYP-302
 void f13(char *b) { sprintf(b, "%p", b); }
 void f14(void) { printf("%s\n", (char *) 0); } //~ warning TYP-368
-void f15(int c, char *p) { printf("%s\n", c ? p : 0); } //~ warning TYP-368
+void f15(int c, char *p) { printf("%s\n", c ? p : 0); }
 void h1(int *restrict p, int *q); void f16(int *p) { h1(p, p); h1(p, p + 1); } //~ warning TYP-302
 void h2(const int *restrict p, int *q); void f17(int *p) { h2(p, p); }
 void f18(void) { g2(a4 + 3); } //~ warning TYP-367

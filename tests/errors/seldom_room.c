@@ -18,9 +18,9 @@ struct plain { char c; int i; long l; };
 typedef int wide __attribute__((aligned(16)));
 struct __attribute__((packed)) P1 { struct S8 s8; }; //~ warning TYP-420
 struct __attribute__((packed, aligned(8))) P2 { struct S8 s8; };
-struct __attribute__((packed, aligned(8))) P3 { char c; struct S8 s8[2]; }; //~ warning TYP-420
+struct __attribute__((packed, aligned(8))) P3 { char c; struct S8 s8[2]; };
 struct __attribute__((packed)) P4 { char c; struct plain p; int i; };
-struct __attribute__((packed)) P5 { wide w; }; //~ warning TYP-420
+struct __attribute__((packed)) P5 { wide w; };
 int labels(int n) {
   register volatile int r asm("r12"); //~ warning TYP-422
   r = 1; use((void *) (size_t) r);

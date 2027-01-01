@@ -248,8 +248,27 @@ func:touches = bool(Session->:s, Ins:x, int64:slot, IOp:how) never fails {
     pass x.op == how && s.cir.ins[x.a].op == IOp.SlotAddr && s.cir.ins[x.a].n == slot;
 };
 
-// Is the slot read on some way from after the step `from` of the block `b`, before something new is put there?
+// When longjmp comes back to the call of setjmp at the step `call` of the block `b`, it's with a number that isn't 0. Which block is next then? 0 if that
+// can't be told.
+func:way_back = int64(Session->:s, int64:b, int64:call) never fails {
+    Ins:e = s.cir.ins[s.cir.blocks[b].stop - 1i64];
+    if (e.op != IOp.CondBr) { pass 0i64; }
+    bool:turned = false;
+    int64:at = e.a;
+    while (at != call) unbounded {              // each step is after what it's made of
+        Ins:x = s.cir.ins[at];
+        bool:with_number = x.b > 0i64 && s.cir.ins[x.b].op == IOp.Const;
+        if (x.op == IOp.Xor && x.ty == M_I1 && with_number) { turned = !turned; }
+        else if (x.op == IOp.ICmp && (x.test == Test.Eq || x.test == Test.Ne) && with_number && s.cir.ins[x.b].v == 0u128) { turned = turned != (x.test == Test.Eq); }
+        else if (x.op != IOp.ZExt && x.op != IOp.SExt && !(x.op == IOp.Intrinsic && (x.which == Intrin.Expect || x.which == Intrin.ExpectSo))) { pass 0i64; }
+        at = x.a;
+    }
+    pass is (turned) : e.m : e.n;
+};
+
+// Is the slot read once longjmp has come back to the step `from` of the block `b`, before something new is put there?
 func:is_read_after = bool(Session->:s, int64:b, int64:from, int64:slot) never fails {
+    int64:back = raw way_back(s, b, from);
     List<bool>:been = raw list_init::<bool>(s.cir.blocks.count);
     for (int64:i in 0i64...s.cir.blocks.count) { drop list_push(@been, false); }
     List<int64>:left = raw list_init::<int64>(16i64);
@@ -265,8 +284,34 @@ func:is_read_after = bool(Session->:s, int64:b, int64:from, int64:slot) never fa
             if (raw touches(s, s.cir.ins[i], slot, IOp.Load)) { pass true; }
             if (raw touches(s, s.cir.ins[i], slot, IOp.Store)) { over = true; break; }
         }
+        if (begins && !over && back > 0i64) { drop list_push(@left, back); }
+        else if (!over) { drop successors(s, at, @left); }
         begins = false;
-        if (!over) { drop successors(s, at, @left); }
+    }
+    pass false;
+};
+
+// Is a function called on some way from after the step `i` of the block `at`, before it comes to the call of setjmp at the step `from` of the block `b`?
+func:calls_before = bool(Session->:s, int64:at, int64:i, int64:b, int64:from) never fails {
+    List<bool>:been = raw list_init::<bool>(s.cir.blocks.count);
+    for (int64:k in 0i64...s.cir.blocks.count) { drop list_push(@been, false); }
+    List<int64>:left = raw list_init::<int64>(16i64);
+    int64:now = at;
+    int64:k = i + 1i64;
+    while (now > 0i64) unbounded {              // each block is gone through once, and the first one perhaps twice
+        bool:over = false;
+        while (k < s.cir.blocks[now].stop && !over) decreases s.cir.blocks[now].stop - k {
+            if (now == b && k == from) { over = true; }
+            else if (s.cir.ins[k].op == IOp.Call) { pass true; }
+            k += 1i64;
+        }
+        if (!over) { drop successors(s, now, @left); }
+        now = 0i64;
+        while (left.count > 0i64 && now == 0i64) decreases left.count {
+            int64:next = left[left.count - 1i64];
+            drop list_truncate(@left, left.count - 1i64);
+            if (!been[next] && s.cir.blocks[next].reached) { been[next] = true; now = next; k = s.cir.blocks[next].first; }
+        }
     }
     pass false;
 };
@@ -277,14 +322,7 @@ func:changes_after = bool(Session->:s, int64:b, int64:from, int64:slot, List<boo
         if (!s.cir.blocks[at].reached || !(<-after)[at] && at != b) { continue; }
         for (int64:i in (is (at == b && !(<-after)[at]) : from + 1i64 : s.cir.blocks[at].first)...s.cir.blocks[at].stop) {
             if (!(raw touches(s, s.cir.ins[i], slot, IOp.Store))) { continue; }
-            for (int64:k in i + 1i64...s.cir.blocks[at].stop) { if (s.cir.ins[k].op == IOp.Call) { pass true; } }
-            List<bool>:next = raw list_init::<bool>(s.cir.blocks.count);
-            for (int64:k in 0i64...s.cir.blocks.count) { drop list_push(@next, false); }
-            drop reach_from(s, at, @next);
-            for (int64:n in 1i64...s.cir.blocks.count) {
-                if (!next[n] || !s.cir.blocks[n].reached) { continue; }
-                for (int64:k in s.cir.blocks[n].first...s.cir.blocks[n].stop) { if (s.cir.ins[k].op == IOp.Call) { pass true; } }
-            }
+            if (raw calls_before(s, at, i, b, from)) { pass true; }
         }
     }
     pass false;

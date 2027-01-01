@@ -257,7 +257,7 @@ func:switch_statement = StmtId(Session->:s, Loc:loc) {
     if (s.falling.v != 0i64) { drop warn(s, s.falling, TYP + 52i64, "\"fallthrough\" goes on into the next case, and here is none"); s.falling = NO_LOC; }
     s.stmts[id.i].s1 = body ?! Syntax;
     drop check_cases(s, s.stmts[id.i].n, raw is_unsigned(s, raw type_of(s, st.a)));
-    if (raw is_sound(s)) { drop doubt_switch(s, id); }
+    if (raw is_sound(s)) { drop doubt_switch(s, id, raw type_of(s, e)); }
     pass raw with_head(s, @c, id, loc);
 };
 

@@ -381,7 +381,9 @@ func:read_params = bool(Session->:s, Macro->:m) never fails {
     if (t.kind == Tok.RParen) { pass true; }
     while (true) unbounded {                    // to the end of the line at most
         if (t.kind == Tok.Ellipsis) {
-            drop tell_newer_as(s, 9i64, t.loc, PP + 66i64, "a macro with `...`", "variadic-macros");
+            // -Wvariadic-macros is there from the start, and only says something of what -pedantic asks for.
+            bool:newer = s.opt.c89 && raw is_asked(s, t.loc, " pedantic ");
+            if (newer || raw is_asked(s, t.loc, " c90-c99-compat ")) { drop tell_newer_as(s, 9i64, t.loc, PP + 66i64, "a macro with `...`", is (newer) : "variadic-macros" : ""); }
             m.variadic = true;
             drop list_push(@s.macro_params, raw intern(s, "__VA_ARGS__"));
             m.params += 1i64;
@@ -398,7 +400,12 @@ func:read_params = bool(Session->:s, Macro->:m) never fails {
         }
         else { break; }
         Token:after = raw lex(s);
-        if (after.kind == Tok.Ellipsis && t.kind == Tok.Ident) { drop tell_extension(s, t.loc, PP + 66i64, "only GNU C has a name for what `...` stands for"); m.variadic = true; m.gnu_rest = true; after = raw lex(s); }
+        if (after.kind == Tok.Ellipsis && t.kind == Tok.Ident) {
+            if (raw is_asked(s, t.loc, " pedantic ")) { drop warn_as(s, t.loc, " variadic-macros pedantic ", PP + 66i64, "only GNU C has a name for what `...` stands for"); }
+            m.variadic = true;
+            m.gnu_rest = true;
+            after = raw lex(s);
+        }
         if (after.kind == Tok.RParen) { pass true; }
         t = after;
         if (after.kind != Tok.Comma || m.variadic) { break; }

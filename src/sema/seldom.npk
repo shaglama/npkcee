@@ -80,7 +80,7 @@ pub func:doubt_padding = NIL(Session->:s, RecordId:r, List<Loc>->:locs) never fa
             drop warn_as(s, loc, NOT_AT_END, TYP + 404i64, "a struct that ends in an array of no stated length isn't the last thing in this one, so what the array has is in the way of what comes next");
         }
         if (!(raw is_complete(s, m.ty))) { continue; }
-        int64:asked = is ((x.packed || x.squeezed) && !m.is_bits) : raw asked_for_align(s, m.ty) : 0i64;
+        int64:asked = is (m.is_bits) : 0i64 : raw asked_for_align(s, m.ty);
         if (asked > 1i64 && raw is_asked(s, loc, NOT_ALIGNED)) {
             int64:its = s.types[x.ty.i].align;
             if (its % asked != 0i64) { drop warn_as(s, loc, NOT_ALIGNED, TYP + 420i64, `this member is to be aligned to &{asked}, and the &{is (x.is_union) : "union" : "struct"} around it is only aligned to &{its}`); }
@@ -103,16 +103,13 @@ pub func:doubt_padding = NIL(Session->:s, RecordId:r, List<Loc>->:locs) never fa
     pass NIL;
 };
 
-// The alignment that a program has asked for with the type, and not the one that it would have anyway. 0 is for none.
+// The alignment that a struct or union says it has, with `aligned` of its own. 0 is for none: not for what it only has by one of its members or by a typedef.
 func:asked_for_align = int64(Session->:s, QT:ty) never fails {
-    QT:t = ty;
-    while (raw is_array(s, t)) unbounded { t = raw elem_of(s, t); }                // each is in the one before
-    if ((t.q & Q_ALIGN) > Q_ANYWHERE) { pass raw align_of(s, t); }
-    if (!(raw is_record(s, t))) { pass 0i64; }
-    Record:r = s.records[(raw desc(s, t)).rec.i];
-    int64:own = raw align_of(s, t);
-    for (int64:i in 0i64...r.count) { if (raw align_of(s, s.members[r.first + i].ty) >= own) { pass raw asked_for_align(s, s.members[r.first + i].ty); } }
-    pass own;
+    if (!(raw is_record(s, ty)) || (ty.q & Q_ALIGN) > Q_ANYWHERE) { pass 0i64; }
+    Record:r = s.records[(raw desc(s, ty)).rec.i];
+    int64:which = s.syms[(raw intern(s, "aligned")).i].attribute;
+    bool:says = which > 0i64 && ((is (which > 63i64) : r.attrs_too >> (which - 64i64) : r.attrs >> (which - 1i64)) & 1i64) != 0i64;
+    pass is (says) : raw align_of(s, ty) : 0i64;
 };
 
 // Does the last thing in it have no stated length?

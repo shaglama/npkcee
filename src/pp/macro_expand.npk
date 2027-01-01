@@ -205,7 +205,8 @@ func:collect = bool(Session->:s, MacroId:m, Token:name) never fails {
             if (s.args[i].count == 0i64 && !s.args[i].absent && raw wants(s, m, i - args)) { drop tell_newer(s, 9i64, name.loc, PP + 72i64, `an empty argument, such as number &{i - args + 1i64} of "&{raw name_of(s, name.sym)}" is,`); }
         }
     }
-    if (variadic && s.args[s.args.count - 1i64].absent && params > 1i64 && !s.macros[m.i].gnu_rest) { drop tell_newer(s, 23i64, name.loc, PP + 73i64, `a call with nothing for the "..." of "&{raw name_of(s, name.sym)}", not even a comma,`); }
+    bool:bare = variadic && s.args[s.args.count - 1i64].absent && params > 1i64 && !s.macros[m.i].gnu_rest;
+    if (bare && s.opt.std < 23i64 && (!s.opt.gnu || s.opt.c89)) { drop tell_extension(s, name.loc, PP + 73i64, `a call with nothing for the "..." of "&{raw name_of(s, name.sym)}", not even a comma, came with C23`); }
     if (given != params) {
         string:many = is (params == 1i64) : "1 argument" : `&{params} arguments`;
         drop err(s, name.loc, PP + 13i64, `the macro "&{raw name_of(s, name.sym)}" takes &{many}, and this gives it &{given}`);

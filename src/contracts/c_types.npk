@@ -132,6 +132,7 @@ pub struct:Member = {
     SymId:advice;
     DeclId:said;        // what its attributes say of the functions that it points at, or none
     SymId:counted;      // the member that says how many elements this one has: `counted_by`
+    bool:no_string;     // it's only bytes, and needs no 0 at its end: `nonstring`
     Loc:counted_at;
     DeclId:at_in;       // the variable with where `offset` counts from, or none: see parse/varying.npk
     int64:ends;         // `strict_flex_array`: 1 more than what -fstrict-flex-arrays would have, for this one, or 0

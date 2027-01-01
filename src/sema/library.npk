@@ -96,6 +96,15 @@ func:check_overlap = NIL(Session->:s, string:name, Expr:call, string:letters) ne
 
 // Something the program calls `nonstring`: it needn't have a 0 at its end.
 pub func:is_no_text = bool(Session->:s, ExprId:e) never fails {
+    ExprId:at = e;
+    while (at.i != 0i64) unbounded {            // the tree ends
+        Expr:x = s.exprs[at.i];
+        bool:is_load = x.op == EOp.Load;
+        ExprId:place = is (is_load) : x.a : at;
+        if (s.exprs[place.i].op == EOp.Member && s.members[s.exprs[place.i].n].no_string) { pass true; }
+        if (is_load || x.op != EOp.Member && x.op != EOp.Cast && x.op != EOp.PtrAdd && x.op != EOp.AddrOf && x.op != EOp.Deref) { break; }
+        at = x.a;
+    }
     Pointed:p = raw pointed_at(s, e);
     if (!p.is_place) {
         Expr:x = s.exprs[p.from.i];
