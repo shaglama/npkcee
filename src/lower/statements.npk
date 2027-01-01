@@ -17,6 +17,7 @@ use "../emit/debug.npk".*;
 use "./asm.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
+use "./counted_loops.npk".*;
 use "./nested.npk".*;
 use "./values.npk".*;
 
@@ -464,10 +465,12 @@ func:loop_of = NIL(Session->:s, Stmt:st) never fails {
         drop start_block(s, top);
         if (cond.i != 0i64) { s.cir.here = s.exprs[cond.i].loc; drop branch(s, cond, body, done); }
     }
+    int64:counted = raw enter_counted(s, st, top, body, step_block, done);
     drop start_block(s, body);
     drop push_leave(s, done, step_block);
     drop statements(s, inside);
     drop pop_leave(s);
+    drop leave_counted(s, counted);
     drop start_block(s, step_block);
     s.cir.here = is (st.op == SOp.For && st.b.i != 0i64) : s.exprs[st.b.i].loc : (is (cond.i != 0i64) : s.exprs[cond.i].loc : st.loc);
     if (st.op == SOp.DoWhile) { drop branch(s, cond, body, done); }

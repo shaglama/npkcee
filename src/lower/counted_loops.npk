@@ -1,0 +1,238 @@
+// Loops that count, and come to an element that their array doesn't have: `for (int i = 0; i <= 4; i++) sum += a[i];` for an `int a[4]`. GCC tells of these
+// with -Waggressive-loop-optimizations, which is always on, when it optimizes.
+//
+// It has to be certain: the loop's first line says from where to where it goes, nothing else changes the variable, there's no other way out of the loop,
+// and the element is asked for each time around. What's wrong the first time already is none of this: that's for -Warray-bounds.
+
+mod:counted_loops;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/diag_catalog.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".*;
+use "../sema/doubts.npk".*;
+use "../sema/types.npk".*;
+use "../source/diag.npk".*;
+use "./ways.npk".*;
+
+fixed string:COMES_TO = " aggressive-loop-optimizations ";
+
+// `times` * the variable `decl` + `plus`, or a constant when `decl` is 0.
+#[derive(Copy)]
+struct:Line = { bool:known; int64:decl; int128:times; int128:plus; };
+
+fixed Line:NO_LINE = Line{ known: false, decl: 0i64, times: 0i128, plus: 0i128 };
+fixed int128:FAR = 1000000000000000000i128;            // nothing here gets near to where an int128 ends
+
+func:near = Line(Line:l) pure never fails {
+    pass is (l.times > FAR || l.times < 0i128 - FAR || l.plus > FAR || l.plus < 0i128 - FAR) : NO_LINE : l;
+};
+
+// The value of a constant, with its sign.
+func:number_in = int128(Session->:s, ExprId:e) never fails {
+    pass s.exprs[e.i].v =>! int128;
+};
+
+func:plain_number = bool(Session->:s, QT:ty) never fails { pass raw is_integer(s, ty) && raw bits_of(s, ty) <= 64i64 && !(raw has_q(ty, Q_VOLATILE)) && !(raw has_q(ty, Q_ATOMIC)); };
+
+// Is every value of the type `from` one of the type `to` too? An `int` below 0 isn't, as an `unsigned long`: that's looked at where it matters.
+func:holds_all = bool(Session->:s, QT:from, QT:to) never fails { pass raw plain_number(s, from) && raw plain_number(s, to) && raw bits_of(s, to) >= raw bits_of(s, from); };
+
+func:line_of = Line(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if (!(raw plain_number(s, x.ty))) { pass NO_LINE; }
+    pick (x.op) {
+        (EOp.Int) { pass raw near(Line{ known: true, decl: 0i64, times: 0i128, plus: raw number_in(s, e) }); },
+        (EOp.Cast) { pass is (raw holds_all(s, raw type_of(s, x.a), x.ty)) : raw line_of(s, x.a) : NO_LINE; },
+        (EOp.Load) {
+            Expr:v = s.exprs[x.a.i];
+            if (v.op != EOp.Var || !(raw plain_number(s, v.ty))) { pass NO_LINE; }
+            pass Line{ known: true, decl: v.n, times: 1i128, plus: 0i128 };
+        },
+        (EOp.Add, EOp.Sub) {
+            Line:a = raw line_of(s, x.a);
+            Line:b = raw line_of(s, x.b);
+            if (!a.known || !b.known || a.decl != 0i64 && b.decl != 0i64 && a.decl != b.decl) { pass NO_LINE; }
+            int128:sign = is (x.op == EOp.Add) : 1i128 : -1i128;
+            pass raw near(Line{ known: true, decl: is (a.decl != 0i64) : a.decl : b.decl, times: a.times + sign * b.times, plus: a.plus + sign * b.plus });
+        },
+        (EOp.Mul) {
+            Line:a = raw line_of(s, x.a);
+            Line:b = raw line_of(s, x.b);
+            if (a.decl == 0i64) { Line:c = a; a = b; b = c; }
+            if (!a.known || !b.known || b.decl != 0i64 || b.plus > 1000000i128 || b.plus < -1000000i128) { pass NO_LINE; }
+            pass raw near(Line{ known: true, decl: a.decl, times: a.times * b.plus, plus: a.plus * b.plus });
+        },
+        (*) { pass NO_LINE; }
+    }
+};
+
+// What `e` puts in the variable `v`, if it's `v = N` or that and others with commas between: N, or -1 steps of it. `by` is for `v += N` and `v++`.
+func:put_in = Line(Session->:s, ExprId:e, int64:v, bool:by) never fails {
+    if (e.i == 0i64) { pass NO_LINE; }
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Cast) { pass raw put_in(s, x.a, v, by); }
+    if (x.op == EOp.Comma) {
+        Line:a = raw put_in(s, x.a, v, by);
+        pass is (a.known) : a : raw put_in(s, x.b, v, by);
+    }
+    if (s.exprs[x.a.i].op != EOp.Var || s.exprs[x.a.i].n != v) { pass NO_LINE; }
+    Line:n = raw line_of(s, x.b);
+    if (!n.known || n.decl != 0i64) { pass NO_LINE; }
+    if (!by) { pass is (x.op == EOp.Assign) : n : NO_LINE; }
+    if (x.op != EOp.AssignOp && x.op != EOp.PostOp || x.op2 != EOp.Add && x.op2 != EOp.Sub) { pass NO_LINE; }
+    if (x.op2 == EOp.Sub) { n.plus = 0i128 - n.plus; }
+    pass n;
+};
+
+func:seen_from_there = EOp(EOp:op) pure never fails {
+    pick (op) {
+        (EOp.Lt) { pass EOp.Gt; },
+        (EOp.Le) { pass EOp.Ge; },
+        (EOp.Gt) { pass EOp.Lt; },
+        (EOp.Ge) { pass EOp.Le; },
+        (*) { pass op; }
+    }
+};
+
+// How often the loop goes around that starts at `first`, adds `by` and goes on while it is `op` `border`. 0 when that isn't clear.
+func:times_around = int128(EOp:op, int128:first, int128:by, int128:border) never fails {
+    int128:left = border - first;
+    int128:step = by;
+    if (op == EOp.Ne) { pass is (by == 0i128 || left % by != 0i128 || left / by < 0i128) : 0i128 : left / by; }
+    if (op == EOp.Gt || op == EOp.Ge) { left = 0i128 - left; step = 0i128 - step; }
+    else if (op != EOp.Lt && op != EOp.Le) { pass 0i128; }
+    if (op == EOp.Le || op == EOp.Ge) { left += 1i128; }
+    if (step <= 0i128 || left <= 0i128) { pass 0i128; }
+    pass (left + step - 1i128) / step;
+};
+
+// The loop `st`, whose blocks are these, is about to be made. The answer is its place in the session's list, from 1 on, or 0 when it's not one that counts.
+pub func:enter_counted = int64(Session->:s, Stmt:st, int64:top, int64:body, int64:step, int64:done) never fails {
+    if (st.op != SOp.For || s.opt.quiet || !s.opt.optimize || st.a.i == 0i64 || st.b.i == 0i64) { pass 0i64; }
+    ExprId:at = st.a;
+    while (s.exprs[at.i].op == EOp.Cast) unbounded { at = s.exprs[at.i].a; }            // the tree ends
+    Expr:c = s.exprs[at.i];
+    if (c.op != EOp.Lt && c.op != EOp.Le && c.op != EOp.Gt && c.op != EOp.Ge && c.op != EOp.Ne) { pass 0i64; }
+    Line:v = raw line_of(s, c.a);
+    Line:border = raw line_of(s, c.b);
+    EOp:op = c.op;
+    if (v.decl == 0i64) { Line:other = v; v = border; border = other; op = raw seen_from_there(op); }
+    if (!v.known || !border.known || v.decl == 0i64 || border.decl != 0i64 || v.times != 1i128 || v.plus != 0i128) { pass 0i64; }
+    Decl:d = s.decls[v.decl];
+    if (d.kind != DKind.Var || d.slot_of != s.fun_count && d.slot_of != 0i64) { pass 0i64; }
+    Line:first = NO_LINE;
+    StmtId:i = st.s1;
+    while (i.i != 0i64 && !first.known) unbounded {                         // the chain ends
+        Stmt:one = s.stmts[i.i];
+        if (one.op == SOp.Expr) { first = raw put_in(s, one.a, v.decl, false); }
+        if (one.op == SOp.Local && one.n == v.decl && one.item != 0i64) { first = raw line_of(s, s.items[one.item].e); }
+        i = one.next;
+    }
+    Line:by = raw put_in(s, st.b, v.decl, true);
+    if (!first.known || first.decl != 0i64 || !by.known) { pass 0i64; }
+    int128:times = raw times_around(op, first.plus, by.plus, border.plus);
+    // Its last value has to be one that the variable can have, and that means the same where it's compared.
+    int128:last = first.plus + times * by.plus;
+    if (times <= 0i128 || last < (raw lowest_of(s, d.ty)) || last > (raw highest_of(s, d.ty))) { pass 0i64; }
+    if (raw is_unsigned(s, raw type_of(s, c.a)) && (first.plus < 0i128 || last < 0i128 || border.plus < 0i128)) { pass 0i64; }
+    drop list_push(@s.cir.counted, Counted{ decl: v.decl, first: first.plus, by: by.plus, times: times, top: top, body: body, step: step, done: done, open: true, told: false, loc: st.loc });
+    pass s.cir.counted.count;
+};
+
+pub func:leave_counted = NIL(Session->:s, int64:n) never fails {
+    if (n > 0i64) { s.cir.counted[n - 1i64].open = false; }
+    pass NIL;
+};
+
+// An element of an array of the type `ty` is read or written here, and its index is `e`. Is there a time around the loop when there's none?
+pub func:note_moving = NIL(Session->:s, ExprId:e, QT:ty, int64:len, Loc:loc) never fails {
+    int64:n = s.cir.counted.count;
+    if (n == 0i64 || s.cir.now == 0i64) { pass NIL; }
+    Line:l = raw line_of(s, e);
+    if (!l.known || l.decl == 0i64 || l.times == 0i128) { pass NIL; }
+    while (n > 0i64 && !(s.cir.counted[n - 1i64].open && s.cir.counted[n - 1i64].decl == l.decl)) decreases n { n -= 1i64; }
+    if (n == 0i64) { pass NIL; }
+    Counted:c = s.cir.counted[n - 1i64];
+    int128:start = l.times * c.first + l.plus;
+    int128:by = l.times * c.by;
+    int128:many = len => int128;
+    if (start < 0i128 || start >= many) { pass NIL; }
+    int128:time = is (by > 0i128) : (many - start + by - 1i128) / by : start / (0i128 - by) + 1i128;
+    if (time >= c.times) { pass NIL; }
+    drop list_push(@s.cir.strays, Stray{ block: s.cir.now, loc: loc, index: (start + time * by) =>! int64, type: ty.t.i, counted: n });
+    pass NIL;
+};
+
+// Where it goes on from the block `b`. A loop inside that goes around once or more is only left when it's done that.
+func:next_ones = NIL(Session->:s, int64:b, List<int64>->:to) never fails {
+    for (int64:i in 0i64...s.cir.counted.count) {
+        Counted:c = s.cir.counted[i];
+        if (b != c.top && b != c.step) { continue; }
+        Ins:e = s.cir.ins[s.cir.blocks[c.step].stop - 1i64];
+        if (e.op != IOp.Br || e.n != c.top) { continue; }
+        drop list_push(to, c.body);
+        if (b == c.step) { drop list_push(to, c.done); }
+        pass NIL;
+    }
+    pass raw successors(s, b, to);
+};
+
+// Does every way through the loop's body come by the block `by`, and is there none that leaves the loop? With `by` 0 it's only the second. Nothing may be put in the
+// variable on the way.
+func:stays_in = bool(Session->:s, Counted:c, int64:by) never fails {
+    List<bool>:seen = raw list_init::<bool>(s.cir.blocks.count);
+    for (int64:i in 0i64...s.cir.blocks.count) { drop list_push(@seen, false); }
+    List<int64>:todo = raw list_init::<int64>(16i64);
+    if (c.body == by) { pass true; }
+    drop list_push(@todo, c.body);
+    seen[c.body] = true;
+    int64:slot = s.decls[c.decl].slot;
+    while (todo.count > 0i64) unbounded {                   // each block comes once
+        int64:b = todo[todo.count - 1i64];
+        drop list_truncate(@todo, todo.count - 1i64);
+        if (b == c.done) { pass false; }
+        if (b == c.step) { if (by != 0i64) { pass false; } continue; }
+        int64:before = todo.count;
+        drop next_ones(s, b, @todo);
+        if (todo.count == before) { pass false; }           // the function ends there
+        if (by == 0i64) {
+            for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+                Ins:x = s.cir.ins[i];
+                if (x.op == IOp.Store && raw is_slot(s, x.a, slot)) { pass false; }
+            }
+        }
+        int64:kept = before;
+        for (int64:i in before...todo.count) {
+            int64:to = todo[i];
+            if (to == by || seen[to]) { continue; }
+            seen[to] = true;
+            todo[kept] = to;
+            kept += 1i64;
+        }
+        drop list_truncate(@todo, kept);
+    }
+    pass true;
+};
+
+func:tell_of_moving = NIL(Session->:s, Stray:w) never fails {
+    Counted:c = s.cir.counted[w.counted - 1i64];
+    if (c.told || s.decls[c.decl].slot_of != s.fun_count || s.decls[c.decl].slot <= 0i64) { pass NIL; }
+    if (!(raw is_plain(s, s.decls[c.decl].slot)) || !(raw stays_in(s, c, 0i64)) || !(raw stays_in(s, c, w.block))) { pass NIL; }
+    QT:ty = raw plain(TypeId{ i: w.type });
+    drop warn_as(s, w.loc, COMES_TO, TYP + 455i64, `the loop goes on to element &{w.index} of a "&{raw type_text(s, ty)}", which has &{(raw desc(s, ty)).len}`);
+    if (s.said) { s.cir.counted[w.counted - 1i64].told = true; drop note(s, c.loc, "this loop"); }
+    pass NIL;
+};
+
+pub func:tell_of_counted = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...s.cir.strays.count) {
+        Stray:w = s.cir.strays[i];
+        if (w.counted > 0i64 && s.cir.blocks[w.block].reached && !(raw told_already(s, w.loc))) { drop tell_of_moving(s, w); }
+    }
+    pass NIL;
+};

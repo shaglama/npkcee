@@ -2987,6 +2987,19 @@ for first, second in ((NPKCEE, NPKCEE), (NPKCEE, "clang-20"), ("clang-20", NPKCE
         said[first, second, level] = run(folder, os.path.join(folder, "keep"))[1]
 check("`preserve_none` and its siblings with Clang's functions", len(set(said.values())) == 1 and "1 5 5 1.5" in said[NPKCEE, NPKCEE, "-O0"], said)
 
+# Clang's names for them too
+put("three.c", 'const char *a = "a??/\\nb??(";\n')
+for words, there in (("-std=gnu17", False), ("-trigraphs", True), ("-ftrigraphs", True), ("-std=c17", True), ("-std=c17 -fno-trigraphs", False), ("-fno-trigraphs -std=c17", True), ("-trigraphs -std=gnu17", False)):
+    said = run(folder, NPKCEE, "-w", "-E", "-P", *words.split(), "three.c")[1]
+    check(f"trigraphs with {words}", said == ('const char *a = "a\\\\nb[";\n' if there else 'const char *a = "a??/\\nb??(";\n'), said)
+
+# What came with a newer C goes by the name that asked for it.
+put("newer.c", "typedef int x; typedef int x;\n")
+for words, name in (("-pedantic", "-Wpedantic"), ("-Wc99-c11-compat", "-Wc99-c11-compat"), ("-pedantic -Wc99-c11-compat -Werror=pedantic", "warning: the same typedef twice came with C11 [-Wc99-c11-compat]"),
+                    ("-pedantic-errors -Wc99-c11-compat", "error: the same typedef twice came with C11 [-Wc99-c11-compat]"), ("-pedantic -Wno-c99-c11-compat", "")):
+    said = run(folder, NPKCEE, "-std=c99", *words.split(), "-fsyntax-only", "newer.c")[2]
+    check(f"the name of a warning of a newer C with {words}", name in said and bool(name) == bool(said), said)
+
 # Which functions may have copies in others
 put("copies.c", """static int f(int a) { int s = 0; for (int i = 0; i < a; i++) s += i * i ^ a; return s; }
 static inline int g(int a) { int s = 0; for (int i = 0; i < a; i++) s += i * i ^ a + 1; return s; }

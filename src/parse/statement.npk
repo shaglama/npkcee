@@ -116,6 +116,7 @@ func:labeled = StmtId(Session->:s, LabelId:l, bool:in_list, Loc:loc) {
     if (s.labels[l.i].name.i != 0i64) { drop list_push(@s.named, s.labels[l.i].name); s.tags_here += 1i64; }
     if (s.labels[l.i].name.i != 0i64 && s.syms[s.labels[l.i].name.i].decl.i != 0i64) { drop tell_older(s, loc, TYP + 447i64, `in traditional C a label can't have the name of something else, as "&{raw name_of(s, s.labels[l.i].name)}" is`); }
     s.labels[l.i].reach = s.reach;
+    if (s.labels[l.i].name.i != 0i64) { bool:falls = raw follows_on(s, loc); s.labels[l.i].falls = falls; }            // a case comes after it, or else this says nothing
     Attrs:a = raw no_attrs();
     if (raw at(s, Tok.KwAttribute)) { relay attributes(s, @a); }            // GNU's are the label's. `[[ ]]` belongs to what follows
     bool:goes = a.falls && raw at(s, Tok.Semi);         // but for `case 1: __attribute__((fallthrough));`

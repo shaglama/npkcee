@@ -94,6 +94,29 @@ func:is_named = bool(Session->:s, Directive->:d, Of:of, SymId:name) never fails 
     pass false;
 };
 
+// How many threads, turns or teams: a number below 1 there makes no sense. GCC warns of that and takes another number, and nothing is done with the clause here.
+func:check_amount = NIL(Session->:s, Directive->:d, int64:i) {
+    Clause:c = d.clauses[i];
+    int64:stop = c.first + c.count;
+    int64:from = c.first;
+    bool:in_turns = c.of == Of.Schedule || c.of == Of.DistSchedule;
+    pick (c.of) {
+        (Of.NumThreads, Of.NumTeams, Of.ThreadLimit, Of.Priority, Of.Safelen, Of.Simdlen, Of.Grainsize, Of.NumTasks) { },
+        (Of.Schedule, Of.DistSchedule) { from = (raw next_of(s, from, stop, Tok.Comma)) + 1i64; },
+        (*) { pass NIL; }
+    }
+    int64:colon = raw next_of(s, from, stop, Tok.Colon);                // `grainsize(strict: 4)`, `num_teams(1: 4)`
+    if (colon < stop) { from = colon + 1i64; }
+    if (from >= stop) { pass NIL; }
+    Known:n = raw number_at(s, from, stop);
+    if (!n.known || n.v >= (is (c.of == Of.Priority) : 0i64 : 1i64)) { pass NIL; }
+    Loc:loc = s.omp_tokens[from].loc;
+    if (c.of == Of.Safelen || c.of == Of.Simdlen) { relay not_so(s, loc, "so many turns at the same time have to be one at least"); }
+    drop warn_as(s, loc, " openmp ", SYN + 125i64, `there's no doing this with &{n.v}, so it's as if nobody had asked for that`);
+    if (in_turns) { d.clauses[i].count = from - 1i64 - c.first; } else { d.clauses[i].of = Of.Nothing; }
+    pass NIL;
+};
+
 func:starts_item = bool(Tok:before) never fails { pass before == Tok.Comma || before == Tok.Colon || before == Tok.LParen; };
 
 pub func:check_clauses = NIL(Session->:s, Directive->:d) {
@@ -106,6 +129,7 @@ pub func:check_clauses = NIL(Session->:s, Directive->:d) {
     for (int64:i in 0i64...d.clauses.count) {
         Clause:c = d.clauses[i];
         int64:stop = c.first + c.count;
+        relay check_amount(s, d, i);
         if (c.of == Of.If) {
             int64:colon = c.first;
             while (colon < stop && s.omp_tokens[colon].kind == Tok.Ident) decreases stop - colon { colon += 1i64; }

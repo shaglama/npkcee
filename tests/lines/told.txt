@@ -2140,3 +2140,83 @@ warned  | typedef float v8 __attribute__((vector_size(32))); v8 f(void); void g(
 silent  -mavx | typedef float v8 __attribute__((vector_size(32))); v8 f(v8 a); void g(v8 *a) { *a = f(*a); }
 silent  -Wno-psabi | typedef float v8 __attribute__((vector_size(32))); v8 f(v8 a); void g(v8 *a) { *a = f(*a); }
 warned  -mavx2 | typedef long v8 __attribute__((vector_size(64))); void f(int, v8 a); void g(v8 *a) { f(1, *a); }
+silent  -Wextra | int f(int a) { int r = 0; if (a > 9) goto here; switch (a) { case 1: r = 1; /* Fall through */ here: case 2: r += 2; } return r; }
+silent  -Wextra | int f(int a) { int r = 0; if (a > 9) goto here; if (a > 8) goto there; switch (a) { case 1: r = 1; /* Fall through */ here: there: default: r += 2; } return r; }
+warned  -Wextra | int f(int a) { int r = 0; if (a > 9) goto here; switch (a) { case 1: r = 1; /* Fall through */ here: r++; case 2: r += 2; } return r; }
+warned  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i++) s += a[i]; return s; }
+warned  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i++) { if (i > 2) s++; s += a[i]; } return s; }
+silent  -O2 | int a[4]; int f(int n) { int s = 0; for (int i = 0; i < 5; i++) { if (n > 2) s += a[i]; } return s; }
+silent  -O2 | int a[4]; int f(int n) { int s = 0; for (int i = 0; i < 5; i++) { if (n > 2) break; s += a[i]; } return s; }
+silent  -O2 | int a[4]; int f(int n) { int s = 0; for (int i = 0; i < 5; i++) { s += a[i]; if (s > 2) break; } return s; }
+silent  -O2 | int a[4]; int f(int n) { int s = 0; for (int i = 0; i < 5; i++) { s += a[i]; if (s > 2) return 1; } return s; }
+warned  -O2 | int a[4]; int g(int); int f(int n) { int s = 0; for (int i = 0; i < 5; i++) { s += a[i]; if (s > 2) g(s); } return s; }
+silent  -O2 | int a[4]; void exit(int) __attribute__((noreturn)); int f(int n) { int s = 0; for (int i = 0; i < 5; i++) { s += a[i]; if (s > 2) exit(1); } return s; }
+warned  -O2 | int a[4]; int g(int); int f(int n) { int s = 0; for (int i = 0; i < 5; i++) { g(i); s += a[i]; } return s; }
+silent  -O2 | int a[4]; int g(int); int f(int n) { int s = 0; for (int i = 0; i < 5; i++) { if (g(i)) continue; s += a[i]; } return s; }
+warned  -O2 | int a[4]; int f(int n) { int s = 0; for (int i = 3; i >= -1; i--) { s += a[i]; } return s; }
+warned  -O2 | int a[4]; int f(int n) { int s = 0; for (int i = 0; i < 4; i++) { s += a[i + 1]; } return s; }
+warned  -O2 | int a[4]; int f(int n) { int s = 0; for (int i = 0; i < 4; i++) { s += a[i * 2]; } return s; }
+silent  -O2 | int a[4]; int f(int n) { int s = 0; for (int i = 0; i < 4; i++) { s += a[i - 1]; } return s; }
+silent  -O2 | int a[4]; int f(int n) { int s = 0; for (int i = 0; i < n; i++) { s += a[i]; } return s; }
+warned  -O2 | int a[4]; int f(int n) { int s = 0, i; for (i = 0; i <= 4; i++) { s += a[i]; } return s; }
+silent  -O2 | int a[4]; int f(int n) { int s = 0, i = 0; do { s += a[i]; i++; } while (i <= 4); return s; }
+warned  -O2 | int a[4]; int f(int n) { int s = 0; for (unsigned i = 0; i <= 4; i++) { s += a[i]; } return s; }
+warned  -O2 | int a[4]; int f(int n) { int s = 0; for (unsigned long i = 0; i <= 4; i++) { s += a[i]; } return s; }
+warned  -O2 | int a[4]; int f(int n) { int s = 0; for (unsigned long i = 0; i <= sizeof a / sizeof *a; i++) { s += a[i]; } return s; }
+warned  -O2 | int a[4]; int f(int n) { int s = 0; for (unsigned char i = 0; i <= 4; i++) { s += a[i]; } return s; }
+warned  -O2 | int a[4]; void f(int n) { for (int i = 0; i <= 4; i++) a[i] = n; }
+warned  -O2 | int a[4]; void f(int n) { for (int i = 0; i <= 4; i++) a[i] = 0; }
+silent  -O2 | int a[4]; int *p[5]; void f(int n) { for (int i = 0; i <= 4; i++) p[i] = &a[i]; }
+warned  -O2 | int m[4][3]; int f(int n) { int s = 0; for (int i = 0; i <= 4; i++) for (int j = 0; j < 3; j++) s += m[i][j]; return s; }
+warned  -O2 | int m[4][3]; int f(int n) { int s = 0; for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) s += m[i][j]; return s; }
+silent  -O2 | int m[4][3]; int f(int n) { int s = 0; for (int i = 0; i <= 4; i++) for (int j = 0; j < n; j++) s += m[i][j]; return s; }
+warned  -O2 | int a[4]; int g(int); int f(int n) { int s = 0; for (int i = 0; i <= 4; i++) { for (int j = 0; j < n; j++) g(j); s += a[i]; } return s; }
+warned  -O2 | struct t { int o[4]; int a[4]; int k; int z[4]; }; int f(struct t *p) { int s = 0; for (int i = 0; i <= 4; i++) { s += p->a[i]; } return s; }
+silent  -O2 | struct t { int o[4]; int a[4]; int k; int z[4]; }; int f(struct t *p) { int s = 0; for (int i = 0; i <= 4; i++) { s += p->z[i]; } return s; }
+warned  -O2 | int *p[5]; struct t { int o[4]; int a[4]; int k; int z[4]; } x; int f(struct t *p) { int s = 0; for (int i = 0; i <= 4; i++) { s += x.z[i]; } return s; }
+warned  -O2 | struct t { int o[4]; int a[4]; int k; int z[4]; }; int f(struct t *p) { int s = 0; for (int i = 0; i <= 4; i++) { s += p->o[i]; } return s; }
+warned  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i += 2) s += a[i]; return s; }
+warned  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 6; i += 2) s += a[i]; return s; }
+warned  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i != 5; i++) s += a[i]; return s; }
+warned  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; 5 > i; ++i) s += a[i]; return s; }
+silent  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0, j = 4; i < 5; i++, j--) s += a[j]; return s; }
+warned  -O2 | int f(void) { int b[4] = { 1 }; int s = 0; for (int i = 0; i < 5; i++) s += b[i]; return s; }
+warned  -O2 | int f(void) { int b[4]; for (int i = 0; i < 5; i++) b[i] = i; return b[2]; }
+warned  -O2 | int f(void) { static const int b[4] = { 1, 2, 3, 4 }; int s = 0; for (int i = 0; i < 5; i++) s += b[i]; return s; }
+warned  -O2 | int f(void) { int s = 0; for (int i = 0; i < 5; i++) s += "abc"[i]; return s; }
+warned  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i++) { s += a[i] ? 1 : 2; } return s; }
+silent  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i++) { s += i < 4 && a[i]; } return s; }
+warned  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i++) { s += a[i] && i < 4; } return s; }
+silent  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5 && a[i]; i++) { s++; } return s; }
+silent  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; a[i] && i < 5; i++) { s++; } return s; }
+warned  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 100; i++) { s += a[i]; } return s; }
+silent  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 1; i++) { s += a[i + 7]; } return s; }
+silent  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 2; i++) { s += a[i + 7]; } return s; }
+warned  -O2 | struct w { int z[2]; } e[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i++) { s += e[i].z[0]; } return s; }
+silent  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i++) { s += *(a + i); } return s; }
+warned  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i++) { s += i[a]; } return s; }
+silent  -O2 | int a[4]; int h(int *); void f(void) { for (int i = 0; i < 5; i++) { h(&a[i]); } }
+silent  -O2 | int a[4]; int h(int *); void f(void) { for (int i = 0; i < 6; i++) { h(&a[i]); } }
+silent  -O2 | int m[4][3]; int h(int *); void f(void) { for (int i = 0; i < 5; i++) { h(m[i]); } }
+warned  -O2 | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i++) { switch (i) { case 1: s++; break; default: s--; } s += a[i]; } return s; }
+silent  -O2 | int a[4]; int k(int *); int f(void) { int s = 0; for (int i = 0; i < 5; i++) { s += a[i]; k(&i); } return s; }
+silent  -O2 | int a[4]; int i9; int f(void) { int s = 0; for (i9 = 0; i9 < 5; i9++) { s += a[i9]; } return s; }
+silent  -O2 -Wno-aggressive-loop-optimizations | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i++) s += a[i]; return s; }
+silent  | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i++) s += a[i]; return s; }
+refused -O2 -Werror=aggressive-loop-optimizations | int a[4]; int f(void) { int s = 0; for (int i = 0; i < 5; i++) s += a[i]; return s; }
+warned  -O2 -Wall | struct s { int n; int a[0]; int b[4]; }; int f(struct s *p) { return p->a[2]; }
+silent  -O2 -Wall -Wno-zero-length-bounds | struct s { int n; int a[0]; int b[4]; }; int f(struct s *p) { return p->a[2]; }
+silent  -O2 -Wall -Wno-array-bounds | struct s { int n; int a[0]; int b[4]; }; int f(struct s *p) { return p->a[2]; }
+warned  -std=gnu90 -Wextra | int f(a) { return a; }
+silent  -std=gnu90 -Wall | int f(a) { return a; }
+silent  -std=gnu90 -Wextra -Wno-missing-parameter-type | int f(a) { return a; }
+warned  -fopenmp | void f(void) { int i;⏎#pragma omp parallel for schedule(static, 0)⏎ for (i = 0; i < 3; i++) ; }
+warned  -fopenmp | void f(void) { int i;⏎#pragma omp parallel for num_threads(-2)⏎ for (i = 0; i < 3; i++) ; }
+silent  -fopenmp -Wno-openmp | void f(void) { int i;⏎#pragma omp parallel for num_threads(0)⏎ for (i = 0; i < 3; i++) ; }
+warned  -fopenmp | void f(void) { int i;⏎#pragma omp taskloop grainsize(0)⏎ for (i = 0; i < 3; i++) ; }
+warned  -fopenmp | void f(void) {⏎#pragma omp task priority(-1)⏎ ; }
+silent  -fopenmp | void f(void) {⏎#pragma omp task priority(0)⏎ ; }
+warned  -fopenmp | void f(void) {⏎#pragma omp teams num_teams(0) thread_limit(0)⏎ ; }
+refused -fopenmp | void f(void) { int i;⏎#pragma omp simd safelen(0)⏎ for (i = 0; i < 3; i++) ; }
+refused -fopenmp | void f(void) { int i;⏎#pragma omp simd simdlen(-4)⏎ for (i = 0; i < 3; i++) ; }
+silent  -O2 | struct s { int n; int a[0]; int b[4]; }; int f(struct s *p) { return p->a[2]; }

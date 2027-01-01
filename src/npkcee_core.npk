@@ -731,7 +731,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-fpic") || raw a.eq("-fPIC")) { s.opt.pic = true; s.opt.pie = false; s.opt.small_pic = raw a.eq("-fpic"); }
         else if (raw a.eq("-fpie") || raw a.eq("-fPIE")) { s.opt.pic = true; s.opt.pie = true; s.opt.small_pic = raw a.eq("-fpie"); }
         else if (raw a.eq("-fno-pic") || raw a.eq("-fno-PIC") || raw a.eq("-fno-pie") || raw a.eq("-fno-PIE")) { s.opt.pic = false; s.opt.pie = false; }
-        else if (raw a.eq("-trigraphs")) { s.opt.trigraphs = true; }
+        else if (raw a.eq("-trigraphs") || raw a.eq("-ftrigraphs") || raw a.eq("-fno-trigraphs")) { s.opt.trigraphs = !(raw a.eq("-fno-trigraphs")); }
         else if (raw starts(a, "-ferror-limit=")) { int64:n = raw number_after(s, a, 14i64); s.opt.max_errors = is (n == 0i64) : 1000000000i64 : n; }
         else if (raw starts(a, "-fmax-errors=")) { int64:n = raw number_after(s, a, 13i64); s.opt.max_errors = is (n == 0i64) : 1000000000i64 : n; }
         else if (raw starts(a, "--max-expansions=")) { s.opt.max_steps = raw number_after(s, a, 17i64); }

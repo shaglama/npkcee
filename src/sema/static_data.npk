@@ -87,7 +87,7 @@ func:put_lanes = bool(Session->:s, List<uint8>->:b, ExprId:e, int64:at) never fa
 };
 
 // The items from `first`, moved by `offset`.
-func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first, int64:offset) never fails {
+pub func:put_items = NIL(Session->:s, List<uint8>->:b, List<Reloc>->:r, int64:first, int64:offset) never fails {
     int64:i = first;
     while (i != 0i64 && !s.stopped) unbounded {             // the chain ends
         Item:it = s.items[i];
