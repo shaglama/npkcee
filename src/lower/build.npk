@@ -7,6 +7,8 @@ use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
 use "../contracts/session.npk".*;
+use "../sema/convert.npk".Truth;
+use "./known.npk".comes_to;
 
 pub func:add = int64(Session->:s, Ins:i) never fails {
     if (s.cir.now == 0i64) { drop start_block(s, raw new_block(s)); }
@@ -19,6 +21,7 @@ pub func:add = int64(Session->:s, Ins:i) never fails {
         int64:n = s.cir.ins.count - 1i64;
         if (i.loc.v == 0i64) { s.cir.ins[n].loc = s.cir.here; }
         s.cir.ins[n].scope = s.cir.scope;
+        drop list_push(@s.cir.spots, is (i.loc.v != 0i64) : i.loc : (is (s.cir.at.v != 0i64) : s.cir.at : s.cir.here));
     }
     pass s.cir.ins.count - 1i64;
 };
@@ -83,6 +86,10 @@ pub func:go_if = NIL(Session->:s, int64:c, int64:yes, int64:no) never fails {
     if (s.cir.now == 0i64) { pass NIL; }
     // What's known leads one way.
     if (s.cir.ins[c].op == IOp.Const) { pass raw go_to(s, is (s.cir.ins[c].v != 0u128) : yes : no); }
+    if (!s.opt.optimize) {
+        Truth:t = raw comes_to(s, c);
+        if (t != Truth.Unknown) { pass raw go_to(s, is (t == Truth.Yes) : yes : no); }
+    }
     Ins:i = raw step(IOp.CondBr, M_NONE, c, 0i64);
     i.n = yes;
     i.m = no;

@@ -1,7 +1,7 @@
 /* <omp.h>: the functions of OpenMP that a program can call. The names, types and values are those of the OpenMP 5.2 specification, and the sizes are what GCC's
    libgomp takes. */
-#ifndef NPKCEE_OMP_H
-#define NPKCEE_OMP_H
+#ifndef __NPKCEE_OMP_H
+#define __NPKCEE_OMP_H
 
 #ifdef __cplusplus
 extern "C" {

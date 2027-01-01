@@ -20,6 +20,7 @@ use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
+use "./nested.npk".variable_slot;
 use "./statements.npk".*;
 use "./values.npk".*;
 use "./vectors.npk".*;
@@ -622,6 +623,26 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     }
     drop start_block(s, s.cir.arms[a.v =>! int64].block);
     pass raw keep_results(s, r, to, kinds);
+};
+
+// The place of `register long v asm("r12")`, where the program never puts anything in it. It's what the register has wherever it's read, as with GCC:
+// LLVM is told of an asm that makes that, and has nothing in it.
+pub func:left_in = int64(Session->:s, int64:n) never fails {
+    QT:ty = s.decls[n].ty;
+    int64:at = raw variable_slot(s, n);
+    if (s.cir.now == 0i64) { pass at; }
+    int64:m = raw asm_machine(s, ty);
+    Ins:a = raw step(IOp.Asm, m, 0i64, 0i64);
+    a.n = s.cir.texts.count;
+    a.is_volatile = true;
+    drop list_push(@s.cir.texts, "");
+    drop list_push(@s.cir.texts, `=&{"{"}&{raw as_wide(raw register_called(s, s.decls[n].link_name), raw size_of(s, ty))}&{"}"}`);
+    drop list_push(@s.cir.texts, raw machine_name(m));
+    a.m = s.cir.args.count;
+    a.count = 0i64;
+    a.ty2 = 1i64;
+    drop store_m(s, at, raw add(s, a), raw align_of(s, ty), false);
+    pass at;
 };
 
 // Puts what an asm made where it goes.

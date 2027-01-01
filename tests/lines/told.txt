@@ -212,7 +212,7 @@ silent  -Aa=b | int a;
 warned  -std=c17 -pedantic | #define F(x...) x⏎int a = F(1);
 warned  -std=c17 -pedantic | #define F(x, ...) x⏎int a = F(1);
 warned  -std=c17 -pedantic | #define F(...) __VA_OPT__(1)⏎int a = F(1);
-warned  -std=c17 -pedantic | #define __VA_ARGS__ 1⏎int a;  //! no macro can be called that
+warned  -std=c17 -pedantic | #define __VA_ARGS__ 1⏎int a;
 warned  -std=c17 -pedantic | #if 1⏎#else x⏎#endif y⏎int a;
 silent  -std=c17 -pedantic | #ifdef X⏎#elifdef Y⏎#endif⏎int a;
 warned  -std=c17 -pedantic | #if 1 , 2⏎#endif⏎int a;
@@ -1927,3 +1927,53 @@ silent  -std=gnu17 -Wall | struct s { void (*f)(int) __attribute__((noreturn)); 
 warned  -std=gnu17 -Wall | typedef void (*nr)(void) __attribute__((noreturn)); int a(nr *g, int n) { if (n) return 1; ((void (*)(void))*g)(); }
 silent  -std=gnu17 -Wall -Wextra | int a(const unsigned char p[2]) { short v; __builtin_memcpy(&v, __builtin_assume_aligned(p, 2), 2); return v; }
 silent  -std=gnu17 -Wall -Wextra | void *a(const unsigned char *p) { return __builtin_assume_aligned(p, 8); }
+silent  -std=gnu17 -O2 -Wall | #include <string.h>⏎int io(int, void *); struct r { int n; char name[65]; };⏎int a(int fd, const char *t) { struct r x; x.n = 1; if (strlen(t) >= sizeof x.name) return -1; strncpy(x.name, t, sizeof x.name); return io(fd, &x); }
+silent  -std=gnu17 -O2 -Wall | #include <string.h>⏎int io(int, void *); struct r { int n; char name[65]; };⏎int a(int fd, const char *t) { struct r x; x.n = 1; size_t n = strlen(t); if (n >= sizeof x.name) return -1; strncpy(x.name, t, sizeof x.name); return io(fd, &x); }
+warned  -std=gnu17 -O2 -Wall | #include <string.h>⏎int io(int, void *); struct r { int n; char name[65]; };⏎int a(int fd, const char *t) { struct r x; x.n = 1; strncpy(x.name, t, sizeof x.name); return io(fd, &x); }
+silent  -std=gnu17 -O2 -Wall | #include <stdlib.h>⏎int io(int, void *); struct at { long size; }; int get(int, struct at *); int rec(int, char *, long);⏎int h(int fd) { struct at s; char *buf = NULL; int count = 0; for (;;) { if (io(fd, 0) < 0) return count; if (!buf) { if (get(fd, &s) < 0) return -1; buf = malloc(s.size); if (!buf) return -2; } if (rec(fd, buf, s.size) < 0) return -3; count++; } }
+silent  -std=gnu17 -O2 -Wall | #include <stdlib.h>⏎int io(int, void *); struct at { long size; }; int get(int, struct at *); int rec(int, char *, long);⏎int h(int fd) { struct at s; char *buf = NULL; int count = 0; for (;;) { if (io(fd, 0) < 0) return count; if (!buf) { s.size = 7; buf = malloc(s.size); if (!buf) return -2; } if (rec(fd, buf, s.size) < 0) return -3; count++; } }
+silent  -std=gnu17 -Wall -Wextra | int undef(int, int); unsigned a(unsigned q) { return sizeof(q) == 4 ? q : sizeof(q) == 8 ? q : undef(q, 1); }
+silent  -std=gnu17 -Wall -Wextra | int undef(int, int); unsigned a(unsigned q) { return sizeof(q) == 2 ? 0 : sizeof(q) == 4 ? (__typeof(q))q : sizeof(q) == 8 ? (__typeof(q))((unsigned)q << 1) : undef(q, 1); }
+warned  -std=gnu17 -Wall -Wextra | int undef(int, int); unsigned a(unsigned q) { return sizeof(q) == 4 ? q : undef(q, 1); }
+warned  -std=gnu17 -Wall -Wextra | int undef(int, int); unsigned a(unsigned q) { return sizeof(q) == 8 ? undef(q, 1) : q; }
+silent  -std=gnu17 -Wall -Wextra | int a(int q) { return sizeof(q) == 4 ? q << 1 : q << 40; }
+warned  -std=gnu17 -Wall -Wformat=2 | #include <stdio.h>⏎void a(const char *s) { printf(s); }
+silent  -std=gnu17 -Wformat=2 | #pragma GCC diagnostic warning "-Wformat"⏎#include <stdio.h>⏎void a(const char *s) { printf(s); }
+warned  -std=gnu17 | #pragma GCC diagnostic warning "-Wformat=2"⏎#include <stdio.h>⏎void a(const char *s) { printf(s); }
+silent  -std=gnu17 -Wno-unused-variable | #pragma GCC diagnostic warning "-Wall"⏎void a(void) { int k; }
+warned  -std=gnu17 | #pragma GCC diagnostic ignored "-Wunused-variable"⏎#pragma GCC diagnostic warning "-Wall"⏎void a(void) { int k; }
+refused -std=gnu17 | #pragma GCC diagnostic error "-Wunused"⏎void a(void) { int k; }
+silent  -ansi -pedantic -Wall | #include <stdint.h>⏎struct a { __extension__ uint8_t type:8; __extension__ uint64_t flags:56; int k; };
+silent  -ansi -pedantic -Wall | struct a { __extension__ unsigned char type:8; __extension__ struct { int x; }; __extension__ long long q; };
+silent  -ansi -pedantic -Wall | __extension__ struct a { unsigned char k : 3; long long q; };
+silent  -ansi -pedantic -Wall | struct a { int n; __extension__ char c[]; };
+warned  -ansi -pedantic -Wall | struct a { __extension__ long long n; unsigned char c : 3; };
+warned  -ansi -pedantic -Wall | struct a { int n; char c[]; };
+silent  -std=gnu17 -D_GNU_SOURCE -pedantic | #include <sys/socket.h>⏎int a(int fd, struct sockaddr *p) { return connect(fd, p, 4) + bind(fd, p, 4); }
+warned  -std=gnu17 -D_GNU_SOURCE -pedantic | typedef union { int *i; char *c; } u __attribute__((transparent_union));⏎int take(u); int a(char *p) { return take(p); }
+silent  -std=gnu17 -Wall | int a(void) { _Static_assert(__builtin_constant_p(({ 1; })), ""); _Static_assert(__builtin_constant_p(~({ _Static_assert(1, ""); 1; }) + 5), ""); return 0; }
+silent  -std=gnu17 -Wall | const char *a(void) { static const char *k = ({ "abc"; }); return k; }
+refused -std=gnu17 -Wall | int *a(void) { int *p = ({ 1; }); return p; }
+silent  -std=gnu17 -Wall | unsigned a(void) { return sizeof(({ "abc"; })) + sizeof(({ 'a'; })); }
+silent  -std=gnu17 -Wall | void a(void) { ({ 1; }); }
+silent  -std=gnu17 -Wall | #define TWICE(f) case f: for (i = 0; i < 3; i++) for (j = 0; j < 3; j++)⏎void a(int); void b(int x, int i, int j) { switch (x) {⏎    TWICE(1) { a(i); } break;⏎    } }
+warned  -std=gnu17 -Wall | #define TWICE(f) case f: for (i = 0; i < 3; i++) for (j = 0; j < 3; j++)⏎void a(int); void b(int x, int i, int j) { switch (x) {⏎    TWICE(1) a(i); break;⏎    } }
+silent  -std=gnu17 -Wall | unsigned a(const unsigned *c) { return __builtin_constant_p(*c++) ? (*c++ & 1) | *c++ : *c++; }
+warned  -std=gnu17 -Wall | int a(int k) { return (1 ? k : 0) + k++; }
+silent  -std=gnu17 -Wall | int a(int k) { return (1 ? 0 : k) + k++; }
+silent  -std=gnu17 -Wall | const char *a = "5\% \( \{ \[";
+warned  -std=gnu17 -pedantic | const char *a = "5\%";
+warned  -std=gnu17 | const char *a = "\s";
+silent  -std=gnu17 -Wall -Wextra | unsigned long a(void) { register unsigned long sp asm("rsp"); return sp; }
+silent  -std=gnu17 -Wall -Wextra | long a(void) { register long v asm("r12"); return v; }
+silent  -std=gnu17 -Wall -Wextra | typedef void f(int); f *a(const void *p) { f *g = p; g = p; (void)g; return p; }
+silent  -std=gnu17 -Wall | int a(int x) { switch (x) { ({ _Static_assert(1, "x"); }); case 1: return 2; } return 0; }
+silent  -std=gnu17 -Wall | int a(int x) { switch (x) { do { } while (0); case 1: return 2; } return 0; }
+silent  -std=gnu17 -Wswitch-unreachable | int a(int x) { switch (x) { while (x--) ; case 1: return 2; } return 0; }
+warned  -std=gnu17 -Wswitch-unreachable | int a(int x) { switch (x) { for (x = 1; x < 2; x++) ; case 1: return 2; } return 0; }
+warned  -std=gnu17 -Wswitch-unreachable | int a(int x) { switch (x) { do { x++; } while (0); case 1: return 2; } return 0; }
+warned  -std=gnu17 -Wswitch-unreachable | int a(int x) { switch (x) { ({ x = 1; }); case 1: return 2; } return 0; }
+warned  -std=gnu17 -Wswitch-unreachable | int a(int x) { switch (x) { if (x) x++; case 1: return x; } return 0; }
+silent  -std=gnu17 -Wswitch-unreachable | int a(int x) { switch (x) { break; case 1: return x; } return 0; }
+silent  -std=gnu11 -Wall -Wextra -Wno-deprecated-non-prototype | typedef int D[50]; int b(D x, int z); int b(x, z) D x; int z; { return x[0] + z; }
+warned  -std=gnu11 -Wall -Wextra | typedef char S[31]; int d(S, S); int d(char *x, char y[]) { return x[0] + y[0]; }

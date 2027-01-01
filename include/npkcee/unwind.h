@@ -1,7 +1,7 @@
 // <unwind.h>: how a program walks up its own stack, from the C++ ABI's "Level I: Base ABI"
 // for exceptions, which is the same for all languages, and the x86-64 ABI. libgcc has the functions.
-#ifndef NPKCEE_UNWIND_H
-#define NPKCEE_UNWIND_H
+#ifndef __NPKCEE_UNWIND_H
+#define __NPKCEE_UNWIND_H
 
 #ifdef __cplusplus
 extern "C" {

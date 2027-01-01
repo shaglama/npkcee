@@ -71,7 +71,7 @@ func:pointer_words = int64(Session->:s, Attrs->:a) {
 func:new_op = DOp(DOpKind:k, Loc:loc) never fails {
     pass DOp{
         kind: k, q: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: 0i64, count: 0i64, names_only: false, at_least: false, starred: false, sizes: 0i64,
-        size_count: 0i64, kept: 0i64, kept_count: 0i64, loc: loc };
+        size_count: 0i64, kept: 0i64, kept_count: 0i64, made: 0i64, made_count: 0i64, loc: loc };
 };
 
 pub fixed int64:MAX_SIZE = 140737488355328i64;      // 2 to the 47th: what a program's addresses have room for
@@ -270,6 +270,7 @@ func:function_suffix = NIL(Session->:s) {
     // The parameters are read into a list of their own, since any of them can have some too.
     List<DeclId>:mine = raw list_init::<DeclId>(8i64);
     int64:sizes = s.sizes.count;
+    op.made = s.decls.count;
     int64:mark = raw open_scope(s);
     int64:records = s.records.count;
     int64:stars = s.stars;
@@ -288,6 +289,7 @@ func:function_suffix = NIL(Session->:s) {
     if (r.is_error) { fail Syntax; }
     op.first = s.pdecls.count;
     op.count = mine.count;
+    op.made_count = s.decls.count - op.made;
     for (int64:i in 0i64...mine.count) { drop list_push(@s.pdecls, mine[i]); }
     // Lengths that depend on the call are worked out when the function starts.
     op.sizes = s.param_sizes.count;

@@ -1,7 +1,7 @@
 /* <openacc.h>: the functions of OpenACC that a program can call. The names and types are those of the OpenACC 2.6 specification, and the values are what GCC's
    libgomp takes. */
-#ifndef NPKCEE_OPENACC_H
-#define NPKCEE_OPENACC_H
+#ifndef __NPKCEE_OPENACC_H
+#define __NPKCEE_OPENACC_H
 
 #include <stddef.h>
 

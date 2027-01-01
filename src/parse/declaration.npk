@@ -28,6 +28,7 @@ use "../emit/callgraph.npk".tell_prototype;
 use "../lower/asm.npk".register_called;
 use "../lower/copies.npk".*;
 use "../lower/functions.npk".*;
+use "./asm_checks.npk".can_be_read;
 use "./asm_checks.npk".is_register;
 use "./attributes.npk".*;
 use "./builtins.npk".*;
@@ -242,7 +243,7 @@ fixed string:VARYING = " vla-parameter all ";
 
 // `void f(int a[2]);` and then `void f(int a[3]) { ... }`: to C both are pointers, and somebody means something else than the other.
 func:doubt_lengths = NIL(Session->:s, Decl:was, Decl:now) never fails {
-    if (was.implied || was.kind != DKind.Func || !(raw is_function(s, was.ty)) || !(raw is_function(s, now.ty)) || was.promises < 0i64 && now.promises < 0i64) { pass NIL; }
+    if (was.implied || now.old_style || was.kind != DKind.Func || !(raw is_function(s, was.ty)) || !(raw is_function(s, now.ty)) || was.promises < 0i64 && now.promises < 0i64) { pass NIL; }
     TypeDesc:a = raw desc(s, was.ty);
     TypeDesc:b = raw desc(s, now.ty);
     if (a.proto == Proto.Open || b.proto == Proto.Open || a.count != b.count) { pass NIL; }
@@ -518,6 +519,12 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
             s.decls[v.cleanup.i].seen = true;
             if (s.decls[v.cleanup.i].kind != DKind.Func) { drop err(s, v.loc, TYP + 146i64, `there's no function "&{raw name_of(s, a.cleanup)}" to clean up with`); v.cleanup = NO_DECL; }
         }
+        if (v.is_register && v.link_name.i != 0i64 && !has_value) {
+            string:which = raw register_called(s, v.link_name);
+            bool:top = raw which.eq("rsp") || raw which.eq("esp") || raw which.eq("sp");
+            v.in_rsp = top && raw is_scalar(s, v.ty) && !(raw is_float(s, v.ty)) && raw size_of(s, v.ty) <= 8i64;
+            v.in_reg = !top && raw can_be_read(s, which, v.ty);
+        }
         DeclId:d = raw declare_here(s, v);
         if (!has_value) { drop doubt_const(s, v); }
         if (v.cleanup.i != 0i64) { drop check_cleanup(s, d); }
@@ -666,7 +673,7 @@ pub func:defer_statement = StmtId(Session->:s, bool:in_list) {
     given.ty = raw pointer_to(s, raw plain(T_VOID));
     DOp:op = DOp{
         kind: DOpKind.Function, q: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: s.pdecls.count, count: 1i64, names_only: false, at_least: false, starred: false,
-        sizes: 0i64, size_count: 0i64, kept: 0i64, kept_count: 0i64, loc: loc };
+        sizes: 0i64, size_count: 0i64, kept: 0i64, kept_count: 0i64, made: 0i64, made_count: 0i64, loc: loc };
     drop list_push(@s.pdecls, raw add_decl(s, given));
     drop list_push(@s.params, given.ty);
     Decl:v = BLANK_DECL;
@@ -711,7 +718,7 @@ pub func:region_function = NIL(Session->:s, int64:region) {
     int64:decls = s.decls.count;
     DOp:op = DOp{
         kind: DOpKind.Function, q: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: s.pdecls.count, count: 0i64, names_only: false, at_least: false, starred: false,
-        sizes: 0i64, size_count: 0i64, kept: 0i64, kept_count: 0i64, loc: loc };
+        sizes: 0i64, size_count: 0i64, kept: 0i64, kept_count: 0i64, made: 0i64, made_count: 0i64, loc: loc };
     int64:of = s.fun.i;
     while (s.decls[of].region != 0i64) unbounded { of = s.decls[of].home; }         // each is in one more
     Decl:v = BLANK_DECL;
@@ -1043,6 +1050,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     // An old way of writing it that agrees with a prototype is as good as that prototype.
     bool:open = op.names_only && !(was.i != 0i64 && raw as_promised(s, before, v.ty, op));
     if (op.names_only && !open) { v.ty = before; }
+    v.old_style = op.names_only;                    // while it's compared with what was there
     drop doubt_aggregate(s, raw elem_of(s, v.ty), v.loc, false);
     if (!inside) { drop doubt_unknown(s, p, v, was); drop doubt_main(s, p, v, op); if (p.storage != Storage.Static) { drop doubt_library(s, v); } }
     if (op.names_only && was.i != 0i64) { drop doubt_promoted(s, s.decls[was.i].ty, op); }
@@ -1081,6 +1089,8 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     if (!(raw is_function(s, said))) { fail Syntax; }
     QT:ret = raw elem_of(s, said);
     if (!(raw is_void(s, ret)) && !(raw is_complete(s, ret))) { drop err(s, v.loc, TYP + 151i64, `a function can't return a "&{raw type_text(s, ret)}", whose size isn't known`); }
+    // What a parameter's length declares is this function's, and not of the one around it.
+    for (int64:i in op.made...(is (inside) : op.made + op.made_count : op.made)) { if (s.decls[i].home == s.fun.i) { s.decls[i].home = f.i; } }
     s.fun = f;
     s.cpu_here = is (s.decls[f.i].cpu != 0i64) : s.decls[f.i].cpu - 1i64 : s.opt.cpu;
     s.decls[f.i].cpu = s.cpu_here + 1i64;

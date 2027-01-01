@@ -30,8 +30,8 @@ int has_both(void) __attribute__((alias("real")));
 int has_both(void) { return 3; }                        //~ error TYP-182
 int by_pragma(void) { return 3; }                       //~ error TYP-182
 #pragma weak by_pragma = real
-int says_so_later(void) { return 3; }                   //~ error TYP-182
-int says_so_later(void) __attribute__((alias("real")));
+int says_so_later(void) { return 3; }
+int says_so_later(void) __attribute__((alias("real"))); //~ error TYP-182
 __attribute__((alias("real"))) int beside_it(void) { return 3; }                //~ warning TYP-052
 __attribute__((ifunc("real"))) int chosen_beside_it(void) { return 3; }         //~ warning TYP-052
 static __attribute__((weakref("real"))) int a_ref_beside_it(void) { return 3; } //~ warning TYP-052
@@ -44,8 +44,8 @@ int a_function(void);                                   //~ error TYP-183
 int round(void) __attribute__((alias("and_round")));    //~ error TYP-184 warning TYP-371
 int and_round(void) __attribute__((alias("round")));    //~ error TYP-184
 int itself(void) __attribute__((alias("itself")));      //~ error TYP-184
-int loses_it = 5;                                       //~ warning TYP-185
-extern int loses_it __attribute__((alias("value")));
+int loses_it = 5;
+extern int loses_it __attribute__((alias("value")));    //~ warning TYP-185
 int only_tentative;
 extern int only_tentative __attribute__((alias("value")));
 int of_nothing(void) __attribute__((alias("nothing"))); //~ error TYP-161

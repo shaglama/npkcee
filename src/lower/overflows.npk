@@ -17,6 +17,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../sema/convert.npk".*;
+use "../sema/doubts.npk".*;
 use "../sema/library.npk".*;
 use "../sema/room.npk".*;
 use "../sema/settled.npk".*;
@@ -318,6 +319,16 @@ func:tell_cut = NIL(Session->:s, Expr:x, Filler:w) never fails {
     pass raw warn_as(s, x.loc, CUT, TYP + 389i64, `this makes at least &{p.count} character&{is (p.count == 1i64) : "" : "s"}, and "&{raw name_of(s, w.name)}" is told to keep &{(n - 1i128) =>! int64}`);
 };
 
+pub func:asks_length = bool(Session->:s, SymId:name) never fails {
+    pass raw sym_reads(s, name, "strlen") || raw sym_reads(s, name, "strnlen") || raw sym_reads(s, name, "__builtin_strlen");
+};
+
+// Has the program asked how long this text is, before the call `c`? Then it knows whether it fits.
+func:is_measured = bool(Session->:s, Filling:c, ExprId:text) never fails {
+    for (int64:i in 0i64...c.measured) { if (raw same_expression(s, s.cir.measured[i], text)) { pass true; } }
+    pass false;
+};
+
 // strncpy(d, s, sizeof d) puts no 0 at the end when the text is as long as that, and strncpy(d, "abc", 3) never does. Whoever writes one there right after knows.
 func:tell_unended = NIL(Session->:s, Trail->:t, Filling:c) never fails {
     Expr:x = c.call;
@@ -328,7 +339,7 @@ func:tell_unended = NIL(Session->:s, Trail->:t, Filling:c) never fails {
     if (n <= 0i128 || raw is_no_text(s, to)) { pass NIL; }
     int64:len = raw text_length(s, s.elist[x.n + 1i64]);
     int64:room = (raw room_for(s, to, true)).part;
-    if (len >= 0i64 && n > (len => int128) || len < 0i64 && n != (room => int128)) { pass NIL; }
+    if (len >= 0i64 && n > (len => int128) || len < 0i64 && (n != (room => int128) || raw is_measured(s, c, s.elist[x.n + 1i64]))) { pass NIL; }
     bool:called = false;                    // the call itself comes first
     for (int64:i in c.step...s.cir.blocks[c.block].stop) {
         Ins:next = s.cir.ins[i];

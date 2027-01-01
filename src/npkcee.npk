@@ -176,6 +176,7 @@ struct:Work = {
     List<Mark>:given;               // the files as they were, since none of them is written over
     List<string>:link;              // files, -l and -L, in the order they were given
     bool:only_told;                 // -###
+    bool:is_checked;                // opt has looked for mistakes in what llc gets now
     bool:saves;                     // -save-temps
     bool:saves_here;                // -save-temps=cwd: in the current folder, and not beside the result
     List<string>:saved;             // what's there for it already
@@ -1125,7 +1126,7 @@ func:front = NIL(Work->:w, string:path, string:kind, string:from, string:to) {
         drop list_push(@words, "-D__ASSEMBLER__");
         drop list_push(@words, "-xassembler-with-cpp");
     }
-    else if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { drop list_push(@words, `--careful=&{to}.careful`); drop list_push(@words, `--asm-outside=&{to}.outside`); drop list_push(@words, `--inlines=&{to}.inline`); }
+    else if (w.stage != Stage.Preprocess && w.stage != Stage.Check) { drop list_push(@words, `--careful=&{to}.careful`); drop list_push(@words, `--asm-outside=&{to}.outside`); drop list_push(@words, `--stpcpy=&{to}.stpcpy`); drop list_push(@words, `--inlines=&{to}.inline`); }
     if (raw kind.eq("i")) { drop list_push(@words, "-xcpp-output"); }
     string:rule = "";               // the file that it goes in
     if (w.deps) {
@@ -1215,6 +1216,8 @@ func:translate = NIL(Work->:w, string:from, bool:careful, bool:text, bool:apart,
     drop list_push(@words, `--function-sections=&{w.functions_apart}`);
     drop list_push(@words, `--data-sections=&{w.data_apart}`);
     if (w.frame_sizes) { drop list_push(@words, "--stack-size-section"); }
+    // LLVM would look three times more. With -g that's a fifth of llc's work.
+    if (w.is_checked) { drop list_push(@words, "--disable-verify"); drop list_push(@words, "--disable-auto-upgrade-debug-info"); }
     if (w.zeros_written) { drop list_push(@words, "--nozero-initialized-in-bss"); }
     if (w.machine.traps) { drop list_push(@words, "--trap-unreachable"); drop list_push(@words, "--no-trap-after-noreturn"); }
     // LLVM's quick way to give out registers loses results of an `asm goto` that jumps.
@@ -1341,6 +1344,9 @@ func:back = NIL(Work->:w, string:from, string:to, bool:assembly, string:saved) {
     drop add_passes(w, @words);
     if (!(raw w.level.eq("0"))) {
         if ((w.without & 1i64) != 0i64) { drop list_push(@words, "--vectorize-loops=false"); }
+        // ISO C leaves these names to the program, and a kernel needn't have them. GCC makes none of the first, and the second only where it's declared.
+        drop list_push(@words, "--disable-builtin=bcmp");
+        if (!(raw exists(from + ".stpcpy"))) { drop list_push(@words, "--disable-builtin=stpcpy"); }
         if ((w.without & 2i64) != 0i64) { drop list_push(@words, "--vectorize-slp=false"); }
         if ((w.without & 4i64) != 0i64) { drop list_push(@words, "--disable-loop-unrolling"); }
     }
@@ -1352,8 +1358,9 @@ func:back = NIL(Work->:w, string:from, string:to, bool:assembly, string:saved) {
         pass relay run(w, opt, @words, to);
     }
     // At -O0 opt has only one thing to do, which is to make functions a part of others that have to be. A small program is there in half the time without it.
-    if (words.count == 3i64 && raw words[0i64].eq("-O0") && !w.only_told && !(raw exists(from + ".inline"))) { better = from + ""; }
+    if (words.count == 3i64 && raw words[0i64].eq("-O0") && !w.only_told && !(raw exists(from + ".inline"))) { better = from + ""; w.is_checked = false; }
     else {
+        w.is_checked = true;
         drop list_push(@words, better + "");
         if (as_text) { drop list_push(@words, "-S"); }
         relay run(w, opt, @words, "");
@@ -1685,6 +1692,8 @@ func:link = NIL(Work->:w, List<string>->:made) {
     // Where the file is a piece of its memory, as it usually is there, a full disk kills it. Written like any other, it says why.
     if (is_lld) { drop list_push(@words, "--no-mmap-output-file"); }
     for (int64:i in (is (w.only_joined) : 3i64 : (is (is_lld) : 0i64 : 1i64))...5i64) { drop list_push(@words, always[i] + ""); }
+    // A number that tells what was linked, as GCC has it put in here: it finds a program's debug information kept elsewhere.
+    if (!w.only_joined) { drop list_push(@words, "--build-id=sha1"); }
     if (w.only_joined) { drop list_push(@words, "-r"); }
     else if (w.shared) { drop list_push(@words, "-shared"); }
     else if (w.is_static && w.pie) {
@@ -2014,7 +2023,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, openmp: false, openacc: false, splits: false, no_start: false,
-        output: "", level: "0", intel: false, keep: "", counted: false, for_linker: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, graph: "", graph_to: "", prefix: "", traditional: false, stack_usage: false, limits: raw no_limits(), measures: false, functions_apart: false, data_apart: false, records: false, asked: "", frame_sizes: false, zeros_written: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", low: false, musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, lets_pass: false, unread: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", without: 0i64, tls_described: false, align_loops: 0i64, hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", intel: false, keep: "", counted: false, is_checked: false, for_linker: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, graph: "", graph_to: "", prefix: "", traditional: false, stack_usage: false, limits: raw no_limits(), measures: false, functions_apart: false, data_apart: false, records: false, asked: "", frame_sizes: false, zeros_written: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", low: false, musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, lets_pass: false, unread: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", without: 0i64, tls_described: false, align_loops: 0i64, hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

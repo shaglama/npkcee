@@ -87,18 +87,41 @@ func:shares_version = bool(Session->:s, Decl:a, Decl:b) never fails {
     pass false;
 };
 
+// Are they the same for a call, as `long` and `long long` are, or two pointers? GCC says nothing of another name whose type differs like that.
+func:are_passed_alike = bool(Session->:s, QT:a, QT:b) never fails {
+    QT:p = raw unqual(a);
+    QT:q = raw unqual(b);
+    if (raw compatible(s, p, q)) { pass true; }
+    if (raw is_pointer(s, p) && raw is_pointer(s, q)) { pass raw is_function(s, raw elem_of(s, p)) == raw is_function(s, raw elem_of(s, q)); }
+    if (raw number_kind(s, p) == TKind.Bool || raw number_kind(s, q) == TKind.Bool) { pass false; }
+    if (raw is_integer(s, p) && raw is_integer(s, q)) { pass raw size_of(s, p) == raw size_of(s, q) && raw is_unsigned(s, p) == raw is_unsigned(s, q); }
+    pass raw is_float(s, p) && raw is_float(s, q) && raw machine(s, p) == raw machine(s, q);
+};
+
+func:are_called_alike = bool(Session->:s, QT:a, QT:b) never fails {
+    TypeDesc:x = raw desc(s, a);
+    TypeDesc:y = raw desc(s, b);
+    if (x.proto == Proto.Open || y.proto == Proto.Open || raw compatible(s, a, b)) { pass true; }
+    if (x.proto != y.proto || x.count != y.count || x.len != y.len || !(raw are_passed_alike(s, x.elem, y.elem))) { pass false; }
+    for (int64:i in 0i64...x.count) { if (!(raw are_passed_alike(s, s.params[x.first + i], s.params[y.first + i]))) { pass false; } }
+    pass true;
+};
+
 fixed string:LESS_SAID = " missing-attributes all ";
 
 // Whoever calls the function by its other name doesn't know what's promised of it.
+// Where it's said that `v` stands for another name.
+func:named_at = Loc(Decl:v) never fails { pass is (v.alias_loc.v != 0i64) : v.alias_loc : v.loc; };
+
 func:doubt_alias = NIL(Session->:s, Decl:v, Decl:its) never fails {
-    if (!(raw is_asked(s, v.loc, LESS_SAID))) { pass NIL; }
+    if (!(raw is_asked(s, raw named_at(v), LESS_SAID))) { pass NIL; }
     int64:left = its.hints & ~v.hints;
     string:t = (is ((left & HINT_CONST) != 0i64) : `, "const"` : "" + "") + (is ((left & HINT_PURE) != 0i64 && (v.hints & HINT_CONST) == 0i64) : `, "pure"` : "" + "")
         + (is ((left & HINT_NEW) != 0i64) : `, "malloc"` : "" + "") + (is ((left & HINT_COLD) != 0i64) : `, "cold"` : "" + "") + (is ((left & HINT_HOT) != 0i64) : `, "hot"` : "" + "")
         + (is (its.nothrow && !v.nothrow) : `, "nothrow"` : "" + "") + (is (its.noreturn && !v.noreturn) : `, "noreturn"` : "" + "")
         + (is (its.gives_place && !v.gives_place) : `, "returns_nonnull"` : "" + "") + (is (its.returns_twice && !v.returns_twice) : `, "returns_twice"` : "" + "");
     if (t.len == 0i64) { pass NIL; }
-    drop warn_as(s, v.loc, LESS_SAID, TYP + 421i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", which has more attributes: &{string_slice(t, 2i64, t.len) ?| ""}`);
+    drop warn_as(s, raw named_at(v), LESS_SAID, TYP + 421i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", which has more attributes: &{string_slice(t, 2i64, t.len) ?| ""}`);
     pass NIL;
 };
 
@@ -140,31 +163,31 @@ pub func:end_of_file = NIL(Session->:s) never fails {
         }
         if (v.alias.i == 0i64) { continue; }
         if (v.kind == DKind.Func && v.defined && !(raw only_here_too(s, v))) {
-            drop err(s, v.loc, TYP + 182i64, `"&{raw name_of(s, v.name)}" is defined here, so it can't stand for "&{raw name_of(s, v.alias)}" as well`);
+            drop err(s, raw named_at(v), TYP + 182i64, `"&{raw name_of(s, v.name)}" is defined here, so it can't stand for "&{raw name_of(s, v.alias)}" as well`);
         }
         // `int f;` is nothing of its own when something else says what it is. A value that's lost is worth a word, which GCC doesn't have.
         if (v.kind == DKind.Var && v.init != 0i64) {
-            drop warn(s, v.loc, TYP + 185i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", so its value here is ignored`);
+            drop warn(s, raw named_at(v), TYP + 185i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", so its value here is ignored`);
         }
         DeclId:to = raw named_so(s, v.alias);
         if (to.i == 0i64 || !s.decls[to.i].defined && s.decls[to.i].alias.i == 0i64) {
             Decl:c = s.decls[(s.syms[v.alias.i].shared).i];
             string:why = is (c.defined && c.link_name.i != v.alias.i) : `but the linker calls that "&{raw name_of(s, c.link_name)}"` : "which isn't defined here" + "";
-            drop err(s, v.loc, TYP + 161i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", &{why}`);
+            drop err(s, raw named_at(v), TYP + 161i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", &{why}`);
         }
         else if (s.decls[to.i].alias.i == 0i64 && raw only_here_too(s, s.decls[to.i])) {
-            drop err(s, v.loc, TYP + 161i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", which is only "inline" here, so it's another file that defines it`);
+            drop err(s, raw named_at(v), TYP + 161i64, `"&{raw name_of(s, v.name)}" stands for "&{raw name_of(s, v.alias)}", which is only "inline" here, so it's another file that defines it`);
         }
         else {
             s.decls[s.globals[i].i].slot = to.i;
             Decl:its = s.decls[to.i];
             if (v.kind == DKind.Func && its.kind == DKind.Func && !v.weakref && s.errors == 0i64) { drop doubt_alias(s, v, its); }
-            if (v.kind == DKind.Func && its.kind == DKind.Func && !v.chosen && !v.weakref && s.errors == 0i64 && !(raw compatible(s, v.ty, its.ty))) {
-                drop warn_as(s, v.loc, " attribute-alias ", TYP + 408i64, `"&{raw name_of(s, v.name)}" is a "&{raw type_text(s, v.ty)}", and stands for "&{raw name_of(s, v.alias)}", which is a "&{raw type_text(s, its.ty)}"`);
+            if (v.kind == DKind.Func && its.kind == DKind.Func && !v.chosen && !v.weakref && s.errors == 0i64 && !(raw are_called_alike(s, v.ty, its.ty))) {
+                drop warn_as(s, raw named_at(v), " attribute-alias ", TYP + 408i64, `"&{raw name_of(s, v.name)}" is a "&{raw type_text(s, v.ty)}", and stands for "&{raw name_of(s, v.alias)}", which is a "&{raw type_text(s, its.ty)}"`);
             }
         }
         if (to.i != 0i64 && s.decls[to.i].kind != v.kind) {
-            drop err(s, v.loc, TYP + 183i64, `"&{raw name_of(s, v.name)}" and "&{raw name_of(s, v.alias)}" can't be the same: one is a function, and the other a variable`);
+            drop err(s, raw named_at(v), TYP + 183i64, `"&{raw name_of(s, v.name)}" and "&{raw name_of(s, v.alias)}" can't be the same: one is a function, and the other a variable`);
         }
     }
     for (int64:i in 0i64...s.globals.count) {
@@ -239,12 +262,16 @@ func:join_names = NIL(Session->:s) never fails {
     pass NIL;
 };
 
+// A call of a function that has warning("..."): it has a name of its own there. See `marker` in lower/copies.npk.
+func:only_tells = bool(Session->:s, int64:n) never fails { pass s.decls[n].not_called.i != 0i64 && s.decls[n].disliked && s.decls[n].copy_of != 0i64; };
+
 func:need = NIL(Session->:s, List<int64>->:left, int64:given) never fails {
     int64:d = given;
     while (s.decls[d].same != 0i64) unbounded { d = s.decls[d].same; }         // each was settled before the next
     if (!s.decls[given].weakref) { s.decls[d].strongly = true; }
     if (s.decls[d].needed) { pass NIL; }
     s.decls[d].needed = true;
+    if (raw only_tells(s, d)) { drop need(s, left, s.decls[d].copy_of); }
     pass raw list_push(left, d);
 };
 
@@ -475,6 +502,47 @@ func:passed_on = string(Session->:s, int64:n, string:own) never fails {
     for (int64:i in 0i64...62i64) { if (((d.counted >> i) & 1i64) == 1i64) { more = more + ", i64 -1"; } }
     string:t = `define &{is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "")}&{raw look(s, d, true)}&{raw signature(s, n, raw global_name(s, n), true, "")} &{raw group_of(s, d, false)}&{raw place_words(s, d)} {` + "\n";
     t = t + `  &{is (nothing) : "" : "%r = "}call &{raw signature(s, n, own, true, more)}` + "\n";
+    pass t + `  ret &{ret}&{is (nothing) : "" : " %r"}` + "\n}\n";
+};
+
+func:has_words = bool(string:t, string:which) never fails {
+    for (int64:i in 0i64..t.len - which.len) { if (raw (string_slice(t, i, i + which.len) ?| "").eq(which)) { pass true; } }
+    pass false;
+};
+
+// A signature's parameters without more than their types: "(ptr inreg, i32 zeroext, ...)" is "(ptr, i32, ...)".
+func:only_types = string(string:t) never fails {
+    string:r = "";
+    int64:i = 0i64;
+    while (i < t.len && t.ptr[i] != 40u8) decreases t.len - i { i += 1i64; }            // (
+    i += 1i64;
+    int64:from = i;
+    int64:deep = 0i64;
+    bool:over = false;              // the type is, and what comes now is more about the parameter
+    while (i < t.len) decreases t.len - i {
+        uint8:c = t.ptr[i];
+        bool:ends = deep == 0i64 && (c == 44u8 || c == 41u8);           // , )
+        if (!over && (ends || deep == 0i64 && c == 32u8)) { r = r + (string_slice(t, from, i) ?| ""); over = true; }
+        if (ends) { r = r + (is (c == 44u8) : ", " : ")"); over = false; i += is (c == 44u8) : 2i64 : 1i64; from = i; continue; }
+        if (c == 40u8 || c == 60u8 || c == 91u8 || c == 123u8) { deep += 1i64; }
+        if (c == 41u8 || c == 62u8 || c == 93u8 || c == 125u8) { deep -= 1i64; }
+        i += 1i64;
+    }
+    pass "(" + r;
+};
+
+// LLVM tells of a call that's left by the name of the function, so each call has its own, and it goes on to the one that's meant.
+func:tells_and_calls = string(Session->:s, int64:n) never fails {
+    Decl:d = s.decls[n];
+    string:ret = raw returned(raw how_for(s, d.ty, (raw desc(s, d.ty)).elem, true));
+    bool:nothing = raw ret.eq("void");
+    string:name = raw global_name(s, d.copy_of);
+    string:call = raw signature(s, d.copy_of, name, true, "");
+    if ((raw desc(s, d.ty)).proto != Proto.Fixed) { call = raw signature(s, d.copy_of, raw only_types(raw signature(s, d.copy_of, "", false, "")) + " " + name, true, ""); }
+    string:t = `define internal &{raw signature(s, n, raw global_name(s, n), true, "")} noinline&{is (s.opt.exceptions) : "" : " nounwind"}&{raw not_called_words(s, d)} {` + "\n";
+    // LLVM 20 gets a jump wrong that takes a struct along on the stack. There are no `...` then, see `marker`.
+    string:way = is (raw has_words(call, " byval(")) : "call " : "musttail call ";
+    t = t + `  &{is (nothing) : "" : "%r = "}&{way}&{call}` + "\n";
     pass t + `  ret &{ret}&{is (nothing) : "" : " %r"}` + "\n}\n";
 };
 
@@ -743,6 +811,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
             relay write_code(s, out, s.bodies[d.body]);
             continue;
         }
+        if (raw only_tells(s, n)) { relay nio_put(out, "\n" + raw tells_and_calls(s, n)); continue; }
         relay nio_put(out, "\n" + `declare &{is (d.weak || !d.strongly) : "extern_weak " : ""}&{raw look(s, d, false)}&{raw signature(s, n, raw global_name(s, n), false, "")}&{is (d.nothrow && s.opt.exceptions) : " nounwind" : ""}&{is (d.noreturn) : " noreturn" : ""}&{is (d.returns_twice) : " returns_twice" : ""}&{raw room_words(s, d)}&{raw hint_words(s, d, false)}&{raw not_called_words(s, d)}` + "\n");
     }
     if (s.big_atomics) {

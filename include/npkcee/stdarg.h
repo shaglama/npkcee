@@ -20,7 +20,9 @@ typedef __gnuc_va_list va_list;
 #endif
 #define va_end(ap) __builtin_va_end(ap)
 #define va_arg(ap, type) __builtin_va_arg(ap, type)
+#if !defined __STRICT_ANSI__ || __STDC_VERSION__ >= 199901L
 #define va_copy(to, from) __builtin_va_copy(to, from)
+#endif
 #define __va_copy(to, from) __builtin_va_copy(to, from)
 #endif
 #endif

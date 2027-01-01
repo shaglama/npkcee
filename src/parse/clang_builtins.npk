@@ -212,14 +212,16 @@ func:to_multiple = ExprId(Session->:s, SymId:name, string:word, List<ExprId>->:a
     ExprId:first = NO_EXPR;
     x = raw held(s, x, @first, loc);
     n = raw held(s, raw cast_to(s, n, whole), @first, loc);
+    s.exprs[x.i].paren = true;                                          // nobody is told to put brackets there
     ExprId:mask = raw binary(s, EOp.Sub, n, raw int_of(s, 1i64, T_INT, loc), loc);
     ExprId:v = raw cast_to(s, x, whole);
+    s.exprs[v.i].paren = true;
     if (raw word.eq("is_aligned")) {
         pass raw behind(s, first, raw cast_to(s, raw binary(s, EOp.Eq, raw binary(s, EOp.BitAnd, v, mask, loc), raw int_of(s, 0i64, T_INT, loc), loc), raw plain(T_BOOL)), loc);
     }
     bool:up = raw word.eq("align_up");
     if (!pointer) {
-        if (up) { v = raw binary(s, EOp.Add, v, mask, loc); }
+        if (up) { v = raw binary(s, EOp.Add, v, mask, loc); s.exprs[v.i].paren = true; }
         pass raw behind(s, first, raw cast_to(s, raw binary(s, EOp.BitAnd, v, raw inverted(s, mask, loc), loc), ty), loc);
     }
     ExprId:bytes = raw cast_to(s, x, raw pointer_to(s, raw plain(T_CHAR)));

@@ -595,7 +595,7 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
             }
             if (raw is_array(s, p) && raw is_array(s, q) && raw qualifiers_of(s, p) != raw qualifiers_of(s, q)) { drop tell_newer(s, 23i64, x.loc, TYP + 359i64, "a pointer to an array of `const` things made from one to an array of others"); }
             if (raw is_function(s, p) && raw is_void(s, q) || raw is_void(s, p) && raw is_function(s, q)) { drop tell_extension(s, x.loc, TYP + 359i64, `&{what} goes &{raw both(s, x.ty, to)}, and C doesn't let a function's address be another pointer`); }
-            if ((raw qualifiers_of(s, q) & ~(raw qualifiers_of(s, p)) & ~Q_ALIGN & ~Q_ATOMIC) != 0i64 && !(raw is_function(s, q)) && !(raw is_array(s, q) && !(raw same_target(s, p, q)))) {
+            if ((raw qualifiers_of(s, q) & ~(raw qualifiers_of(s, p)) & ~Q_ALIGN & ~Q_ATOMIC) != 0i64 && !(raw is_function(s, q)) && !(raw is_function(s, p)) && !(raw is_array(s, q) && !(raw same_target(s, p, q)))) {
                 drop warn_as(s, x.loc, is (raw is_array(s, q)) : LOST_BY_ARRAY + "" : raw names_of(TYP + 3i64), TYP + 3i64, `&{what} goes &{raw both(s, x.ty, to)}, which loses a qualifier`);
             }
             else if (!(raw same_target(s, p, q)) && !(raw differ_in_sign(s, p, q))) {

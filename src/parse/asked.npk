@@ -79,6 +79,7 @@ pub func:has_attribute = ExprId(Session->:s, Loc:loc) {
         ty = raw type_of(s, e);
         Expr:x = s.exprs[e.i];
         if (x.op == EOp.Var || x.op == EOp.Fun) { d = s.decls[x.n]; }
+        if (x.op == EOp.Member && s.members[x.n].said.i != 0i64) { d = s.decls[s.members[x.n].said.i]; }
         if (x.op == EOp.Member) { d.align = is (s.members[x.n].align > raw align_of(s, ty)) : s.members[x.n].align : 0i64; }
     }
     relay expect(s, Tok.Comma, `","`);

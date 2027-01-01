@@ -15,6 +15,7 @@ pub struct:Field = {
     Member:m;
     int64:asked;        // the alignment that an attribute or _Alignas asks for, or 0
     bool:packed;
+    bool:lenient;       // `__extension__` is in front of it
     Loc:loc;
 };
 

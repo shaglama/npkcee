@@ -116,7 +116,7 @@ pub func:doubt_case = NIL(Session->:s, Stmt:st, ExprId:value) never fails {
 
 // `2^16`, and both are written like that. `at` is where the numbers are in the text.
 pub func:doubt_power = NIL(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
-    if (!(raw is_int(s, a)) || !(raw is_int(s, b)) || raw is_expansion(loc) || raw is_expansion(s.exprs[a.i].loc) || raw is_expansion(s.exprs[b.i].loc)) { pass NIL; }
+    if (!(raw is_int(s, a)) || !(raw is_int(s, b)) || raw in_macro(s, loc) != 0i64 || raw is_expansion(s.exprs[a.i].loc) || raw is_expansion(s.exprs[b.i].loc)) { pass NIL; }
     int64:base = raw small_value(s, a);
     int64:n = raw small_value(s, b);
     if (base != 2i64 && base != 10i64 || n < 0i64 || base == 2i64 && n > 64i64 || base == 10i64 && n > 38i64) { pass NIL; }

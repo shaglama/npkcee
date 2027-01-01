@@ -573,10 +573,56 @@ func:rounded_text = string(Session->:s, Ins:x) never fails {
     }
 };
 
+// --- one way out ---
+// A debugger stops at each `return`, and then at the `}`. That takes two instructions, so with -g and without -O each `return` keeps what it gives in
+// %answer and jumps to the end, if the function has more than one.
+
+func:has_returns = bool(Session->:s) never fails {
+    int64:ways = 0i64;
+    for (int64:b in 1i64...s.cir.blocks.count) {
+        if (!s.cir.blocks[b].reached || s.cir.blocks[b].stop <= s.cir.blocks[b].first) { continue; }
+        Ins:x = s.cir.ins[s.cir.blocks[b].stop - 1i64];
+        if (x.op == IOp.Ret && x.n == 0i64) { ways += 1i64; }
+    }
+    pass ways > 1i64;
+};
+
+func:goes_out = NIL(Session->:s, int64:n, Ins:x) never fails {
+    if (x.ty2 != M_NONE) { drop put_code(s, raw both_text(s, n, x) + `  store &{raw pair_name(x.ty, x.ty2)} %r&{n}.1, ptr %answer` + "\n"); }
+    else if (x.ty != M_NONE) { drop put_code(s, `  store &{raw typed(s, x.a)}, ptr %answer` + "\n"); }
+    pass raw put_code(s, "  br label %out\n");
+};
+
+func:the_way_out = NIL(Session->:s) never fails {
+    drop put_code(s, "out:\n");
+    int64:from = s.code.count;
+    if (s.traces_here) { drop put_code(s, raw leaves_once(s, s.fun.i)); }
+    drop before_it_goes(s);
+    if (s.cir.ret == M_NONE) { drop put_code(s, "  ret void\n"); }
+    else {
+        string:t = raw pair_name(s.cir.ret, s.cir.ret2);
+        drop put_code(s, `  %answer.now = load &{t}, ptr %answer` + "\n" + `  ret &{t} %answer.now` + "\n");
+    }
+    pass raw mark_lines(s, from, raw here(s, s.cir.brace, s.cir.function));
+};
+
+// The two halves of what a function gives, as one value of LLVM's: %rN.1.
+func:both_text = string(Session->:s, int64:n, Ins:x) never fails {
+    string:both = raw pair_name(x.ty, x.ty2);
+    pass `  %r&{n}.0 = insertvalue &{both} poison, &{raw typed(s, x.a)}, 0` + "\n" + `  %r&{n}.1 = insertvalue &{both} %r&{n}.0, &{raw typed(s, x.b)}, 1` + "\n";
+};
+
+func:before_it_goes = NIL(Session->:s) never fails {
+    for (int64:i in 0i64...s.cir.heap_ways) { drop put_code(s, "  call void @__gcc_nested_func_ptr_deleted()\n"); }
+    if (s.cir.clears) { drop put_code(s, raw clearing()); }
+    pass NIL;
+};
+
 func:write_step = NIL(Session->:s, int64:n) never fails {
     Ins:x = s.cir.ins[n];
     x.is_volatile = x.is_volatile || s.cir.lands;            // whoever jumps here from another function finds the variables as they are
     bool:compares = s.opt.hardened != 0i64 && (x.op == IOp.ICmp || x.op == IOp.FCmp);
+    if (x.op == IOp.Ret && s.cir.one_out && x.n == 0i64) { pass raw goes_out(s, n, x); }
     if (x.op == IOp.Ret && s.traces_here) { drop put_code(s, raw leaves_once(s, s.fun.i)); }
     if (!compares && raw quick_step(s, n, x)) { pass NIL; }
     string:vol = is (x.is_volatile) : "volatile " : "";
@@ -669,14 +715,8 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         },
         (IOp.Ret) {
             if (x.n == 1i64 && x.ty2 != M_NONE) { pass raw put_code(s, `  ret &{raw pair_name(x.ty, x.ty2)} &{raw operand(s, x.a)}` + "\n"); }           // what a call gave, as it came
-            for (int64:i in 0i64...s.cir.heap_ways) { drop put_code(s, "  call void @__gcc_nested_func_ptr_deleted()\n"); }
-            if (s.cir.clears && x.n == 0i64) { drop put_code(s, raw clearing()); }
-            if (x.ty2 != M_NONE) {
-                string:both = raw pair_name(x.ty, x.ty2);
-                drop put_code(s, `  %r&{n}.0 = insertvalue &{both} poison, &{raw typed(s, x.a)}, 0` + "\n");
-                drop put_code(s, `  %r&{n}.1 = insertvalue &{both} %r&{n}.0, &{raw typed(s, x.b)}, 1` + "\n");
-                pass raw put_code(s, `  ret &{both} %r&{n}.1` + "\n");
-            }
+            if (x.n == 0i64) { drop before_it_goes(s); }
+            if (x.ty2 != M_NONE) { pass raw put_code(s, raw both_text(s, n, x) + `  ret &{raw pair_name(x.ty, x.ty2)} %r&{n}.1` + "\n"); }
             // When it's put in place somewhere, LLVM gives the stack back there.
             if (s.cir.grows && s.opt.optimize && x.n == 0i64) { drop put_code(s, STAYS); }
             drop put_code(s, "  ");
@@ -823,7 +863,18 @@ func:slot_type = string(Session->:s, Slot:o) never fails {
 };
 
 // ", !dbg !N" after each instruction of the text from `from` on.
-func:mark_lines = NIL(Session->:s, int64:from, string:words) never fails {
+func:mark_lines = NIL(Session->:s, int64:from, int64:node) never fails {
+    int64:last = s.code.count - 1i64;
+    bool:alone = s.code[last] == 10u8;              // nearly all are on one line
+    for (int64:i in from...last) { if (s.code[i] == 10u8) { alone = false; break; } }
+    if (alone) {
+        if (last - from > 2i64 && (s.code[from + 2i64] == 32u8 || s.code[last - 1i64] == 91u8)) { pass NIL; }
+        drop list_truncate(@s.code, last);
+        drop put_code(s, ", !dbg !");
+        drop put_number(s, node =>! uint64);
+        pass raw list_push(@s.code, 10u8);
+    }
+    string:words = `, !dbg !&{node}`;
     List<uint8>:t = raw list_init::<uint8>(256i64);
     for (int64:i in from...s.code.count) { drop list_push(@t, s.code[i]); }
     drop list_truncate(@s.code, from);
@@ -968,6 +1019,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (s.cir.flight != 0i64) { s.unwinds = true; }
     drop put_code(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp" : "") + " " + raw group_of(s, d, s.rounds_somewhere) + raw place_words(s, d) + (is (s.cir.flight != 0i64) : " personality ptr @__gcc_personality_v0" : "") + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + raw key_words(s, d) + " {\n");
     drop count_uses(s);
+    s.cir.one_out = s.opt.debug && !s.opt.optimize && !d.naked && raw has_returns(s);
     bool:joined = false;
     for (int64:k in 0i64...s.cir.order.count) {
         int64:b = s.cir.order[k];
@@ -995,6 +1047,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
                 }
                 drop put_code(s, raw variable_line(s, v, i, number, s.cir.function));
             }
+            if (s.cir.one_out && s.cir.ret != M_NONE) { drop put_code(s, `  %answer = alloca &{raw pair_name(s.cir.ret, s.cir.ret2)}` + "\n"); }
             if (s.traces_here) { drop put_code(s, raw enters_once(s, f.i)); }
             for (int64:i in 1i64...s.cir.slots.count) {
                 if (s.opt.variables && s.cir.slots[i].decl != 0i64) { drop put_code(s, raw length_line(s, s.cir.slots[i].decl, i, s.cir.function)); }
@@ -1005,11 +1058,11 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
             int64:from = s.code.count;
             bool:spare = i == leaves && joined || s.cir.uses[i] == 0i64 && raw is_only_a_value(s.cir.ins[i].op);
             if (!spare) { drop write_step(s, i); }
-            bool:placed = s.cir.ins[i].loc.v != 0i64 || s.cir.ins[i].op == IOp.Call || s.cir.ins[i].op == IOp.Invoke;
-            if (s.opt.debug && placed && s.code.count > from) { drop mark_lines(s, from, `, !dbg !&{raw here(s, s.cir.ins[i].loc, s.cir.ins[i].scope)}`); }
+            if (s.opt.debug && s.code.count > from && (s.cir.spots[i].v != 0i64 || s.cir.ins[i].op == IOp.Call || s.cir.ins[i].op == IOp.Invoke)) { drop mark_lines(s, from, raw here(s, s.cir.spots[i], s.cir.ins[i].scope)); }
             if (counts.len > 0i64 && s.cir.bump_of[i] != 0i64) { drop write_bumps(s, i, true, counters, counts); }
         }
     }
+    if (s.cir.one_out) { drop the_way_out(s); }
     if (s.opt.debug) { drop close_function(s); }
     drop draw_function(s, f);
     drop put_code(s, "}\n");

@@ -16,6 +16,14 @@ int a3[] = { TWO(1,) };
 #define LAST(a) a ##            //~ error PP-027
 #define STRING(a) # b           //~ error PP-026
 #define FIXED(a) __VA_ARGS__    //~ warning PP-025
+#define PLAIN __VA_ARGS__       //~ warning PP-025
+#define NO_REST(a) __VA_OPT__(a) //~ warning PP-025
+#define NAMED(a...) __VA_OPT__(1) a //~ warning PP-025
+#ifdef __VA_OPT__               //~ warning PP-025
+#endif
+#undef __VA_ARGS__              //~ warning PP-025
+#if defined(__VA_OPT__)         //~ warning PP-025
+#endif
 #define GLUE(a, b) a ## b
 int GLUE(+, /);                 //~ error PP-018 SYN-*
 #define OPT(...) __VA_OPT__(__VA_OPT__(a)) //~ error PP-023

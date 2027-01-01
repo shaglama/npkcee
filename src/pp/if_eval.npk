@@ -67,6 +67,7 @@ func:defined = Num(Session->:s, Reading->:r) {
     bool:open = t.kind == Tok.LParen;
     if (open) { t = raw next_plain(s); }
     if (t.kind != Tok.Ident) { relay wrong(s, t.loc, PP + 40i64, `"defined" needs a name, not "&{raw spelling(s, t)}"`); }
+    drop doubt_rest(s, t);
     bool:there = raw is_defined(s, t.sym);
     if (open) {
         t = raw next_plain(s);

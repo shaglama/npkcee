@@ -257,7 +257,8 @@ struct:Told = { bool:known; uint128:v; };
 
 fixed Told:UNTOLD = Told{ known: false, v: 0u128 };
 
-func:is_whole = bool(int64:ty) pure never fails { pass ty >= 1i64 && ty <= 128i64; };
+// How many bits such a number has, or an address; 0 for anything else.
+func:width = int64(int64:ty) pure never fails { pass is (ty == M_PTR) : 64i64 : (is (ty >= 1i64 && ty <= 128i64) : ty : 0i64); };
 
 func:cut = uint128(uint128:v, int64:bits) pure never fails { pass is (bits >= 128i64) : v : v & ((1u128 << (bits =>! uint128)) - 1u128); };
 
@@ -271,13 +272,14 @@ func:is_slot = bool(Session->:s, int64:v, int64:slot) never fails { pass s.cir.i
 // What `v` is in the block `b`, if the slot `flag` has `start` in it when that begins.
 func:told = Told(Session->:s, int64:v, int64:b, int64:flag, Told:start, int64:deep) never fails {
     Ins:x = s.cir.ins[v];
-    if (x.op == IOp.Const && raw is_whole(x.ty)) { pass Told{ known: true, v: raw cut(x.v, x.ty) }; }
+    if (x.op == IOp.Null) { pass Told{ known: true, v: 0u128 }; }
+    if (x.op == IOp.Const && raw width(x.ty) > 0i64) { pass Told{ known: true, v: raw cut(x.v, x.ty) }; }
     if (deep > 6i64 || v < s.cir.blocks[b].first || v >= s.cir.blocks[b].stop) { pass UNTOLD; }
-    if (x.op == IOp.Load) { pass is (raw is_slot(s, x.a, flag) && !x.is_volatile && raw is_whole(x.ty)) : raw stored(s, b, v, flag, start, x.ty, deep + 1i64) : UNTOLD; }
+    if (x.op == IOp.Load) { pass is (raw is_slot(s, x.a, flag) && !x.is_volatile && raw width(x.ty) > 0i64) : raw stored(s, b, v, flag, start, x.ty, deep + 1i64) : UNTOLD; }
     if (x.op != IOp.ICmp && x.op != IOp.ZExt && x.op != IOp.SExt && x.op != IOp.Trunc && x.op != IOp.Xor) { pass UNTOLD; }
     Told:a = raw told(s, x.a, b, flag, start, deep + 1i64);
-    int64:bits = s.cir.ins[x.a].ty;
-    if (!a.known || !(raw is_whole(bits))) { pass UNTOLD; }
+    int64:bits = raw width(s.cir.ins[x.a].ty);
+    if (!a.known || bits == 0i64) { pass UNTOLD; }
     if (x.op == IOp.ZExt) { pass a; }
     if (x.op == IOp.SExt) { pass Told{ known: true, v: raw cut((raw with_sign(a.v, bits)) =>! uint128, x.ty) }; }
     if (x.op == IOp.Trunc) { pass Told{ known: true, v: raw cut(a.v, x.ty) }; }
@@ -296,6 +298,20 @@ func:told = Told(Session->:s, int64:v, int64:b, int64:flag, Told:start, int64:de
     pass Told{ known: true, v: is (so) : 1u128 : 0u128 };
 };
 
+// Does a call get the slot's address?
+func:is_handed = bool(Session->:s, Ins:x, int64:slot) never fails {
+    int64:args = is (x.op == IOp.Call || x.op == IOp.Invoke || x.op == IOp.Intrinsic) : x.n : (is (x.op == IOp.Asm || x.op == IOp.AsmGoto) : x.m : -1i64);
+    if (args < 0i64) { pass false; }
+    for (int64:k in 0i64...x.count) { if (raw is_slot(s, s.cir.args[args + k].val, slot)) { pass true; } }
+    pass false;
+};
+
+// Is it the call at the end of the variable's life, by its attribute `cleanup`?
+func:is_last_call = bool(Session->:s, Ins:x, int64:slot) never fails {
+    int64:f = s.decls[s.cir.slots[slot].decl].cleanup.i;
+    pass f != 0i64 && x.op == IOp.Call && s.cir.ins[x.a].op == IOp.Global && s.cir.ins[x.a].n == f;
+};
+
 // What's in the slot `flag` at the step `stop` of the block `b`.
 func:stored = Told(Session->:s, int64:b, int64:stop, int64:flag, Told:start, int64:ty, int64:deep) never fails {
     int64:i = stop;
@@ -303,7 +319,7 @@ func:stored = Told(Session->:s, int64:b, int64:stop, int64:flag, Told:start, int
         i -= 1i64;
         Ins:x = s.cir.ins[i];
         if (x.op == IOp.Store && raw is_slot(s, x.a, flag)) { pass is (s.cir.ins[x.b].ty == ty) : raw told(s, x.b, b, flag, start, deep + 1i64) : UNTOLD; }
-        if (x.op == IOp.Intrinsic && raw is_slot(s, x.a, flag)) { pass UNTOLD; }                 // it begins or ends there
+        if (x.op == IOp.Intrinsic && raw is_slot(s, x.a, flag) || raw is_handed(s, x, flag)) { pass UNTOLD; }                 // it begins or ends there
     }
     pass start;
 };
@@ -317,14 +333,13 @@ func:is_plain = bool(Session->:s, int64:slot) never fails {
             Ins:x = s.cir.ins[i];
             if (x.op == IOp.Load && raw is_slot(s, x.a, slot) || x.op == IOp.Store && raw is_slot(s, x.a, slot) && !(raw is_slot(s, x.b, slot))) {
                 int64:its = is (x.op == IOp.Load) : x.ty : s.cir.ins[x.b].ty;
-                if (x.is_volatile || !(raw is_whole(its)) || ty != 0i64 && ty != its) { pass false; }
+                if (x.is_volatile || raw width(its) == 0i64 || ty != 0i64 && ty != its) { pass false; }
                 ty = its;
                 continue;
             }
             if (x.op == IOp.Intrinsic && (x.which == Intrin.LifeStart || x.which == Intrin.LifeEnd)) { continue; }
             if (x.a > 0i64 && raw is_slot(s, x.a, slot) || x.b > 0i64 && raw is_slot(s, x.b, slot) || x.c > 0i64 && raw is_slot(s, x.c, slot)) { pass false; }
-            int64:args = is (x.op == IOp.Call || x.op == IOp.Invoke || x.op == IOp.Intrinsic) : x.n : (is (x.op == IOp.Asm || x.op == IOp.AsmGoto) : x.m : -1i64);
-            if (args >= 0i64) { for (int64:k in 0i64...x.count) { if (raw is_slot(s, s.cir.args[args + k].val, slot)) { pass false; } } }
+            if (raw is_handed(s, x, slot) && !(raw is_last_call(s, x, slot))) { pass false; }
         }
     }
     pass true;

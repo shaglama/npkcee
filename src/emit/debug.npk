@@ -27,6 +27,13 @@ func:put_in = NIL(List<uint8>->:to, string:t) never fails {
     pass NIL;
 };
 
+func:put_whole = NIL(List<uint8>->:to, int64:v) never fails {
+    int64:tens = 1i64;
+    while (v / tens >= 10i64) unbounded { tens *= 10i64; }                      // 18 times at most
+    while (tens > 0i64) unbounded { drop list_push(to, 48u8 + ((v / tens % 10i64) =>! uint8)); tens /= 10i64; }
+    pass NIL;
+};
+
 func:shared = NIL(Session->:s, int64:n, string:t) never fails { pass raw put_in(@s.dbg.shared, `!&{n} = &{t}` + "\n"); };
 func:own = NIL(Session->:s, int64:n, string:t) never fails { pass raw put_in(@s.dbg.own, `!&{n} = &{t}` + "\n"); };
 
@@ -63,6 +70,9 @@ fixed string:DIGITS = "0123456789ABCDEF";
 
 // In quotes, as LLVM's text has it.
 pub func:in_quotes = string(string:t) never fails {
+    bool:plain = true;
+    for (int64:i in 0i64...t.len) { uint8:c = t.ptr[i]; if (c < 32u8 || c >= 127u8 || c == 34u8 || c == 92u8) { plain = false; break; } }
+    if (plain) { pass "\"" + t + "\""; }
     string:r = "\"";
     for (int64:i in 0i64...t.len) {
         uint8:c = t.ptr[i];
@@ -124,8 +134,24 @@ func:place_for = Place(Session->:s, Loc:loc) never fails {
 pub func:here = int64(Session->:s, Loc:loc, int64:scope) never fails {
     Place:p = raw place_for(s, loc);
     if (p.line == s.dbg.line && p.column == s.dbg.column && scope == s.dbg.line_scope) { pass s.dbg.line_node; }
-    int64:n = raw new_node(s);
-    drop own(s, n, `!DILocation(line: &{p.line}, column: &{p.column}, scope: !&{scope})`);
+    while (s.dbg.places.count < 1024i64) decreases 1024i64 - s.dbg.places.count { drop list_push(@s.dbg.places, LinePlace{ line: 0i64, column: 0i64, scope: 0i64, node: 0i64 }); }
+    int64:at = (p.line * 61i64 + p.column + scope * 17i64) & 1023i64;
+    LinePlace:was = s.dbg.places[at];
+    int64:n = was.node;
+    if (n == 0i64 || was.line != p.line || was.column != p.column || was.scope != scope) {
+        n = raw new_node(s);
+        s.dbg.places[at] = LinePlace{ line: p.line, column: p.column, scope: scope, node: n };
+        // There's one for nearly every step, so it's written without a string.
+        drop put_in(@s.dbg.own, "!");
+        drop put_whole(@s.dbg.own, n);
+        drop put_in(@s.dbg.own, " = !DILocation(line: ");
+        drop put_whole(@s.dbg.own, p.line);
+        drop put_in(@s.dbg.own, ", column: ");
+        drop put_whole(@s.dbg.own, p.column);
+        drop put_in(@s.dbg.own, ", scope: !");
+        drop put_whole(@s.dbg.own, scope);
+        drop put_in(@s.dbg.own, ")\n");
+    }
     s.dbg.line = p.line;
     s.dbg.column = p.column;
     s.dbg.line_scope = scope;
