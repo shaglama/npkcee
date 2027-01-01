@@ -808,3 +808,6 @@ The documents in [research/](../research) are the plan as it was written, and st
 320. *Quiet until now:* **a named const array is somewhere else than a string with the same bytes.** With `static const char end[] = "";`, `p == end` was true for any `""`, since LLVM made one of the two: as with Clang, and not with GCC. iPXE's own tests showed it.
 321. `-Wcomment` says nothing of a comment that ends with `/*/`, as with GCC and Clang.
 322. **`-fsemantic-interposition` with `-g`** ended with `Metadata id is already used`. Seven of the modules in glibc's tests are compiled so.
+323. **Without SSE a floating-point number is passed on the stack**, as GCC and Clang do it with `-mno-sse`, `-mgeneral-regs-only` and `target("no-sse")`. It was a mistake, which now only returning one is: OpenSSL in UEFI's firmware has functions with a `double` that nobody there calls. With `-mno-sse2` alone they go in the registers of the first SSE, as with GCC; LLVM by itself fails at that.
+324. `-Warray-parameter` says nothing of a function that was first declared by a type's name, `static OSSL_FUNC_core_vset_error_fn core_vset_error;`, as with GCC.
+325. **`-Wpsabi`**: a vector of 32 or 64 bytes that is passed or returned without AVX or AVX-512 goes another way than with it. npkcee tells of it, as GCC does: once of each kind.

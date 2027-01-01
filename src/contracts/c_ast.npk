@@ -303,6 +303,8 @@ pub struct:Promised = { Promise:says; int64:n; int64:m; Loc:loc; int64:next; }; 
 // The number of a RoomBy is a parameter's, and this many times that of the one that has the length, or one of these two.
 pub fixed int64:BY_PARAMETER = 65536i64;
 pub fixed int64:STARRED = 65534i64;
+// In place of a declaration's first promise: it's a function by a type's name, `comparison f;`, so that it can't say how long its parameters are.
+pub fixed int64:NOT_WRITTEN_OUT = -2i64;
 pub fixed int64:UNNAMED = 65535i64;
 
 pub fixed int64:HINT_PURE = 1i64;               // it reads memory and writes none
@@ -402,7 +404,7 @@ pub struct:Decl = {
     bool:asks_for_all;  // and it's `[static N]`, so there are as many
     int64:asks_by;      // or the length is another one's value: that one's place among the declarations, or -1 for `[*]`, and -2 for something else
     int64:alone;        // which parameters are `restrict`: a bit for each of the first 62
-    int64:promises;     // the last of its attributes with numbers, in the session's list, or -1
+    int64:promises;     // the last of its attributes with numbers, in the session's list, or -1, or NOT_WRITTEN_OUT
     bool:deferred;      // it's what a `defer` has to do
     int64:placed_by;    // it's where this variable points, and has no place of its own: one of those that a task adds to
     bool:threadprivate; // OpenMP's, which makes it `tls`

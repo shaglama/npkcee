@@ -2939,6 +2939,30 @@ for words in "-fpie", "-fpic", "-fno-pie", "-fpie -mno-direct-extern-access", "-
     ours, theirs = ({n for n in re.findall(r"(\w+)@GOT(?!TP)", run(folder, c, "-O2", "-S", "-fstack-protector-strong", "-mstack-protector-guard=global", *words.split(), "-o", "-", "table.c")[1])} for c in (NPKCEE, "gcc"))
     check("what's in the table with " + words, ours == theirs, f"{sorted(ours)}, and with GCC {sorted(theirs)}")
 
+# Without SSE floating-point numbers are passed on the stack, and with the first SSE alone in its registers: one half by npkcee, the other by GCC.
+put("halves.h", """struct d { double a; }; struct ld { long b; double a; }; struct ff { float a, b; }; struct big { double a, b, c; }; typedef float v4 __attribute__((vector_size(16))); struct v { v4 a; };
+int all(int a, double b, float c, struct d d, struct ld e, struct ff f, _Complex double g, struct big h, v4 i, struct v j, __float128 *k, long double l, int m, double n, double o, double p, double q);
+void tell(int n, double *d);
+""")
+put("first.c", """#include "halves.h"
+int all(int a, double b, float c, struct d d, struct ld e, struct ff f, _Complex double g, struct big h, v4 i, struct v j, __float128 *k, long double l, int m, double n, double o, double p, double q) {
+  double all[] = { a, b, c, d.a, e.b, e.a, f.a, f.b, __real g, __imag g, h.a, h.b, h.c, i[0], i[3], j.a[1], l, m, n, o, p, q }; tell(sizeof all / sizeof *all, all); return m; }
+int old(a, b, c) float a; double b; float c; { double all[] = { a, b, c }; tell(3, all); return 0; }
+""")
+put("second.c", """#include "halves.h"
+int old(); int go(double *x, float *y) { struct d d = { x[3] }; struct ld e = { 4, x[5] }; struct ff f = { y[6], y[7] }; _Complex double g; __real g = x[8]; __imag g = x[9]; struct big h = { x[10], x[11], x[12] };
+  v4 i = { y[13], 0, 0, y[14] }; struct v j = { { 0, y[15], 0, 0 } }; old(y[3], x[4], y[5]); return all(0, x[1], y[2], d, e, f, g, h, i, j, 0, x[16], 17, x[18], x[19], x[20], x[21]); }
+""")
+put("third.c", """#include <stdio.h>
+int go(double *x, float *y); void tell(int n, double *d) { while (n--) printf("%g ", *d++); } int main(void) { double x[30]; float y[30]; for (int i = 0; i < 30; i++) x[i] = y[i] = i; return go(x, y); }
+""")
+run(folder, "gcc", "-c", "third.c")
+for words in "-mno-sse", "-mno-sse -O2", "-mno-sse2", "-mno-sse2 -O2":
+    for first, second in (NPKCEE, "gcc"), ("gcc", NPKCEE), (NPKCEE, NPKCEE):
+        told = [run(folder, c, "-w", "-std=gnu17", "-march=x86-64", *words.split(), "-c", f)[2] for c, f in ((first, "first.c"), (second, "second.c"))]
+        run(folder, "gcc", "first.o", "second.o", "third.o", "-o", "halves")
+        told.append(run(folder, "./halves")[1])
+        check(f"halves with {words}, by {first} and {second}", told == ["", "", "3 4 5 " + "".join(f"{i} " for i in range(22))], str(told)[:300])
 shutil.rmtree(folder)
 
 for b in bad:

@@ -283,6 +283,22 @@ pub func:how = How(Session->:s, QT:ty, bool:returned) never fails {
     pass h;
 };
 
+// The same for the function that's being made, which may do without SSE. Then there's no register for a floating-point number to be passed in, and it
+// goes on the stack, as GCC and Clang have it. With only the first SSE there is one, and LLVM is told of `float`s, since it knows of nothing else there.
+pub func:how_here = How(Session->:s, QT:ty, bool:returned) never fails {
+    How:h = raw how(s, ty, returned);
+    bool:no_x87 = s.opt.no_x87 || (s.cpu_here & CPU_PLAIN) != 0i64;
+    if (!(raw lacks_sse2(s.cpu_here)) && !no_x87 || h.way == Way.Memory || h.way == Way.Nothing) { pass h; }
+    if (h.sse > 0i64 && raw lacks_sse2(s.cpu_here) && !(raw lacks_sse(s.cpu_here))) {
+        if (h.t1 == M_F64) { h.t1 = raw vector_m(2i64, M_F32); h.way = Way.Pieces; }
+        if (raw lanes_m(h.t1) > 0i64 && raw m_bytes(h.t1) == 16i64) { h.t1 = raw vector_m(4i64, M_F32); h.way = Way.Pieces; }
+        if (h.t2 == M_F64) { h.t2 = raw vector_m(2i64, M_F32); }
+        pass h;
+    }
+    if (!returned && (h.sse > 0i64 && raw lacks_sse(s.cpu_here) || h.t1 == M_F80 && no_x87)) { h.way = Way.Memory; h.sse = 0i64; h.whole = 0i64; }
+    pass h;
+};
+
 // The registers that are left while a call's arguments are given theirs.
 #[derive(Copy)]
 pub struct:Left = { int64:whole; int64:sse; };
