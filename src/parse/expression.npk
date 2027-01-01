@@ -346,8 +346,12 @@ func:named = ExprId(Session->:s, Token:t) {
 func:function_name = ExprId(Session->:s, Token:t) never fails {
     if (raw sym_reads(s, t.sym, "__func__")) { drop tell_newer(s, 9i64, t.loc, SYN + 102i64, "`__func__`"); }
     else { drop tell_extension(s, t.loc, SYN + 103i64, `only GNU C has "&{raw spelling(s, t)}", and C's is "__func__"`); }
-    if (s.fun.i == 0i64) { drop warn(s, t.loc, TYP + 102i64, `"&{raw spelling(s, t)}" is empty outside of a function`); }
     int64:at = s.bytes.count;
+    if (s.fun.i == 0i64) {
+        string:what = is (raw sym_reads(s, t.sym, "__PRETTY_FUNCTION__")) : "top level" : "";
+        drop warn(s, t.loc, TYP + 102i64, `"&{raw spelling(s, t)}" is &{is (what.len > 0i64) : `"&{what}"` : "empty"} outside of a function`);
+        for (int64:i in 0i64...what.len) { drop list_push(@s.bytes, what.ptr[i]); }
+    }
     int64:of = s.fun.i;
     while (s.decls[of].region != 0i64) unbounded { of = s.decls[of].home; }         // a region of OpenMP is part of the function around it
     SymId:name = s.decls[of].name;

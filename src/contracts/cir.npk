@@ -224,6 +224,7 @@ pub struct:Pass = {
     int64:sret;         // where so many bytes are returned, or 0
     int64:align;        // for either
     bool:solid;         // of a parameter: never a null pointer
+    bool:alone;         // and it's `restrict`: what's written by way of it is read by way of it, and the other way round
     bool:given;         // it has a register, with -m32: LLVM's `inreg`
     bool:chain;         // where the variables of the function around this one are: see lower/nested.npk
 };

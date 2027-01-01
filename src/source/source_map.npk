@@ -29,11 +29,14 @@ func:trigraph = uint8(uint8:c) pure never fails {
     }
 };
 
+// A space, a tab, a vertical tab or a form feed
+func:is_blank = bool(uint8:c) pure never fails { pass c == 32u8 || c == 9u8 || c == 11u8 || c == 12u8; };
+
 // A backslash at `i` that glued its line to the next, with blanks after it or without:
 // where the next line starts. Otherwise 0.
 func:joined = int64(string:from, int64:i) never fails {
     int64:k = i + 1i64;
-    while (k < from.len && (from.ptr[k] == 32u8 || from.ptr[k] == 9u8 || from.ptr[k] == RETURN)) decreases from.len - k { k += 1i64; }
+    while (k < from.len && (raw is_blank(from.ptr[k]) || from.ptr[k] == RETURN)) decreases from.len - k { k += 1i64; }
     if (k < from.len && from.ptr[k] == NEWLINE) { pass k + 1i64; }
     pass 0i64;
 };
@@ -59,7 +62,7 @@ func:take_in = NIL(Session->:s, string:from) never fails {
         if (c == BACKSLASH) {
             int64:next = raw joined(from, i + used - 1i64);
             if (next > 0i64) {
-                if (i + used < from.len && (from.ptr[i + used] == 32u8 || from.ptr[i + used] == 9u8)) { s.ragged = true; }
+                if (i + used < from.len && raw is_blank(from.ptr[i + used])) { s.ragged = true; }
                 if (used == 3i64) { drop list_push(@s.trigraphs, Trigraph{ at: s.text.count, last: 47u8, line: s.lines.count }); }
                 drop list_push(@s.lines, s.text.count - start);
                 i = next;

@@ -241,12 +241,28 @@ func:place_found = Place(Session->:s, ExprId:e) never fails {
     pass p;
 };
 
+// Has this struct or union an array in it?
+func:holds_row = bool(Session->:s, QT:ty) never fails {
+    if (raw is_array(s, ty)) { pass true; }
+    if (!(raw is_record(s, ty))) { pass false; }
+    Record:r = s.records[(raw desc(s, ty)).rec.i];
+    for (int64:i in 0i64...r.count) { if (raw holds_row(s, s.members[r.first + i].ty)) { pass true; } }
+    pass false;
+};
+
 // The place of a struct, which can be a value and then is somewhere all the same.
 func:thing = Place(Session->:s, ExprId:e) never fails {
     if (s.exprs[e.i].lval) { pass raw place_of(s, e); }
     s.cir.touch = 0i64;
     int64:at = raw in_memory(s, raw value(s, e));
     QT:ty = s.exprs[e.i].ty;
+    // `(c ? a : b).row` is in a struct of its own, and neither in `a` nor in `b`, which the program can change while it has the address.
+    EOp:op = s.exprs[e.i].op;
+    if ((op == EOp.Cond || op == EOp.Assign || op == EOp.StmtExpr) && !(raw is_variable(s, ty)) && raw holds_row(s, ty)) {
+        int64:own = raw space_for(s, ty);
+        drop copy_bytes(s, own, at, raw size_of(s, ty), raw align_of(s, ty), false);
+        at = own;
+    }
     pass Place{ at: at, ty: ty, align: raw align_of(s, ty), width: 0i64, bit: 0i64, cell: 0i64, kind: 0i64 };
 };
 

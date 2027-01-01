@@ -48,6 +48,8 @@ rows = []
 for name in sorted([*BARE, *WITH]):
     masks = [sum(1 << i for i in range(len(SORTS)) if found[name, i] == what and i not in OWN.get(name, ())) for what in ("warning", "error")]
     rows.append((name, *masks, name in BARE))
+# GCC 15 doesn't know these, which are for the same things as `ms_abi`.
+rows += [(name, *next(r for r in rows if r[0] == "ms_abi")[1:]) for name in ("preserve_all", "preserve_most", "preserve_none")]
 # These have rules of their own, that need no trying.
 rows.append(("nodiscard", (1 << len(SORTS)) - 1 & ~(1 | 2 | 1 << 9 | 1 << 10 | 1 << 11), 0, False))
 rows.append(("fallthrough", (1 << len(SORTS)) - 1, 0, True))

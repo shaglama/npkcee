@@ -107,7 +107,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     v.loc = d.loc;
     drop tell_shunned(s, p, v);
     v.noreturn = v.noreturn || raw same_way(p, ty);
-    v.ty = raw with_calls(s, raw with_order(s, v.ty, a.order, d.loc), a.calls);
+    v.ty = raw with_calls(s, raw with_order(s, v.ty, a.order, d.loc), a.calls, d.loc);
     if (a.anywhere) { v.ty = raw qualified(s, v.ty, Q_ANYWHERE); }
     v.kind = is (raw is_function(s, v.ty)) : DKind.Func : DKind.Var;
     if (p.storage == Storage.Typedef) { v.kind = DKind.Typedef; }

@@ -402,6 +402,7 @@ func:check_tail = bool(Session->:s, ExprId:e, ExprId:returned, Loc:loc) never fa
     TypeDesc:other = raw desc(s, raw elem_of(s, raw type_of(s, s.exprs[e.i].a)));
     bool:fine = own.proto == Proto.Fixed && other.proto == Proto.Fixed && own.count == other.count && raw compatible(s, raw unqual(own.elem), raw unqual(other.elem));
     if (fine) { for (int64:i in 0i64...own.count) { if (!(raw compatible(s, raw unqual(s.params[own.first + i]), raw unqual(s.params[other.first + i])))) { fine = false; } } }
+    if (own.len != other.len) { drop err(s, loc, TYP + 332i64, "musttail is for functions that are called in the same way, and these two aren't"); pass false; }
     if (!fine) { drop err(s, loc, TYP + 332i64, "npkcee can only do what musttail asks for where the function that's called takes and returns the same as this one"); pass false; }
     pass true;
 };

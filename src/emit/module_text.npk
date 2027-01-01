@@ -534,7 +534,7 @@ func:signature = string(Session->:s, int64:n, string:name, bool:named, string:mo
     Left:left = raw all_registers(s, fty, back.way == Way.Memory);
     if (d.proto != Proto.Open) {
         for (int64:i in 0i64...d.count) {
-            How:h = raw take(s, @left, raw how_for(s, fty, s.params[d.first + i], false));
+            How:h = raw next_way(s, @left, fty, s.params[d.first + i]);
             if (h.skips) { t = t + raw one_more(@count, named, "i32 inreg"); }
             if (h.way == Way.Nothing) { continue; }
             Pass:p = raw plain_pass(h.t1);
@@ -605,7 +605,7 @@ func:tells_and_calls = string(Session->:s, int64:n) never fails {
     pass t + `  ret &{ret}&{is (nothing) : "" : " %r"}` + "\n}\n";
 };
 
-func:plain_pass = Pass(int64:ty) never fails { pass Pass{ val: 0i64, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false, given: false, chain: false }; };
+func:plain_pass = Pass(int64:ty) never fails { pass Pass{ val: 0i64, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false, alone: false, given: false, chain: false }; };
 
 func:write_pool = NIL(NioW->:out, List<uint8>->:pool, int64:from, int64:len) {
     int64:at = from;

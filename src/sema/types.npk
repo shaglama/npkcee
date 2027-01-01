@@ -619,7 +619,7 @@ func:text_around = string(Session->:s, QT:t, string:inner, int64:deep) never fai
             }
             if (d.proto == Proto.Variadic) { list = list + (is (d.count > 0i64) : ", ..." : "..."); }
             if (d.proto == Proto.Fixed && d.count == 0i64) { list = "void"; }
-            string:way = is (d.len == (is (s.opt.ms_calls) : MS_CALLS : s.opt.calls)) : "" : (is (s.opt.bits == 32i64) : raw calls_text(d.len) : (is (s.opt.ms_calls) : " __attribute__((sysv_abi))" : " __attribute__((ms_abi))"));
+            string:way = is (d.len == (is (s.opt.ms_calls) : MS_CALLS : s.opt.calls)) : "" : (is (s.opt.bits == 32i64) : raw calls_text(d.len) : raw calls_text_64(d.len));
             pass raw text_around(s, d.elem, `&{inner}(&{list})&{way}`, deep);
         },
         (TKind.Record, TKind.Enum) {
@@ -633,6 +633,16 @@ func:text_around = string(Session->:s, QT:t, string:inner, int64:deep) never fai
         (TKind.Vector) { pass raw joined_text(`&{q}__vector(&{d.len}) &{raw name_of_basic(s, d.elem.t)}`, inner); },          // as GCC writes it
         (TKind.BitInt) { pass raw joined_text(`&{q}&{is (d.uns) : "unsigned " : ""}_BitInt(&{d.len})`, inner); },
         (*) { pass raw joined_text(q + raw name_of_basic(s, t.t), inner); }
+    }
+};
+
+func:calls_text_64 = string(int64:calls) never fails {
+    pick (calls) {
+        (MS_CALLS) { pass " __attribute__((ms_abi))"; },
+        (KEEPS_NONE) { pass " __attribute__((preserve_none))"; },
+        (KEEPS_MOST) { pass " __attribute__((preserve_most))"; },
+        (KEEPS_ALL) { pass " __attribute__((preserve_all))"; },
+        (*) { pass " __attribute__((sysv_abi))"; }
     }
 };
 

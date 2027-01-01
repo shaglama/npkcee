@@ -55,6 +55,10 @@ pub fixed int64:CALLS_STD = 2i64;
 pub fixed int64:CALLS_FAST = 3i64;
 pub fixed int64:CALLS_THIS = 4i64;
 pub fixed int64:CALLS_REGPARM = 8i64;
+// And without -m32, by the attributes `preserve_none`, `preserve_most` and `preserve_all`: which registers still have what they had after a call
+pub fixed int64:KEEPS_NONE = 5i64;
+pub fixed int64:KEEPS_MOST = 6i64;
+pub fixed int64:KEEPS_ALL = 7i64;
 pub fixed int64:CALLS_SSE = 32i64;          // more than each of these: a `float` or `double` is passed and returned in one of SSE's registers: `sseregparm`
 
 #[derive(Copy)]
