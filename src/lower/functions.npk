@@ -64,6 +64,10 @@ func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fai
     int64:slot = raw slot_for(s, d.i);
     int64:align = s.cir.slots[slot].align;
     int64:at = raw slot_address(s, slot);
+    // An old-style `float` that isn't in a register of its own comes as a `double` all the same.
+    bool:changes = old_style && (h.way == Way.Memory || h.way == Way.Pieces) && raw is_float(s, ty) && raw machine(s, arrives) != raw machine(s, ty);
+    int64:its_place = at;
+    if (changes) { align = h.align; at = raw slot_address(s, raw new_slot(s, h.size, h.align, 0i64, 0i64)); }
     if (raw is_variable(s, ty)) { drop store_m(s, at, raw new_param(s, M_PTR), 8i64, false); pass NIL; }          // the caller has made a copy
     pick (h.way) {
         (Way.Nothing) { },
@@ -98,6 +102,7 @@ func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fai
             drop copy_bytes(s, at, from, h.size, raw least(raw least(align, h.align), h.footing), false);
         }
     }
+    if (changes) { drop store_m(s, its_place, raw converted_m(s, raw load_m(s, raw machine(s, arrives), at, align, false), arrives, ty), s.cir.slots[slot].align, false); }
     pass NIL;
 };
 
@@ -139,6 +144,9 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     How:back = raw how_for(s, s.decls[f.i].ty, ret, true);
     s.lent = s.decls[f.i].is_inline && s.decls[f.i].by_gnu && s.decls[f.i].copy_only;
     drop check_registers(s, back, s.decls[f.i].loc);
+    drop doubt_vector(s, s.decls[f.i].ty, ret, true, s.decls[f.i].loc);
+    bool:its_own = s.decls[f.i].linkage == Linkage.Internal && (s.opt.optimize || s.decls[f.i].inline_always);
+    for (int64:i in 0i64...(is (its_own) : 0i64 : s.param_count)) { drop doubt_vector(s, s.decls[f.i].ty, raw unqual(s.decls[s.pdecls[s.first_param + i].i].ty), false, s.decls[f.i].loc); }
     if (back.way == Way.Memory) {
         int64:p = raw new_param(s, M_PTR);
         s.cir.params[0i64].sret = is (back.size > 0i64) : back.size : 1i64;          // an empty struct has a place too

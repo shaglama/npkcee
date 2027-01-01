@@ -243,7 +243,7 @@ fixed string:VARYING = " vla-parameter all ";
 
 // `void f(int a[2]);` and then `void f(int a[3]) { ... }`: to C both are pointers, and somebody means something else than the other.
 func:doubt_lengths = NIL(Session->:s, Decl:was, Decl:now) never fails {
-    if (was.implied || now.old_style || was.kind != DKind.Func || !(raw is_function(s, was.ty)) || !(raw is_function(s, now.ty)) || was.promises < 0i64 && now.promises < 0i64) { pass NIL; }
+    if (was.implied || now.old_style || was.kind != DKind.Func || !(raw is_function(s, was.ty)) || !(raw is_function(s, now.ty)) || was.promises < 0i64 && now.promises < 0i64 || was.promises == NOT_WRITTEN_OUT) { pass NIL; }
     TypeDesc:a = raw desc(s, was.ty);
     TypeDesc:b = raw desc(s, now.ty);
     if (a.proto == Proto.Open || b.proto == Proto.Open || a.count != b.count) { pass NIL; }
@@ -779,7 +779,9 @@ pub func:local_declaration = NIL(Session->:s, Chain->:c, int64:head, Spec:before
         }
         else if (v.kind == DKind.Func) {
             if (p.is_constexpr) { drop err(s, v.loc, CEV + 4i64, "only a variable can be a constexpr, and this is a function"); }
-            if (head == 0i64 && alone && d.op_count > 0i64 && s.dops[d.first_op].kind == DOpKind.Function) {
+            bool:written_out = d.op_count > 0i64 && s.dops[d.first_op].kind == DOpKind.Function;
+            if (!written_out && v.promises < 0i64) { v.promises = NOT_WRITTEN_OUT; }
+            if (head == 0i64 && alone && written_out) {
                 DOp:op = s.dops[d.first_op];
                 if (raw at(s, Tok.LBrace) || op.names_only && raw starts_declaration(s, s.tok)) { pass relay inner_function(s, @p, v, op, decls); }
             }
@@ -1197,6 +1199,7 @@ func:external_declaration = NIL(Session->:s) {
         else if (v.kind == DKind.Func) {
             if (p.is_constexpr) { drop err(s, v.loc, CEV + 4i64, "only a variable can be a constexpr, and this is a function"); }
             bool:written_out = d.op_count > 0i64 && s.dops[d.first_op].kind == DOpKind.Function;
+            if (!written_out && v.promises < 0i64) { v.promises = NOT_WRITTEN_OUT; }
             if (first && written_out && (raw at(s, Tok.LBrace) || s.dops[d.first_op].names_only && raw starts_declaration(s, s.tok))) {
                 if (behind.v != 0i64) { drop warn(s, behind, SYN + 123i64, "with GCC attributes can't stand between a function's parameters and its body: they go in front of its name"); }
                 pass relay function_body(s, @p, v, s.dops[d.first_op], decls);

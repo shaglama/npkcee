@@ -148,17 +148,37 @@ func:count_at = int64(Session->:s, ExprId:e, Loc:loc) never fails {
     pass is (room.i == 0i64) : raw number_m(s, M_I64, -1i64) : raw resized(s, raw value(s, room), M_I64, true);
 };
 
-// Without SSE there's no register for a floating-point number to be passed or returned in, and the C library's functions expect it in one all the same.
+// Without SSE there's no register for a floating-point number to be returned in, and the C library's functions have it in one all the same.
 // Its headers have some of those with a body, which is only for whoever calls them.
 pub func:check_registers = NIL(Session->:s, How:h, Loc:loc) never fails {
     bool:no_x87 = s.opt.no_x87 || (s.cpu_here & CPU_PLAIN) != 0i64;
     if (!(raw lacks_sse2(s.cpu_here)) && !no_x87 || s.lent) { pass NIL; }
-    bool:sse = h.sse > 0i64 && raw lacks_sse2(s.cpu_here) && (raw lacks_sse(s.cpu_here) || h.t1 == M_F64 || h.t2 == M_F64);
+    bool:sse = h.sse > 0i64 && raw lacks_sse(s.cpu_here);
     if (!sse && !(no_x87 && h.t1 == M_F80 && h.way != Way.Memory)) { pass NIL; }
     pass raw err(s, loc, TYP + 331i64, "a floating-point number is passed or returned here, and that needs a register which the options say isn't there");
 };
 
 // The function that's being made is for processors without the instructions that `what` needs: the sets in `missing`.
+// And without the x87 LLVM can't make a `long double` of a smaller number. GCC refuses it as well.
+pub func:check_growth = NIL(Session->:s) never fails {
+    if (!s.opt.no_x87 && (s.cpu_here & CPU_PLAIN) == 0i64 || s.lent) { pass NIL; }
+    pass raw err(s, s.cir.here, TYP + 331i64, "a \"long double\" is made of a smaller number here, and that needs the x87, which the options say isn't there");
+};
+
+// A vector that has no register, for want of a set of instructions, goes another way than between functions that have that set. GCC tells of it once for
+// what's passed and once for what's returned.
+pub func:doubt_vector = NIL(Session->:s, QT:fty, QT:ty, bool:returned, Loc:loc) never fails {
+    if (!(raw is_vector(s, ty)) || s.lent || s.opt.bits == 64i64 && raw is_ms(s, fty)) { pass NIL; }
+    int64:size = raw size_of(s, ty);
+    bool:lacks = size == 32i64 && (s.cpu_here & CPU_AVX) == 0i64 || size == 64i64 && (s.cpu_here & CPU_AVX512) == 0i64 || size == 16i64 && !returned && raw lacks_sse(s.cpu_here);
+    int64:kind = size / 16i64 * (is (returned) : 16i64 : 1i64);
+    if (!lacks || (s.vectors_told & kind) != 0i64) { pass NIL; }
+    string:set = is (size == 64i64) : "AVX-512" : (is (size == 32i64) : "AVX" : "SSE");
+    drop warn(s, loc, TYP + 454i64, `a vector of &{size} bytes is &{is (returned) : "returned" : "passed"} here, and that goes another way without &{set} than with it`);
+    if (s.said) { s.vectors_told = s.vectors_told | kind; }
+    pass NIL;
+};
+
 pub func:not_here = NIL(Session->:s, Loc:loc, string:what, int64:missing) never fails {
     string:options = raw set_names(missing, " ", "-m") + "";
     pass raw err(s, loc, TYP + 333i64, `&{what} needs instructions that this function isn't made for: &{options} would allow them, and so would the attribute target("&{raw set_names(missing, ",", "")}")`);
@@ -175,6 +195,9 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
     QT:ret = raw unqual(d.elem);
     How:back = raw how_for(s, fty, ret, true);
     drop check_registers(s, back, x.loc);
+    drop doubt_vector(s, fty, ret, true, x.loc);
+    // What this file alone has can be passed in any way, and with optimization it mostly is.
+    bool:its_own = n != 0i64 && s.decls[n].linkage == Linkage.Internal && (s.opt.optimize || s.decls[n].inline_always);
     if (n != 0i64 && s.decls[n].inline_always && s.decls[n].cpu != 0i64 && ((s.decls[n].cpu - 1i64) & ~CPU_WITHOUT & ~s.cpu_here) != 0i64) { drop not_here(s, x.loc, `"&{raw name_of(s, s.decls[n].name)}"`, (s.decls[n].cpu - 1i64) & ~s.cpu_here); }
     int64:f = is (to != n || s.decls[n].home != 0i64) : raw global_address(s, to) : raw value(s, x.a);
     if (n == 0i64 && raw wants(s, SAN_FUNCTION)) { drop check_called(s, f, fty, x.loc); }
@@ -211,6 +234,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         if (i < 62i64 && ((s.decls[n].nonnull >> i) & 1i64) == 1i64 && raw is_pointer(s, s.exprs[e.i].ty) && raw wants(s, SAN_NONNULL_ARG)) { drop check_argument(s, n, i, v, s.exprs[e.i].loc); }
         How:h = raw take(s, @left, raw how_for(s, fty, s.exprs[e.i].ty, false));
         drop check_registers(s, h, s.exprs[e.i].loc);
+        if (!its_own) { drop doubt_vector(s, fty, raw unqual(s.exprs[e.i].ty), false, x.loc); }
         // LLVM takes it that such a function takes a multiple of 16 bytes off the stack then, and it doesn't.
         if (h.way == Way.Memory && h.footing > 4i64 && s.opt.bits == 32i64 && c.sig.calls % CALLS_SSE != 0i64 && (c.sig.calls % CALLS_SSE < CALLS_REGPARM || c.sig.calls % CALLS_SSE >= CALLS_REGPARM + 4i64)) {
             drop err(s, s.exprs[e.i].loc, TYP + 352i64, `npkcee can't pass a "&{raw type_text(s, s.exprs[e.i].ty)}" to a function that takes its arguments off the stack itself, by an attribute such as "stdcall"`);
@@ -443,7 +467,7 @@ pub func:next_argument = int64(Session->:s, Expr:x) never fails {
     int64:list = raw value(s, x.a);
     if (s.opt.bits == 32i64) { pass raw next_of_32(s, list, x.ty); }
     if ((raw elem_of(s, s.exprs[x.a.i].ty)).t.i != s.va_tag.i) { pass raw next_of_ms(s, list, x.ty); }
-    How:h = raw how(s, x.ty, false);
+    How:h = raw how_here(s, x.ty, false);
     int64:m = raw machine(s, x.ty);
     int64:at = 0i64;
     if (h.way == Way.Nothing) { pass raw slot_address(s, raw new_slot(s, h.size, h.align, 0i64, 0i64)); }

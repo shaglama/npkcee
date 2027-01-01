@@ -42,7 +42,7 @@ pub func:how_ms = How(Session->:s, QT:ty, bool:returned) never fails {
 pub func:how_for = How(Session->:s, QT:fty, QT:ty, bool:returned) never fails {
     if (s.opt.bits == 32i64) { pass raw how_32(s, ty, returned, raw calls_of(s, fty)); }
     if (raw is_ms(s, fty)) { pass raw how_ms(s, ty, returned); }
-    How:h = raw how(s, ty, returned);
+    How:h = raw how_here(s, ty, returned);
     // Where there's a `...`, what fills one of the wide registers goes on the stack, and takes none of them from what comes after it.
     if (!returned && h.size >= 32i64 && h.sse == 1i64 && (raw desc(s, fty)).proto != Proto.Fixed) { h.sse = 0i64; }
     pass h;

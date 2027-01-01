@@ -514,6 +514,7 @@ pub func:converted_m = int64(Session->:s, int64:v, QT:from, QT:to) never fails {
     }
     if (raw is_float_m(b)) {
         if (a == b) { pass v; }
+        if (b == M_F80 && a < b && s.cir.ins[v].op != IOp.Const) { drop check_growth(s); }
         pass raw op2(s, is (b < a) : IOp.FTrunc : IOp.FExt, b, v, 0i64);
     }
     if (raw wants(s, SAN_FLOAT_CAST)) { drop check_float_cast(s, v, raw unqual(from), raw unqual(to)); }

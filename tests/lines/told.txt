@@ -2124,3 +2124,19 @@ warned  -O2 -Wall | int g(int); void f(int n, int w) { int b; for (int i = 1; i 
 silent  -Wall | /* this one ends so: /*/ int x;
 warned  -Wall | /* this one /* has another in it */ int x;
 warned  -Wall | /* and /**/ int x;
+silent  -mno-sse | int g(double *); int f(double a) { return g(&a); }
+refused  -mno-sse | double f(double *a) { return *a; }
+silent  -mno-sse -O2 | int g(int, ...); int f(double *a, _Complex float *b) { return g(1, *a, *b); }
+silent  -mgeneral-regs-only | int g(double, float, long double); int f(double *a, float *b, long double *c) { return g(*a, *b, *c); }
+refused  -mgeneral-regs-only | double g(void); void f(void) { g(); }
+silent  -mno-sse2 | double g(double, int); double f(double *a) { return g(*a, 1); }
+refused  -mno-80387 | void f(long double *a, double b) { *a = b; }
+silent  -mno-80387 | void f(long double *a, double *b) { *b = *a; *a = 1.5; }
+silent  -Wall | typedef int F(int, int a[3]); static F f; static int f(int x, int a[3]) { return a[x]; } int g(int *p) { return f(1, p); }
+silent  -Wall | typedef __builtin_va_list va_list; typedef void F(int, va_list); static F f; static void f(int x, va_list l) { (void)l; } void g(va_list l) { f(1, l); }
+warned  -Wall | int f(int, int a[3]); int f(int x, int a[4]) { return a[x]; }
+warned  | typedef float v8 __attribute__((vector_size(32))); void f(v8 a); void g(v8 *a) { f(*a); }
+warned  | typedef float v8 __attribute__((vector_size(32))); v8 f(void); void g(v8 *a) { *a = f(); }
+silent  -mavx | typedef float v8 __attribute__((vector_size(32))); v8 f(v8 a); void g(v8 *a) { *a = f(*a); }
+silent  -Wno-psabi | typedef float v8 __attribute__((vector_size(32))); v8 f(v8 a); void g(v8 *a) { *a = f(*a); }
+warned  -mavx2 | typedef long v8 __attribute__((vector_size(64))); void f(int, v8 a); void g(v8 *a) { f(1, *a); }
