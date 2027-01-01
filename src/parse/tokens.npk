@@ -69,6 +69,7 @@ pub func:fetch = Token(Session->:s) never fails {
 
 pub func:advance = NIL(Session->:s) never fails {
     Token:before = s.tok;
+    s.lone = 0i64;
     if (before.kind == Tok.LBrace) { s.braces += 1i64; } else if (before.kind == Tok.RBrace) { s.braces -= 1i64; }
     if (s.ahead.count > 0i64) { s.tok = raw list_pop(@s.ahead); }
     else { s.tok = raw fetch(s); }

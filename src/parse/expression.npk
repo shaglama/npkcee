@@ -320,7 +320,7 @@ func:named = ExprId(Session->:s, Token:t) {
         (DKind.Func) {
             // A declaration says nothing new of a builtin. With <alloca.h>, a program's own `extern void *alloca(size_t);` is one of __builtin_alloca.
             if (s.syms[t.sym.i].builtin != Builtin.None && !x.defined && x.linkage != Linkage.Internal) { pass relay builtin_name(s, t); }
-            if (raw at(s, Tok.LParen) && !x.defined && raw is_alloca(s, t.sym)) { pass relay builtin_name(s, t); }
+            if ((raw at(s, Tok.LParen) || s.lone != 0i64 && raw at(s, Tok.RParen)) && !x.defined && raw is_alloca(s, t.sym)) { pass relay builtin_name(s, t); }
             if (raw at(s, Tok.LParen) && !x.defined && x.linkage == Linkage.External && raw is_signbit(s, t.sym) != Builtin.None) {
                 Token:own = t;
                 own.sym = raw intern(s, "__builtin_" + raw name_of(s, t.sym));
@@ -386,6 +386,7 @@ func:generic = ExprId(Session->:s, Loc:loc) {
     while (true) unbounded {                    // each turn reads one of them
         if (raw accept(s, Tok.KwDefault)) {
             relay expect(s, Tok.Colon, `":"`);
+            s.lone = 2i64;
             ExprId:e = relay assignment(s);
             drop mark_read(s, e);
             if (otherwise.i != 0i64) { drop err(s, s.exprs[e.i].loc, TYP + 103i64, "a _Generic can have one default"); }
@@ -399,6 +400,7 @@ func:generic = ExprId(Session->:s, Loc:loc) {
             if (raw is_function(s, ty) || !(raw is_complete(s, ty)) && !(raw is_bad(ty))) { drop tell_newer(s, 26i64, its, SYN + 102i64, "a type that no value has, in a _Generic,"); }
             else if (raw is_modified(s, ty)) { drop err(s, its, TYP + 115i64, "a _Generic can't ask about a type whose size depends on a variable"); }
             relay expect(s, Tok.Colon, `":"`);
+            s.lone = 2i64;
             ExprId:e = relay assignment(s);
             drop mark_read(s, e);
             if (raw compatible(s, ty, asked)) {
@@ -502,17 +504,27 @@ func:choose_expr = ExprId(Session->:s) {
     ExprId:c = relay constant(s, "what this chooses by");
     relay expect(s, Tok.Comma, `","`);
     ExprId:e = NO_EXPR;
-    if (raw truth_of(s, c) == Truth.Yes) { e = relay assignment(s); } else { drop skip_argument(s); }
+    if (raw truth_of(s, c) == Truth.Yes) { s.lone = 2i64; e = relay assignment(s); } else { drop skip_argument(s); }
     relay expect(s, Tok.Comma, `","`);
-    if (e.i == 0i64) { e = relay assignment(s); } else { drop skip_argument(s); }
+    if (e.i == 0i64) { s.lone = 2i64; e = relay assignment(s); } else { drop skip_argument(s); }
     relay expect(s, Tok.RParen, `")"`);
     pass e;
 };
 
+// Is `e` the name of a built-in function that's still to be called?
+func:is_name = bool(Session->:s, ExprId:e) never fails { pass s.exprs[e.i].op == EOp.Bad && s.exprs[e.i].n != 0i64; };
+
+// `e` was between brackets, or chosen. If that's a built-in function's name, it's called now, or something around it is, or it's an error. `alone` is the session's from before `e`.
+func:chosen = ExprId(Session->:s, ExprId:e, int64:alone) {
+    if (!(raw is_name(s, e)) || raw at(s, Tok.LParen) || alone != 0i64 && raw at(s, Tok.RParen) || alone == 2i64 && raw at(s, Tok.Comma)) { pass e; }
+    pass relay uncalled(s, SymId{ i: s.exprs[e.i].n }, s.exprs[e.i].loc);
+};
+
 func:primary = ExprId(Session->:s) {
     Token:t = s.tok;
+    int64:alone = s.lone;
     pick (t.kind) {
-        (Tok.Ident) { drop advance(s); pass relay named(s, t); },
+        (Tok.Ident) { drop advance(s); s.lone = alone; pass relay named(s, t); },
         (Tok.Number) {
             drop advance(s);
             ExprId:e = raw number(s, t);
@@ -526,10 +538,10 @@ func:primary = ExprId(Session->:s) {
         (Tok.KwFalse) { drop advance(s); pass raw int_of(s, 0i64, T_BOOL, t.loc); },
         (Tok.KwNullptr) { drop tell_newer(s, 23i64, t.loc, SYN + 102i64, "nullptr"); drop advance(s); pass raw int_of(s, 0i64, T_NULLPTR, t.loc); },
         (Tok.KwFuncName) { drop advance(s); pass raw function_name(s, t); },
-        (Tok.KwGeneric) { drop advance(s); pass relay generic(s, t.loc); },
+        (Tok.KwGeneric) { drop advance(s); pass relay chosen(s, relay generic(s, t.loc), alone); },
         (Tok.KwBuiltinHasAttribute) { drop advance(s); pass relay has_attribute(s, t.loc); },
         (Tok.KwBuiltinOffsetof) { drop advance(s); pass relay offset_of(s, t.loc); },
-        (Tok.KwBuiltinChooseExpr) { drop advance(s); pass relay choose_expr(s); },
+        (Tok.KwBuiltinChooseExpr) { drop advance(s); pass relay chosen(s, relay choose_expr(s), alone); },
         (Tok.KwBuiltinTypesCompatible) {
             drop advance(s);
             relay expect(s, Tok.LParen, `"("`);
@@ -579,12 +591,13 @@ func:primary = ExprId(Session->:s) {
             ExprId:e = NO_EXPR;
             if (raw at(s, Tok.LBrace)) { e = relay statement_expr(s, t.loc); }
             else {
+                s.lone = 1i64;
                 e = relay expression(s);
                 relay expect(s, Tok.RParen, `")"`);
                 s.exprs[e.i].paren = true;
             }
             s.nest -= 1i64;
-            pass e;
+            pass relay chosen(s, e, alone);
         },
         (*) { }
     }
@@ -755,6 +768,13 @@ func:postfix = ExprId(Session->:s, ExprId:first) {
                 if (raw is_function(s, raw type_of(s, e))) { drop err(s, t.loc, TYP + 114i64, `there are no elements behind a "&{raw type_text(s, raw pointer_to(s, raw type_of(s, e)))}"`); }
             },
             (Tok.LParen) {
+                if (raw is_name(s, e)) {
+                    Token:name = t;
+                    name.sym = SymId{ i: s.exprs[e.i].n };
+                    name.loc = s.exprs[e.i].loc;
+                    e = relay builtin_name(s, name);
+                    continue suffixes;
+                }
                 drop advance(s);
                 List<ExprId>:args = raw list_init::<ExprId>(8i64);
                 relay arguments(s, @args);
@@ -936,9 +956,10 @@ pub func:unary = ExprId(Session->:s) {
     pick (t.kind) {
         (Tok.Plus, Tok.Minus, Tok.Tilde, Tok.Bang, Tok.Star, Tok.Amp, Tok.KwExtension) {
             relay deeper(s);
+            int64:alone = s.lone;
             drop advance(s);
             int64:lenient = s.lenient;
-            if (t.kind == Tok.KwExtension) { s.lenient += 1i64; }
+            if (t.kind == Tok.KwExtension) { s.lenient += 1i64; s.lone = alone; }
             Result<ExprId>:r = cast(s);
             s.lenient = lenient;
             if (r.is_error) { fail Syntax; }

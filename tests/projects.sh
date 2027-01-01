@@ -25,7 +25,7 @@ if [ "${1-}" = -m32 ]; then     # npkcee under another name, which knows where t
     mkdir -p "$HERE"
     PYTHONPATH=tests/tools python3 -c 'import low, shlex, sys; print("#!/bin/sh\nexec " + shlex.join([sys.argv[1], *low.words()]) + " \"$@\"")' "$N" > "$HERE/npkcee" && chmod +x "$HERE/npkcee"
     N=$HERE/npkcee
-    export LIBRARY_PATH=$HERE/lib
+    export LIBRARY_PATH=$HERE/lib PKG_CONFIG=false          # which would name libraries that are only there for 64 bits
     export LD_LIBRARY_PATH=${NPKCEE_ROOT32:+$NPKCEE_ROOT32/usr/lib32}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
 fi
 
@@ -147,8 +147,10 @@ one() {         # NAME -O0 or -O2
     cpython)    # Python 3.12, and all of its tests but for those that go out to the network, and test_socket, which
                 # fails here with GCC's build too. LLVM's code at -O0 needs 14 KB for each call of Python's main loop,
                 # Clang's as well, so some tests of deep recursion need more than the usual 8 MB of stack.
+        local stack=524288
+        [ $bits = 64 ] || stack=32768           # every thread gets as much, and 4 GB have to do for all of them
         copied && (cd "$P/source" && ./configure CC="$P/cc" && make -j4) > "$P/log" 2>&1 && grep -q "0 failed on import" "$P/log" &&
-        passes "CPython $O" "^Result: SUCCESS" alone_with_signals "$P/source" sh -c 'ulimit -s 524288; exec ./python -m test -j3 --timeout 600 -x test_socket' ;;
+        passes "CPython $O" "^Result: SUCCESS" alone_with_signals "$P/source" sh -c "ulimit -s $stack; exec ./python -m test -j3 --timeout 600 -x test_socket" ;;
     git)        # t7528.2 can't work with OpenSSH 10, whoever builds git: the agent's socket is in a folder with a space in its name.
         copied && make -C "$P/source" -j4 CC="$P/cc" $NO all > "$P/log" 2>&1 &&
         passes "git $O" "^failed *0\$" sh -c 'cd "$1/t" && GIT_SKIP_TESTS=t7528.2 make -j4 $2 test; make aggregate-results' - "$P/source" "$NO" ;;

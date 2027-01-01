@@ -1939,13 +1939,26 @@ func:by_float = ExprId(Session->:s, SymId:name, List<ExprId>->:args, Loc:loc) ne
     pass is (raw is_bad_expr(s, e) || !(raw is_float(s, raw type_of(s, e)))) : e : raw cast_to(s, e, raw plain(T_HALF));
 };
 
+// What a built-in function's name is where it isn't called: the library's function, if there's one.
+pub func:uncalled = ExprId(Session->:s, SymId:name, Loc:loc) {
+    if (s.syms[name.i].builtin == Builtin.Library) { pass raw library_node(s, name, loc); }
+    if (s.syms[name.i].builtin == Builtin.None) { pass raw function_node(s, s.syms[name.i].decl, loc); }            // `alloca`, which the program has declared
+    drop err(s, loc, SYN + 34i64, `"&{raw name_of(s, name)}" can only be called`);
+    fail Syntax;
+};
+
 // A built-in function's name, which the parser has just gone past.
 pub func:builtin_name = ExprId(Session->:s, Token:t) {
     Builtin:b = s.syms[t.sym.i].builtin;
     if (b == Builtin.None) { b = Builtin.Alloca; }              // by its own name
     if (!(raw at(s, Tok.LParen))) {
-        if (b == Builtin.Library) { pass raw library_node(s, t.sym, t.loc); }
-        relay wrong(s, 34i64, `"&{raw name_of(s, t.sym)}" can only be called`);
+        if (s.lone != 0i64 && raw at(s, Tok.RParen) || s.lone == 2i64 && raw at(s, Tok.Comma)) {
+            Expr:e = BLANK_EXPR;                    // it can be called yet: `_Generic(x, int: __builtin_popcount, long: __builtin_popcountl)(x)`
+            e.loc = t.loc;
+            e.n = t.sym.i;
+            pass raw add_expr(s, e);
+        }
+        pass relay uncalled(s, t.sym, t.loc);
     }
     drop advance(s);
     if (b == Builtin.ClassifyType && raw starts_type(s, s.tok)) {
