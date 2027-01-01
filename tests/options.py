@@ -612,7 +612,7 @@ def main():
                                                                              "-O2 -fno-math-errno", "-Ofast -mavx2 -mfma", "-O3 -fcx-limited-range")]
         jobs += [(beside, "kept.c", folder, o.split(), left_alone) for o in ("-O2", "-O2 -fno-inline", "-O2 -fno-jump-tables", "-O2 -fno-optimize-sibling-calls", "-O2 -falign-functions=64", "-O2 -falign-functions=32:20",
                                                                            "-O2 -fPIC -fsemantic-interposition", "-O2 -fPIC -fno-semantic-interposition")]
-        jobs += [(beside, ask.__name__, folder, o.split(), ask) for ask, all_of_them in ABOUT_SELDOM for o in all_of_them] + [(beside, "crooked.c", folder, o.split(), ran("crooked.c")) for o in ("-O2 -mincoming-stack-boundary=3", "-O0 -mincoming-stack-boundary=3")]
+        jobs += [(beside, ask.__name__, folder, o.split(), ask) for ask, all_of_them in ABOUT_SELDOM for o in all_of_them] + [(beside, "crooked.c", folder, o.split(), ran("crooked.c")) for o in ("-O2 -mincoming-stack-boundary=3", "-O0 -mincoming-stack-boundary=3", "-O2 -g -fPIC -fsemantic-interposition", "-g -fpie -pie -gdwarf64 -fsemantic-interposition -frecord-gcc-switches -fcf-protection")]
         change("gcc", [], folder); change(NPKCEE, [], folder)
         with ThreadPoolExecutor(max(2, min(6, os.cpu_count() // 2))) as pool:
             for job in [pool.submit(*j) for j in jobs]: job.result()

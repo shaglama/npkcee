@@ -448,13 +448,15 @@ func:read_all_words = NIL(Work->:w, cstring[]:argv) {
     pass relay read_words(w, all[0i64...all.count]);
 };
 
-// GCC's long names for options, as the short ones.
-fixed string[36]:LONG = [ "--dependencies", "--user-dependencies", "--write-dependencies", "--write-user-dependencies", "--print-missing-file-dependencies", "--std=", "--output=", "--optimize=", "--optimize", "--debug", "--define-macro=", "--undefine-macro=", "--include-directory=", "--include-directory-after=", "--library-directory=", "--language=",
+// GCC's long names for options, as the short ones. What a `=` stands after can be the next word as well.
+fixed string[52]:LONG = [ "--dependencies", "--user-dependencies", "--write-dependencies", "--write-user-dependencies", "--print-missing-file-dependencies", "--std=", "--output=", "--optimize=", "--optimize", "--debug", "--debug=", "--define-macro=", "--undefine-macro=", "--include-directory=", "--include-directory-after=", "--library-directory=", "--language=",
     "--compile", "--assemble", "--preprocess", "--shared", "--static", "--verbose", "--no-warnings", "--all-warnings", "--extra-warnings", "--pedantic", "--pedantic-errors",
-    "--ansi", "--comments", "--comments-in-macros", "--trigraphs", "--no-standard-includes", "--no-standard-libraries", "--no-line-commands", "--profile", "--trace-includes" ];
-fixed string[36]:SHORT = [ "-M", "-MM", "-MD", "-MMD", "-MG", "-std=", "-o", "-O", "-O", "-g", "-D", "-U", "-I", "-idirafter", "-L", "-x",
+    "--ansi", "--comments", "--comments-in-macros", "--trigraphs", "--no-standard-includes", "--no-standard-libraries", "--no-line-commands", "--profile", "--trace-includes",
+    "--include=", "--imacros=", "--prefix=", "--force-link=", "--dump=", "--assert=", "--machine=", "--for-linker", "--for-assembler", "--pipe", "--pie", "--static-pie", "--include-barrier", "--pass-exit-codes", "--no-integrated-cpp" ];
+fixed string[52]:SHORT = [ "-M", "-MM", "-MD", "-MMD", "-MG", "-std=", "-o", "-O", "-O", "-g", "-g", "-D", "-U", "-I", "-idirafter", "-L", "-x",
     "-c", "-S", "-E", "-shared", "-static", "-v", "-w", "-Wall", "-Wextra", "-pedantic", "-pedantic-errors",
-    "-ansi", "-C", "-CC", "-trigraphs", "-nostdinc", "-nostdlib", "-P", "-p", "-H" ];
+    "-ansi", "-C", "-CC", "-trigraphs", "-nostdinc", "-nostdlib", "-P", "-p", "-H",
+    "-include", "-imacros", "-B", "-u", "-d", "-A", "-m", "-Xlinker", "-Xassembler", "-pipe", "-pie", "-static-pie", "-I-", "-pass-exit-codes", "-no-integrated-cpp" ];
 
 // 1 is for -iprefix, 2 for -iwithprefix and 3 for -iwithprefixbefore, by any of their names.
 func:prefix_option = int64(string:a) never fails {
@@ -464,14 +466,23 @@ func:prefix_option = int64(string:a) never fails {
     pass 0i64;
 };
 
-func:short_name = string(string:a) never fails {
-    if (raw starts(a, "--")) {
-        for (int64:i in 0i64...36i64) {
-            int64:n = LONG[i].len;
-            if (raw a.eq(LONG[i]) && LONG[i].ptr[n - 1i64] != 61u8) { pass SHORT[i] + ""; }
-            if (LONG[i].ptr[n - 1i64] == 61u8 && raw starts(a, LONG[i])) { pass SHORT[i] + raw part(a, n, a.len); }
+func:short_name = string(string:a, cstring[]:argv, int64->:i) {
+    if (!(raw starts(a, "--"))) { pass a + ""; }
+    for (int64:k in 0i64...52i64) {
+        int64:n = LONG[k].len;
+        bool:valued = LONG[k].ptr[n - 1i64] == 61u8;
+        if (!valued && raw a.eq(LONG[k])) { pass SHORT[k] + ""; }
+        if (valued && raw starts(a, LONG[k])) { pass SHORT[k] + raw part(a, n, a.len); }
+        // Which of them has a value of its own beside it, and which only goes on with it?
+        if (valued && a.len == n - 1i64 && raw starts(LONG[k], a)) {
+            if (raw SHORT[k].eq("-std=") || raw SHORT[k].eq("-d") || raw SHORT[k].eq("-m")) { pass SHORT[k] + relay next_word(argv, i, a); }
+            pass SHORT[k] + "";
         }
     }
+    if (raw a.eq("--print-file-name") || raw a.eq("--print-prog-name")) { pass raw part(a, 1i64, a.len) + "=" + relay next_word(argv, i, a); }
+    if (raw starts(a, "--warn-")) { pass "-W" + raw part(a, 7i64, a.len); }
+    if (raw starts(a, "--machine-")) { pass "-m" + raw part(a, 10i64, a.len); }
+    if (raw a.eq("--no-canonical-prefixes") || raw a.eq("--no-sysroot-suffix")) { pass raw part(a, 1i64, a.len); }
     pass a + "";
 };
 
@@ -545,8 +556,8 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
     string:later_file = "";     // what -Wp, says of -MF, -MT and -MQ comes after the rest, wherever it stands, as with GCC
     string:later_for = "";
     while (i < argv.len) unbounded {                        // each turn reads a word
-        string:a = raw short_name(string_from_bytes(argv[i].ptr, argv[i].len));
         i += 1i64;
+        string:a = relay short_name(string_from_bytes(argv[i - 1i64].ptr, argv[i - 1i64].len), argv, @i);
         if (!(raw starts(a, "-")) || raw a.eq("-")) {
             if (raw a.eq("-") && raw w.language.eq("none")) { typed = true; drop list_push(@w.kinds, "c"); } else { drop list_push(@w.kinds, raw language_of(a, w.language)); }
             drop list_push(@w.said, w.language + "");
@@ -613,6 +624,8 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             for (int64:k in 4i64..a.len) { if (k == a.len || a.ptr[k] == 44u8) { drop ask(w, raw part(a, from, k)); from = k + 1i64; } }
         }
         else if (raw a.eq("-mbranches-within-32B-boundaries")) { drop ask(w, move(a)); }           // Clang's driver knows it too
+        else if (raw starts(a, "--for-assembler=")) { drop ask(w, raw part(a, 16i64, a.len)); }
+        else if (raw starts(a, "--for-linker=")) { w.for_linker = true; drop list_push(@w.link, raw part(a, 13i64, a.len)); }
         else if (raw a.eq("-Xassembler")) { drop ask(w, relay next_word(argv, @i, a)); }
         else if (raw a.eq("-o")) { w.output = relay next_word(argv, @i, a); }
         else if (raw starts(a, "-o")) { w.output = raw part(a, 2i64, a.len); }
@@ -661,7 +674,7 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
             drop read_asan_param(@w.checks, given);
         }
         // About how GCC goes about it, or what npkcee does anyway.
-        else if (raw a.eq("-pass-exit-codes") || raw a.eq("-no-canonical-prefixes") || raw a.eq("-canonical-prefixes") || raw a.eq("-no-integrated-cpp") || raw a.eq("-dynamic")) { }
+        else if (raw a.eq("-pass-exit-codes") || raw a.eq("-no-canonical-prefixes") || raw a.eq("-canonical-prefixes") || raw a.eq("-no-integrated-cpp") || raw a.eq("-no-sysroot-suffix") || raw a.eq("-dynamic")) { }
         else if (raw a.eq("-Qunused-arguments") || raw a.eq("-Wno-unused-command-line-argument")) { w.quiet = true; }          // Clang's
         else if (raw read_profile(@w.profile, a)) { if (w.profile.wrong.len > 0i64) { drop say(w.profile.wrong); fail Failed; } }
         else if (raw starts(a, "-Wp,") || raw a.eq("-Xpreprocessor")) {

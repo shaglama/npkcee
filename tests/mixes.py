@@ -16,7 +16,7 @@ TORTURE = SUITES + "/gcc-tests/gcc/testsuite/gcc.c-torture/execute"
 LEVELS = ["-O0", "-O1", "-O2", "-O3", "-Os", "-Oz", "-Og"]
 # One of each line at most
 CHOICES = [
-    ["-fPIC", "-fpic", "-fPIE -pie", "-fno-pic -no-pie", "-static", "-static-pie", "-fPIC -fno-plt", "-fPIC -fno-semantic-interposition"],
+    ["-fPIC", "-fpic", "-fPIE -pie", "-fno-pic -no-pie", "-static", "-static-pie", "-fPIC -fno-plt", "-fPIC -fno-semantic-interposition", "-fPIC -fsemantic-interposition"],
     ["-march=x86-64-v2", "-march=x86-64-v3", "-march=native", "-mtune=znver4", "-mavx2 -mno-vzeroupper", "-mavx512f -mprefer-vector-width=512"],
     ["-mcmodel=medium", "-mcmodel=large", "-mcmodel=small"],
     ["-g", "-g -gsplit-dwarf", "-g3", "-gdwarf-4", "-g1"],
