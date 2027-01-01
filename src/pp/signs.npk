@@ -113,7 +113,7 @@ func:doubt_blanks = NIL(Session->:s, FileId:f, string:t, bool:ends, bool:starts)
         if (ends) {
             int64:last = stop;
             while (last > start && (raw is_blank(t.ptr[last - 1i64]) || s.opt.at_end == 2i64 && (t.ptr[last - 1i64] == 12u8 || t.ptr[last - 1i64] == 11u8))) decreases last - start { last -= 1i64; }
-            if (last < stop) { drop warn_as(s, raw loc_in_file(f, s.lines[first + line] + last - start), AT_END, LEX + 75i64, "there are blanks at the end of this line"); }
+            if (last < stop) { drop list_push(@s.signs, Sign{ loc: raw loc_in_file(f, s.lines[first + line] + last - start), what: 0i64 }); }
         }
         if (starts) { drop doubt_start(s, t, start, stop, loc); }
         line += 1i64;
@@ -135,12 +135,43 @@ func:doubt_start = NIL(Session->:s, string:t, int64:start, int64:stop, Loc:loc) 
         i += 1i64;
     }
     if (i == stop) { pass NIL; }            // that's the end of the line too
-    string:what = "";
-    if (s.opt.at_start == 1i64 && late) { what = "there's a tab after a space at the start of this line"; }
-    else if (s.opt.at_start == 1i64 && too_many) { what = "there are more spaces in a row at the start of this line than a tab stands for"; }
-    else if (s.opt.at_start == 2i64 && tabs) { what = "there's a tab at the start of this line, where only spaces should be"; }
-    else if (s.opt.at_start == 3i64 && any_space) { what = "there's a space at the start of this line, where only tabs should be"; }
-    if (what.len > 0i64) { drop warn_as(s, loc, AT_START, LEX + 75i64, what); }
+    int64:what = 0i64;                      // see tell_signs
+    if (s.opt.at_start == 1i64 && late) { what = 1i64; }
+    else if (s.opt.at_start == 1i64 && too_many) { what = 2i64; }
+    else if (s.opt.at_start == 2i64 && tabs) { what = 3i64; }
+    else if (s.opt.at_start == 3i64 && any_space) { what = 4i64; }
+    if (what > 0i64) { drop list_push(@s.signs, Sign{ loc: loc, what: what }); }
+    pass NIL;
+};
+
+// Is its file being read, and has it come this far? One that's been read to its end has nothing left here, and one that's never gone into isn't told of.
+func:is_read = bool(Session->:s, Loc:loc) never fails {
+    FileId:f = raw loc_file(loc);
+    int64:at = s.files[f.i].at + raw loc_offset(loc);
+    if (s.now.file.i == f.i) { pass at < s.now.pos || s.now.pos >= s.now.stop; }
+    for (int64:i in 0i64...s.outer.count) { if (s.outer[i].file.i == f.i) { pass at < s.outer[i].pos; } }
+    pass false;
+};
+
+// What doubt_blanks found in the lines that have been read by now. This is asked before a #pragma changes what's told, and at the end of a file.
+pub func:tell_signs = NIL(Session->:s) never fails {
+    if (s.signs.count == 0i64) { pass NIL; }
+    string[5]:words = [
+        "there are blanks at the end of this line",
+        "there's a tab after a space at the start of this line",
+        "there are more spaces in a row at the start of this line than a tab stands for",
+        "there's a tab at the start of this line, where only spaces should be",
+        "there's a space at the start of this line, where only tabs should be" ];
+    bool:parsing = s.parsing;
+    s.parsing = false;                      // it's about the lines, however far the parser is
+    int64:kept = 0i64;
+    for (int64:i in 0i64...s.signs.count) {
+        Sign:x = s.signs[i];
+        if (raw is_read(s, x.loc)) { if (x.what == 0i64) { drop warn_as(s, x.loc, AT_END, LEX + 75i64, words[0i64] + ""); } else { drop warn_as(s, x.loc, AT_START, LEX + 75i64, words[x.what] + ""); } }
+        else { s.signs[kept] = x; kept += 1i64; }
+    }
+    drop list_truncate(@s.signs, kept);
+    s.parsing = parsing;
     pass NIL;
 };
 

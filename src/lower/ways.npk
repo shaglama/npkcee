@@ -50,10 +50,11 @@ pub func:tell_of_end = NIL(Session->:s, DeclId:f, int64:off, Loc:stop) never fai
 
 fixed string:NEVER_ENDS = " missing-noreturn suggest-attribute=noreturn ";
 
-// No way leads out of the function but by exit and the like, or by none at all.
+// No way leads out of the function but by exit and the like, or by none at all. Who calls a function of this file alone sees that anyway, and GCC says
+// nothing of those.
 pub func:tell_of_no_return = NIL(Session->:s, DeclId:f) never fails {
     Decl:d = s.decls[f.i];
-    if (d.noreturn || d.naked || d.region != 0i64 || d.deferred || raw sym_reads(s, d.name, "main") || !(raw is_asked(s, d.loc, NEVER_ENDS))) { pass NIL; }
+    if (d.noreturn || d.naked || d.linkage == Linkage.Internal || d.is_inline || d.region != 0i64 || d.deferred || raw sym_reads(s, d.name, "main") || !(raw is_asked(s, d.loc, NEVER_ENDS))) { pass NIL; }
     for (int64:b in 1i64...s.cir.blocks.count) {
         if (!s.cir.blocks[b].reached || s.cir.blocks[b].stop == s.cir.blocks[b].first) { continue; }
         IOp:last = s.cir.ins[s.cir.blocks[b].stop - 1i64].op;
@@ -244,6 +245,156 @@ func:deciding_branch = bool(Session->:s, Study->:w, int64:reader) never fails {
     pass false;
 };
 
+// --- a variable that's given its value the first time round ------------------------------------------------------------
+
+// A value that's known, or not.
+#[derive(Copy)]
+struct:Told = { bool:known; uint128:v; };
+
+fixed Told:UNTOLD = Told{ known: false, v: 0u128 };
+
+func:is_whole = bool(int64:ty) pure never fails { pass ty >= 1i64 && ty <= 128i64; };
+
+func:cut = uint128(uint128:v, int64:bits) pure never fails { pass is (bits >= 128i64) : v : v & ((1u128 << (bits =>! uint128)) - 1u128); };
+
+func:with_sign = int128(uint128:v, int64:bits) never fails {
+    uint128:up = (128i64 - bits) =>! uint128;
+    pass ((raw cut(v, bits) << up) =>! int128) >> (up =>! int128);
+};
+
+func:is_slot = bool(Session->:s, int64:v, int64:slot) never fails { pass s.cir.ins[v].op == IOp.SlotAddr && s.cir.ins[v].n == slot; };
+
+// What `v` is in the block `b`, if the slot `flag` has `start` in it when that begins.
+func:told = Told(Session->:s, int64:v, int64:b, int64:flag, Told:start, int64:deep) never fails {
+    Ins:x = s.cir.ins[v];
+    if (x.op == IOp.Const && raw is_whole(x.ty)) { pass Told{ known: true, v: raw cut(x.v, x.ty) }; }
+    if (deep > 6i64 || v < s.cir.blocks[b].first || v >= s.cir.blocks[b].stop) { pass UNTOLD; }
+    if (x.op == IOp.Load) { pass is (raw is_slot(s, x.a, flag) && !x.is_volatile && raw is_whole(x.ty)) : raw stored(s, b, v, flag, start, x.ty, deep + 1i64) : UNTOLD; }
+    if (x.op != IOp.ICmp && x.op != IOp.ZExt && x.op != IOp.SExt && x.op != IOp.Trunc && x.op != IOp.Xor) { pass UNTOLD; }
+    Told:a = raw told(s, x.a, b, flag, start, deep + 1i64);
+    int64:bits = s.cir.ins[x.a].ty;
+    if (!a.known || !(raw is_whole(bits))) { pass UNTOLD; }
+    if (x.op == IOp.ZExt) { pass a; }
+    if (x.op == IOp.SExt) { pass Told{ known: true, v: raw cut((raw with_sign(a.v, bits)) =>! uint128, x.ty) }; }
+    if (x.op == IOp.Trunc) { pass Told{ known: true, v: raw cut(a.v, x.ty) }; }
+    Told:c = raw told(s, x.b, b, flag, start, deep + 1i64);
+    if (!c.known) { pass UNTOLD; }
+    if (x.op == IOp.Xor) { pass Told{ known: true, v: a.v ^ c.v }; }
+    int128:p = raw with_sign(a.v, bits);
+    int128:q = raw with_sign(c.v, bits);
+    bool:so = false;
+    pick (x.test) {
+        (Test.Eq) { so = a.v == c.v; }, (Test.Ne) { so = a.v != c.v; },
+        (Test.Slt) { so = p < q; }, (Test.Sle) { so = p <= q; }, (Test.Sgt) { so = p > q; }, (Test.Sge) { so = p >= q; },
+        (Test.Ult) { so = a.v < c.v; }, (Test.Ule) { so = a.v <= c.v; }, (Test.Ugt) { so = a.v > c.v; }, (Test.Uge) { so = a.v >= c.v; },
+        (*) { pass UNTOLD; }
+    }
+    pass Told{ known: true, v: is (so) : 1u128 : 0u128 };
+};
+
+// What's in the slot `flag` at the step `stop` of the block `b`.
+func:stored = Told(Session->:s, int64:b, int64:stop, int64:flag, Told:start, int64:ty, int64:deep) never fails {
+    int64:i = stop;
+    while (i > s.cir.blocks[b].first) decreases i {
+        i -= 1i64;
+        Ins:x = s.cir.ins[i];
+        if (x.op == IOp.Store && raw is_slot(s, x.a, flag)) { pass is (s.cir.ins[x.b].ty == ty) : raw told(s, x.b, b, flag, start, deep + 1i64) : UNTOLD; }
+        if (x.op == IOp.Intrinsic && raw is_slot(s, x.a, flag)) { pass UNTOLD; }                 // it begins or ends there
+    }
+    pass start;
+};
+
+// Is the slot only ever read and written as the one number that it is?
+func:is_plain = bool(Session->:s, int64:slot) never fails {
+    int64:ty = 0i64;
+    for (int64:b in 1i64...s.cir.blocks.count) {
+        if (!s.cir.blocks[b].reached) { continue; }
+        for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
+            Ins:x = s.cir.ins[i];
+            if (x.op == IOp.Load && raw is_slot(s, x.a, slot) || x.op == IOp.Store && raw is_slot(s, x.a, slot) && !(raw is_slot(s, x.b, slot))) {
+                int64:its = is (x.op == IOp.Load) : x.ty : s.cir.ins[x.b].ty;
+                if (x.is_volatile || !(raw is_whole(its)) || ty != 0i64 && ty != its) { pass false; }
+                ty = its;
+                continue;
+            }
+            if (x.op == IOp.Intrinsic && (x.which == Intrin.LifeStart || x.which == Intrin.LifeEnd)) { continue; }
+            if (x.a > 0i64 && raw is_slot(s, x.a, slot) || x.b > 0i64 && raw is_slot(s, x.b, slot) || x.c > 0i64 && raw is_slot(s, x.c, slot)) { pass false; }
+            int64:args = is (x.op == IOp.Call || x.op == IOp.Invoke || x.op == IOp.Intrinsic) : x.n : (is (x.op == IOp.Asm || x.op == IOp.AsmGoto) : x.m : -1i64);
+            if (args >= 0i64) { for (int64:k in 0i64...x.count) { if (raw is_slot(s, s.cir.args[args + k].val, slot)) { pass false; } } }
+        }
+    }
+    pass true;
+};
+
+// The slot that decides where the block `b` goes on to, or -1.
+func:decider = int64(Session->:s, int64:b) never fails {
+    if (s.cir.blocks[b].stop == s.cir.blocks[b].first) { pass -1i64; }
+    Ins:e = s.cir.ins[s.cir.blocks[b].stop - 1i64];
+    if (e.op != IOp.CondBr) { pass -1i64; }
+    int64:v = e.a;
+    for (int64:k in 0i64...8i64) {
+        Ins:x = s.cir.ins[v];
+        if (x.op == IOp.Load) { pass is (s.cir.ins[x.a].op == IOp.SlotAddr) : s.cir.ins[x.a].n : -1i64; }
+        if (x.op != IOp.ICmp && x.op != IOp.ZExt && x.op != IOp.SExt && x.op != IOp.Trunc && x.op != IOp.Xor) { pass -1i64; }
+        v = is (s.cir.ins[x.a].op == IOp.Const) : x.b : x.a;
+    }
+    pass -1i64;
+};
+
+// Does the variable `v` have a value by the event `last` of the block `reader`, since `flag` is known for as long as it has none? `if (n == 0) { v = 1; n = 9; }` in
+// a loop gives it one at once when `n` is 0 before. Each way without a value is followed here, with what's in `flag` then.
+func:comes_with_flag = bool(Session->:s, Study->:w, int64:v, int64:reader, int64:last, int64:flag) never fails {
+    int64:blocks = s.cir.blocks.count;
+    List<uint8>:seen = raw list_init::<uint8>(blocks);          // 1 where it's known what's in `flag`, and 2 where that can be anything
+    List<uint128>:value = raw list_init::<uint128>(blocks);
+    for (int64:b in 0i64...blocks) { drop list_push(@seen, 0u8); drop list_push(@value, 0u128); }
+    List<int64>:left = raw list_init::<int64>(16i64);
+    seen[1i64] = 2u8;
+    drop list_push(@left, 1i64);
+    for (int64:b in 2i64...blocks) {
+        // Where it begins anew after it had a value, nothing is known.
+        if (w.in_state[b] < 2u8) { continue; }
+        for (int64:i in w.first[b]...w.first[b + 1i64]) { if (w.events[i].var == v && w.events[i].what == What.Born) { seen[b] = 2u8; drop list_push(@left, b); break; } }
+    }
+    while (left.count > 0i64) unbounded {       // a block comes again when less is known of it, once at most
+        int64:b = raw list_pop(@left);
+        Told:now = Told{ known: seen[b] == 1u8, v: value[b] };
+        uint8:out = raw after_events(w, b, v, 1u8, is (b == reader) : last : -1i64);
+        if (out == 0u8) { pass false; }         // the event itself
+        if (out == 2u8) { continue; }
+        int64:stop = s.cir.blocks[b].stop;
+        int64:only = -1i64;
+        if (stop > s.cir.blocks[b].first && s.cir.ins[stop - 1i64].op == IOp.CondBr) {
+            Told:c = raw told(s, s.cir.ins[stop - 1i64].a, b, flag, now, 0i64);
+            if (c.known) { only = is (c.v != 0u128) : s.cir.ins[stop - 1i64].n : s.cir.ins[stop - 1i64].m; }
+        }
+        Told:after = raw stored(s, b, stop, flag, now, is (s.cir.slots[flag].ty > 0i64) : s.cir.slots[flag].ty : 0i64, 0i64);
+        for (int64:i in w.succ_first[b]...w.succ_first[b + 1i64]) {
+            int64:to = w.succ[i];
+            if (only >= 0i64 && to != only || seen[to] == 2u8) { continue; }
+            if (seen[to] == 1u8 && after.known && value[to] == after.v) { continue; }
+            seen[to] = is (seen[to] == 0u8 && after.known) : 1u8 : 2u8;
+            value[to] = after.v;
+            drop list_push(@left, to);
+        }
+    }
+    pass true;
+};
+
+func:comes_first = bool(Session->:s, Study->:w, int64:v, int64:reader, int64:last) never fails {
+    List<int64>:tried = raw list_init::<int64>(8i64);
+    for (int64:b in 1i64...s.cir.blocks.count) {
+        if (!s.cir.blocks[b].reached || (w.out_state[b] & 1u8) == 0u8 || tried.count >= 16i64) { continue; }
+        int64:flag = raw decider(s, b);
+        bool:again = flag < 0i64 || flag == w.vars[v];
+        for (int64:i in 0i64...tried.count) { again = again || tried[i] == flag; }
+        if (again) { continue; }
+        drop list_push(@tried, flag);
+        if (raw is_plain(s, flag) && raw comes_with_flag(s, w, v, reader, last, flag)) { pass true; }
+    }
+    pass false;
+};
+
 func:tell_of_variable = NIL(Session->:s, Study->:w, int64:v) never fails {
     Decl:d = s.decls[s.cir.slots[w.vars[v]].decl];
     int64:tries = 0i64;
@@ -272,7 +423,7 @@ func:tell_of_variable = NIL(Session->:s, Study->:w, int64:v) never fails {
                 if (s.said) { drop note(s, d.loc, "it's declared here"); }
                 pass NIL;
             }
-            bool:branches = raw is_asked(s, e.loc, MAYBE_NONE) && raw deciding_branch(s, w, b);
+            bool:branches = raw is_asked(s, e.loc, MAYBE_NONE) && raw deciding_branch(s, w, b) && !(raw comes_first(s, w, v, b, i));
             drop flow(s, w, v, -1i64);
             if (branches && !(raw told_already(s, e.loc))) {
                 drop warn_as(s, e.loc, MAYBE_NONE, TYP + 234i64, `"&{name}" may have no value here`);

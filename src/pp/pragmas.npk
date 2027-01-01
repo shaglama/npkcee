@@ -23,6 +23,7 @@ use "../source/warnings.npk".*;
 use "./directives.npk".*;
 use "./emit_e.npk".*;
 use "./macro_expand.npk".*;
+use "./signs.npk".tell_signs;
 use "./pp_lexer.npk".*;
 
 func:named_in_string = SymId(Session->:s) never fails {
@@ -254,6 +255,7 @@ func:plain_strings = string(Session->:s, bool->:there) never fails {
 // #pragma GCC diagnostic push, and pop; and ignored, warning or error with an option's name: "-Wcpp". Without a push a pop brings back
 // what the command says, as with GCC.
 func:diagnostic = NIL(Session->:s, Loc:loc) never fails {
+    drop tell_signs(s);
     Token:t = raw lex(s);
     string:how = raw spelling(s, t);
     if (raw how.eq("push")) { drop list_push(@s.change_stack, s.changes.count); pass NIL; }
@@ -602,6 +604,7 @@ pub func:pragma_directive = Token(Session->:s, Token:hash) never fails {
 
 // The same from _Pragma: its text has been put in the session's, with a line's end after it.
 pub func:pragma_text = Token(Session->:s, int64:at, int64:len, Token:name) never fails {
+    drop tell_signs(s);
     Input:was = s.now;
     FileId:file = s.now.file;
     s.now.pos = at;

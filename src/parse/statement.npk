@@ -725,7 +725,7 @@ func:if_statement = StmtId(Session->:s) {
         if (!s.opt.c89) { discard(raw open_scope(s)); }
         Chain:c = Chain{ first: NO_STMT, last: NO_STMT };
         st.a = relay head(s, @c, true);
-        if (raw is_asked(s, st.loc, " duplicated-cond ")) {
+        if (raw is_asked(s, st.loc, " duplicated-cond ") && !(raw comes_to_one(s, st.a))) {
             for (int64:i in 0i64...asked.count) { if (raw same_expression(s, asked[i], st.a)) { drop warn_as(s, st.loc, " duplicated-cond ", TYP + 323i64, `an "if" before this one asked just the same, so this is never done`); break; } }
         }
         drop list_push(@asked, st.a);
