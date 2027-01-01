@@ -44,7 +44,8 @@ pub struct:Declared = {
     int64:written;      // how it was written
 };
 
-func:pointer_words = int64(Session->:s, Attrs->:a) {
+// `outer` is whether what's declared can be told there how it's called: `void * __attribute__((ms_abi)) f(int)`.
+func:pointer_words = int64(Session->:s, Attrs->:a, bool:outer) {
     int64:q = 0i64;
     while (true) unbounded {                    // each turn reads a word
         if (raw at(s, Tok.KwConst)) { drop doubt_twice(s, q, Q_CONST, s.tok); q = q | Q_CONST; }
@@ -57,7 +58,9 @@ func:pointer_words = int64(Session->:s, Attrs->:a) {
             // What's after a `*` is the pointer's. If that's no place for it, nobody minds: GCC gives most of them to what's declared.
             int64:attrs = a.d.attrs;
             int64:attrs_too = a.d.attrs_too;
+            int64:calls = a.calls;
             relay type_attributes(s, a, false);
+            if (outer && a.calls != calls) { continue; }
             a.d.attrs = attrs;
             a.d.attrs_too = attrs_too;
             continue;
@@ -70,7 +73,7 @@ func:pointer_words = int64(Session->:s, Attrs->:a) {
 
 func:new_op = DOp(DOpKind:k, Loc:loc) never fails {
     pass DOp{
-        kind: k, q: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: 0i64, count: 0i64, names_only: false, at_least: false, starred: false, sizes: 0i64,
+        kind: k, q: 0i64, calls: 0i64, worded: false, len: UNKNOWN_LEN, e: NO_EXPR, proto: Proto.Fixed, first: 0i64, count: 0i64, names_only: false, at_least: false, starred: false, sizes: 0i64,
         size_count: 0i64, kept: 0i64, kept_count: 0i64, made: 0i64, made_count: 0i64, loc: loc };
 };
 
@@ -86,7 +89,7 @@ func:array_suffix = NIL(Session->:s) {
     while (true) unbounded {                    // each turn reads a word
         if (raw accept(s, Tok.KwStatic)) { at_least = true; continue; }
         Attrs:a = raw no_attrs();
-        int64:q = relay pointer_words(s, @a);
+        int64:q = relay pointer_words(s, @a, false);
         if (q == 0i64) { break; }
         op.q = op.q | q;
     }
@@ -368,17 +371,28 @@ func:parameter_list = NIL(Session->:s, DOp->:op, List<DeclId>->:mine) {
     pass relay expect(s, Tok.RParen, `"," or ")"`);
 };
 
-// The steps of a declarator, onto the list. `named` is whether it has to have a name.
-func:steps_of = NIL(Session->:s, Declared->:d, bool:named, Attrs->:a) {
+// The steps of a declarator, onto the list. `named` is whether it has to have a name, and `inner` whether it's in brackets.
+func:steps_of = NIL(Session->:s, Declared->:d, bool:named, bool:inner, Attrs->:a) {
     relay deeper(s);
     // Pointers are the furthest from the name, but they come first: they wait here.
     List<DOp>:stars = raw list_init::<DOp>(4i64);
+    int64:calls = a.calls;
+    int64:attrs = a.d.attrs;
+    int64:attrs_too = a.d.attrs_too;
+    if (inner) { a.calls = 0i64; }
     relay attributes(s, a);
+    int64:ahead = is (inner) : a.calls : 0i64;
+    if (inner) { a.calls = calls; }
+    if (inner && raw at(s, Tok.Star)) { drop only_misplaced(a, attrs, attrs_too); }               // `void (ATTRIBUTE **p)(int)`: it's about the function
+    else if (ahead != 0i64) { drop add_calls(s, a, ahead, s.tok.loc); }
     while (raw at(s, Tok.Star) || raw at(s, Tok.Caret)) unbounded {
         if (raw at(s, Tok.Caret)) { relay wrong(s, 21i64, "npkcee has no blocks"); }
         DOp:op = raw new_op(DOpKind.Pointer, s.tok.loc);
         drop advance(s);
-        op.q = relay pointer_words(s, a);
+        if (inner) { a.calls = ahead; }
+        ahead = 0i64;
+        op.q = relay pointer_words(s, a, !inner);
+        if (inner) { op.calls = a.calls; a.calls = calls; }
         drop list_push(@stars, op);
     }
     if (raw at(s, Tok.Ident)) {
@@ -391,7 +405,7 @@ func:steps_of = NIL(Session->:s, Declared->:d, bool:named, Attrs->:a) {
         Token:t = raw peek(s);
         if (named || !(t.kind == Tok.RParen || t.kind == Tok.Ellipsis || raw starts_declaration(s, t) && t.kind != Tok.KwAttribute)) {
             drop advance(s);
-            relay steps_of(s, d, named, a);
+            relay steps_of(s, d, named, true, a);
             relay expect(s, Tok.RParen, `")"`);
         }
     }
@@ -492,6 +506,8 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
         DOp:op = s.dops[i];
         pick (op.kind) {
             (DOpKind.Pointer) {
+                if (op.calls != 0i64 && raw is_function(s, ty)) { ty = raw with_calls(s, ty, op.calls); }
+                else if (op.calls != 0i64) { drop warn(s, op.loc, TYP + 52i64, "the attribute here says how a function is called, and this points at none: it does nothing"); }
                 QT:p = raw pointer_to(s, ty);
                 if ((op.q & Q_RESTRICT) != 0i64 && raw is_function(s, ty)) { drop err(s, op.loc, TYP + 53i64, `a pointer to a function can't be "restrict"`); }
                 ty = QT{ t: p.t, q: op.q };
@@ -558,7 +574,7 @@ func:written_with = int64(Session->:s, int64:base, int64:from, int64:count) neve
 // A declarator on `base`, which was written as `written` says. `named` is whether it has to have a name. The attributes in it go to `a`.
 pub func:declarator = Declared(Session->:s, QT:base, int64:written, bool:named, Attrs->:a) {
     Declared:d = Declared{ name: NO_SYM, ty: base, loc: s.tok.loc, first_op: s.dops.count, op_count: 0i64, written: 0i64 };
-    relay steps_of(s, @d, named, a);
+    relay steps_of(s, @d, named, false, a);
     d.op_count = s.dops.count - d.first_op;
     d.ty = raw apply(s, base, d.first_op, d.op_count);
     if (s.opt.debug) { d.written = raw written_with(s, written, d.first_op, d.op_count); }

@@ -90,6 +90,17 @@ func:order_of = int64(Sort:sort) never fails {
     pass 0i64;
 };
 
+// What `a` has more than `attrs` and `attrs_too` stands where it's about the function that something points at. Only what's wrong there is still to be told of.
+pub func:only_misplaced = NIL(Attrs->:a, int64:attrs, int64:attrs_too) never fails {
+    for (int64:i in 0i64...ATTRIBUTES) {
+        int64:bit = 1i64 << (is (i < 63i64) : i : i - 63i64);
+        if (!(raw is_in(OF_FUNCTIONS, CALLED[i]))) { continue; }
+        if (i < 63i64 && (attrs & bit) == 0i64) { a.d.attrs = a.d.attrs & ~bit; }
+        if (i >= 63i64 && (attrs_too & bit) == 0i64) { a.d.attrs_too = a.d.attrs_too & ~bit; }
+    }
+    pass NIL;
+};
+
 // Tells of the attributes that have nothing to say of a thing of this sort, and of those that it can't have.
 pub func:check_places = NIL(Session->:s, Attrs->:a, Sort:sort, Loc:loc) never fails {
     if (sort == Sort.Label && a.d.deprecated) { drop warn(s, loc, TYP + 52i64, "the attribute \"deprecated\" says nothing of a label, and does nothing here"); }
@@ -735,7 +746,7 @@ pub func:old_attributes = NIL(Session->:s, Attrs->:a) {
 
 // What GNU has for any type, and for a function's.
 fixed string:OF_TYPES = " unused may_alias aligned warn_if_not_aligned deprecated unavailable vector_size mode warn_unused copy ";
-fixed string:OF_FUNCTIONS = " warn_unused_result returns_nonnull ms_abi sysv_abi interrupt no_caller_saved_registers unsequenced reproducible nocf_check force_align_arg_pointer indirect_return format format_arg nonnull sentinel assume_aligned alloc_size alloc_align access null_terminated_string_arg stdcall fastcall thiscall cdecl regparm sseregparm ";
+fixed string:OF_FUNCTIONS = " warn_unused_result returns_nonnull ms_abi sysv_abi interrupt no_caller_saved_registers unsequenced reproducible nocf_check force_align_arg_pointer indirect_return format format_arg nonnull sentinel assume_aligned alloc_size alloc_align access null_terminated_string_arg fd_arg fd_arg_read fd_arg_write transaction_safe stdcall fastcall thiscall cdecl regparm sseregparm ";
 
 func:is_in = bool(string:list, string:name) never fails {
     int64:from = 1i64;
@@ -858,6 +869,7 @@ func:number_of_ways = int64(Ways:w) never fails {
 // -mregparm=.
 pub func:with_calls = QT(Session->:s, QT:ty, int64:calls) never fails {
     if (calls == 0i64 || raw is_bad(ty)) { pass ty; }
+    if (!(raw is_function(s, ty)) && raw sort_for(s, ty, Sort.Global, Sort.FuncPointer) == Sort.Global) { pass ty; }              // it does nothing, and that's told
     if (s.opt.bits == 64i64) { pass raw called_as(s, ty, calls - 1i64); }
     Ways:w = raw ways_in(calls - 1i64);
     Ways:usual = raw ways_in(s.opt.calls);
@@ -894,7 +906,7 @@ func:calls_attribute = NIL(Session->:s, Attrs->:a, Token:name) {
 func:starts_low_name = bool(string:t) never fails { pass t.len > 2i64 && t.ptr[0i64] == 95u8 && t.ptr[1i64] == 95u8; };
 
 // One more way to call it. `regparm` goes with `stdcall` and `cdecl`, and `sseregparm` with all.
-func:add_calls = NIL(Session->:s, Attrs->:a, int64:calls, Loc:loc) never fails {
+pub func:add_calls = NIL(Session->:s, Attrs->:a, int64:calls, Loc:loc) never fails {
     if (calls == 0i64 || calls == a.calls) { pass NIL; }
     if (a.calls == 0i64) { a.calls = calls; pass NIL; }
     if (s.opt.bits == 64i64) { pass raw err(s, loc, TYP + 352i64, "a function can't be called in both ways, that of Windows and that of the others"); }

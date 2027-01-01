@@ -221,7 +221,23 @@ func:said_elsewhere = bool(Session->:s, int64:n) never fails {
     for (int64:k in 0i64...s.globals.count) {
         Decl:o = s.decls[s.globals[k].i];
         if (s.globals[k].i == n) { first = false; }
-        else if (o.needed && o.link_name.i == s.decls[n].link_name.i && (first || !(raw has_text(s, o)) || !(raw stands_beside(s, o)))) { pass true; }
+        else if (o.needed && o.link_name.i == s.decls[n].link_name.i && o.verbatim == s.decls[n].verbatim && (first || !(raw has_text(s, o)) || !(raw stands_beside(s, o)))) { pass true; }
+    }
+    pass false;
+};
+
+func:refers_to = bool(Session->:s, Body:b, int64:n) never fails {
+    for (int64:k in b.first...b.first + b.count) { if (!s.refs[k].is_str && s.refs[k].n == n) { pass true; } }
+    pass false;
+};
+
+// Is there a function that names both of these? They have one name in its text.
+func:says_both = bool(Session->:s, int64:n, int64:m) never fails {
+    for (int64:i in 0i64...s.globals.count) {
+        int64:g = s.globals[i].i;
+        if (s.decls[g].body == 0i64) { continue; }
+        Body:b = s.bodies[s.decls[g].body];
+        if ((raw refers_to(s, b, n)) && (raw refers_to(s, b, m))) { pass true; }
     }
     pass false;
 };
@@ -249,7 +265,12 @@ func:join_names = NIL(Session->:s) never fails {
         for (int64:k in 0i64...s.globals.count) {
             int64:m = s.globals[k].i;
             Decl:o = s.decls[m];
-            if (m == n || o.link_name.i != d.link_name.i || o.same != 0i64 || raw stands_beside(s, o)) { continue; }
+            if (m == n || o.link_name.i != d.link_name.i || o.verbatim != d.verbatim || o.same != 0i64 || raw stands_beside(s, o)) { continue; }
+            // A function that's put into each of its callers gives way to one that has its name for the linker. iPXE has a `memcpy` of its own so.
+            if (d.defined && o.defined && o.inline_always && d.linkage == Linkage.External && o.linkage == Linkage.Internal && o.link_name.i == o.name.i && !(raw says_both(s, n, m))) {
+                drop step_aside(s, s.globals[k], raw intern(s, `&{raw name_of(s, o.name)}.&{m}`));
+                continue;
+            }
             // An inline body is only for where there's no other.
             if (!d.defined || o.defined && raw only_here_too(s, d) && !(raw only_here_too(s, o))) { s.decls[n].same = m; break; }
             if (!o.defined || raw only_here_too(s, o) && !(raw only_here_too(s, d))) { s.decls[m].same = n; }
@@ -561,13 +582,19 @@ func:write_pool = NIL(NioW->:out, List<uint8>->:pool, int64:from, int64:len) {
 };
 
 // What the linker has another name for since `b` was written, if that's called `name` there; or 0.
-func:renamed_since = int64(Session->:s, Body:b, string:name) never fails {
+// The first name there is the function's own.
+func:renamed_since = int64(Session->:s, Body:b, string:name, bool:first) never fails {
     for (int64:i in 0i64...s.renamed.count) {
         Renamed:r = s.renamed[i];
         if (b.at >= r.before || !(raw (raw quoted(raw name_of(s, r.was))).eq(name))) { continue; }
         Decl:d = s.decls[r.decl.i];
-        if (d.body != 0i64 && s.bodies[d.body].at == b.at && d.beside != 1i64) { pass r.decl.i; }                           // it's its own
-        for (int64:k in b.first...b.first + b.count) { if (!s.refs[k].is_str && s.refs[k].n == r.decl.i) { pass r.decl.i; } }
+        if (d.body != 0i64 && s.bodies[d.body].at == b.at && d.beside != 1i64) {
+            bool:others = false;                // is it something else there that has the name now?
+            for (int64:k in b.first...b.first + b.count) { if (!s.refs[k].is_str && s.refs[k].n != r.decl.i && s.decls[s.refs[k].n].link_name.i == r.was.i) { others = true; } }
+            if (first || !others) { pass r.decl.i; }
+            continue;
+        }
+        if (!first && raw refers_to(s, b, r.decl.i)) { pass r.decl.i; }
     }
     pass 0i64;
 };
@@ -630,6 +657,7 @@ func:write_code = NIL(Session->:s, NioW->:out, Body:b) {
     int64:from = b.at;
     int64:stop = b.at + b.len;
     int64:i = is (s.renamed.count > 0i64 || s.some_early) : b.at + 1i64 : stop;
+    bool:first = true;
     while (i < stop) decreases stop - i {
         i += 1i64;
         if (s.code[i - 2i64] != 64u8 || s.code[i - 1i64] != 34u8) { continue; }
@@ -637,7 +665,8 @@ func:write_code = NIL(Session->:s, NioW->:out, Body:b) {
         while (i + n < stop && s.code[i + n] != 34u8) decreases stop - i - n { n += 1i64; }         // a name in @"..." has no other quote in it
         uint8[]:view = s.code[i...i + n];
         string:lent = string_from_bytes(view.ptr, view.len);
-        int64:d = raw renamed_since(s, b, lent);
+        int64:d = raw renamed_since(s, b, lent, first);
+        first = false;
         int64:early = is (s.some_early && i + n + 2i64 < stop && s.code[i + n + 1i64] == 32u8 && s.code[i + n + 2i64] == 40u8) : raw come_since(s, b, lent) : 0i64;
         if (d != 0i64 || early != 0i64) {
             relay write_pool(out, @s.code, from, i - 2i64 - from);

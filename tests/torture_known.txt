@@ -24,9 +24,6 @@ pr30314.c
 # __builtin_apply, which Clang doesn't have
 pr47237.c
 
-# it writes a llabs of its own, and expects a call to it to be the built-in one all the same
-20021127-1.c
-
 # a struct larger than npkcee's largest
 991014-1.c
 

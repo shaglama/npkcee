@@ -125,7 +125,13 @@ enum:What = { Born; Given; Asked; };
 
 // In a block, in the order in which it happens: a variable comes into being, it has a value from here on, or somebody reads it.
 #[derive(Copy)]
-struct:Event = { What:what; int64:var; int64:block; Loc:loc; };
+struct:Event = {
+    What:what;
+    int64:var;
+    int64:block;
+    Loc:loc;
+    int64:place;            // which part of the variable: where it is and how large, or -1 if that can't be said
+};
 
 struct:Study = {
     List<int64>:vars;       // the slots that are looked at
@@ -144,45 +150,61 @@ struct:Study = {
     List<uint8>:plain;      // what is_plain said of each slot: 0 if nobody asked, 1 for yes, 2 for no
 };
 
-func:put_event = NIL(Study->:w, What:what, int64:slot, int64:b, Loc:loc) never fails {
+func:put_event = NIL(Study->:w, What:what, int64:slot, int64:b, Loc:loc, int64:place) never fails {
     int64:v = w.var_of[slot];
-    if (v >= 0i64) { drop list_push(@w.events, Event{ what: what, var: v, block: b, loc: loc }); }
+    if (v >= 0i64) { drop list_push(@w.events, Event{ what: what, var: v, block: b, loc: loc, place: place }); }
     pass NIL;
 };
 
+// The part of a variable that's at `v` and has the machine type `ty`.
+func:part = int64(Session->:s, int64:v, int64:ty) never fails {
+    int64:size = raw m_bytes(ty);
+    int64:at = v;
+    int64:off = 0i64;
+    while (s.cir.ins[at].op == IOp.Offset) unbounded { off = off +% s.cir.ins[at].n; at = s.cir.ins[at].a; }
+    pass is (s.cir.ins[at].op != IOp.SlotAddr || size <= 0i64 || off < 0i64 || off > 1099511627776i64) : -1i64 : off * 1024i64 + size;
+};
+
+// Has all that's given to the variable `v` the one place `place`? GCC says that a part of a struct, union or array may have no value where that's so.
+func:in_one_place = bool(Study->:w, int64:v, int64:place) never fails {
+    if (place < 0i64) { pass false; }
+    for (int64:k in w.own_first[v]...w.own_first[v + 1i64]) { Event:e = w.events[w.own[k]]; if (e.what == What.Given && e.place != place) { pass false; } }
+    pass true;
+};
+
 // A step has this value among what it works with, for more than to read or write there: then anybody can have written to the variable.
-func:let_out = NIL(Session->:s, Study->:w, int64:b, int64:v) never fails {
+func:let_out = NIL(Session->:s, Study->:w, int64:b, int64:v, int64:place) never fails {
     if (v == 0i64) { pass NIL; }
     int64:at = v;
     while (s.cir.ins[at].op == IOp.Offset || s.cir.ins[at].op == IOp.Index) unbounded { at = s.cir.ins[at].a; }             // each is after what it's made of
-    if (s.cir.ins[at].op == IOp.SlotAddr) { drop put_event(w, What.Given, s.cir.ins[at].n, b, NO_LOC); }
+    if (s.cir.ins[at].op == IOp.SlotAddr) { drop put_event(w, What.Given, s.cir.ins[at].n, b, NO_LOC, place); }
     pass NIL;
 };
 
 func:study_block = NIL(Session->:s, Study->:w, int64:b, int64->:next_read, int64->:next_birth) never fails {
     for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
         while (<-next_birth < s.cir.births.count && s.cir.births[<-next_birth].before <= i) unbounded {
-            if (s.cir.births[<-next_birth].before == i) { drop put_event(w, What.Born, s.cir.births[<-next_birth].slot, b, NO_LOC); }
+            if (s.cir.births[<-next_birth].before == i) { drop put_event(w, What.Born, s.cir.births[<-next_birth].slot, b, NO_LOC, 0i64); }
             <-next_birth = <-next_birth + 1i64;
         }
         Ins:x = s.cir.ins[i];
         pick (x.op) {
             (IOp.SlotAddr, IOp.Offset, IOp.Index, IOp.Const) { },
             (IOp.Intrinsic) {
-                if (x.which != Intrin.LifeStart && x.which != Intrin.LifeEnd) { drop let_out(s, w, b, x.a); drop let_out(s, w, b, x.b); drop let_out(s, w, b, x.c); }
+                if (x.which != Intrin.LifeStart && x.which != Intrin.LifeEnd) { drop let_out(s, w, b, x.a, -1i64); drop let_out(s, w, b, x.b, -1i64); drop let_out(s, w, b, x.c, -1i64); }
             },
             (IOp.Load) {
                 while (<-next_read < s.cir.reads.count && s.cir.reads[<-next_read].at < i) unbounded { <-next_read = <-next_read + 1i64; }
                 int64:at = x.a;
                 while (s.cir.ins[at].op == IOp.Offset || s.cir.ins[at].op == IOp.Index) unbounded { at = s.cir.ins[at].a; }
-                if (<-next_read < s.cir.reads.count && s.cir.reads[<-next_read].at == i && s.cir.ins[at].op == IOp.SlotAddr) { drop put_event(w, What.Asked, s.cir.ins[at].n, b, s.cir.reads[<-next_read].loc); }
+                if (<-next_read < s.cir.reads.count && s.cir.reads[<-next_read].at == i && s.cir.ins[at].op == IOp.SlotAddr) { drop put_event(w, What.Asked, s.cir.ins[at].n, b, s.cir.reads[<-next_read].loc, raw part(s, x.a, x.ty)); }
             },
             (*) {
-                drop let_out(s, w, b, x.a);
-                drop let_out(s, w, b, x.b);
-                drop let_out(s, w, b, x.c);
-                if (x.op == IOp.Call || x.op == IOp.Invoke || x.op == IOp.Intrinsic) { for (int64:k in 0i64...x.count) { drop let_out(s, w, b, s.cir.args[x.n + k].val); } }
-                if (x.op == IOp.Asm || x.op == IOp.AsmGoto) { for (int64:k in 0i64...x.count) { drop let_out(s, w, b, s.cir.args[x.m + k].val); } }
+                drop let_out(s, w, b, x.a, is (x.op == IOp.Store) : raw part(s, x.a, s.cir.ins[x.b].ty) : -1i64);
+                drop let_out(s, w, b, x.b, -1i64);
+                drop let_out(s, w, b, x.c, -1i64);
+                if (x.op == IOp.Call || x.op == IOp.Invoke || x.op == IOp.Intrinsic) { for (int64:k in 0i64...x.count) { drop let_out(s, w, b, s.cir.args[x.n + k].val, -1i64); } }
+                if (x.op == IOp.Asm || x.op == IOp.AsmGoto) { for (int64:k in 0i64...x.count) { drop let_out(s, w, b, s.cir.args[x.m + k].val, -1i64); } }
             }
         }
     }
@@ -269,6 +291,34 @@ func:with_sign = int128(uint128:v, int64:bits) never fails {
 
 func:is_slot = bool(Session->:s, int64:v, int64:slot) never fails { pass s.cir.ins[v].op == IOp.SlotAddr && s.cir.ins[v].n == slot; };
 
+// Arithmetic on two numbers of so many bits, of which one may not be known: 0 is 0 whatever it's multiplied with, or divided by.
+func:reckoned = Told(IOp:op, Told:a, Told:c, int64:bits) never fails {
+    Told:none = Told{ known: true, v: 0u128 };
+    if (a.known && a.v == 0u128 && op != IOp.Add && op != IOp.Sub && op != IOp.Or && op != IOp.Xor) { pass none; }
+    if (c.known && c.v == 0u128 && (op == IOp.Mul || op == IOp.And)) { pass none; }
+    if (!a.known || !c.known) { pass UNTOLD; }
+    uint128:v = 0u128;
+    pick (op) {
+        (IOp.Add) { v = a.v +% c.v; },
+        (IOp.Sub) { v = a.v -% c.v; },
+        (IOp.Mul) { v = a.v *% c.v; },
+        (IOp.And) { v = a.v & c.v; },
+        (IOp.Or) { v = a.v | c.v; },
+        (IOp.Xor) { v = a.v ^ c.v; },
+        (IOp.UDiv, IOp.URem) {
+            if (c.v == 0u128) { pass UNTOLD; }
+            v = is (op == IOp.UDiv) : a.v / c.v : a.v % c.v;
+        },
+        (*) { pass UNTOLD; }
+    }
+    pass Told{ known: true, v: raw cut(v, bits) };
+};
+
+func:is_reckoning = bool(IOp:op) pure never fails {
+    pass op == IOp.Add || op == IOp.Sub || op == IOp.Mul || op == IOp.SDiv || op == IOp.UDiv || op == IOp.SRem || op == IOp.URem || op == IOp.And || op == IOp.Or || op == IOp.Xor ||
+         op == IOp.Shl || op == IOp.LShr || op == IOp.AShr;
+};
+
 // What `v` is in the block `b`, if the slot `flag` has `start` in it when that begins.
 func:told = Told(Session->:s, int64:v, int64:b, int64:flag, Told:start, int64:deep) never fails {
     Ins:x = s.cir.ins[v];
@@ -276,16 +326,17 @@ func:told = Told(Session->:s, int64:v, int64:b, int64:flag, Told:start, int64:de
     if (x.op == IOp.Const && raw width(x.ty) > 0i64) { pass Told{ known: true, v: raw cut(x.v, x.ty) }; }
     if (deep > 6i64 || v < s.cir.blocks[b].first || v >= s.cir.blocks[b].stop) { pass UNTOLD; }
     if (x.op == IOp.Load) { pass is (raw is_slot(s, x.a, flag) && !x.is_volatile && raw width(x.ty) > 0i64) : raw stored(s, b, v, flag, start, x.ty, deep + 1i64) : UNTOLD; }
-    if (x.op != IOp.ICmp && x.op != IOp.ZExt && x.op != IOp.SExt && x.op != IOp.Trunc && x.op != IOp.Xor) { pass UNTOLD; }
+    bool:sum = raw is_reckoning(x.op);
+    if (x.op != IOp.ICmp && x.op != IOp.ZExt && x.op != IOp.SExt && x.op != IOp.Trunc && !sum) { pass UNTOLD; }
     Told:a = raw told(s, x.a, b, flag, start, deep + 1i64);
     int64:bits = raw width(s.cir.ins[x.a].ty);
+    if (sum) { pass is (bits == 0i64) : UNTOLD : raw reckoned(x.op, a, raw told(s, x.b, b, flag, start, deep + 1i64), bits); }
     if (!a.known || bits == 0i64) { pass UNTOLD; }
     if (x.op == IOp.ZExt) { pass a; }
     if (x.op == IOp.SExt) { pass Told{ known: true, v: raw cut((raw with_sign(a.v, bits)) =>! uint128, x.ty) }; }
     if (x.op == IOp.Trunc) { pass Told{ known: true, v: raw cut(a.v, x.ty) }; }
     Told:c = raw told(s, x.b, b, flag, start, deep + 1i64);
     if (!c.known) { pass UNTOLD; }
-    if (x.op == IOp.Xor) { pass Told{ known: true, v: a.v ^ c.v }; }
     int128:p = raw with_sign(a.v, bits);
     int128:q = raw with_sign(c.v, bits);
     bool:so = false;
@@ -354,7 +405,7 @@ func:decider = int64(Session->:s, int64:b) never fails {
     for (int64:k in 0i64...8i64) {
         Ins:x = s.cir.ins[v];
         if (x.op == IOp.Load) { pass is (s.cir.ins[x.a].op == IOp.SlotAddr) : s.cir.ins[x.a].n : -1i64; }
-        if (x.op != IOp.ICmp && x.op != IOp.ZExt && x.op != IOp.SExt && x.op != IOp.Trunc && x.op != IOp.Xor) { pass -1i64; }
+        if (x.op != IOp.ICmp && x.op != IOp.ZExt && x.op != IOp.SExt && x.op != IOp.Trunc && !(raw is_reckoning(x.op))) { pass -1i64; }
         v = is (s.cir.ins[x.a].op == IOp.Const) : x.b : x.a;
     }
     pass -1i64;
@@ -448,7 +499,8 @@ func:tell_of_variable = NIL(Session->:s, Study->:w, int64:v) never fails {
                 if (s.said) { drop note(s, d.loc, "it's declared here"); }
                 pass NIL;
             }
-            bool:branches = raw is_asked(s, e.loc, MAYBE_NONE) && raw deciding_branch(s, w, b) && !(raw comes_first(s, w, v, b, i));
+            bool:parts = raw is_record(s, d.ty) || raw is_array(s, d.ty);
+            bool:branches = raw is_asked(s, e.loc, MAYBE_NONE) && (!parts || raw in_one_place(w, v, e.place)) && raw deciding_branch(s, w, b) && !(raw comes_first(s, w, v, b, i));
             if (again) { drop flow(s, w, -1i64); }
             if (branches && !(raw told_already(s, e.loc))) {
                 drop warn_as(s, e.loc, MAYBE_NONE, TYP + 234i64, `"&{name}" may have no value here`);

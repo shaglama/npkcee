@@ -487,6 +487,18 @@ func:in_scope = NIL(Session->:s, Stmt:st, bool:again) never fails {
     pass NIL;
 };
 
+func:is_leaving = bool(SOp:op) pure never fails { pass op == SOp.Break || op == SOp.Goto || op == SOp.Continue || op == SOp.Return; };
+
+// A loop with no condition, or one that's always so.
+func:goes_on_ever = bool(Session->:s, Stmt:x) never fails { pass x.a.i == 0i64 || raw is_constant(s, x.a) && s.exprs[x.a.i].v != 0u128; };
+
+// Is there a branch in `e` by which another part of it is worked out or not?
+func:has_choice = bool(Session->:s, ExprId:e) never fails {
+    if (e.i == 0i64) { pass false; }
+    Expr:x = s.exprs[e.i];
+    pass x.op == EOp.LogAnd || x.op == EOp.LogOr || x.op == EOp.Cond || raw has_choice(s, x.a) || raw has_choice(s, x.b) || raw has_choice(s, x.c);
+};
+
 // The first thing that's done in this statement and what comes after it: Empty for nothing at all.
 func:first_done = SOp(Session->:s, StmtId:from) never fails {
     StmtId:i = from;
@@ -497,11 +509,14 @@ func:first_done = SOp(Session->:s, StmtId:from) never fails {
         if (x.op == SOp.Expr && raw is_quiet(s, x.a)) { continue; }
         if (x.op == SOp.DoWhile && raw is_constant(s, x.a) && raw first_done(s, x.s1) == SOp.Empty) { continue; }
         if (x.op == SOp.Return && x.a.i != 0i64) { pass SOp.Expr; }
-        bool:ever = x.a.i == 0i64 || raw is_constant(s, x.a) && s.exprs[x.a.i].v != 0u128;
+        bool:ever = raw goes_on_ever(s, x);
         if (x.op == SOp.While && ever && raw first_done(s, x.s1) == SOp.Empty) { pass SOp.Goto; }               // to itself
         if (x.op == SOp.For && ever && x.b.i == 0i64 && x.s1.i == 0i64 && raw first_done(s, x.s2) == SOp.Empty) { pass SOp.Goto; }
-        if (x.op != SOp.Block && x.op != SOp.Labeled) { pass x.op; }
+        // A loop that asks first begins with a jump to where that's done, as GCC sees it.
+        if (!ever && (x.op == SOp.While || x.op == SOp.For && x.s1.i == 0i64)) { pass SOp.Goto; }
+        if (x.op != SOp.Block && x.op != SOp.Labeled && x.op != SOp.DoWhile) { pass x.op; }
         SOp:inside = raw first_done(s, x.s1);
+        if (x.op == SOp.DoWhile) { pass is (raw is_leaving(inside)) : inside : x.op; }
         if (inside != SOp.Empty) { pass inside; }
     }
     pass SOp.Empty;
@@ -551,7 +566,9 @@ func:it_is_meant = NIL(Session->:s) never fails {
 func:one = NIL(Session->:s, Stmt:st) never fails {
     s.cir.at = NO_LOC;
     if (st.loc.v != 0i64) { s.cir.here = st.loc; }
+    Loc:did = s.cir.did;
     if (st.op == SOp.Empty) { if (st.n == 1i64) { s.cir.did = NO_LOC; } }               // [[fallthrough]];
+    else if (st.op == SOp.Expr && raw is_quiet(s, st.a) && !(raw has_choice(s, st.a))) { }          // nothing's done there
     else if (st.op != SOp.Block && st.op != SOp.Labeled && !(st.op == SOp.Local && st.item == 0i64)) { s.cir.did = st.loc; }
     pick (st.op) {
         (SOp.Empty) { },
@@ -565,10 +582,14 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
         (SOp.If) { drop choice_of(s, st); },
         (SOp.While, SOp.DoWhile, SOp.For) {
             int64:outer = s.cir.undo_now;
+            Loc:before = did;
             if (st.op == SOp.For) { drop in_scope(s, st, true); } else { drop loop_of(s, st); }
             drop undo_to(s, outer);
             s.cir.undo_now = outer;
             s.cir.did = is (st.op == SOp.DoWhile) : s.exprs[st.a.i].loc : st.loc;
+            // Only a `break` leads out of these, and that's meant.
+            if (raw goes_on_ever(s, st) || st.op == SOp.DoWhile && raw is_leaving(raw first_done(s, st.s1))) { s.cir.did = NO_LOC; }
+            else if (st.op == SOp.DoWhile && raw is_constant(s, st.a) && raw first_done(s, st.s1) == SOp.Empty) { s.cir.did = before; }
         },
         (SOp.Switch) { drop switch_to(s, st); s.cir.did = st.loc; },
         (SOp.Labeled) {

@@ -56,6 +56,9 @@ fixed int64:VL     = 1073741824i64;
 pub fixed int64:CPU_SSE41 = 4i64;
 pub fixed int64:CPU_AVX = 16i64;
 pub fixed int64:CPU_PLAIN = 1152921504606846976i64;          // target("general-regs-only"): what takes no register of the others
+pub fixed int64:CPU_NO_SSE = 2305843009213693952i64;         // target("no-sse"), or -mno-sse
+pub fixed int64:CPU_NO_SSE2 = 4611686018427387904i64;
+pub fixed int64:CPU_WITHOUT = 8070450532247928832i64;        // all of these three
 pub fixed int64:CPU_AVX2 = 524288i64;
 pub fixed int64:CPU_AVX512 = 67108864i64;
 pub fixed int64:CPU_FP16 = 274877906944i64;
@@ -155,6 +158,42 @@ func:with_needing = int64(string:name) never fails {
     pass r;
 };
 
+// No register for a double, or for any floating-point number.
+pub func:lacks_sse2 = bool(int64:cpu) pure never fails { pass (cpu & CPU_WITHOUT) != 0i64; };
+pub func:lacks_sse = bool(int64:cpu) pure never fails { pass (cpu & (CPU_NO_SSE | CPU_PLAIN)) != 0i64; };
+
+// Is `name` a set that SSE2 comes with, whatever was said of that before?
+func:brings_sse2 = bool(string:name) never fails {
+    if (raw name.eq("sse2") || raw name.eq("sse4") || raw starts(name, "avx") || (raw find(" aes pclmul sha kl widekl ", " " + name + " ")) >= 0i64) { pass true; }
+    int64:n = raw rarer_called(name);
+    pass ((is (n >= 0i64) : raw needs_of(n) : raw with_needed(name)) & raw with_needing("sse3")) != 0i64;
+};
+
+// The options that take SSE away, and all that it's needed for, or give it back: -mno-sse, -msse2, -mgeneral-regs-only.
+func:is_about_sse = bool(string:name) never fails { pass raw name.eq("sse") || raw name.eq("sse2") || raw name.eq("general-regs-only"); };
+func:comes_again = bool(string:rest, string:name) never fails { pass (raw find(rest, " +" + name + " ")) >= 0i64 || (raw find(rest, " -" + name + " ")) >= 0i64; };
+
+// What's there of SSE: 2 with SSE2, 1 without it, 0 if there's nothing. It was `before`, and then there are the options.
+pub func:sse_after = int64(Cpu->:c, int64:before) never fails {
+    int64:now = before;
+    int64:from = 0i64;
+    for (int64:i in 0i64...c.asked.len) {
+        if (c.asked.ptr[i] != 32u8) { continue; }
+        bool:off = c.asked.ptr[from] == 45u8;
+        string:name = raw part(c.asked, from + 1i64, i);
+        string:rest = raw part(c.asked, i, c.asked.len);
+        from = i + 1i64;
+        if (raw comes_again(rest, name)) { continue; }
+        if (off) { now = is (raw name.eq("sse2")) : (is (now > 1i64) : 1i64 : now) : (is (raw is_about_sse(name)) : 0i64 : now); }
+        else if (raw name.eq("sse")) { now = is (now < 1i64) : 1i64 : now; }
+        else if (raw brings_sse2(name)) { now = 2i64; }
+    }
+    pass now;
+};
+
+// That as bits.
+pub func:sse_bits = int64(int64:level) pure never fails { pass is (level > 1i64) : 0i64 : (is (level == 1i64) : CPU_NO_SSE2 : CPU_NO_SSE | CPU_NO_SSE2); };
+
 // What the options for these are called, with `before` in front of each. One that another of them needs isn't named.
 pub func:set_names = string(int64:sets, string:between, string:before) never fails {
     int64:needed = 0i64;
@@ -238,8 +277,8 @@ pub func:ask_cpu = bool(Cpu->:c, string:a) never fails {
     bool:off = raw starts(a, "-mno-");
     string:name = raw part(a, is (off) : 5i64 : 2i64, a.len);
     if (raw name.eq("avx10.1-512")) { name = "avx10.1"; }
-    bool:known = (raw with_needed(name)) != 0i64 || raw name.eq("sse4") || raw starts(name, "avx512") || (raw rarer_called(name)) >= 0i64;
-    if (known) { c.asked = c.asked + (is (off) : "-" : "+") + name + " "; }
+    bool:known = (raw with_needed(name)) != 0i64 || raw name.eq("sse4") || raw is_about_sse(name) || raw starts(name, "avx512") || (raw rarer_called(name)) >= 0i64;
+    if (known) { c.asked = c.asked + (is (off || raw name.eq("general-regs-only")) : "-" : "+") + name + " "; }
     pass known;
 };
 
@@ -261,9 +300,15 @@ func:cpu_with = int64(int64:base, Cpu->:c) never fails {
         string:rest = raw part(c.asked, i, c.asked.len);
         from = i + 1i64;
         bool:apart = raw name.eq("sse4");               // -msse4 is -msse4.2, and -mno-sse4 is -mno-sse4.1
-        if (!apart && ((raw find(rest, " +" + name + " ")) >= 0i64 || (raw find(rest, " -" + name + " ")) >= 0i64)) { continue; }
+        if (!apart && raw comes_again(rest, name)) { continue; }
         int64:bits = 0i64;
-        if (off) { bits = raw with_needing(is (apart) : "sse4.1" : name + ""); }
+        if (raw is_about_sse(name)) {
+            if (!off) { continue; }
+            // Without SSE aes and sha are still there, as with GCC, and nothing comes of them. What -msse4.2 brings that needs no SSE stays with -mgeneral-regs-only.
+            if (raw name.eq("general-regs-only") && (wanted & SSE42) != 0i64) { wanted = wanted | POPCNT | CRC32; }
+            bits = raw with_needing("sse3");
+        }
+        else if (off) { bits = raw with_needing(is (apart) : "sse4.1" : name + ""); }
         else if (apart) { bits = raw with_needed("sse4.2"); }
         else if (raw name.eq("abm")) { bits = ABM | POPCNT; }
         else {
@@ -284,7 +329,7 @@ func:cpu_with = int64(int64:base, Cpu->:c) never fails {
 // What target("avx2,no-fma,arch=haswell") makes of `base`, for the attribute and the #pragma. The first name that isn't known is in `unknown` then.
 pub func:cpu_after = int64(int64:base, string:t, string->:unknown) never fails {
     Cpu:c = raw any_cpu();
-    int64:now = base;
+    int64:now = base & ~CPU_WITHOUT;
     bool:plain_one = (base & CPU_PLAIN) != 0i64;
     int64:from = 0i64;
     for (int64:i in 0i64..t.len) {
@@ -303,10 +348,11 @@ pub func:cpu_after = int64(int64:base, string:t, string->:unknown) never fails {
             continue;
         }
         string:option = is (raw starts(name, "no-")) : "-mno-" + raw part(name, 3i64, name.len) : "-m" + name;
-        if (!(raw ask_cpu(@c, option)) && !(raw is_harmless(option)) && !(raw name.eq("sse")) && !(raw name.eq("sse2")) && !(raw name.eq("mmx")) && unknown.len == 0i64) { <-unknown = name + ""; }
+        if (!(raw ask_cpu(@c, option)) && !(raw is_harmless(option)) &&  !(raw name.eq("mmx")) && unknown.len == 0i64) { <-unknown = name + ""; }
     }
-    int64:has = raw cpu_with(now, @c);
-    pass is (plain_one) : has & (CRC32 | LZCNT | ABM | POPCNT) | CPU_PLAIN : has;
+    int64:level = is ((base & CPU_NO_SSE) != 0i64) : 0i64 : (is ((base & CPU_NO_SSE2) != 0i64) : 1i64 : 2i64);
+    int64:has = raw cpu_with(now, @c) | raw sse_bits(raw sse_after(@c, level));
+    pass is (plain_one) : has & (CRC32 | LZCNT | ABM | POPCNT | CPU_NO_SSE | CPU_NO_SSE2) | CPU_PLAIN : has;
 };
 
 func:rarer_called = int64(string:name) never fails {
@@ -344,9 +390,9 @@ func:needs_of = int64(int64:n) never fails {
 // Those that aren't there with -m32, whatever the processor.
 pub func:only_wide = int64() never fails { pass 1i64 << (raw rarer_called("uintr")) | 1i64 << (raw rarer_called("apxf")); };
 
-// What the options come to of these, without what needs SSE if there's none.
+// What the options come to of these.
 // It begins with `has`: 3 is mmx and fxsr.
-pub func:cpu_rarer = int64(Cpu->:c, int64:has, bool:no_sse) never fails {
+pub func:cpu_rarer = int64(Cpu->:c, int64:has) never fails {
     int64:r = has;
     string:model = " " + c.model + " ";
     for (int64:i in 0i64...24i64) { if ((raw find(RARER_MODELS[2i64 * i], model)) >= 0i64) { r = r | raw rarer_in(RARER_MODELS[2i64 * i + 1i64] + "", 8i64); } }
@@ -359,16 +405,16 @@ pub func:cpu_rarer = int64(Cpu->:c, int64:has, bool:no_sse) never fails {
         string:rest = raw part(c.asked, i, c.asked.len);
         int64:n = raw rarer_called(name);
         from = i + 1i64;
-        if (n >= 0i64 && ((raw find(rest, " +" + name + " ")) >= 0i64 || (raw find(rest, " -" + name + " ")) >= 0i64)) { continue; }
+        bool:sse = raw is_about_sse(name);
+        if ((n >= 0i64 || sse) && raw comes_again(rest, name)) { continue; }
         if (n >= 0i64 && !off) { r = r | raw rarer_in(RARER[2i64 * n] + "", 8i64); }
         if (!off) { continue; }
         // Without one of the others, such as sse3, it can be gone as well.
-        int64:others = is (n < 0i64) : raw with_needing(is (raw name.eq("sse4")) : "sse4.1" : name + "") : 0i64;
-        int64:gone = is (n >= 0i64) : 1i64 << n : 0i64;
+        int64:others = is (n < 0i64) : raw with_needing(is (raw name.eq("sse4")) : "sse4.1" : (is (sse) : "sse3" : name + "")) : 0i64;
+        int64:gone = is (n >= 0i64) : 1i64 << n : (is (sse) : 1i64 << (raw rarer_called("kl")) : 0i64);
         for (int64:k in 0i64...RARER_COUNT) { if ((raw needs_of(k) & others) != 0i64) { gone = gone | 1i64 << k; } }
         for (int64:k in 0i64...RARER_COUNT) { if ((raw rarer_in(RARER[2i64 * k] + "", 8i64) & gone) != 0i64) { r = r & ~(1i64 << k); } }
     }
-    for (int64:k in 0i64...(is (no_sse) : RARER_COUNT : 0i64)) { if (raw needs_of(k) != 0i64) { r = r & ~(1i64 << k); } }
     pass r;
 };
 
@@ -389,10 +435,12 @@ pub func:rarer_features = string(int64:has) never fails { pass is (raw has_fma4(
 
 // The macros, by their numbers here: first that of each set, and then those that come with one of them.
 fixed string:CAPITALS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-fixed string[7]:MORE = [ "__EVEX512__", "__EVEX256__", "__FP_FAST_FMA", "__FP_FAST_FMAF", "__FP_FAST_FMAF32", "__FP_FAST_FMAF64", "__FP_FAST_FMAF32x" ];
+fixed int64:MORE_COUNT = 12i64;
+fixed string[12]:MORE = [ "__EVEX512__", "__EVEX256__", "__FP_FAST_FMA", "__FP_FAST_FMAF", "__FP_FAST_FMAF32", "__FP_FAST_FMAF64", "__FP_FAST_FMAF32x",
+    "__SSE__", "__SSE_MATH__", "__SSE2__", "__SSE2_MATH__", "__MMX_WITH_SSE__" ];
 
 pub func:cpu_macro = string(int64:i) never fails {
-    if (i >= SET_COUNT) { pass is (i < SET_COUNT + 7i64) : MORE[i - SET_COUNT] + "" : ""; }
+    if (i >= SET_COUNT) { pass is (i < SET_COUNT + MORE_COUNT) : MORE[i - SET_COUNT] + "" : ""; }
     string:name = SETS[2i64 * i] + "";
     if (raw name.eq("cx16")) { pass "__GCC_HAVE_SYNC_COMPARE_AND_SWAP_16"; }
     if (raw name.eq("sahf")) { pass "__LAHF_SAHF__"; }
@@ -421,13 +469,16 @@ pub func:has_macro = bool(int64:has, int64:rarer, int64:i, bool:low) never fails
     if (i < SET_COUNT) { pass (has >> i & 1i64) != 0i64; }
     if (i == SET_COUNT) { pass (has & CPU_AVX512) != 0i64; }
     if (i == SET_COUNT + 1i64) { pass (has & VL) != 0i64; }
+    if (i == SET_COUNT + 11i64) { pass !low && !(raw lacks_sse2(has)); }
+    if (i >= SET_COUNT + 9i64) { pass !(raw lacks_sse2(has)); }
+    if (i >= SET_COUNT + 7i64) { pass !(raw lacks_sse(has)); }
     pass (has & (FMA | CPU_AVX512)) != 0i64 || raw has_fma4(rarer);
 };
 
 // All of them.
 pub func:cpu_macros = string() never fails {
     string:t = "";
-    for (int64:i in 0i64...SET_COUNT + 7i64) { t = t + `#define &{raw cpu_macro(i)} 1` + "\n"; }
+    for (int64:i in 0i64...SET_COUNT + MORE_COUNT) { t = t + `#define &{raw cpu_macro(i)} 1` + "\n"; }
     pass t;
 };
 
@@ -440,6 +491,7 @@ pub func:cpu_words = string(int64:has, string:more) never fails {
     }
     if ((has & CPU_AVX512) != 0i64) { t = t + ",+evex512"; }
     if ((has & CPU_PLAIN) != 0i64) { t = t + (is (t.len > 0i64) : "," : "") + "-x87,-mmx,-sse"; }
+    else if ((has & (CPU_NO_SSE | CPU_NO_SSE2)) != 0i64) { t = t + (is (t.len > 0i64) : "," : "") + (is ((has & CPU_NO_SSE) != 0i64) : "-sse" : "-sse2"); }
     if (more.len > 0i64) { t = t + (is (t.len > 0i64) : "," : "") + (string_slice(more, 0i64, more.len - 1i64) ?| ""); }
     pass is (t.len > 0i64) : ` "target-features"="&{t}"` : "";
 };

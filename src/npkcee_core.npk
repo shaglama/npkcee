@@ -725,7 +725,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-fmax-errors=")) { int64:n = raw number_after(s, a, 13i64); s.opt.max_errors = is (n == 0i64) : 1000000000i64 : n; }
         else if (raw starts(a, "--max-expansions=")) { s.opt.max_steps = raw number_after(s, a, 17i64); }
         else if (raw a.eq("-march=") || raw a.eq("-mtune=") || raw a.eq("-mcpu=")) { drop complain(s, `"&{a}" needs the name of a processor after it`); }
-        else if (raw read_machine(@machine, a)) { }
+        else if (raw read_machine(@machine, a)) { discard(raw ask_cpu(@cpu, a)); }
         else if (raw starts(a, "-m") && raw ask_cpu(@cpu, a)) { }
         else if (raw a.eq("-fdollars-in-identifiers") || raw a.eq("-fno-dollars-in-identifiers")) { s.opt.no_dollars = raw a.eq("-fno-dollars-in-identifiers"); }
         else if (raw a.eq("-fpcc-struct-return") || raw a.eq("-freg-struct-return") || raw a.eq("-fno-pcc-struct-return") || raw a.eq("-fno-reg-struct-return")) {
@@ -799,8 +799,9 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     bool:is_older = s.opt.bits == 32i64 && older.known;
     if (is_older) { drop make_older(@machine, older.sets, raw older.llvm.eq("lakemont")); s.opt.llvm_cpu = older.llvm + ""; }
     bool:tuned_for_older = s.opt.bits == 32i64 && (raw older_one(cpu.tuned)).known;
-    s.opt.no_sse = machine.no_sse;
-    s.opt.no_sse2 = machine.no_sse2;
+    int64:sse = raw sse_after(@cpu, is (!is_older || older.sets > 2i64) : 2i64 : older.sets - 1i64);
+    s.opt.no_sse = sse < 1i64;
+    s.opt.no_sse2 = sse < 2i64;
     if (sse_parameters && s.opt.bits == 32i64) {
         if (s.opt.no_sse2) { drop complain(s, "-msseregparm needs SSE2"); }
         s.opt.calls += CALLS_SSE;
@@ -821,9 +822,9 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.returns_by = machine.returns_by;
     s.opt.padded = machine.padded;
     s.opt.padded_before = machine.padded_before;
-    s.opt.cpu = is (machine.no_sse2) : 0i64 : (is (is_older) : raw older_has(@cpu, older.sets > 3i64) : raw cpu_has(@cpu));
+    s.opt.cpu = (is (is_older) : raw older_has(@cpu, older.sets > 3i64) : raw cpu_has(@cpu)) | raw sse_bits(sse);
     s.opt.model = is (is_older) : older.names + " " : raw macro_names(cpu.model);
-    s.opt.rarer = (raw cpu_rarer(@cpu, is (is_older) : older.rarer : 3i64, machine.no_sse2)) & (is (machine.no_mmx) : ~13i64 : -1i64);       // mmx, 3dnow and 3dnowa
+    s.opt.rarer = (raw cpu_rarer(@cpu, is (is_older) : older.rarer : 3i64)) & (is (machine.no_mmx) : ~13i64 : -1i64);       // mmx, 3dnow and 3dnowa
     if (s.opt.bits == 32i64) { s.opt.rarer = s.opt.rarer & ~(raw only_wide()); }
     s.opt.features = s.opt.features + raw rarer_features(s.opt.rarer);
     string:tuned = is (cpu.tuned.len > 0i64) : cpu.tuned + "" : cpu.model + "";

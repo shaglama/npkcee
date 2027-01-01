@@ -42,7 +42,7 @@ func:is_there = bool(Session->:s, int64:need, int64:m) never fails {
         (1i64) { pass (m == M_F64 || m == M_F32) && (s.cpu_here & CPU_SSE41) != 0i64; },
         (2i64) { pass (m == M_F64 || m == M_F32) && (s.cpu_here & CPU_FMA) != 0i64; },
         (3i64) { pass s.opt.no_errno && m != M_F128; },
-        (*) { pass s.opt.no_errno && !changes && !s.opt.no_sse2 && (m == M_F64 || m == M_F32); }
+        (*) { pass s.opt.no_errno && !changes && !(raw lacks_sse2(s.cpu_here)) && (m == M_F64 || m == M_F32); }
     }
 };
 
@@ -50,7 +50,7 @@ func:is_there = bool(Session->:s, int64:need, int64:m) never fails {
 pub func:by_itself = int64(Session->:s, int64:f, bool:real, Pass[]:args, int64:back) never fails {
     if (s.opt.no_builtin && !real || s.cir.ins[f].op != IOp.Global || args.len < 1i64 || args.len > 3i64) { pass 0i64; }
     Decl:d = s.decls[s.cir.ins[f].n];
-    if (d.linkage != Linkage.External || d.defined && !real) { pass 0i64; }
+    if (!real && (d.linkage != Linkage.External || d.defined)) { pass 0i64; }
     int64:m = args[0i64].ty;
     if (!(raw is_float_m(m)) || raw lanes_m(m) > 0i64) { pass 0i64; }
     string:name = raw name_of(s, d.name) + "";

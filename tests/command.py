@@ -2856,6 +2856,37 @@ check("no folder without -g", "//\"" not in subprocess.run([NPKCEE, "-E", "alone
       and "//\"" not in subprocess.run([NPKCEE, "-g", "-fno-working-directory", "-E", "alone.c"], cwd=folder, capture_output=True, text=True).stdout
       and "//\"" in subprocess.run([NPKCEE, "-fworking-directory", "-E", "alone.c"], cwd=folder, capture_output=True, text=True).stdout)
 
+# SSE taken away and given back, by options and by attributes. The names are those of sets of instructions. -m32 counts with SSE here, which GCC doesn't there.
+SETS = re.compile("SSE|AVX|AES|SHA|GFNI|PCLMUL|CRC32|POPCNT|BMI|F16C|FMA|KL__|SM3|AMX|BIGGEST|FLT_EVAL|SOFT_FLOAT")
+def sets_in(compiler, words, text=""):
+    return {l for l in typed(text + "\n", compiler, "-dM", "-E", *words, "-")[1].splitlines() if SETS.search(l.split()[1])}
+for words in ("-mno-sse", "-mno-sse2", "-mno-sse -msse", "-mno-sse2 -msse", "-mno-sse -mbmi -maes -msse3", "-maes -msha -mgfni -mno-sse", "-march=haswell -mno-sse", "-mno-sse -march=haswell -msse4.1",
+              "-march=x86-64-v4 -mno-sse2 -msha", "-mno-sse -march=sapphirerapids", "-msse4.2 -mno-sse", "-msse4.2 -mcrc32 -mno-sse", "-msse4.2 -mgeneral-regs-only", "-mgeneral-regs-only -mavx", "-mno-sse -mavx -mno-avx",
+              "-mkl -mno-sse", "-mno-sse -mwidekl", "-msm3 -mno-sse2", "-mno-sse -mno-sse4"):
+    ours, theirs = sets_in(NPKCEE, words.split()), sets_in("gcc", words.split())
+    check("the sets with " + words, ours == theirs, f"only GCC {sorted(theirs - ours)}, only npkcee {sorted(ours - theirs)}")
+ASKED = "".join(f"#ifdef {name}\nhas {name[2:-2]}\n#endif\n" for name in ("__SSE__", "__SSE2__", "__SSE_MATH__", "__SSE2_MATH__", "__SSE3__", "__SSE4_2__", "__AVX__", "__AVX2__", "__FMA__", "__BMI__", "__POPCNT__", "__CRC32__"))
+for words, asked_for in ("", "no-sse"), ("", "no-sse2"), ("-march=haswell", "no-sse"), ("-march=haswell", "no-sse,sse3"), ("-mno-sse", "sse"), ("-mno-sse", "sse2"), ("-mno-sse", "avx"), ("", "general-regs-only"), ("-mavx2", "no-sse2,bmi"):
+    ours, theirs = (typed(f'#pragma GCC target("{asked_for}")\n' + ASKED, c, "-E", "-P", *words.split(), "-")[1].split() for c in (NPKCEE, "gcc"))
+    check(f"the sets with {words} and target({asked_for})", ours == theirs, f"{ours} and not {theirs}")
+NARROW = """typedef int v4 __attribute__((vector_size(16)));
+__attribute__((target("%s"))) void f(v4 *a, v4 *b) { *a += *b; }
+__attribute__((target("%s"))) void g(char *p) { for (int i = 0; i < 64; i++) p[i] = 0; }
+"""
+for words, asked_for, uses in ([], "no-sse", False), ([], "arch=haswell,no-sse", False), ([], "no-sse2,sse2", True), (["-mno-sse"], "sse2", True), (["-mno-sse"], "avx2", True), (["-mno-sse"], "bmi", False), (["-mno-sse"], "general-regs-only", False):
+    text = typed(NARROW.replace("%s", asked_for), NPKCEE, "-O2", "-S", *words, "-xc", "-o", "-", "-")[1]
+    check(f"registers of SSE with {words} and target({asked_for})", ("%xmm" in text or "%ymm" in text) == uses and "ret" in text, text[:600])
+for asked_for, text in ("no-sse", "double f(double a) { return a; }"), ("no-sse", "double g(void); int f(void) { return g(); }"), ("general-regs-only", "float f(float a) { return a; }"):
+    text = text.replace(" f(", ' __attribute__((target("%s"))) f(' % asked_for)
+    check(f"{text} has no register", [typed(text, c, "-c", "-xc", "-o", "x.o", "-")[0] != 0 for c in (NPKCEE, "gcc")] == [True, True])
+
+# Everything's far with -mcmodel=large, also what's small.
+FAR = "static int *head; int big[4]; struct p { int **prev; int *q; }; void set(struct p *x) { if (head) head[0] = 1; x->prev = &head; x->q = big + 2; } void setup(int *p) { head = p; }\n"
+for level in "-O0", "-O2":
+    typed(FAR, NPKCEE, level, "-mcmodel=large", "-fno-pie", "-c", "-xc", "-o", "far.o", "-")
+    text = run(folder, "readelf", "-rW", "far.o")[1]
+    check("-mcmodel=large " + level, "R_X86_64_64" in text and not re.search("R_X86_64_(32S?|PC32) ", text), text)
+
 shutil.rmtree(folder)
 
 for b in bad:

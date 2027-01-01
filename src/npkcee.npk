@@ -1206,7 +1206,8 @@ func:translate = NIL(Work->:w, string:from, bool:careful, bool:text, bool:apart,
     if (w.debug.strict) { drop list_push(@words, "--strict-dwarf"); }
     // For an assembler LLVM puts `.att_syntax` after each `asm` in Intel's way, so all the rest has to be in AT&T's.
     if (text && w.intel && !apart) { drop list_push(@words, "--x86-asm-syntax=intel"); }
-    if (w.code_model.len > 0i64) { drop list_push(@words, "-code-model=" + w.code_model); drop list_push(@words, "--large-data-threshold=" + w.large); }
+    if (w.code_model.len > 0i64) { drop list_push(@words, "-code-model=" + w.code_model); }
+    if (raw w.code_model.eq("medium")) { drop list_push(@words, "--large-data-threshold=" + w.large); }         // with -mcmodel=large everything is far
     if (w.dwo.len > 0i64) {
         drop list_push(@words, "--split-dwarf-file=" + w.dwo);
         if (!text) { drop list_push(@words, "--split-dwarf-output=" + w.dwo); }
