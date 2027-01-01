@@ -18,11 +18,13 @@ use "../driver/sanitizers.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/settled.npk".*;
+use "../sema/static_data.npk".put_items;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "./asm.npk".left_in;
 use "./brain.npk".*;
 use "./build.npk".*;
+use "./counted_loops.npk".*;
 use "./calls.npk".*;
 use "./built_in.npk".*;
 use "./checks.npk".*;
@@ -838,8 +840,9 @@ func:note_strays = NIL(Session->:s, ExprId:e) never fails {
         if (x.op != EOp.Deref) { pass NIL; }
         Expr:q = s.exprs[x.a.i];
         int64:index = 0i64;
+        ExprId:moving = NO_EXPR;            // an index that isn't a constant
         if (q.op == EOp.PtrAdd) {
-            if (!(raw is_int(s, q.b)) || q.c.i != 0i64) { q = s.exprs[q.a.i]; index = -2i64; }
+            if (!(raw is_int(s, q.b)) || q.c.i != 0i64) { if (q.indexed && q.c.i == 0i64) { moving = q.b; } q = s.exprs[q.a.i]; index = -2i64; }
             else {
                 index = raw small_value(s, q.b);
                 if (index == -2i64) { index = -1i64; }
@@ -858,8 +861,9 @@ func:note_strays = NIL(Session->:s, ExprId:e) never fails {
         QT:ty = raw type_of(s, whole);
         int64:len = (raw desc(s, ty)).len;
         if (known && len >= 0i64 && (index < 0i64 || index >= len) && !(raw may_go_on(s, whole))) {
-            drop list_push(@s.cir.strays, Stray{ block: s.cir.now, loc: x.loc, index: index, type: ty.t.i });
+            drop list_push(@s.cir.strays, Stray{ block: s.cir.now, loc: x.loc, index: index, type: ty.t.i, counted: 0i64 });
         }
+        if (moving.i != 0i64 && len >= 0i64 && !(raw may_go_on(s, whole))) { drop note_moving(s, moving, ty, len, x.loc); }
         p = whole;
     }
     pass NIL;
@@ -1094,6 +1098,64 @@ func:worked = int64(Session->:s, ExprId:e) never fails {
     pass 0i64;
 };
 
+// Is it the same each time, whoever asks? An address isn't taken for that here.
+func:is_fixed_item = bool(Session->:s, Item:it) never fails {
+    EOp:op = s.exprs[it.e.i].op;
+    if (op == EOp.Str) { pass raw is_array(s, it.ty); }
+    pass (op == EOp.Int || op == EOp.Flt) && raw is_scalar(s, it.ty);
+};
+
+fixed int64:A_TABLE = 5i64;         // so many constants are a table
+fixed int64:LARGE_TABLE = 512i64;   // and so many are one wherever they stand
+
+// What's constant of a table is copied from where constants are, as with GCC and Clang, which is less to run and far less for LLVM to read than
+// writing one after the other. No if this is none.
+func:fill_from_table = bool(Session->:s, Place:p, int64:first) never fails {
+    int64:size = raw size_of(s, p.ty);
+    if (size <= 32i64) { pass false; }
+    int64:count = 0i64;
+    int64:taken = 0i64;
+    int64:i = first;
+    while (i > 0i64) unbounded {                // the chain ends
+        Item:it = s.items[i];
+        i = it.next;
+        if (!(raw is_fixed_item(s, it)) || s.exprs[it.e.i].op != EOp.Str && s.exprs[it.e.i].v == 0u128) { continue; }
+        count += 1i64;
+        taken += is (it.width > 0i64) : 1i64 : raw size_of(s, it.ty);
+    }
+    if (count < A_TABLE || taken * 8i64 < size && count < LARGE_TABLE) { pass false; }
+    int64:head = 0i64;
+    int64:last = 0i64;
+    i = first;
+    while (i > 0i64) unbounded {
+        Item:it = s.items[i];
+        i = it.next;
+        if (!(raw is_fixed_item(s, it))) { continue; }
+        it.next = 0i64;
+        drop list_push(@s.items, it);
+        int64:n = s.items.count - 1i64;
+        if (head == 0i64) { head = n; } else { s.items[last].next = n; }
+        last = n;
+    }
+    List<uint8>:b = raw list_init::<uint8>(size);
+    List<Reloc>:r = raw list_init::<Reloc>(0i64);
+    drop put_items(s, @b, @r, head, 0i64);
+    int64:len = b.count;
+    while (len > 0i64 && b[len - 1i64] == 0u8) decreases len { len -= 1i64; }
+    // Many zeros at the end needn't be kept.
+    len = is (size - len > 256i64 && len * 2i64 < size) : (len + 15i64) / 16i64 * 16i64 : size;
+    int64:at = s.bytes.count;
+    for (int64:k in 0i64...len) { drop list_push(@s.bytes, is (k < b.count) : b[k] : 0u8); }
+    int64:align = is (p.align < 16i64) : p.align : 16i64;
+    drop list_push(@s.strs, StrLit{ at: at, len: len, width: align, used: false });
+    Ins:from = raw step(IOp.StrAddr, M_PTR, 0i64, 0i64);
+    from.n = s.strs.count - 1i64;
+    int64:table = raw add(s, from);
+    drop copy_bytes(s, p.at, table, len, align, false);
+    if (len < size) { drop clear_bytes(s, raw offset_m(s, p.at, len), size - len, align, false); }
+    pass true;
+};
+
 // Puts the items from `first` in a place, which is cleared before.
 pub func:fill_place = NIL(Session->:s, Place:p, int64:first) never fails {
     // What's volatile is from its first value on.
@@ -1105,12 +1167,14 @@ pub func:fill_place = NIL(Session->:s, Place:p, int64:first) never fails {
     Item:one = s.items[first];
     bool:covers = one.next == 0i64 && one.offset == 0i64 && one.width == 0i64 && !(raw is_void(s, one.ty))
         && raw size_of(s, one.ty) == raw size_of(s, p.ty) && s.exprs[one.e.i].op != EOp.Str && !(s.opt.fills != 0i64 && raw machine(s, one.ty) == M_F80);
-    if (!covers) { drop clear_bytes(s, p.at, raw size_of(s, p.ty), p.align, watched); }
+    bool:is_table = !covers && !watched && raw fill_from_table(s, p, first);
+    if (!covers && !is_table) { drop clear_bytes(s, p.at, raw size_of(s, p.ty), p.align, watched); }
     int64:i = first;
     while (i > 0i64) unbounded {                // the chain ends
         Item:it = s.items[i];
         i = it.next;
         Expr:e = s.exprs[it.e.i];
+        if (is_table && raw is_fixed_item(s, it)) { continue; }
         if (raw is_void(s, it.ty)) { discard(raw value(s, it.e)); continue; }
         Place:to = Place{
             at: 0i64, ty: QT{ t: it.ty.t, q: (is (watched || raw has_q(it.ty, Q_VOLATILE)) : Q_VOLATILE : 0i64) | it.ty.q & Q_SWAPPED }, align: raw lowest_bit(p.align | it.offset | 1073741824i64), width: it.width, bit: it.bit, cell: 0i64, kind: 0i64 };

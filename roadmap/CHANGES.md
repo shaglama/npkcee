@@ -818,3 +818,10 @@ The documents in [research/](../research) are the plan as it was written, and st
 330. **`preserve_none`, `preserve_most` and `preserve_all`**, attributes that say which registers a function leaves as they were. Clang has all three, and GCC the first one from 16. With the first one CPython's new interpreter goes from instruction to instruction by `musttail`. A large struct for a `preserve_none` function is copied, which Clang 20 forgets; with `...` such a function is refused, since Clang's finds the wrong arguments.
 331. A `\` at the end of a line goes before vertical tabs and form feeds too, as with GCC and Clang, and not only before spaces and tabs.
 332. `-fno-inline-functions`: a function that is not said to be `inline` has no copies in other functions, as with Clang. It was taken and did nothing.
+333. `-Wimplicit-fallthrough` takes a comment before an ordinary label too, where a case comes after that: `/* Fall through */ here: case 2:`, as GCC does.
+334. What came with a newer C is told of as `-Wc99-c11-compat` and its like where that was asked for, as with GCC, and not as `-Wpedantic`.
+335. `-ftrigraphs` and `-fno-trigraphs`, as Clang has them.
+336. **`-Waggressive-loop-optimizations`**: a loop that counts and comes to an element that its array doesn't have, `for (int i = 0; i <= 4; i++) sum += a[i];` for an `int a[4]`. npkcee says which element that is, when it optimizes, as GCC does, and only where it is certain: the access is made each time around, and there's no other way out of the loop.
+337. **A table in a function is copied from where constants are**, as with GCC and Clang: `const int days[] = { 31, 28, … };`. Each element was written by an instruction of its own. A function with an array of 10,000 elements took LLVM over a minute, and takes a tenth of a second now.
+338. OpenMP's clauses that count, such as `num_threads(0)` and `schedule(static, 0)`: npkcee warns of a number below 1 and takes the clause as not there, and refuses `safelen(0)`. It did as it was told, without a word.
+339. `-Wzero-length-bounds` and `-Wmissing-parameter-type`, as GCC has them.

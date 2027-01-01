@@ -160,9 +160,12 @@ pub func:tell_newer_as = NIL(Session->:s, int64:since, Loc:loc, int64:code, stri
     if (s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass NIL; }
     string:name = is (since == 9i64) : " c90-c99-compat " + "" : (is (since == 11i64) : " c99-c11-compat " + "" : (is (since == 23i64) : " c11-c23-compat " + "" : " c23-c2y-compat " + ""));
     bool:older = s.opt.c89 || s.opt.std < since;
-    string:names = (is (also.len > 0i64) : " " + also : "" + "") + name + (is (older) : "pedantic " : "");
+    string:names = (is (also.len > 0i64) : " " + also : "" + "") + name + (is (older && !(raw is_asked(s, loc, name))) : "pedantic " : "");
     if (!(raw is_asked(s, loc, names))) { pass NIL; }
-    pass raw warn_as(s, loc, names, code, `&{what} came with &{is (since == 9i64) : "C99" : (is (since == 26i64) : "C2y" : `C&{since}`)}`);
+    s.breaks_rule = older;
+    drop warn_as(s, loc, names, code, `&{what} came with &{is (since == 9i64) : "C99" : (is (since == 26i64) : "C2y" : `C&{since}`)}`);
+    s.breaks_rule = false;
+    pass NIL;
 };
 
 // What no C has, and GNU's does.

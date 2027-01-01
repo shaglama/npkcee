@@ -29,7 +29,7 @@ fixed string:ENDLESS = " infinite-recursion all ";
 pub func:asks_of_ways = bool(Session->:s) never fails { pass s.opt.wishes.count > 0i64 || s.changes.count > 0i64; };
 
 // Copies of a function's tree are lowered once each, and what's wrong is wrong in all of them.
-func:told_already = bool(Session->:s, Loc:loc) never fails {
+pub func:told_already = bool(Session->:s, Loc:loc) never fails {
     if (s.copying < 0i64) { pass false; }
     for (int64:i in 0i64...s.told.count) { if (s.told[i].v == loc.v) { pass true; } }
     drop list_push(@s.told, loc);
@@ -74,14 +74,23 @@ pub func:tell_of_falls = NIL(Session->:s) never fails {
     pass NIL;
 };
 
+fixed string:NONE_THERE = " zero-length-bounds all ";
+
 // v[7] of a `v` with 4.
 pub func:tell_of_strays = NIL(Session->:s) never fails {
     for (int64:i in 0i64...s.cir.strays.count) {
         Stray:w = s.cir.strays[i];
         if (!s.cir.blocks[w.block].reached || raw told_already(s, w.loc)) { continue; }
+        if (w.counted > 0i64) { continue; }            // see counted_loops.npk
         QT:ty = raw plain(TypeId{ i: w.type });
         int64:len = (raw desc(s, ty)).len;
-        drop warn_as(s, w.loc, " array-bounds all ", TYP + 320i64, is (w.index < 0i64) : `there's nothing before the first element of a "&{raw type_text(s, ty)}", and this is element &{w.index}` : `this is element &{w.index} of a "&{raw type_text(s, ty)}", which has &{is (len == 0i64) : "none" + "" : `0 to &{len - 1i64}`}`);
+        // GCC has its own name for an array of none with something behind it, which old programs use for that.
+        if (len == 0i64) {
+            if (!(raw is_asked(s, w.loc, " array-bounds all ")) || !(raw is_asked(s, w.loc, NONE_THERE))) { continue; }
+            drop warn_as(s, w.loc, NONE_THERE, TYP + 320i64, `this is element &{w.index} of a "&{raw type_text(s, ty)}", which has none`);
+            continue;
+        }
+        drop warn_as(s, w.loc, " array-bounds all ", TYP + 320i64, is (w.index < 0i64) : `there's nothing before the first element of a "&{raw type_text(s, ty)}", and this is element &{w.index}` : `this is element &{w.index} of a "&{raw type_text(s, ty)}", which has 0 to &{len - 1i64}`);
     }
     pass NIL;
 };
@@ -289,7 +298,7 @@ func:with_sign = int128(uint128:v, int64:bits) never fails {
     pass ((raw cut(v, bits) << up) =>! int128) >> (up =>! int128);
 };
 
-func:is_slot = bool(Session->:s, int64:v, int64:slot) never fails { pass s.cir.ins[v].op == IOp.SlotAddr && s.cir.ins[v].n == slot; };
+pub func:is_slot = bool(Session->:s, int64:v, int64:slot) never fails { pass s.cir.ins[v].op == IOp.SlotAddr && s.cir.ins[v].n == slot; };
 
 // Arithmetic on two numbers of so many bits, of which one may not be known: 0 is 0 whatever it's multiplied with, or divided by.
 func:reckoned = Told(IOp:op, Told:a, Told:c, int64:bits) never fails {
@@ -376,7 +385,7 @@ func:stored = Told(Session->:s, int64:b, int64:stop, int64:flag, Told:start, int
 };
 
 // Is the slot only ever read and written as the one number that it is?
-func:is_plain = bool(Session->:s, int64:slot) never fails {
+pub func:is_plain = bool(Session->:s, int64:slot) never fails {
     int64:ty = 0i64;
     for (int64:b in 1i64...s.cir.blocks.count) {
         if (!s.cir.blocks[b].reached) { continue; }

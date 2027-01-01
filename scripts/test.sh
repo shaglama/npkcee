@@ -139,6 +139,7 @@ if [ $long = yes ]; then
     step "DOOM's pictures, against Clang" tests/doom.py
     step "programs by Csmith" tests/csmith.py 200
     step "GCC's torture tests" tests/torture.py
+    [ -d build/suites/fujitsu ] && step "a tenth of Fujitsu's tests" tests/fujitsu.py --some
     [ -d build/suites/gcc-tests/gcc/testsuite/gcc.target/i386 ] && step "GCC's tests for x86" tests/gcc_x86.py
 fi
 wait

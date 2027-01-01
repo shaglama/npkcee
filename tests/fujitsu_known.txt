@@ -1,0 +1,24 @@
+# Tests of Fujitsu's that go another way with npkcee than with Clang 20 or GCC 15, and why. NNNN/* is a whole folder.
+0168/*            asks for what -fstrict-aliasing makes faster. npkcee has it only where it's asked for by name, and not by -O2 or -Ofast
+0016/0016_0135.c  writes past the end of its array
+0022/0022_0009.c  needs __fp16, which only Clang has here
+0048/0048_0006.c  18446744073709551601 is an __int128 for npkcee, as it is for GCC, which refuses the program for something else. For Clang it's an unsigned long
+0069/0069_0163.c  two threads write to the same variable, and it goes by who is first
+0115/0115_0007.c  calls a function that isn't declared, which GCC refuses too
+0119/0119_0052.c  the same
+0146/0146_0054.c  sets OMP_MAX_ACTIVE_LEVELS when the program runs, which LLVM's library for OpenMP still reads and GCC's doesn't
+0163/0163_0035.c  has an array of 4 GB with a variable behind it that no 32-bit distance reaches, as with GCC
+0194/0194_0000.c  needs __fp16, as above
+0194/0194_0001.c  needs __fp16, as above
+0194/0194_0007.c  needs __fp16, as above
+0194/0194_0011.c  needs __fp16, as above
+0194/0194_0018.c  needs __fp16, as above
+0194/0194_0022.c  needs __fp16, as above
+0194/0194_0029.c  needs __fp16, as above
+0194/0194_0033.c  needs __fp16, as above
+0194/0194_0040.c  needs __fp16, as above
+0194/0194_0044.c  needs __fp16, as above
+0194/0194_0046.c  needs __fp16, as above
+0194/0194_0047.c  needs __fp16, as above
+0194/0194_0048.c  needs __fp16, as above
+0194/0194_0049.c  needs __fp16, as above

@@ -272,7 +272,9 @@ pub struct:Shared = { int64:reach; int64:block; int64:slot; };
 // and a block that goes on into the next case of a switch.
 #[derive(Copy)] pub struct:ReadStep = { int64:at; Loc:loc; };
 #[derive(Copy)] pub struct:Birth = { int64:before; int64:slot; };
-#[derive(Copy)] pub struct:Stray = { int64:block; Loc:loc; int64:index; int64:type; };
+#[derive(Copy)] pub struct:Stray = { int64:block; Loc:loc; int64:index; int64:type; int64:counted; };      // `counted` is a place in `counted`, from 1 on, or 0
+// A loop that counts: the variable `decl` is `first`, and then `by` more each time, for `times` times.
+#[derive(Copy)] pub struct:Counted = { int64:decl; int128:first; int128:by; int128:times; int64:top; int64:body; int64:step; int64:done; bool:open; bool:told; Loc:loc; };
 #[derive(Copy)] pub struct:Fall = { int64:block; Loc:loc; Loc:next; };
 
 // For -fcondition-coverage: what decides which way an `if` or a loop goes, or what an `&&` gives.
@@ -315,6 +317,7 @@ pub struct:Cir = {
     List<Birth>:births;
     List<Fall>:falls;
     List<Stray>:strays;
+    List<Counted>:counted;
     List<ExprId>:measured;      // the texts that `strlen` has been asked about
     List<Decision>:decisions;
     List<Bump>:bumps;
@@ -389,6 +392,6 @@ pub func:new_cir = Cir() never fails {
         args: raw list_init::<Pass>(64i64), params: raw list_init::<Pass>(16i64), arms: raw list_init::<Arm>(16i64),
         texts: raw list_init::<string>(4i64), order: raw list_init::<int64>(128i64), now: 0i64,
         ret: 0i64, ret2: 0i64, ret_ext: 0i64, leaves: raw list_init::<int64>(16i64), undo: raw list_init::<Undo>(4i64), undo_now: 0i64, gotos: raw list_init::<Goto>(4i64), shares: false, shared: raw list_init::<Shared>(1i64), flight: 0i64,
-        open: raw list_init::<int64>(16i64), open_before: 0i64, given: 0i64, passed: raw list_init::<int64>(4i64), reads: raw list_init::<ReadStep>(16i64), births: raw list_init::<Birth>(8i64), measured: raw list_init::<ExprId>(4i64), falls: raw list_init::<Fall>(4i64), strays: raw list_init::<Stray>(4i64), decisions: raw list_init::<Decision>(1i64), bumps: raw list_init::<Bump>(4i64), bump_of: raw list_init::<int64>(4i64), uses: raw list_init::<int64>(64i64), ways_in: raw list_init::<int64>(16i64), did: NO_LOC, held: 0i64, tail: false, doing: NO_LOC, by: NO_QT, unseen: false, touch: 0i64, reaches: false, clears: false, here: NO_LOC, scope: 0i64, function: 0i64, back: 0i64, back_as: 0i64, chain: 0i64, frame: 0i64, lands: false, top: 0i64, grows: false, apart: false, heap_ways: 0i64
+        open: raw list_init::<int64>(16i64), open_before: 0i64, given: 0i64, passed: raw list_init::<int64>(4i64), reads: raw list_init::<ReadStep>(16i64), births: raw list_init::<Birth>(8i64), counted: raw list_init::<Counted>(4i64), measured: raw list_init::<ExprId>(4i64), falls: raw list_init::<Fall>(4i64), strays: raw list_init::<Stray>(4i64), decisions: raw list_init::<Decision>(1i64), bumps: raw list_init::<Bump>(4i64), bump_of: raw list_init::<int64>(4i64), uses: raw list_init::<int64>(64i64), ways_in: raw list_init::<int64>(16i64), did: NO_LOC, held: 0i64, tail: false, doing: NO_LOC, by: NO_QT, unseen: false, touch: 0i64, reaches: false, clears: false, here: NO_LOC, scope: 0i64, function: 0i64, back: 0i64, back_as: 0i64, chain: 0i64, frame: 0i64, lands: false, top: 0i64, grows: false, apart: false, heap_ways: 0i64
     };
 };

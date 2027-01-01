@@ -4,6 +4,7 @@
 #
 #     scripts/suites.sh           what scripts/test.sh needs
 #     scripts/suites.sh --more    and the 18 other programs of `tests/projects.sh more` and `large`, and GCC's tests for x86: 900 MB
+#     scripts/suites.sh --all     and Fujitsu's tests of compilers: 1.3 GB more
 set -eu
 . "$(dirname "$0")/common.sh"
 S=build/suites
@@ -37,7 +38,8 @@ fi
 git -C $S/gcc15-tests sparse-checkout set libgomp/testsuite/libgomp.c libgomp/testsuite/libgomp.c-c++-common gcc/testsuite/gcc.dg/gomp gcc/testsuite/c-c++-common/gomp \
     libgomp/testsuite/libgomp.oacc-c libgomp/testsuite/libgomp.oacc-c-c++-common gcc/testsuite/gcc.dg/goacc gcc/testsuite/c-c++-common/goacc gcc/testsuite/c-c++-common/goacc-gomp
 [ "$(git -C $S/gcc15-tests rev-parse HEAD)" = 5115c7e447fc07457443df874bf57840e8316d5f ] || die "gcc15-tests isn't at GCC 15.2"
-if [ "${1:-}" = --more ]; then
+if [ "${1:-}" = --all ]; then one fujitsu/compiler-test-suite a7488f85ed254bbc447e81158a6a959bc6dc0363 fujitsu; fi
+if [ "${1:-}" = --more ] || [ "${1:-}" = --all ]; then
     git -C $S/gcc-tests sparse-checkout add gcc/testsuite/gcc.target/i386          # for tests/gcc_x86.py
     one madler/zlib 3a4e51569cbdf19726935cd308e69d395d051935 zlib
     one facebook/zstd 9943ea1f2693dc150750b9b90ab728544431091d zstd

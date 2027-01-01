@@ -173,6 +173,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
 };
 
 fixed string:SHADES = " shadow ";
+fixed string:UNTYPED = " missing-parameter-type extra ";
 
 // A name that means something else further out, while this one is there.
 func:doubt_shadow = NIL(Session->:s, SymId:name, DeclId:was, QT:ty, Loc:loc) never fails {
@@ -939,6 +940,7 @@ func:old_ones = NIL(Session->:s, DOp:op) {
         if (s.decls[v.i].ty.t.i != 0i64) { continue; }
         s.decls[v.i].ty = raw plain(T_INT);
         if (!s.opt.c89) { drop old_mistake(s, s.decls[v.i].loc, OLD_INT, SYN + 15i64, `nothing says what "&{raw name_of(s, s.decls[v.i].name)}" is, so it's "int"`); }
+        else if (raw is_asked(s, s.decls[v.i].loc, UNTYPED)) { drop warn_as(s, s.decls[v.i].loc, UNTYPED, SYN + 15i64, `nothing says what "&{raw name_of(s, s.decls[v.i].name)}" is, so it's "int"`); }
     }
     pass NIL;
 };
