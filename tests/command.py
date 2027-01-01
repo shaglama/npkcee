@@ -1825,6 +1825,24 @@ for words, goes in (["-fwrapv"], True), (["-fno-strict-overflow"], True), (["-fw
 # At -O0 a few bytes are cleared with no call, and what isn't optimized is still quick.
 few = "struct s { int a[9]; } g; void f(void) { struct s v = {{1}}; g = v; }\n"
 check("a few bytes cleared", [typed(few.replace("9", n), NPKCEE, "-O0", "-x", "c", "-S", "-", "-o", "-")[1].count("memset") for n in ("9", "16", "17")] == [0, 0, 1])
+def made(text, *words):
+    """The instructions of a file's only function, with no directives and no labels."""
+    return re.findall(r"^\s+([a-z]\w*)", typed(text, NPKCEE, *words, "-x", "c", "-S", "-", "-o", "-")[1], re.M)
+# Code that isn't optimized has no jumps to what follows anyway, and compares once.
+MACRO = "#define TWICE(x) do { x; x; } while (0)\nvoid f(int *p) { TWICE(*p += 1); TWICE(*p ^= 7); if (*p < 3) { TWICE(*p -= 2); } }\n"
+check("do { } while (0) leaves no jump", sorted(w for w in made(MACRO, "-O0") if w.startswith("j")) == ["jge"], str(made(MACRO, "-O0")))
+check("a comparison is made once", not [w for w in made("int f(int a, long b) { if (a < b) return 2; if (!!(a == 7)) return 3; if (!a) return 4; return 5; }\n", "-O0") if w.startswith(("set", "test", "movzb"))])
+CHOICE = "int f(int c) { return c ? 4 : 5; }\n"
+for words, jumps in ([], False), (["--coverage"], True), (["-fprofile-arcs"], True):
+    check("a choice of two numbers " + " ".join(words), any(w.startswith("j") and w != "jmp" for w in made(CHOICE, "-O0", *words)) == jumps, str(made(CHOICE, "-O0", *words)))
+# Two pointers into one array are a whole number of items apart.
+for o, n in ("-O0", 2), ("-O2", 2), ("-O2", 3):
+    apart = made("struct s { long a[%d]; }; long f(struct s *p, struct s *q) { return p - q; }\n" % n, o)
+    check(f"pointers apart {o} {n}", "sarq" in apart and not [w for w in apart if w.startswith(("idiv", "cmov", "div"))], str(apart))
+# tests/steps.py has more about pointers that don't go round.
+ROUNDS = "int f(char *p, int n) { return p + n >= p; }\n"
+for words, goes in ([], False), (["-fwrapv"], False), (["-fwrapv-pointer"], True), (["-fno-strict-overflow"], True), (["-fno-strict-overflow", "-fstrict-overflow"], False), (["-fwrapv-pointer", "-fno-wrapv-pointer"], False):
+    check("a pointer that goes round " + " ".join(words), bool({"cmpq", "testl", "testq", "addq"} & set(made(ROUNDS, "-O2", *words))) == goes, str(made(ROUNDS, "-O2", *words)))
 sizes = [len(re.findall(r"\n\s+(?!\.)\w", typed("int f(int *a, int n) { int s = 0; for (int i = 0; i < n; i++) s += a[i] * 7; return s; }\n", NPKCEE, o, "-x", "c", "-S", "-", "-o", "-")[1])) for o in ("-O2", "-Os", "-Oz")]
 check("-Os and -Oz are smaller", sizes[0] > sizes[1] >= sizes[2], str(sizes))
 check("__OPTIMIZE_SIZE__", ["1" in typed("__OPTIMIZE_SIZE__\n", NPKCEE, o, "-E", "-P", "-x", "c", "-", "-o", "-")[1] for o in ("-O2", "-Os", "-Oz")] == [False, True, True])

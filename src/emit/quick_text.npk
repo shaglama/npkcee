@@ -45,6 +45,11 @@ pub func:put_typed = NIL(Session->:s, int64:v) never fails {
     pass raw put_operand(s, v);
 };
 
+// An address that's some way from another, by how sure it is to be in the same object: see `inside` in lower/build.npk.
+pub func:step_words = string(int64:sure) never fails {
+    pick (sure) { (2i64) { pass "getelementptr inbounds nuw " + ""; }, (1i64) { pass "getelementptr inbounds " + ""; }, (*) { pass "getelementptr " + ""; } }
+};
+
 func:put_result = NIL(Session->:s, int64:n, string:what) never fails {
     drop put_code(s, "  %v");
     drop put_count(s, n);
@@ -74,7 +79,7 @@ pub func:quick_step = bool(Session->:s, int64:n, Ins:x) never fails {
         },
         (IOp.Add, IOp.Sub, IOp.Mul, IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr) {
             drop put_result(s, n, raw two_name(x.op));
-            drop put_code(s, is (!x.wraps && (x.op == IOp.Add || x.op == IOp.Sub || x.op == IOp.Mul)) : " nsw " : " ");
+            drop put_code(s, is (!x.wraps && (x.op == IOp.Add || x.op == IOp.Sub || x.op == IOp.Mul)) : " nsw " : (is (x.op == IOp.SDiv && x.count == 1i64) : " exact " : " "));
             drop put_typed(s, x.a);
             drop put_code(s, ", ");
             drop put_operand(s, x.b);
@@ -96,13 +101,15 @@ pub func:quick_step = bool(Session->:s, int64:n, Ins:x) never fails {
         },
         (IOp.Offset) {
             if (x.n < 0i64) { pass false; }
-            drop put_result(s, n, "getelementptr i8, ");
+            drop put_result(s, n, raw step_words(x.count));
+            drop put_code(s, "i8, ");
             drop put_typed(s, x.a);
             drop put_code(s, ", i64 ");
             drop put_count(s, x.n);
         },
         (IOp.Index) {
-            drop put_result(s, n, is (x.n == 1i64) : "getelementptr i8, " : "getelementptr [");
+            drop put_result(s, n, raw step_words(x.count));
+            drop put_code(s, is (x.n == 1i64) : "i8, " : "[");
             if (x.n != 1i64) { drop put_count(s, x.n); drop put_code(s, " x i8], "); }
             drop put_typed(s, x.a);
             drop put_code(s, ", ");

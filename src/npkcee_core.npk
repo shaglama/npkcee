@@ -484,10 +484,12 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             s.opt.optimize = !(raw a.eq("-O0")); s.opt.goes_far = s.opt.optimize && !(raw a.eq("-O") || raw a.eq("-O1") || raw a.eq("-Og")); s.opt.small = is (raw a.eq("-Os")) : 1i64 : (is (raw a.eq("-Oz")) : 2i64 : 0i64);
         }
         // Of -fwrapv and -ftrapv the last one counts, as with GCC.
-        else if (raw a.eq("-fwrapv") || raw a.eq("-fno-strict-overflow")) { s.opt.wrapv = true; s.opt.trapv = false; }
+        else if (raw a.eq("-fwrapv") || raw a.eq("-fno-strict-overflow")) { s.opt.wrapv = true; s.opt.trapv = false; s.opt.pointers_wrap = s.opt.pointers_wrap || raw a.eq("-fno-strict-overflow"); }
+        else if (raw a.eq("-fwrapv-pointer")) { s.opt.pointers_wrap = true; }
+        else if (raw a.eq("-fno-wrapv-pointer")) { s.opt.pointers_wrap = false; }
         else if (raw a.eq("-ftrapv")) { s.opt.trapv = true; s.opt.wrapv = false; }
         else if (raw a.eq("-fno-trapv")) { s.opt.trapv = false; }
-        else if (raw a.eq("-fno-wrapv") || raw a.eq("-fstrict-overflow")) { s.opt.wrapv = false; }
+        else if (raw a.eq("-fno-wrapv") || raw a.eq("-fstrict-overflow")) { s.opt.wrapv = false; s.opt.pointers_wrap = s.opt.pointers_wrap && !(raw a.eq("-fstrict-overflow")); }
         else if (raw a.eq("-funsigned-char") || raw a.eq("-fno-signed-char")) { s.opt.plain_unsigned = true; }
         else if (raw a.eq("-fsigned-char") || raw a.eq("-fno-unsigned-char")) { s.opt.plain_unsigned = false; }
         else if (raw a.eq("-fno-delete-null-pointer-checks")) { s.opt.null_is_place = true; }

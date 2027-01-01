@@ -596,7 +596,7 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         (IOp.StackRestore) { if (s.opt.optimize) { drop put_code(s, STAYS); } t = `call void @llvm.stackrestore.p0(&{raw typed(s, x.a)})`; },
         (IOp.Add, IOp.Sub, IOp.Mul) { t = `&{raw two_name(x.op)} &{is (x.wraps) : "" : "nsw "}&{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
         (IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr) {
-            t = `&{raw two_name(x.op)} &{raw typed(s, x.a)}, &{raw operand(s, x.b)}`;
+            t = `&{raw two_name(x.op)} &{is (x.op == IOp.SDiv && x.count == 1i64) : "exact " : ""}&{raw typed(s, x.a)}, &{raw operand(s, x.b)}`;
         },
         (IOp.FAdd, IOp.FSub, IOp.FMul, IOp.FDiv) { t = `&{raw two_name(x.op)} &{raw flags_here(s)}&{raw typed(s, x.a)}, &{raw operand(s, x.b)}`; },
         (IOp.FNeg) { t = "fneg " + raw flags_here(s) + raw typed(s, x.a); },
@@ -611,8 +611,8 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
             t = `shufflevector &{ty} %w&{n}, &{ty} poison, <&{raw lanes_m(x.ty)} x i32> zeroinitializer`;
         },
         (IOp.Shuffle) { t = `shufflevector &{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{s.cir.texts[x.n]}`; },
-        (IOp.Offset) { t = `getelementptr i8, &{raw typed(s, x.a)}, i64 &{x.n}`; },
-        (IOp.Index) { t = `getelementptr &{is (x.n == 1i64) : "i8" : `[&{x.n} x i8]`}, &{raw typed(s, x.a)}, &{raw typed(s, x.b)}`; },
+        (IOp.Offset) { t = `&{raw step_words(x.count)}i8, &{raw typed(s, x.a)}, i64 &{x.n}`; },
+        (IOp.Index) { t = `&{raw step_words(x.count)}&{is (x.n == 1i64) : "i8" : `[&{x.n} x i8]`}, &{raw typed(s, x.a)}, &{raw typed(s, x.b)}`; },
         (IOp.Choose) { t = `select &{is (raw is_float_m(raw elem_m(x.ty))) : raw flags_here(s) : "" + ""}&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}`; },
         (IOp.Call, IOp.Invoke) { drop put_code(s, made); made = ""; t = raw call_text(s, x); },
         (IOp.Landing) {
@@ -824,6 +824,59 @@ func:key_words = string(Session->:s, Decl:d) never fails {
     pass is (key == 0i64) : "" : ` !func_sanitize !&{"{"}i32 &{KEY_MARK}, i32 &{key}&{"}"}`;
 };
 
+// Counts who asks for the value of each step, and from how many places each block is gone to. What nobody asks for needn't be written, and nor does the way
+// to a block that comes right after it and is gone to from nowhere else. LLVM sees that itself when it optimizes, but without that it makes a jump of each
+// `do { } while (0)`, and doesn't put a comparison and its jump together if something else has the comparison's value.
+func:count_uses = NIL(Session->:s) never fails {
+    drop list_clear(@s.cir.uses);
+    drop list_clear(@s.cir.ways_in);
+    for (int64:i in 0i64...s.cir.ins.count) { drop list_push(@s.cir.uses, NOT_THERE); }
+    for (int64:b in 0i64...s.cir.blocks.count) { drop list_push(@s.cir.ways_in, is (s.cir.blocks[b].taken) : 2i64 : 0i64); }
+    for (int64:b in 0i64...s.cir.blocks.count) {
+        if (s.cir.blocks[b].reached) { for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) { s.cir.uses[i] = 0i64; } }
+    }
+    for (int64:i in 0i64...s.cir.args.count) { s.cir.uses[s.cir.args[i].val] += 1i64; }
+    for (int64:b in 0i64...s.cir.blocks.count) {
+        if (!s.cir.blocks[b].reached) { continue; }
+        int64:stop = s.cir.blocks[b].stop;
+        for (int64:i in s.cir.blocks[b].first...stop) {
+            s.cir.uses[s.cir.ins[i].a] += 1i64;
+            s.cir.uses[s.cir.ins[i].b] += 1i64;
+            s.cir.uses[s.cir.ins[i].c] += 1i64;
+        }
+        Ins:x = s.cir.ins[stop - 1i64];
+        if (x.op == IOp.Br || x.op == IOp.CondBr) { s.cir.ways_in[x.n] += 1i64; }
+        if (x.op == IOp.CondBr || x.op == IOp.Switch || x.op == IOp.Invoke) { s.cir.ways_in[x.m] += 1i64; }
+        if (x.op == IOp.Invoke) { s.cir.ways_in[x.v =>! int64] += 2i64; }
+        if (x.op == IOp.AsmGoto) {
+            int64:from = x.v =>! int64;
+            for (int64:i in 0i64..(s.cir.arms[from].low =>! int64)) { s.cir.ways_in[s.cir.arms[from + i].block] += 2i64; }
+        }
+        if (x.op == IOp.Switch) { for (int64:i in 0i64...x.count) { s.cir.ways_in[s.cir.arms[x.n + i].block] += 1i64; } }
+    }
+    // Backwards, since what nobody asks for doesn't ask for anything either.
+    int64:at = s.cir.ins.count;
+    while (at > 1i64) decreases at {
+        at -= 1i64;
+        if (s.cir.uses[at] != 0i64 || !(raw is_only_a_value(s.cir.ins[at].op))) { continue; }
+        s.cir.uses[s.cir.ins[at].a] -= 1i64;
+        s.cir.uses[s.cir.ins[at].b] -= 1i64;
+        s.cir.uses[s.cir.ins[at].c] -= 1i64;
+    }
+    pass NIL;
+};
+
+// Can such a step be left out if nobody asks for its value? These are the ones that lowering makes more of than it needs.
+func:is_only_a_value = bool(IOp:op) pure never fails { pass op == IOp.ZExt || op == IOp.SExt || op == IOp.Trunc || op == IOp.ICmp || op == IOp.Xor; };
+
+fixed int64:NOT_THERE = 1000000000000i64;
+
+// The block that's written after the one at the place `k`, or 0.
+func:comes_next = int64(Session->:s, int64:k) never fails {
+    for (int64:i in (k + 1i64)...s.cir.order.count) { if (s.cir.blocks[s.cir.order[i]].reached) { pass s.cir.order[i]; } }
+    pass 0i64;
+};
+
 pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (raw is_beside(s, f.i)) { s.decls[f.i].beside = 1i64; s.some_early = s.some_early || s.decls[f.i].called_early; }
     else if (s.decls[f.i].beside != 0i64) { s.decls[f.i].beside = 2i64; }
@@ -882,10 +935,15 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (clears.len > 0i64 && !(raw clears.eq("skip"))) { drop put_code(s, ` "zero-call-used-regs"="&{clears}"`); }
     if (s.cir.flight != 0i64) { s.unwinds = true; }
     drop put_code(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp" : "") + " " + raw group_of(s, d, s.rounds_somewhere) + raw place_words(s, d) + (is (s.cir.flight != 0i64) : " personality ptr @__gcc_personality_v0" : "") + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + raw key_words(s, d) + " {\n");
+    drop count_uses(s);
+    bool:joined = false;
     for (int64:k in 0i64...s.cir.order.count) {
         int64:b = s.cir.order[k];
         if (!s.cir.blocks[b].reached) { continue; }
-        drop put_code(s, `b&{b}:` + "\n");
+        if (!joined) { drop put_code(s, `b&{b}:` + "\n"); }
+        int64:leaves = s.cir.blocks[b].stop - 1i64;
+        // A `break` or a `goto` keeps its jump for a debugger, which can stop there.
+        joined = s.cir.ins[leaves].op == IOp.Br && s.cir.ways_in[s.cir.ins[leaves].n] == 1i64 && !(s.opt.debug && s.cir.ins[leaves].wraps) && s.cir.ins[leaves].n == raw comes_next(s, k);
         if (k == 0i64) {
             for (int64:i in 1i64...s.cir.slots.count) {
                 Slot:o = s.cir.slots[i];
@@ -913,7 +971,8 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
         for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
             if (counts.len > 0i64 && s.cir.bump_of[i] != 0i64) { drop write_bumps(s, i, false, counters, counts); }
             int64:from = s.code.count;
-            drop write_step(s, i);
+            bool:spare = i == leaves && joined || s.cir.uses[i] == 0i64 && raw is_only_a_value(s.cir.ins[i].op);
+            if (!spare) { drop write_step(s, i); }
             bool:placed = s.cir.ins[i].loc.v != 0i64 || s.cir.ins[i].op == IOp.Call || s.cir.ins[i].op == IOp.Invoke;
             if (s.opt.debug && placed && s.code.count > from) { drop mark_lines(s, from, `, !dbg !&{raw here(s, s.cir.ins[i].loc, s.cir.ins[i].scope)}`); }
             if (counts.len > 0i64 && s.cir.bump_of[i] != 0i64) { drop write_bumps(s, i, true, counters, counts); }

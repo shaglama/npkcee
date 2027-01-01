@@ -200,7 +200,7 @@ func:place_found = Place(Session->:s, ExprId:e) never fails {
             Member:m = s.members[x.n];
             s.cir.touch = 3i64;
             Place:of = raw thing(s, x.a);
-            p.at = raw offset_m(s, of.at, m.offset);
+            p.at = raw inside(s, of.at, raw offset_m(s, of.at, m.offset), true);
             // What's known of the alignment is what the record's and the offset leave of it.
             p.align = raw lowest_bit(of.align | m.offset | 1073741824i64);
             if (m.is_bits) {
@@ -210,7 +210,7 @@ func:place_found = Place(Session->:s, ExprId:e) never fails {
                 int64:whole = raw size_of(s, m.ty);
                 int64:apart = is (whole > 0i64) : m.offset % whole : 0i64;
                 if (s.opt.strict_fields && raw has_q(x.ty, Q_VOLATILE) && !(raw has_q(x.ty, Q_SWAPPED)) && whole <= 8i64 && of.align >= whole && apart * 8i64 + m.bit + m.width <= whole * 8i64) {
-                    p.at = raw offset_m(s, of.at, m.offset - apart);
+                    p.at = raw inside(s, of.at, raw offset_m(s, of.at, m.offset - apart), true);
                     p.bit = apart * 8i64 + m.bit;
                     p.align = whole;
                     p.cell = whole * 8i64;
@@ -430,7 +430,8 @@ func:truth_as = int64(Session->:s, int64:v, QT:ty) never fails {
 pub func:truth = int64(Session->:s, int64:v) never fails {
     int64:m = raw type_m(s, v);
     if (m == M_I1) { pass v; }
-    if (s.cir.ins[v].op == IOp.ZExt && raw type_m(s, s.cir.ins[v].a) == M_I1) { pass s.cir.ins[v].a; }
+    // Nothing but 0 becomes 0 when it gets more bits.
+    if ((s.cir.ins[v].op == IOp.ZExt || s.cir.ins[v].op == IOp.SExt) && raw is_int_m(m)) { pass raw truth(s, s.cir.ins[v].a); }
     if (s.cir.ins[v].op == IOp.Const && raw is_int_m(m)) { pass raw number_m(s, M_I1, is (s.cir.ins[v].v != 0u128) : 1i64 : 0i64); }
     pass raw compare_m(s, is (raw is_float_m(m)) : Test.Une : Test.Ne, v, raw const_m(s, m, 0u128));
 };
@@ -607,8 +608,9 @@ func:shifted_narrow = int64(Session->:s, IOp:op, int64:a, int64:c, int64:m) neve
 };
 
 func:moved_m = int64(Session->:s, int64:p, int64:by, Expr:x) never fails {
-    if (x.c.i != 0i64) { pass raw index_m(s, p, raw op2(s, IOp.Mul, M_I64, by, raw value(s, x.c)), 1i64); }
-    pass raw index_m(s, p, by, x.n);
+    bool:up = x.op == EOp.PtrAdd && x.v != 0u128;
+    if (x.c.i != 0i64) { pass raw inside(s, p, raw index_m(s, p, raw op2(s, IOp.Mul, M_I64, by, raw value(s, x.c)), 1i64), up); }
+    pass raw inside(s, p, raw index_m(s, p, by, x.n), up);
 };
 
 func:difference = int64(Session->:s, Expr:x) never fails {
@@ -616,9 +618,11 @@ func:difference = int64(Session->:s, Expr:x) never fails {
     int64:b = raw op2(s, IOp.PToI, M_I64, raw value(s, x.b), 0i64);
     int64:d = raw op2(s, IOp.Sub, M_I64, a, b);
     s.cir.ins[d].wraps = true;
-    if (x.c.i != 0i64) { pass raw op2(s, IOp.SDiv, M_I64, d, raw value(s, x.c)); }
-    if (x.n == 1i64) { pass d; }
-    pass raw op2(s, IOp.SDiv, M_I64, d, raw number_m(s, M_I64, x.n));
+    if (x.c.i == 0i64 && x.n == 1i64) { pass d; }
+    // Both are in one array, so nothing is left over.
+    int64:q = raw op2(s, IOp.SDiv, M_I64, d, is (x.c.i != 0i64) : raw value(s, x.c) : raw number_m(s, M_I64, x.n));
+    s.cir.ins[q].count = 1i64;
+    pass q;
 };
 
 // Goes to `yes` or `no` by what `e` is.
@@ -724,10 +728,34 @@ func:logic = int64(Session->:s, ExprId:e) never fails {
     pass raw load_m(s, M_I32, slot, 4i64, false);
 };
 
+// A number that's known, or the address of a string or a function: something that takes no work and can't go wrong.
+func:is_at_hand = bool(Session->:s, ExprId:e) never fails {
+    ExprId:at = e;
+    while (s.exprs[at.i].op == EOp.Cast && raw is_pointer(s, s.exprs[at.i].ty) && raw is_pointer(s, raw type_of(s, s.exprs[at.i].a))) unbounded { at = s.exprs[at.i].a; }        // the tree has an end
+    EOp:op = s.exprs[at.i].op;
+    pass op == EOp.Int || op == EOp.Flt || op == EOp.AddrOf && (s.exprs[s.exprs[at.i].a.i].op == EOp.Str || s.exprs[s.exprs[at.i].a.i].op == EOp.Fun);
+};
+
+// Of two such things one is taken without a way around the other, unless somebody counts which way is gone.
+func:is_plain_choice = bool(Session->:s, Expr:x, int64:m) never fails {
+    if (s.opt.conditions || s.opt.gcov.len > 0i64 || s.copying >= 0i64) { pass false; }
+    ExprId:c = x.a;
+    while (s.exprs[c.i].op == EOp.LogNot) unbounded { c = s.exprs[c.i].a; }          // the tree has an end
+    if (s.exprs[c.i].op == EOp.LogAnd || s.exprs[c.i].op == EOp.LogOr) { pass false; }          // which has ways of its own
+    bool:fits = m == M_I8 || m == M_I16 || m == M_I32 || m == M_I64 || m == M_F32 || m == M_F64 || m == M_PTR && raw is_pointer(s, x.ty);
+    pass fits && raw is_at_hand(s, x.b) && raw is_at_hand(s, x.c);
+};
+
 func:chosen = int64(Session->:s, Expr:x) never fails {
     // For a struct it's the address that's chosen.
     int64:m = raw machine(s, x.ty);
     bool:none = raw is_void(s, x.ty);
+    if (raw is_plain_choice(s, x, m)) {
+        int64:c = raw truth_as(s, raw value(s, x.a), s.exprs[x.a.i].ty);
+        int64:one = raw value(s, x.b);
+        int64:other = raw value(s, x.c);
+        pass is (s.cir.ins[c].op != IOp.Const) : raw select_m(s, c, one, other) : (is (s.cir.ins[c].v != 0u128) : one : other);
+    }
     if (m == M_NONE) { m = M_PTR; }
     int64:slot = is (none) : 0i64 : raw scratch(s, m);
     int64:align = is (none) : 1i64 : raw even_m(m);
@@ -941,6 +969,11 @@ pub func:value = int64(Session->:s, ExprId:e) never fails {
             pass raw fit_bits(s, raw op2(s, IOp.Xor, m, v, raw const_m(s, m, ~0u128)), x.ty);
         },
         (EOp.LogNot) {
+            // `!!a` is whether it's true.
+            if (s.exprs[x.a.i].op == EOp.LogNot) {
+                ExprId:of = s.exprs[x.a.i].a;
+                pass raw as_int(s, raw truth_as(s, raw value(s, of), s.exprs[of.i].ty), M_I32);
+            }
             int64:v = raw truth_as(s, raw value(s, x.a), s.exprs[x.a.i].ty);
             pass raw as_int(s, raw op2(s, IOp.Xor, M_I1, v, raw number_m(s, M_I1, 1i64)), M_I32);
         },
