@@ -59,6 +59,7 @@ step "structs and calls with AVX-512, against GCC" tests/abi.py $(pick 50 1000) 
 step "bit-fields without a name in calls" tests/unnamed.py
 step "sums with complex numbers, against Clang" tests/complex.py $(pick 2000 40000)
 step "macros and #if, against Clang and GCC" tests/random_pp.py $(pick 100 1000)
+step "programs with a stack in pieces, against GCC" tests/pieces.py $(pick 30 400)
 step "assertions, against GCC" tests/assertions.py $(pick 200 3000)
 step "headers of its own and the system's, against Clang and GCC" tests/random_headers.py $(pick 200 3000)
 step "what the -W options and #pragma say of warnings, against GCC and Clang" tests/diagnostics.py $(pick 200 3000)

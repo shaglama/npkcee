@@ -11,7 +11,7 @@ fixed string:HARMLESS_F = " PIC PIE addrsig aggressive-loop-optimizations alloca
 fixed string:HARMLESS_M = " fxsr hle hard-float fancy-math-387 fpmath=sse accumulate-outgoing-args push-args tls-direct-seg-refs tls-dialect=* stringop-strategy=* inline-all-stringops inline-stringops-dynamically memcpy-strategy=* memset-strategy=* branch-cost=* large-data-threshold=* prefer-vector-width=* prefer-avx128 recip recip=* ieee-fp long-double-80 128bit-long-double 96bit-long-double glibc relax-all cld 8bit-idiv veclibabi=* align-double sse2avx implicit-float align-stringops apx-* avx256-split-unaligned-load avx256-split-unaligned-store call-ms2sysv-xlogues cet-switch direct-extern-access dispatch-scheduler evex512 force-drap fp-ret-in-387 fused-madd gather manual-endbr mitigate-rop mwait noreturn-no-callee-saved-registers partial-vector-fp-math pcommit relax-cmpxchg-loop scatter skip-rax-setup stv unroll-only-small-loops vect8-ret-in-mem incoming-stack-boundary=* indirect-branch-register abi=sysv rdpru tune-ctrl=* noexecstack movdir* mpx move-max=* store-max=* align-data=* align-loops=* align-jumps=* align-functions=* ";
 
 // What these ask for isn't there, so it's only fine to ask for the opposite, with `no-`.
-fixed string:ONLY_OFF_F = " gnu-tm profile sanitize split-stack nested-functions blocks leading-underscore pcc-struct-return stack-limit path-coverage harden-control-flow-redundancy hardcfr-* gimple syntax-only version help target-help search-include-path cilkplus vtv-* auto-profile profile-info-section profile-report plugin modulo ";
+fixed string:ONLY_OFF_F = " gnu-tm profile sanitize nested-functions blocks leading-underscore pcc-struct-return stack-limit path-coverage harden-control-flow-redundancy hardcfr-* gimple syntax-only version help target-help search-include-path cilkplus vtv-* auto-profile profile-info-section profile-report plugin modulo ";
 fixed string:ONLY_OFF_M = " sse5 soft-float general-regs-only rtd mpx iamcu ms-bitfields force-indirect-call record-return nop-mcount record-mcount stack-arg-probe indirect-branch-cs-prefix indirect-branch-register android default x32 needed ";
 
 // GCC takes these for C too, and says that they mean nothing there.
@@ -57,13 +57,13 @@ pub func:is_for_others = bool(string:a) never fails {
 
 // These change what a program means, so doing nothing about them would be wrong.
 pub func:is_beyond = bool(string:a) never fails {
-    string[29]:known = [
+    string[28]:known = [
         "-mfpmath=3", "-mfpmath=b", "-mfpmath=sse,", "-mfpmath=sse+",             // a long double's registers for all of it
         "-fnested-functions", "-mx32",
-        "-fprofile", "-fcoverage", "-fsplit-stack", "-fgnu-tm", "-fblocks", "-fleading-underscore", "-fcheck-pointer-bounds",
+        "-fprofile", "-fcoverage", "-fgnu-tm", "-fblocks", "-fleading-underscore", "-fcheck-pointer-bounds",
         "-fplugin", "-gbtf", "-gctf", "-fstack-limit", "-fwide-exec-charset", "-fgimple",
         "-mforce-indirect-call", "-mnop-mcount", "-mrecord-", "-minstrument-return", "-mfentry-", "-mstack-arg-probe",      // LLVM has no words for these
         "-mbionic", "-mandroid", "-mmusl", "-muclibc" ];
-    for (int64:i in 0i64...29i64) { if (raw starts(a, known[i])) { pass true; } }
+    for (int64:i in 0i64...28i64) { if (raw starts(a, known[i])) { pass true; } }
     pass false;
 };

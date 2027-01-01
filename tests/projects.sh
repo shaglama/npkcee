@@ -6,14 +6,28 @@
 #                                        quickjs janet wren tinycc tcl redis: half an hour
 #     tests/projects.sh large            mbedtls cpython git: an hour
 #
-# scripts/suites.sh fetches them, and with --more the others. Everything goes in build/projects.
+#     tests/projects.sh -m32 [NAME...]   the same, made for 32-bit processors; without a name, those that take a minute or two
+#
+# scripts/suites.sh fetches them, and with --more the others. Everything goes in build/projects, or build/projects32.
 # Mbed TLS makes some of its files with Python, and needs its jsonschema and jinja2.
 set -u
 cd "$(dirname "$0")/.."
 unset SSH_AUTH_SOCK             # git's tests have put their keys in the agent of whoever ran them
 N=$PWD/build/npkcee
 S=$PWD/build/suites
-bad=0
+HERE=$PWD/build/projects
+bits=64 bad=0
+if [ "${1-}" = -m32 ]; then     # npkcee under another name, which knows where the C library for 32 bits is
+    shift
+    bits=32 HERE=$PWD/build/projects32
+    why=$(PYTHONPATH=tests/tools python3 -c 'import low; print(low.missing())')
+    [ -z "$why" ] || { echo "nothing is tested: $why"; exit 0; }
+    mkdir -p "$HERE"
+    PYTHONPATH=tests/tools python3 -c 'import low, shlex, sys; print("#!/bin/sh\nexec " + shlex.join([sys.argv[1], *low.words()]) + " \"$@\"")' "$N" > "$HERE/npkcee" && chmod +x "$HERE/npkcee"
+    N=$HERE/npkcee
+    export LIBRARY_PATH=$HERE/lib
+    export LD_LIBRARY_PATH=${NPKCEE_ROOT32:+$NPKCEE_ROOT32/usr/lib32}${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+fi
 
 # compile FOLDER OPTIONS... -- FILE...: each to an object of the same name, four at a time.
 compile() {
@@ -49,7 +63,7 @@ copied() { cp -r $S/$name "$P/source"; }
 
 one() {         # NAME -O0 or -O2
     local name=$1 O=$2 bad=0
-    P=$PWD/build/projects/$name$O
+    P=$HERE/$name$O
     rm -rf "$P"                 # what an earlier npkcee made would pass for this one's
     mkdir -p "$P"
     # A compiler for others' makefiles: the last -O is the one that counts.
@@ -113,18 +127,23 @@ one() {         # NAME -O0 or -O2
         copied && make -C "$P/source" -j4 CC="$P/cc" HOSTCC="$P/cc" > "$P/log" 2>&1 &&
         passes "Janet $O" "Finished suite test/suite-vm.janet" make -C "$P/source" CC="$P/cc" HOSTCC="$P/cc" test ;;
     wren)
-        copied && make -C "$P/source/projects/make" -j4 CC="$P/cc" config=release_64bit > "$P/log" 2>&1 &&
+        copied && make -C "$P/source/projects/make" -j4 CC="$P/cc" config=release_${bits}bit > "$P/log" 2>&1 &&
         passes "Wren $O" "tests passed" sh -c 'cd "$1/source" && python3 util/test.py' - "$P" ;;
     tinycc)     # another C compiler. (Its tcctest.c has an asm that LLVM's assembler can't do.)
-        copied && (cd "$P/source" && ./configure --cc="$P/cc" && make -j4) > "$P/log" 2>&1 &&
+        local for32=()          # what TinyCC makes there calls with a stack that's aligned to 4, not 16
+        [ $bits = 64 ] || for32=(--cpu=i386 --extra-cflags=-mstackrealign "--crtprefix=${NPKCEE_ROOT32-}/usr/lib32" "--libpaths={B}:${NPKCEE_ROOT32-}/usr/lib32"
+            "--sysincludepaths={B}/include:${NPKCEE_ROOT32-}/usr/include:/usr/include/x86_64-linux-gnu:/usr/include" --elfinterp=/lib/ld-linux.so.2)
+        copied && (cd "$P/source" && ./configure --cc="$P/cc" "${for32[@]}" && make -j4) > "$P/log" 2>&1 &&
         passes "TinyCC $O" "arg_align_test... success" sh -c 'cd "$1/source/tests" && make tests2-dir && make pp-dir && make vla_test-run && make abitest' - "$P" ;;
     tcl)
         copied && (cd "$P/source/unix" && CC="$P/cc" ./configure && make -j4 tclsh tcltest) > "$P/log" 2>&1 &&
         passes "Tcl $O" "Failed.0\$" env LANG=C.UTF-8 LD_LIBRARY_PATH="$P/source/unix" TCL_LIBRARY="$P/source/library" \
             sh -c 'cd "$1/source/unix" && ./tcltest ../tests/all.tcl -singleproc 0 -tmpdir "$1" -file "string*.test expr*.test list*.test dict.test format.test scan.test reg*.test proc*.test uplevel.test var.test"' - "$P" ;;
     mbedtls)
+        local tests=26960
+        [ $bits = 64 ] || tests=26057
         copied && rm -rf "$P/source/framework" && cp -r $S/mbedtls-framework "$P/source/framework" && make -C "$P/source" -j4 CC="$P/cc" lib > "$P/log" 2>&1 &&
-        passes "Mbed TLS $O" "^PASSED (130 suites, 26960 tests run)" make -C "$P/source" -j4 CC="$P/cc" check ;;
+        passes "Mbed TLS $O" "^PASSED (130 suites, $tests tests run)" make -C "$P/source" -j4 CC="$P/cc" check ;;
     cpython)    # Python 3.12, and all of its tests but for those that go out to the network, and test_socket, which
                 # fails here with GCC's build too. LLVM's code at -O0 needs 14 KB for each call of Python's main loop,
                 # Clang's as well, so some tests of deep recursion need more than the usual 8 MB of stack.
@@ -134,7 +153,7 @@ one() {         # NAME -O0 or -O2
         copied && make -C "$P/source" -j4 CC="$P/cc" $NO all > "$P/log" 2>&1 &&
         passes "git $O" "^failed *0\$" sh -c 'cd "$1/t" && GIT_SKIP_TESTS=t7528.2 make -j4 $2 test; make aggregate-results' - "$P/source" "$NO" ;;
     redis)      # Its tests are run by the Tcl that npkcee made.
-        L=$PWD/build/projects/tcl$O/source
+        L=$HERE/tcl$O/source
         [ -x "$L/unix/tclsh" ] || { echo "redis $O: needs tcl $O, which goes first"; return 1; }
         # The first step writes down how it's built, and would clean what's made before it.
         copied && (cd "$P/source" && make -C src CC="$P/cc" MALLOC=libc persist-settings; cd "$P/source" && make -C deps -j4 CC="$P/cc" CFLAGS="-DHDR_DISABLE_AVX2" hiredis linenoise lua hdr_histogram fpconv xxhash tre croaring &&
@@ -147,17 +166,22 @@ one() {         # NAME -O0 or -O2
 
 FEW="qoi xxhash lz4 lua chibicc sqlite" LARGE="mbedtls cpython git"
 MORE="zlib zstd brotli cjson jansson expat pcre2 libpng libtommath quickjs janet wren tinycc tcl redis"
-case "$*" in "") set -- $FEW ;; more) set -- $MORE ;; large) set -- $LARGE ;; esac
+case "$bits$*" in 64) set -- $FEW ;; 32) set -- qoi xxhash lz4 lua zlib jansson ;; esac
+case "$*" in more) set -- $MORE ;; large) set -- $LARGE ;; esac
 for name; do
     [[ " $FEW $MORE $LARGE " = *" $name "* ]] || { echo "$name isn't one of the programs here"; bad=1; continue; }
     if [ $name = sqlite ]; then     # what both of its builds need
-        Q=$PWD/build/projects/sqlite-source
+        Q=$HERE/sqlite-source
         mkdir -p "$Q"
         if [ ! -f "$Q/shell.c" ]; then      # its one big file, which its own scripts put together
             (cd "$Q" && $S/sqlite/configure --disable-tcl && make sqlite3.c shell.c) > "$Q/log" 2>&1
         fi
         with="-DSQLITE_ENABLE_FTS5 -DSQLITE_ENABLE_RTREE -DSQLITE_ENABLE_MATH_FUNCTIONS -DSQLITE_ENABLE_DBSTAT_VTAB -DSQLITE_ENABLE_DESERIALIZE"
         [ -f "$Q/clang.txt" ] || { clang-20 -w -O1 $with "$Q/sqlite3.c" "$Q/shell.c" -lm -o "$Q/clang" && "$Q/clang" < tests/projects/sqlite.sql > "$Q/clang.txt"; }
+    fi
+    if [ $bits = 32 ] && [[ " git cpython " = *" $name "* ]] && [ ! -f "$HERE/lib/libz.a" ]; then     # they find zlib's headers, which are for both, and not the library
+        rm -rf "$HERE/zlib-source"; mkdir -p "$HERE/lib"
+        (cp -r $S/zlib "$HERE/zlib-source" && cd "$HERE/zlib-source" && CC="$N" CFLAGS="-O2 -fPIC" ./configure --static && make -j4 libz.a && cp libz.a "$HERE/lib") > "$HERE/log" 2>&1
     fi
     one $name -O0 & first=$!
     one $name -O2 || bad=1

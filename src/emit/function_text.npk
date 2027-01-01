@@ -386,7 +386,7 @@ func:intrinsic_text = string(Session->:s, Ins:x) never fails {
     string:a = is (x.a != 0i64) : raw typed(s, x.a) : "";
     string:f = is (raw is_float_m(x.ty)) : raw float_suffix(x.ty) : "";
     pick (x.which) {
-        (Intrin.VaStart) { pass `call void @llvm.va_start.p0(&{a})`; },
+        (Intrin.VaStart) { pass is (s.cir.apart) : `call void @llvm.va_copy.p0(&{a}, ptr %more)` : `call void @llvm.va_start.p0(&{a})`; },
         (Intrin.Named) { pass raw named_call(s, x); },
         (Intrin.CopyHere) { pass `call void @llvm.memcpy.inline.p0.p0.i64(&{a}, &{raw typed(s, x.b)}, i64 &{x.n}, i1 false)`; },
         (Intrin.FillHere) { pass `call void @llvm.memset.inline.p0.i64(&{a}, &{raw typed(s, x.b)}, i64 &{x.n}, i1 false)`; },
@@ -828,20 +828,34 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     int64:first = s.refs.count;
     s.cir.grows = raw grows(s);
     s.traces_here = s.opt.watched_once && !d.unwatched && !d.naked && !(raw is_left_out(s, d));
-    drop put_code(s, `&{raw return_words(s, d)}&{raw ext_name(s.cir.ret_ext)}&{raw pair_name(s.cir.ret, s.cir.ret2)} &{raw body_name(s, f.i)}(`);
+    string:back = raw return_words(s, d) + raw ext_name(s.cir.ret_ext) + raw pair_name(s.cir.ret, s.cir.ret2) + " ";
+    string:own = raw body_name(s, f.i);
+    string:given = "";
+    bool:variadic = (raw desc(s, d.ty)).proto == Proto.Variadic;
     bool:some = false;
-    bool:late = raw frame_last(s, (raw desc(s, d.ty)).proto == Proto.Variadic);
+    bool:late = raw frame_last(s, variadic);
     for (int64:turn in 0i64...(is (late) : 2i64 : 1i64)) {
         for (int64:i in 0i64...s.cir.params.count) {
             if (s.cir.params[i].chain && d.chained == 2i64 || late && s.cir.params[i].chain != (turn == 1i64)) { continue; }
-            drop put_code(s, `&{is (some) : ", " : ""}&{raw pass_text(s.cir.params[i])} %p&{i}`);
+            given = given + `&{is (some) : ", " : ""}&{raw pass_text(s.cir.params[i])} %p&{i}`;
             some = true;
         }
     }
-    if ((raw desc(s, d.ty)).proto == Proto.Variadic) { drop put_code(s, is (some) : ", ..." : "..."); }
-    drop put_code(s, ")");
-    if (d.inline_always && !d.naked) { drop put_code(s, " alwaysinline"); s.inlines = true; }
-    if ((d.inline_never || s.opt.never_inline || (d.hints & (HINT_ALONE | HINT_NO_OPT)) != 0i64) && !d.inline_always || d.naked) { drop put_code(s, " noinline"); }
+    bool:splits = s.opt.splits && !d.naked && (d.hints & HINT_ONE_STACK) == 0i64;
+    s.cir.apart = splits && variadic && d.clones.i == 0i64;
+    if (s.cir.apart) {
+        // LLVM can't have a stack grow in a function with "...". So this one has a small frame, and only calls another one that has all of the code.
+        string:comma = is (some) : ", " : "";
+        string:rest = (string_slice(own, 0i64, own.len - 1i64) ?| "") + `.rest"`;
+        string:goes_back = is (s.cir.ret == M_NONE) : "ret void" + "" : `ret &{raw pair_name(s.cir.ret, s.cir.ret2)} %r`;
+        drop put_code(s, `&{back}&{own}(&{given}&{comma}...) noinline &{raw group_of(s, d, false)}&{raw place_words(s, d)}&{raw key_words(s, d)}` + " {\n  %more = alloca [24 x i8], align 16\n  call void @llvm.va_start.p0(ptr %more)\n  ");
+        drop put_code(s, `&{is (s.cir.ret == M_NONE) : "" : "%r = "}call &{back}&{rest}(&{given}&{comma}ptr %more)` + "\n  " + goes_back + "\n}\n\ndefine internal ");
+        drop put_code(s, `&{back}&{rest}(&{given}&{comma}ptr %more)`);
+    }
+    else { drop put_code(s, `&{back}&{own}(&{given}&{is (!variadic) : "" : (is (some) : ", ..." : "...")})`); }
+    if (splits && (!variadic || s.cir.apart)) { drop put_code(s, ` "split-stack"`); }
+    if (d.inline_always && !d.naked && !s.cir.apart) { drop put_code(s, " alwaysinline"); s.inlines = true; }
+    if ((d.inline_never || s.cir.apart || s.opt.never_inline || (d.hints & (HINT_ALONE | HINT_NO_OPT)) != 0i64) && (!d.inline_always || s.cir.apart) || d.naked) { drop put_code(s, " noinline"); }
     if (d.naked) { drop put_code(s, " naked"); }
     if (!d.naked && d.is_inline && !d.inline_always && !d.inline_never) { drop put_code(s, " inlinehint"); }
     if (d.noreturn) { drop put_code(s, " noreturn"); }

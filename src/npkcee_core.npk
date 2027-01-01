@@ -326,7 +326,7 @@ func:harden = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     string:OTHERWISE = "the command says otherwise";
     if (!(raw says(argv, "stack-protector"))) { s.opt.protector = " sspstrong"; }
     if (!(raw says(argv, "stack-clash-protection"))) { s.opt.probes = true; }
-    if (!(raw says(argv, "cf-protection"))) { s.opt.guards_jumps = true; s.opt.guards_returns = true; }
+    if (!(raw says(argv, "cf-protection")) && !s.opt.splits) { s.opt.guards_jumps = true; s.opt.guards_returns = true; }
     if (!(raw says(argv, "trivial-auto-var-init"))) { s.opt.fills = 1i64; }
     if (!(raw s.opt.protector.eq(" sspstrong"))) { drop not_hardened(s, "-fstack-protector-strong", OTHERWISE); }
     if (!s.opt.guards_jumps || !s.opt.guards_returns) { drop not_hardened(s, "-fcf-protection=full", OTHERWISE); }
@@ -498,6 +498,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-fno-stack-protector")) { s.opt.protector = ""; s.opt.protects_asked = false; }
         else if (raw a.eq("-fstack-clash-protection")) { s.opt.probes = true; }
         else if (raw a.eq("-fno-stack-clash-protection")) { s.opt.probes = false; }
+        else if (raw a.eq("-fsplit-stack") || raw a.eq("-fno-split-stack")) { s.opt.splits = raw a.eq("-fsplit-stack"); }
         else if (raw a.eq("-fhardened") || raw a.eq("-fno-hardened")) { hardened = raw a.eq("-fhardened"); }
         else if (raw starts(a, "-fzero-call-used-regs=")) {
             string:t = raw part(a, 22i64, a.len);
@@ -708,6 +709,11 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     if (s.opt.bits == 32i64 && longer) { drop complain(s, "npkcee can't have a \"long double\" take 16 bytes with -m32, as -m128bit-long-double asks for"); }
     if (s.opt.bits == 32i64 && without_x87) { drop complain(s, "npkcee can't have floating-point numbers come back in whole registers, as -mno-fp-ret-in-387 asks for"); }
     if (s.opt.bits == 32i64 && ((checks.asked & ~checks.traps) != 0i64 || checks.watch.len > 0i64)) { drop complain(s, "with -m32 there's no -fsanitize= but with -fsanitize-trap=, which ends the program without a word"); }
+    // LLVM's linker has to change how a function begins that calls one of a library, and it can't do that for these.
+    if (s.opt.splits && s.opt.bits == 32i64) { drop complain(s, "with -m32 there's no -fsplit-stack"); }
+    if (s.opt.splits && s.opt.guards_jumps) { drop complain(s, "-fsplit-stack can't be together with -fcf-protection=branch"); }
+    // Code can't run in the pieces that a stack gets, so the address of a function inside another is one on the heap.
+    if (s.opt.splits && !(raw says(argv, "trampoline-impl="))) { s.opt.heap_ways = true; }
     s.opt.goes_on = checks.goes_on;
     s.opt.traps = checks.traps;
     s.opt.minimal = checks.minimal;

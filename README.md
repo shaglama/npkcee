@@ -100,6 +100,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | AVX-512 and what came after it | So does [each of 3,900 functions](tests/avx512.py) of its first five sets. The other 1,300 are for processors that the machine used doesn't have: they come to the same instructions as with Clang |
 | GCC's own names, and rare instructions | [1,183 names](tests/gnu_names.py) such as `__builtin_ia32_paddb128` give what GCC's give. The functions of AVX10.2, XOP, FMA4, Key Locker and others come to GCC's instructions, 968 of them. Of [GCC's 6,000 tests for x86](tests/gcc_x86.py) npkcee takes all but [195](tests/gcc_x86_known.txt) |
 | Functions inside others | 1,500 random programs with GNU's functions inside functions, up to four deep, that use each other's variables, call each other, are passed on as pointers and jump out to labels, give the same as with GCC |
+| A stack in pieces | With `-fsplit-stack` a thread begins with a small stack, and gets more where it needs it: [400 random programs](tests/pieces.py), hundreds of calls deep, count what GCC's do with a large one. With that option GCC's own crash in functions inside others, and some count wrong |
 | Vectors | 40,000 random statements give what Clang's do, and vectors go in and out of 8,000 random functions as Clang's and GCC's do |
 | `-fsanitize=` | In [146 cases](tests/checks.py), each compiled in two to four ways, the checks for addresses, threads, leaks, memory without a value and C's own rules say what Clang's or GCC's say, in the same words and on the same line. In 1,627 of GCC's torture tests they complain where GCC's and Clang's do, but for 2 |
 | `--coverage` | gcov gives [the same numbers](tests/coverage.py) as for GCC's programs, line for line, and with `-fcondition-coverage` for each condition of a decision (MC/DC). lcov and gcovr read it as well |
@@ -137,7 +138,7 @@ Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed
 
 - Anything but Linux on x86 processors.
 - What GPUs and other devices could do for OpenMP and OpenACC: it's done by the processor.
-- A few options of GCC, such as `-fsplit-stack` and `-fgnu-tm`. One that would change what a program does is refused, and not left out without a word.
+- A few options of GCC, such as `-fgnu-tm` and `-fstrub=`. One that would change what a program does is refused, and not left out without a word.
 
 It says so when a program needs one of these: it doesn't guess.
 

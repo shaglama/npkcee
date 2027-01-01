@@ -550,7 +550,7 @@ ABOUT_SELDOM = [(bounds, ["", "-malign-double", "-malign-double -mno-align-doubl
 
 # What npkcee refuses of all that GCC's own list has: it's for another machine, or would change what a program does.
 REFUSED = re.compile(r"""--(include-barrier|target-help|help)|-(J|fada-|fchecking|fcilkplus|fgimple
-    |fgnu-tm|fhardcfr|fharden-control|fhelp|fleading-underscore|fpath-coverage|fno-preprocessed|fprofile-info|fprofile-report|fsanitize-sections|fsearch-include-path|fsplit-stack
+    |fgnu-tm|fhardcfr|fharden-control|fhelp|fleading-underscore|fpath-coverage|fno-preprocessed|fprofile-info|fprofile-report|fsanitize-sections|fsearch-include-path
     |fstack-limit|fstrub|ftarget-help|fversion|fvtv|gbtf|gctf|gprune-btf|gcoff|iplugindir|mx32|mandroid|mbionic|mforce-indirect-call|mmusl|mnop-mcount|mrecord-|mneeded
     |mstack-arg-probe|muclibc|remap|dletters|fcall-saved|fcall-used|ffixed|fhandle-|fno-handle-|mdump-tune|msse5|fcheck-pointer-bounds|mintel-syntax|mno-intel-syntax|masm=intel|mabi=ms)""", re.X)
 
