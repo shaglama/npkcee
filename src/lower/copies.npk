@@ -157,10 +157,13 @@ pub func:calls_copy = NIL(Session->:s, int64:copy, Loc:loc) never fails {
 pub func:marker = int64(Session->:s, int64:n, Loc:loc) never fails {
     Decl:d = s.decls[n];
     if (d.not_called.i == 0i64 || d.body != 0i64) { pass n; }
+    // That one passes the call on if it's only a warning, and LLVM can't do that with `...` and a struct at once.
+    TypeDesc:its = raw desc(s, d.ty);
+    for (int64:i in 0i64...(is (d.disliked && its.proto == Proto.Variadic) : its.count : 0i64)) { if (raw is_record(s, s.params[its.first + i])) { pass n; } }
     Loc:place = raw in_program(s, loc);
     Said:how = is (d.disliked) : raw warning_at(s, place, raw names_of(TYP + 192i64)) : Said.Error;
     if (how == Said.Off) { pass n; }
-    string:all = raw message_text(s, is (how == Said.Error) : Severity.Error : Severity.Warning, place, TYP + 192i64, raw name_of(s, d.not_called) + "");
+    string:all = raw message_text(s, is (how == Said.Error) : Severity.Error : Severity.Warning, place, TYP + 192i64, raw name_of(s, d.not_called) + (is (d.disliked) : " [-Wattribute-warning]" : ""));
     s.markers += 1i64;
     d = raw one_more(s, n);
     d.disliked = how != Said.Error;

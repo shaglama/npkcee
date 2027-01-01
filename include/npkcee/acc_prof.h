@@ -1,7 +1,7 @@
 /* <acc_prof.h>: with OpenACC 2.6, chapter 5, a program can have functions of its own called when a directive begins and ends something. The names and types are
    those of the specification, and the values and functions are libgomp's. */
-#ifndef NPKCEE_ACC_PROF_H
-#define NPKCEE_ACC_PROF_H 1
+#ifndef __NPKCEE_ACC_PROF_H
+#define __NPKCEE_ACC_PROF_H 1
 
 #include <openacc.h>
 

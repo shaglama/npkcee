@@ -288,6 +288,7 @@ func:diagnostic = NIL(Session->:s, Loc:loc) never fails {
     if (!(raw is_warning(string_slice(name, 2i64, name.len) ?| ""))) { drop warn(s, loc, PP + 31i64, `nobody has a warning called "&{name}", so this does nothing`); }
     new.wish = raw wish_of(s, new.wish.what, string_slice(name, 2i64, name.len) ?| "");
     drop list_push(@s.changes, new);
+    if (raw name.eq("-Wformat=2") && new.wish.what != Said.Off) { new.wish.name = raw intern(s, "format-2"); drop list_push(@s.changes, new); }
     pass NIL;
 };
 

@@ -66,6 +66,7 @@ step "headers of its own and the system's, against Clang and GCC" tests/random_h
 step "what the -W options and #pragma say of warnings, against GCC and Clang" tests/diagnostics.py $(pick 200 3000)
 step "warnings, against GCC and Clang" tests/doubts.py $(pick 1000 20000)
 step "warnings that few ask for, against GCC" tests/seldom.py $(pick 300 6000)
+step "warnings in macros, beside a #pragma and for aliases, against GCC and Clang" tests/macros.py
 step "types in messages, against Clang" tests/type_texts.py $(pick 1000 10000)
 step "what GCC only compiles" tests/compiles.py $(pick 1/12 1/1)
 step "what came with which C, against GCC" tests/pedantic.py
@@ -77,6 +78,7 @@ step "long programs that programs write" tests/long.py $(pick 3000 20000)
 step "what atomic work promises, against Clang" tests/atomics.py
 step "what accesses to memory promise" tests/accesses.py 500
 step "pointers that move" tests/steps.py 200
+step "conditions that are settled without optimization, as GCC does" tests/conditions.py $(pick 60 1500)
 step "what asm asks for" tests/asm_words.py 500
 step "asm that runs, against GCC" tests/asm_runs.py $(pick 40 2000)
 step "which names a file has" tests/linkage.py 200
@@ -88,6 +90,7 @@ step "whole numbers of any width, against GCC" tests/wide.py $(pick 40 2000)
 step "decimal floating point, against GCC" tests/decimals.py $(pick 20 1000)
 step "OpenMP, and GCC's tests for it" tests/openmp.py $(pick --some "")
 step "OpenACC, and GCC's tests for it" tests/openacc.py $(pick --some "")
+step "lengths that have declarations in them" tests/declaring.py $(pick 200 3000)
 step "functions inside others, against GCC" tests/nested.py $(pick 40 1500)
 step "questions about the bits of numbers, against GCC" tests/bits.py $(pick 20 500)
 step "rounding in four ways, against Clang" tests/number_pairs.py $(pick 2 20) 1 rounds

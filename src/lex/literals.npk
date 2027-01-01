@@ -7,6 +7,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/session.npk".*;
 use "../source/charsets.npk".*;
 use "../source/diag.npk".*;
+use "../source/intern.npk".*;
 
 pub struct:IntText = {
     bool:fine;          // it's an integer, with a suffix that C knows
@@ -256,7 +257,10 @@ pub func:unit_at = Unit(Session->:s, int64:p, int64:width, Loc:loc) never fails 
             pass raw as_character(s, p + 2i64 + n, v, loc);
         },
         (*) {
-            drop warn(s, loc, LEX + 18i64, "C knows no escape like this one, so it stands for the character after the \\");
+            // These four are old habits, for the sake of some editors, and GNU C takes them.
+            if (c == 40u8 || c == 91u8 || c == 123u8 || c == 37u8) { drop tell_extension(s, loc, LEX + 18i64, `only GNU C takes "\\&{raw text_of(s, p + 1i64, 1i64)}" for the character after the \\`); }
+            else if (c > 32u8 && c < 127u8) { drop warn(s, loc, LEX + 18i64, `C knows no "\\&{raw text_of(s, p + 1i64, 1i64)}", so it stands for the character after the \\`); }
+            else { drop warn(s, loc, LEX + 18i64, "C knows no escape like this one, so it stands for the character after the \\"); }
             pass raw utf8_at(s, p + 1i64);
         }
     }

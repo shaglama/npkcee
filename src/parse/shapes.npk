@@ -78,7 +78,8 @@ pub func:doubt_indent = NIL(Session->:s, string:word, Loc:guard, Token:body) nev
     }
     if (from.v == to.v || middle.v == to.v || (raw loc_file(from)).i != (raw loc_file(to)).i || (raw loc_file(middle)).i != (raw loc_file(to)).i) { pass NIL; }
     bool:nothing = body.kind == Tok.Semi;
-    if (next.kind == Tok.Semi) { pass NIL; }
+    // A macro that ends with two loops, one in the other: what's given to them stands right for the second.
+    if (next.kind == Tok.Semi || raw is_expansion(guard) && raw is_expansion(body.loc)) { pass NIL; }
     if (!(raw is_asked(s, guard, MISLED))) { pass NIL; }
     Seen:g = raw seen_at(s, from);
     Seen:b = raw seen_at(s, middle);
@@ -172,16 +173,26 @@ pub func:doubt_switch = NIL(Session->:s, StmtId:id, QT:written) never fails {
     pass NIL;
 };
 
-// The first statement of a chain that does something, also when it's in a block.
+// The first statement of a chain that does something, as GCC has it: it can be in a block, in `({ })` or in `do { } while`. Or it's a label, or a loop
+// that begins with its condition: GCC jumps there by itself.
 func:first_of = StmtId(Session->:s, StmtId:chain) never fails {
     StmtId:i = chain;
     while (i.i != 0i64) unbounded {             // the chain ends
         Stmt:x = s.stmts[i.i];
-        if (x.op == SOp.Block) {
-            StmtId:inner = raw first_of(s, x.s1);
-            if (inner.i != 0i64) { pass inner; }
+        StmtId:inner = NO_STMT;
+        if (x.op == SOp.Block || x.op == SOp.DoWhile || x.op == SOp.For) { inner = raw first_of(s, x.s1); }
+        else if (x.op == SOp.Expr) {
+            ExprId:e = x.a;
+            while (s.exprs[e.i].op == EOp.Cast) unbounded { e = s.exprs[e.i].a; }           // the tree ends
+            if (s.exprs[e.i].op == EOp.StmtExpr) {
+                inner = raw first_of(s, StmtId{ i: s.exprs[e.i].n });
+                e = s.exprs[e.i].a;
+            }
+            if (inner.i == 0i64 && e.i != 0i64 && !(raw is_quiet(s, e))) { pass i; }
         }
         else if (x.op != SOp.Empty && !(x.op == SOp.Local && x.item == 0i64)) { pass i; }
+        if (inner.i != 0i64) { pass inner; }
+        if (x.op == SOp.For || x.op == SOp.DoWhile && !(raw is_int(s, x.a))) { pass i; }
         i = x.next;
     }
     pass NO_STMT;
@@ -192,8 +203,7 @@ func:first_step = NIL(Session->:s, Stmt:st) never fails {
     if (s.stmts[st.s1.i].op != SOp.Block) { pass NIL; }
     StmtId:i = raw first_of(s, s.stmts[st.s1.i].s1);
     Stmt:x = s.stmts[i.i];
-    if (i.i == 0i64 || x.op == SOp.Labeled || x.op == SOp.VlaSize) { pass NIL; }
-    if (x.op == SOp.Block || x.op == SOp.If || x.op == SOp.While || x.op == SOp.DoWhile || x.op == SOp.For || x.op == SOp.Switch) { pass NIL; }                // there can be a case inside
+    if (i.i == 0i64 || x.op == SOp.Labeled || x.op == SOp.VlaSize || x.op == SOp.Break || x.op == SOp.While || x.op == SOp.DoWhile || x.op == SOp.For) { pass NIL; }
     pass raw warn_as(s, x.loc, " switch-unreachable ", TYP + 242i64, "this comes before the first case, so it's never done");
 };
 

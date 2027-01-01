@@ -4,6 +4,7 @@ mod:asm_checks;
 
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
@@ -56,6 +57,13 @@ pub func:is_register = bool(string:name) never fails {
     string[17]:words = [ "cc", "memory", "redzone", "flags", "fpsr", "fpcr", "dirflag", "frame", "argp", "st", "st(0)", "st(1)", "st(2)", "st(3)", "st(4)", "st(5)", "st(6)" ];
     for (int64:i in 0i64...17i64) { if (raw name.eq(words[i])) { pass true; } }
     pass raw name.eq("st(7)");
+};
+
+// Can a variable of this type be what's in this register, wherever it's read? See left_in in src/lower/asm.npk.
+pub func:can_be_read = bool(Session->:s, string:name, QT:ty) never fails {
+    if (!(raw is_scalar(s, ty)) && !(raw is_vector(s, ty))) { pass false; }
+    if (raw family(name) >= 0i64 || raw is_numbered(name, "r", 16i64, true)) { pass raw is_pointer(s, ty) || raw is_integer(s, ty) && raw number_kind(s, ty) != TKind.Bool && raw number_kind(s, ty) != TKind.BitInt && raw size_of(s, ty) <= s.opt.bits / 8i64; }
+    pass raw is_numbered(name, "xmm", 16i64, false) && (raw is_float(s, ty) || raw is_vector(s, ty)) && (raw size_of(s, ty) == 4i64 || raw size_of(s, ty) == 8i64 || raw is_vector(s, ty) && raw size_of(s, ty) == 16i64);
 };
 
 // The one register that this constraint leaves for the operand, or -1.

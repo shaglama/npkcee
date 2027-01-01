@@ -432,7 +432,7 @@ func:pointers_compared = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc
         b = raw cast_to(s, b, p);
     }
     else if (pa && raw is_null(s, b) || pb && raw is_null(s, a)) {
-        if (op != EOp.Eq && op != EOp.Ne && raw is_asked(s, loc, " pedantic extra ")) { drop warn_as(s, loc, " pedantic extra ", TYP + 359i64, "no pointer is less than a null pointer, or more: C only says whether they're the same"); }
+        if (op != EOp.Eq && op != EOp.Ne && raw is_asked(s, loc, " pedantic extra ")) { drop warn_as(s, loc, is (raw is_asked(s, loc, " pedantic ")) : " pedantic " : " extra ", TYP + 359i64, "no pointer is less than a null pointer, or more: C only says whether they're the same"); }
         drop doubt_zero(s, is (pa) : b : a);
         if (pa) { b = raw cast_to(s, b, p); } else { a = raw cast_to(s, a, q); }
     }

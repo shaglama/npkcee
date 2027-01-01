@@ -124,6 +124,36 @@ pub func:mapped = string(List<PathMap>->:maps, string:path) never fails {
 
 // --- from a place to a line -------------------------------------------------------------------
 
+// The expansion that this is part of, or 0: one that wrote it, or one that it's given to. Where a macro asks, or does sums, it's for other uses too, and
+// GCC and Clang are quiet about many things then.
+pub func:in_macro = int64(Session->:s, Loc:loc) never fails {
+    if (raw is_expansion(loc)) { pass raw loc_exp(loc); }
+    int64:i = s.exps.count;
+    int64:left = 2000i64;
+    while (i > 1i64 && left > 0i64) decreases i {
+        i -= 1i64;
+        left -= 1i64;
+        Loc:stop = s.exps[i].stop;
+        if (stop.v == 0i64 || (raw loc_file(stop)).i != (raw loc_file(loc)).i) { continue; }
+        if (raw loc_offset(stop) < raw loc_offset(loc)) { pass 0i64; }
+        if (raw loc_offset(raw in_file(s, s.exps[i].loc)) <= raw loc_offset(loc)) { pass i; }
+    }
+    pass 0i64;
+};
+
+// Is this what one of the system's macros asks about, as in `assert(p != NULL)`, or a macro that uses one?
+pub func:asked_by_system = bool(Session->:s, Loc:loc) never fails {
+    int64:first = raw in_macro(s, loc);
+    if (first == 0i64) { pass false; }
+    Loc:at = raw in_file(s, s.exps[first].loc);
+    for (int64:i in first...s.exps.count) {
+        if ((raw in_file(s, s.exps[i].loc)).v != at.v) { continue; }
+        Macro:m = s.macros[s.exps[i].which.i];
+        if (m.is_function && m.loc.v > 0i64 && (raw place_of(s, m.loc)).system) { pass true; }
+    }
+    pass false;
+};
+
 // Where the outermost macro was used that put this here.
 pub func:in_file = Loc(Session->:s, Loc:loc) never fails {
     Loc:l = loc;

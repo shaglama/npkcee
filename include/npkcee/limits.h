@@ -3,7 +3,7 @@
    compiler's, so it's told that this is one. */
 #ifndef __NPKCEE_LIMITS_H
 #define __NPKCEE_LIMITS_H
-#if __STDC_HOSTED__ && !defined _LIBC_LIMITS_H_ && __has_include_next(<limits.h>)
+#if !defined _LIBC_LIMITS_H_ && __has_include_next(<limits.h>)
 #ifndef _GCC_LIMITS_H_
 #define _GCC_LIMITS_H_
 #endif
@@ -24,9 +24,11 @@
 #undef LONG_MIN
 #undef LONG_MAX
 #undef ULONG_MAX
+#if __STDC_VERSION__ >= 199901L
 #undef LLONG_MIN
 #undef LLONG_MAX
 #undef ULLONG_MAX
+#endif
 #define CHAR_BIT __CHAR_BIT__
 #define SCHAR_MAX __SCHAR_MAX__
 #define SCHAR_MIN (-SCHAR_MAX - 1)
@@ -47,16 +49,21 @@
 #define LONG_MAX __LONG_MAX__
 #define LONG_MIN (-LONG_MAX - 1L)
 #define ULONG_MAX (LONG_MAX * 2UL + 1UL)
+#if __STDC_VERSION__ >= 199901L
 #define LLONG_MAX __LONG_LONG_MAX__
 #define LLONG_MIN (-LLONG_MAX - 1LL)
 #define ULLONG_MAX (LLONG_MAX * 2ULL + 1ULL)
+#endif
 #ifndef MB_LEN_MAX
 #define MB_LEN_MAX 16
 #endif
-#ifdef __USE_GNU
-#define LONG_LONG_MAX LLONG_MAX
-#define LONG_LONG_MIN LLONG_MIN
-#define ULONG_LONG_MAX ULLONG_MAX
+#if defined __GNU_LIBRARY__ ? defined __USE_GNU : !defined __STRICT_ANSI__
+#undef LONG_LONG_MIN
+#undef LONG_LONG_MAX
+#undef ULONG_LONG_MAX
+#define LONG_LONG_MAX __LONG_LONG_MAX__
+#define LONG_LONG_MIN (-LONG_LONG_MAX - 1LL)
+#define ULONG_LONG_MAX (LONG_LONG_MAX * 2ULL + 1ULL)
 #endif
 #if __STDC_VERSION__ >= 202311L
 #define __STDC_VERSION_LIMITS_H__ 202311L

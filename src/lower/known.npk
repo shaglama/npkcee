@@ -1,0 +1,523 @@
+// What a condition comes to, where nothing but its own steps says so: `x + 1 == x`, `(x & 1) > 1`, `&p->a[1] == &p->a[2]`. GCC knows that without
+// optimisation too, and programs count on it: what's left out then can be a call of a function that's nowhere, or that has the attribute error("…").
+// With optimisation LLVM does this, and much more.
+
+mod:known;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_tokens.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/convert.npk".Truth;
+use "../sema/types.npk".*;
+
+fixed int64:DEEP = 7i64;            // so many steps are looked through, one in another
+fixed int64:NEAR = 200i64;          // and so many lie between two that are compared
+
+// A whole number of up to 64 bits. It's from `lo` to `hi`, or what has the same bits as one of those.
+#[derive(Copy)]
+struct:Range = {
+    int128:lo;
+    int128:hi;
+    uint128:zeros;      // the bits that are 0 in it
+    uint128:ones;       // and that are 1
+};
+
+func:mask_of = uint128(int64:n) pure never fails { pass (1u128 << (n =>! uint128)) - 1u128; };
+func:power = int128(int64:n) pure never fails { pass (1u128 << (n =>! uint128)) =>! int128; };
+
+func:any_number = Range(int64:n) pure never fails {
+    if (n == 1i64) { pass Range{ lo: 0i128, hi: 1i128, zeros: 0u128, ones: 0u128 }; }
+    pass Range{ lo: 0i128 - raw power(n - 1i64), hi: raw power(n - 1i64) - 1i128, zeros: 0u128, ones: 0u128 };
+};
+
+// The same between 0 and the largest that `n` bits have, or between the least and the largest with a sign. Any that are there if it can't be said.
+func:without_sign = Range(Range:r, int64:n) pure never fails {
+    Range:u = r;
+    int128:all = raw power(n);
+    if (u.hi < 0i128) { u.lo = u.lo + all; u.hi = u.hi + all; }
+    else if (u.lo >= all) { u.lo = u.lo - all; u.hi = u.hi - all; }
+    if (u.lo < 0i128 || u.hi >= all) { u.lo = 0i128; u.hi = all - 1i128; }
+    pass u;
+};
+
+func:with_sign = Range(Range:r, int64:n) pure never fails {
+    Range:u = r;
+    int128:all = raw power(n);
+    int128:half = raw power(n - 1i64);
+    if (u.hi < 0i128 - half) { u.lo = u.lo + all; u.hi = u.hi + all; }
+    else if (u.lo >= half) { u.lo = u.lo - all; u.hi = u.hi - all; }
+    if (u.lo < 0i128 - half || u.hi >= half) { u.lo = 0i128 - half; u.hi = half - 1i128; }
+    pass u;
+};
+
+// What the bits say of the numbers, and the other way round.
+func:settled_range = Range(Range:given, int64:n) pure never fails {
+    Range:r = given;
+    uint128:mask = raw mask_of(n);
+    r.zeros = r.zeros & mask;
+    r.ones = r.ones & mask;
+    if (r.lo > r.hi || r.hi - r.lo >= raw power(n)) { Range:wide = raw any_number(n); r.lo = wide.lo; r.hi = wide.hi; }
+    int128:least = r.ones =>! int128;
+    int128:most = (mask & ~r.zeros) =>! int128;
+    if (most - least < r.hi - r.lo) { r.lo = least; r.hi = most; }
+    Range:u = raw without_sign(r, n);
+    if (u.lo == u.hi) { r.ones = u.lo =>! uint128; r.zeros = mask & ~r.ones; pass r; }
+    int64:top = n;
+    while (top > 0i64 && u.hi < raw power(top - 1i64)) decreases top { top -= 1i64; }
+    r.zeros = r.zeros | mask & ~(raw mask_of(top));
+    pass r;
+};
+
+func:exactly = Range(int128:v, int64:n) pure never fails { pass raw settled_range(Range{ lo: v, hi: v, zeros: 0u128, ones: 0u128 }, n); };
+func:is_exactly = bool(Range:r, int128:v) pure never fails { pass r.lo == r.hi && r.lo == v; };
+func:is_one_number = bool(Range:r) pure never fails { pass r.lo == r.hi; };
+
+// So many of the last bits are 0.
+func:even_bits = int64(Range:r, int64:n) pure never fails {
+    int64:i = 0i64;
+    while (i < n && ((r.zeros >> (i =>! uint128)) & 1u128) != 0u128) decreases n - i { i += 1i64; }
+    pass i;
+};
+
+func:is_narrow = bool(int64:m) pure never fails { pass m > 0i64 && m <= 64i64; };      // those of more than 128 bits are negative
+
+// --- the same again ------------------------------------------------------------------------------------------------
+
+// Nothing between these two steps puts anything in memory.
+func:nothing_between = bool(Session->:s, int64:a, int64:b) never fails {
+    int64:from = is (a < b) : a : b;
+    int64:to = is (a < b) : b : a;
+    if (to - from > NEAR) { pass false; }
+    for (int64:i in from + 1i64...to) {
+        pick (s.cir.ins[i].op) {
+            (IOp.Const, IOp.BigConst, IOp.Null, IOp.Global, IOp.StrAddr, IOp.SlotAddr, IOp.Param, IOp.LabelAddr, IOp.Load, IOp.Add, IOp.Sub, IOp.Mul, IOp.SDiv, IOp.UDiv, IOp.SRem,
+             IOp.URem, IOp.And, IOp.Or, IOp.Xor, IOp.Shl, IOp.LShr, IOp.AShr, IOp.FAdd, IOp.FSub, IOp.FMul, IOp.FDiv, IOp.FNeg, IOp.ICmp, IOp.FCmp, IOp.Trunc, IOp.ZExt, IOp.SExt,
+             IOp.FTrunc, IOp.FExt, IOp.SToF, IOp.UToF, IOp.FToS, IOp.FToU, IOp.PToI, IOp.IToP, IOp.Bits, IOp.Offset, IOp.Index, IOp.Choose, IOp.Extract, IOp.Br, IOp.CondBr, IOp.Switch) { },
+            (*) { pass false; }
+        }
+    }
+    pass true;
+};
+
+// The step that makes the value of `v`, without those that change nothing: `x + 0`, `x * 1`, `-(-x)`, `~~x`.
+func:unwound = int64(Session->:s, int64:given, int64:deep) never fails {
+    int64:v = given;
+    for (int64:turn in 0i64...DEEP) {
+        Ins:x = s.cir.ins[v];
+        if (!(raw is_narrow(x.ty)) && x.ty != M_PTR) { pass v; }
+        int64:next = v;
+        Ins:a = s.cir.ins[x.a];
+        Ins:b = s.cir.ins[x.b];
+        pick (x.op) {
+            (IOp.Add) {
+                if (b.op == IOp.Const && b.v == 0u128) { next = x.a; }
+                else if (a.op == IOp.Const && a.v == 0u128) { next = x.b; }
+            },
+            (IOp.Sub) {
+                if (b.op == IOp.Const && b.v == 0u128) { next = x.a; }
+                else if (a.op == IOp.Const && a.v == 0u128 && b.op == IOp.Sub && s.cir.ins[b.a].op == IOp.Const && s.cir.ins[b.a].v == 0u128) { next = b.b; }
+            },
+            (IOp.Or, IOp.Shl, IOp.LShr, IOp.AShr) { if (b.op == IOp.Const && b.v == 0u128) { next = x.a; } },
+            (IOp.Xor) {
+                if (b.op == IOp.Const && b.v == 0u128) { next = x.a; }
+                else if (b.op == IOp.Const && a.op == IOp.Xor && s.cir.ins[a.b].op == IOp.Const && s.cir.ins[a.b].v == b.v) { next = a.a; }
+            },
+            (IOp.Mul, IOp.SDiv, IOp.UDiv) { if (b.op == IOp.Const && b.v == 1u128) { next = x.a; } else if (x.op == IOp.Mul && a.op == IOp.Const && a.v == 1u128) { next = x.b; } },
+            (IOp.And) {
+                if (b.op == IOp.Const && deep > 0i64) {
+                    Range:r = raw range_of(s, x.a, deep - 1i64);
+                    if (((r.zeros | b.v) & raw mask_of(x.ty)) == raw mask_of(x.ty)) { next = x.a; }
+                }
+            },
+            (IOp.Trunc) { if ((a.op == IOp.ZExt || a.op == IOp.SExt) && s.cir.ins[a.a].ty == x.ty) { next = a.a; } },
+            (IOp.PToI) { if (a.op == IOp.IToP && s.cir.ins[a.a].ty == x.ty) { next = a.a; } },
+            (IOp.IToP) { if (a.op == IOp.PToI && a.ty == s.opt.bits) { next = a.a; } },
+            (IOp.Choose) { if (deep > 0i64 && raw same_value(s, x.b, x.c, deep - 1i64)) { next = x.b; } },
+            (IOp.Intrinsic) { if (x.which == Intrin.Expect) { next = x.a; } },
+            (*) { }
+        }
+        if (next == v) { pass v; }
+        v = next;
+    }
+    pass v;
+};
+
+// Do these two steps make the same value?
+func:same_value = bool(Session->:s, int64:one, int64:other, int64:deep) never fails {
+    if (one == other) { pass true; }
+    if (deep <= 0i64) { pass false; }
+    int64:p = raw unwound(s, one, deep - 1i64);
+    int64:q = raw unwound(s, other, deep - 1i64);
+    if (p == q) { pass true; }
+    Ins:x = s.cir.ins[p];
+    Ins:y = s.cir.ins[q];
+    if (x.ty != y.ty) { pass false; }
+    if (x.op == IOp.ICmp && y.op == IOp.ICmp) { pass raw related(s, p, q, deep - 1i64) == Truth.Yes; }
+    if (x.op != y.op) { pass false; }
+    pick (x.op) {
+        (IOp.Const) { pass x.v == y.v; },
+        (IOp.Null) { pass true; },
+        (IOp.Global, IOp.StrAddr, IOp.SlotAddr, IOp.Param, IOp.LabelAddr) { pass x.n == y.n; },
+        (IOp.Load) { pass !x.is_volatile && !y.is_volatile && x.order == Order.None && y.order == Order.None && raw same_value(s, x.a, y.a, deep - 1i64) && raw nothing_between(s, p, q); },
+        (IOp.Trunc, IOp.ZExt, IOp.SExt, IOp.PToI, IOp.IToP) { pass s.cir.ins[x.a].ty == s.cir.ins[y.a].ty && raw same_value(s, x.a, y.a, deep - 1i64); },
+        (IOp.Add, IOp.Mul, IOp.And, IOp.Or, IOp.Xor) {
+            if (!(raw is_narrow(x.ty))) { pass false; }
+            pass raw same_value(s, x.a, y.a, deep - 1i64) && raw same_value(s, x.b, y.b, deep - 1i64) || raw same_value(s, x.a, y.b, deep - 1i64) && raw same_value(s, x.b, y.a, deep - 1i64);
+        },
+        (IOp.Sub, IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.Shl, IOp.LShr, IOp.AShr) {
+            pass raw is_narrow(x.ty) && raw same_value(s, x.a, y.a, deep - 1i64) && raw same_value(s, x.b, y.b, deep - 1i64);
+        },
+        (IOp.Offset) { pass x.n == y.n && raw same_value(s, x.a, y.a, deep - 1i64); },
+        (IOp.Index) { pass x.n == y.n && raw same_value(s, x.a, y.a, deep - 1i64) && raw same_value(s, x.b, y.b, deep - 1i64); },
+        (*) { pass false; }
+    }
+};
+
+// Is one of them the other with all its bits turned round?
+func:opposite = bool(Session->:s, int64:one, int64:other, int64:deep) never fails {
+    Ins:x = s.cir.ins[raw unwound(s, one, deep)];
+    Ins:y = s.cir.ins[raw unwound(s, other, deep)];
+    if (!(raw is_narrow(x.ty)) || x.ty != y.ty) { pass false; }
+    uint128:mask = raw mask_of(x.ty);
+    if (x.op == IOp.Xor && s.cir.ins[x.b].op == IOp.Const && (s.cir.ins[x.b].v & mask) == mask && raw same_value(s, x.a, other, deep)) { pass true; }
+    pass y.op == IOp.Xor && s.cir.ins[y.b].op == IOp.Const && (s.cir.ins[y.b].v & mask) == mask && raw same_value(s, y.a, one, deep);
+};
+
+// --- conditions beside each other --------------------------------------------------------------------------------
+
+#[derive(Copy)]
+struct:Cond = { int64:at; bool:turned; };       // what the step `at` says, or the opposite
+
+// Where the value `v` is 0 or 1 by a condition, which one that is, or `at` 0.
+func:condition = Cond(Session->:s, int64:given) never fails {
+    Cond:c = Cond{ at: given, turned: false };
+    for (int64:turn in 0i64...DEEP) {
+        Ins:x = s.cir.ins[c.at];
+        if (x.op == IOp.ZExt && s.cir.ins[x.a].ty == M_I1) { c.at = x.a; continue; }
+        if (x.op == IOp.Xor && x.ty == M_I1 && s.cir.ins[x.b].op == IOp.Const && (s.cir.ins[x.b].v & 1u128) == 1u128) { c.at = x.a; c.turned = !c.turned; continue; }
+        if (x.op == IOp.ICmp && (x.test == Test.Ne || x.test == Test.Eq) && s.cir.ins[x.b].op == IOp.Const && s.cir.ins[x.b].v <= 1u128
+            && (s.cir.ins[x.a].op == IOp.ZExt && s.cir.ins[s.cir.ins[x.a].a].ty == M_I1 || s.cir.ins[x.a].ty == M_I1)) {
+            c.turned = c.turned != ((x.test == Test.Eq) == (s.cir.ins[x.b].v == 0u128));
+            c.at = x.a;
+            continue;
+        }
+        break;
+    }
+    if (s.cir.ins[c.at].ty != M_I1) { c.at = 0i64; }
+    pass c;
+};
+
+func:turned_test = Test(Test:t) pure never fails {
+    pick (t) {
+        (Test.Eq) { pass Test.Ne; }, (Test.Ne) { pass Test.Eq; },
+        (Test.Slt) { pass Test.Sge; }, (Test.Sge) { pass Test.Slt; }, (Test.Sgt) { pass Test.Sle; }, (Test.Sle) { pass Test.Sgt; },
+        (Test.Ult) { pass Test.Uge; }, (Test.Uge) { pass Test.Ult; }, (Test.Ugt) { pass Test.Ule; }, (Test.Ule) { pass Test.Ugt; },
+        (*) { pass Test.None; }
+    }
+};
+
+// The same test with its two sides swapped.
+func:swapped_test = Test(Test:t) pure never fails {
+    pick (t) {
+        (Test.Slt) { pass Test.Sgt; }, (Test.Sgt) { pass Test.Slt; }, (Test.Sle) { pass Test.Sge; }, (Test.Sge) { pass Test.Sle; },
+        (Test.Ult) { pass Test.Ugt; }, (Test.Ugt) { pass Test.Ult; }, (Test.Ule) { pass Test.Uge; }, (Test.Uge) { pass Test.Ule; },
+        (*) { pass t; }
+    }
+};
+
+// Of two conditions: do they always say the same, or always the opposite?
+func:related = Truth(Session->:s, int64:one, int64:other, int64:deep) never fails {
+    Cond:a = raw condition(s, one);
+    Cond:b = raw condition(s, other);
+    if (a.at == 0i64 || b.at == 0i64) { pass Truth.Unknown; }
+    bool:turned = a.turned != b.turned;
+    if (a.at == b.at) { pass is (turned) : Truth.No : Truth.Yes; }
+    Ins:x = s.cir.ins[a.at];
+    Ins:y = s.cir.ins[b.at];
+    if (deep <= 0i64 || x.op != IOp.ICmp || y.op != IOp.ICmp) { pass Truth.Unknown; }
+    Test:t = y.test;
+    if (raw same_value(s, x.a, y.a, deep - 1i64) && raw same_value(s, x.b, y.b, deep - 1i64)) { }
+    else if (raw same_value(s, x.a, y.b, deep - 1i64) && raw same_value(s, x.b, y.a, deep - 1i64)) { t = raw swapped_test(t); }
+    else { pass Truth.Unknown; }
+    if (x.test == t) { pass is (turned) : Truth.No : Truth.Yes; }
+    if (x.test == raw turned_test(t)) { pass is (turned) : Truth.Yes : Truth.No; }
+    pass Truth.Unknown;
+};
+
+// --- numbers -------------------------------------------------------------------------------------------------------
+
+func:range_of = Range(Session->:s, int64:v, int64:deep) never fails {
+    Ins:x = s.cir.ins[v];
+    int64:n = x.ty;
+    if (!(raw is_narrow(n))) { pass raw any_number(64i64); }
+    Range:wide = raw any_number(n);
+    if (x.op == IOp.Const) { pass raw exactly((x.v & raw mask_of(n)) =>! int128, n); }
+    if (deep <= 0i64) { pass wide; }
+    int64:d = deep - 1i64;
+    pick (x.op) {
+        (IOp.ICmp) {
+            Truth:t = raw outcome(s, v, d);
+            pass is (t == Truth.Unknown) : wide : raw exactly(is (t == Truth.Yes) : 1i128 : 0i128, n);
+        },
+        (IOp.Load) {
+            // One that's true or false.
+            Ins:at = s.cir.ins[x.a];
+            if (at.op == IOp.SlotAddr && s.cir.slots[at.n].decl != 0i64 && raw number_kind(s, s.decls[s.cir.slots[at.n].decl].ty) == TKind.Bool) { wide.lo = 0i128; wide.hi = 1i128; pass raw settled_range(wide, n); }
+            pass wide;
+        },
+        (IOp.ZExt) {
+            int64:m = raw type_of_step(s, x.a);
+            if (!(raw is_narrow(m))) { pass wide; }
+            Range:a = raw without_sign(raw range_of(s, x.a, d), m);
+            a.zeros = a.zeros | raw mask_of(n) & ~(raw mask_of(m));
+            pass raw settled_range(a, n);
+        },
+        (IOp.SExt) {
+            int64:m = raw type_of_step(s, x.a);
+            if (!(raw is_narrow(m)) || m == 1i64) { pass wide; }
+            Range:a = raw with_sign(raw range_of(s, x.a, d), m);
+            uint128:top = raw mask_of(n) & ~(raw mask_of(m - 1i64));
+            if (((a.zeros >> ((m - 1i64) =>! uint128)) & 1u128) != 0u128) { a.zeros = a.zeros | top; } else { a.zeros = a.zeros & ~top; }
+            if (((a.ones >> ((m - 1i64) =>! uint128)) & 1u128) != 0u128) { a.ones = a.ones | top; } else { a.ones = a.ones & ~top; }
+            pass raw settled_range(a, n);
+        },
+        (IOp.Trunc) {
+            if (!(raw is_narrow(raw type_of_step(s, x.a)))) { pass wide; }
+            pass raw settled_range(raw range_of(s, x.a, d), n);
+        },
+        (IOp.Choose) {
+            Truth:which = raw settled(s, x.a, d);
+            if (which != Truth.Unknown) { pass raw range_of(s, is (which == Truth.Yes) : x.b : x.c, d); }
+            Range:a = raw range_of(s, x.b, d);
+            Range:b = raw range_of(s, x.c, d);
+            pass raw settled_range(Range{ lo: is (a.lo < b.lo) : a.lo : b.lo, hi: is (a.hi > b.hi) : a.hi : b.hi, zeros: a.zeros & b.zeros, ones: a.ones & b.ones }, n);
+        },
+        (IOp.And, IOp.Or, IOp.Xor) {
+            if (raw opposite(s, x.a, x.b, d)) { pass raw exactly(is (x.op == IOp.And) : 0i128 : -1i128, n); }
+            if (raw same_value(s, x.a, x.b, d)) { pass is (x.op == IOp.Xor) : raw exactly(0i128, n) : raw range_of(s, x.a, d); }
+            Range:a = raw range_of(s, x.a, d);
+            Range:b = raw range_of(s, x.b, d);
+            if (x.op == IOp.And) { wide.zeros = a.zeros | b.zeros; wide.ones = a.ones & b.ones; }
+            else if (x.op == IOp.Or) { wide.zeros = a.zeros & b.zeros; wide.ones = a.ones | b.ones; }
+            else { wide.zeros = a.zeros & b.zeros | a.ones & b.ones; wide.ones = a.zeros & b.ones | a.ones & b.zeros; }
+            pass raw settled_range(wide, n);
+        },
+        (*) { }
+    }
+    pass raw worked_out(s, x, n, d);
+};
+
+func:type_of_step = int64(Session->:s, int64:v) never fails { pass s.cir.ins[v].ty; };
+
+// The same for arithmetic.
+func:worked_out = Range(Session->:s, Ins:x, int64:n, int64:d) never fails {
+    Range:wide = raw any_number(n);
+    pick (x.op) {
+        (IOp.Add, IOp.Sub, IOp.Mul, IOp.SDiv, IOp.UDiv, IOp.SRem, IOp.URem, IOp.Shl, IOp.LShr, IOp.AShr) { },
+        (*) { pass wide; }
+    }
+    if (x.op == IOp.Sub) {
+        Line:p = raw line_of(s, x.a, d);
+        Line:q = raw line_of(s, x.b, d);
+        if (raw same_value(s, p.base, q.base, d)) { pass raw exactly(p.more - q.more, n); }
+    }
+    if ((x.op == IOp.SDiv || x.op == IOp.UDiv || x.op == IOp.SRem || x.op == IOp.URem) && raw same_value(s, x.a, x.b, d)) { pass raw exactly(is (x.op == IOp.SDiv || x.op == IOp.UDiv) : 1i128 : 0i128, n); }
+    Range:a = raw range_of(s, x.a, d);
+    Range:b = raw range_of(s, x.b, d);
+    bool:known = raw is_one_number(b);
+    if (x.op != IOp.Add && x.op != IOp.Sub && raw is_exactly(a, 0i128) || x.op == IOp.Mul && raw is_exactly(b, 0i128)) { pass raw exactly(0i128, n); }
+    int64:evens = raw even_bits(a, n);
+    int64:others = raw even_bits(b, n);
+    Range:u = raw without_sign(a, n);
+    Range:i = raw with_sign(a, n);
+    int128:by = is (raw is_one_number(b)) : (raw with_sign(b, n)).lo : 0i128;
+    int128:far = raw power(32i64);
+    pick (x.op) {
+        (IOp.Add) { wide = Range{ lo: a.lo + b.lo, hi: a.hi + b.hi, zeros: raw mask_of(is (evens < others) : evens : others), ones: 0u128 }; },
+        (IOp.Sub) { wide = Range{ lo: a.lo - b.hi, hi: a.hi - b.lo, zeros: raw mask_of(is (evens < others) : evens : others), ones: 0u128 }; },
+        (IOp.Mul) {
+            wide.zeros = raw mask_of(is (evens + others > n) : n : evens + others);
+            if (known && by < far && by > 0i128 - far) {
+                int128:p = a.lo * by;
+                int128:q = a.hi * by;
+                wide.lo = is (p < q) : p : q;
+                wide.hi = is (p < q) : q : p;
+            }
+        },
+        (IOp.SDiv) {
+            if (known && by != 0i128) { int128:p = i.lo / by; int128:q = i.hi / by; wide.lo = is (p < q) : p : q; wide.hi = is (p < q) : q : p; }
+        },
+        (IOp.UDiv) {
+            int128:size = (raw without_sign(b, n)).lo;
+            if (known && size != 0i128) { wide.lo = u.lo / size; wide.hi = u.hi / size; }
+        },
+        (IOp.SRem) {
+            if (known && by != 0i128) {
+                int128:most = (is (by < 0i128) : 0i128 - by : by) - 1i128;
+                wide.lo = is (i.lo >= 0i128) : 0i128 : (is (i.lo > 0i128 - most) : i.lo : 0i128 - most);
+                wide.hi = is (i.hi <= 0i128) : 0i128 : (is (i.hi < most) : i.hi : most);
+            }
+        },
+        (IOp.URem) {
+            int128:size = (raw without_sign(b, n)).lo;
+            if (known && size != 0i128) { wide.lo = 0i128; wide.hi = is (u.hi < size - 1i128) : u.hi : size - 1i128; }
+        },
+        (*) {
+            if (!known || by < 0i128 || by >= (n => int128)) { pass wide; }
+            uint128:steps = by =>! uint128;
+            int128:size = raw power(by =>! int64);
+            if (x.op == IOp.Shl) {
+                wide.zeros = a.zeros << steps | raw mask_of(by =>! int64);
+                wide.ones = a.ones << steps;
+                if (by < 32i128) { wide.lo = a.lo * size; wide.hi = a.hi * size; }
+            }
+            else if (x.op == IOp.LShr) {
+                wide.zeros = a.zeros >> steps | raw mask_of(n) & ~(raw mask_of(n) >> steps);
+                wide.ones = a.ones >> steps;
+                wide.lo = u.lo / size;
+                wide.hi = u.hi / size;
+            }
+            else {
+                wide.lo = raw rounded_down(i.lo, size);
+                wide.hi = raw rounded_down(i.hi, size);
+            }
+        }
+    }
+    pass raw settled_range(wide, n);
+};
+
+func:rounded_down = int128(int128:v, int128:by) pure never fails { pass is (v >= 0i128) : v / by : 0i128 - (0i128 - v + by - 1i128) / by; };
+
+// --- what's added to something --------------------------------------------------------------------------------------
+
+#[derive(Copy)]
+struct:Line = {
+    int64:base;
+    int128:more;        // `v` is that and so much
+    bool:straight;      // and it didn't go round on the way
+};
+
+func:line_of = Line(Session->:s, int64:v, int64:deep) never fails {
+    Line:l = Line{ base: raw unwound(s, v, deep), more: 0i128, straight: true };
+    for (int64:turn in 0i64...16i64) {
+        Ins:x = s.cir.ins[l.base];
+        int64:next = l.base;
+        if ((x.op == IOp.Add || x.op == IOp.Sub) && raw is_narrow(x.ty)) {
+            bool:second = s.cir.ins[x.b].op == IOp.Const;
+            if (!second && (x.op == IOp.Sub || s.cir.ins[x.a].op != IOp.Const)) { break; }
+            int128:by = (raw with_sign(raw range_of(s, is (second) : x.b : x.a, 1i64), x.ty)).lo;
+            l.more = is (x.op == IOp.Add) : l.more + by : l.more - by;
+            if (x.wraps) { l.straight = false; }
+            next = is (second) : x.a : x.b;
+        }
+        else if (x.op == IOp.Offset) {
+            l.more = l.more + (x.n => int128);
+            if (s.opt.pointers_wrap) { l.straight = false; }
+            next = x.a;
+        }
+        else if (x.op == IOp.PToI && x.ty == s.opt.bits || x.op == IOp.IToP && s.cir.ins[x.a].ty == s.opt.bits) {
+            l.straight = false;
+            next = x.a;
+        }
+        else { break; }
+        l.base = raw unwound(s, next, deep);
+    }
+    pass l;
+};
+
+// Is there something there that the program has made, so that it's not at 0, and apart from all others?
+func:is_thing = bool(Session->:s, Line:l) never fails {
+    Ins:x = s.cir.ins[l.base];
+    if (l.more < 0i128) { pass false; }
+    if (x.op == IOp.SlotAddr) { pass l.more < (s.cir.slots[x.n].size => int128); }
+    if (s.opt.null_is_place || l.more > 2147483647i128) { pass false; }
+    if (x.op == IOp.Global) { Decl:d = s.decls[x.n]; pass !d.weak && !d.weakref && d.alias.i == 0i64 && !d.chosen; }
+    pass x.op == IOp.StrAddr;
+};
+
+// --- what a condition comes to ---------------------------------------------------------------------------------------
+
+func:as_truth = Truth(bool:b) pure never fails { pass is (b) : Truth.Yes : Truth.No; };
+
+// `t` of two numbers where the first is less than the second, or the other way round, or they're the same: `order` is -1, 1 or 0.
+func:by_order = Truth(Test:t, int64:order) pure never fails {
+    pick (t) {
+        (Test.Eq) { pass raw as_truth(order == 0i64); },
+        (Test.Ne) { pass raw as_truth(order != 0i64); },
+        (Test.Slt, Test.Ult) { pass raw as_truth(order < 0i64); },
+        (Test.Sle, Test.Ule) { pass raw as_truth(order <= 0i64); },
+        (Test.Sgt, Test.Ugt) { pass raw as_truth(order > 0i64); },
+        (Test.Sge, Test.Uge) { pass raw as_truth(order >= 0i64); },
+        (*) { pass Truth.Unknown; }
+    }
+};
+
+// What the step `v` comes to, a comparison.
+func:outcome = Truth(Session->:s, int64:v, int64:deep) never fails {
+    Ins:x = s.cir.ins[v];
+    int64:n = s.cir.ins[x.a].ty;
+    if (!(raw is_narrow(n)) && n != M_PTR) { pass Truth.Unknown; }
+    bool:equals = x.test == Test.Eq || x.test == Test.Ne;
+    // Most ask for 0 of something that isn't known, and there's nothing to find.
+    if (s.cir.ins[x.a].op == IOp.Load && s.cir.ins[x.b].op == IOp.Null) { pass Truth.Unknown; }
+    if (n == M_I1 || s.cir.ins[x.a].op == IOp.ZExt && s.cir.ins[x.b].op == IOp.ZExt) {
+        Truth:t = is (equals) : raw related(s, x.a, x.b, deep) : Truth.Unknown;
+        if (t != Truth.Unknown) { pass raw as_truth((t == Truth.Yes) == (x.test == Test.Eq)); }
+    }
+    Line:p = raw line_of(s, x.a, deep);
+    Line:q = raw line_of(s, x.b, deep);
+    if (raw same_value(s, p.base, q.base, deep)) {
+        int128:by = p.more - q.more;
+        if (by == 0i128) { pass raw by_order(x.test, 0i64); }
+        int64:bits = is (n == M_PTR) : s.opt.bits : n;
+        if (equals && by < raw power(bits) && by > 0i128 - raw power(bits)) { pass raw by_order(x.test, 1i64); }
+        // Without a sign, `x - 1` can be more than `x`.
+        bool:signed = x.test == Test.Slt || x.test == Test.Sle || x.test == Test.Sgt || x.test == Test.Sge;
+        if (p.straight && q.straight && (signed || n == M_PTR)) { pass raw by_order(x.test, is (by < 0i128) : -1i64 : 1i64); }
+    }
+    if (equals && (n == M_PTR || n == s.opt.bits)) {
+        bool:null = s.cir.ins[q.base].op == IOp.Null || s.cir.ins[q.base].op == IOp.Const && s.cir.ins[q.base].v == 0u128;
+        if (null && q.more == 0i128 && raw is_thing(s, p)) { pass raw by_order(x.test, 1i64); }
+        // A variable of the function's isn't where another is.
+        IOp:one = s.cir.ins[p.base].op;
+        IOp:other = s.cir.ins[q.base].op;
+        if ((one == IOp.SlotAddr || other == IOp.SlotAddr) && raw is_thing(s, p) && raw is_thing(s, q)) { pass raw by_order(x.test, 1i64); }
+    }
+    if (n == M_PTR) { pass Truth.Unknown; }
+    Range:a = raw range_of(s, x.a, deep);
+    Range:b = raw range_of(s, x.b, deep);
+    if (equals && (a.ones & b.zeros | a.zeros & b.ones) != 0u128) { pass raw by_order(x.test, 1i64); }
+    bool:signed = x.test == Test.Slt || x.test == Test.Sle || x.test == Test.Sgt || x.test == Test.Sge;
+    Range:c = is (signed) : raw with_sign(a, n) : raw without_sign(a, n);
+    Range:e = is (signed) : raw with_sign(b, n) : raw without_sign(b, n);
+    if (c.lo == c.hi && e.lo == e.hi && c.lo == e.lo) { pass raw by_order(x.test, 0i64); }
+    if (c.hi < e.lo) { pass raw by_order(x.test, -1i64); }
+    if (c.lo > e.hi) { pass raw by_order(x.test, 1i64); }
+    if (c.hi <= e.lo && (x.test == Test.Sle || x.test == Test.Ule)) { pass Truth.Yes; }
+    if (c.hi <= e.lo && (x.test == Test.Sgt || x.test == Test.Ugt)) { pass Truth.No; }
+    if (c.lo >= e.hi && (x.test == Test.Sge || x.test == Test.Uge)) { pass Truth.Yes; }
+    if (c.lo >= e.hi && (x.test == Test.Slt || x.test == Test.Ult)) { pass Truth.No; }
+    if (equals) {
+        c = raw with_sign(a, n);
+        e = raw with_sign(b, n);
+        if (c.hi < e.lo || c.lo > e.hi) { pass raw by_order(x.test, 1i64); }
+    }
+    pass Truth.Unknown;
+};
+
+func:settled = Truth(Session->:s, int64:v, int64:deep) never fails {
+    Cond:c = raw condition(s, v);
+    if (c.at == 0i64) { pass Truth.Unknown; }
+    Ins:x = s.cir.ins[c.at];
+    if (x.op == IOp.Const) { pass raw as_truth(((x.v & 1u128) != 0u128) != c.turned); }
+    if (x.op != IOp.ICmp) { pass Truth.Unknown; }
+    Truth:t = raw outcome(s, c.at, deep);
+    if (t == Truth.Unknown) { pass t; }
+    pass raw as_truth((t == Truth.Yes) != c.turned);
+};
+
+// What the condition `v` comes to.
+pub func:comes_to = Truth(Session->:s, int64:v) never fails { pass raw settled(s, v, DEEP); };

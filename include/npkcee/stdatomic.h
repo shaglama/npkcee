@@ -4,8 +4,6 @@
 #ifndef _STDATOMIC_H
 #define _STDATOMIC_H                 /* what GCC's has, and what some programs look for */
 #endif
-#include <stddef.h>
-#include <stdint.h>
 #if __STDC_VERSION__ >= 202311L
 #define __STDC_VERSION_STDATOMIC_H__ 202311L
 #endif

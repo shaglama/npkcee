@@ -64,6 +64,7 @@ struct:Job = {
     string:inlines;             // the file to make when a function has to become a part of others
     string:careful;             // the file to make when llc needs another option
     string:outside;             // and the one when there's `asm` outside of functions
+    string:steps;               // and when the program knows of `stpcpy`
     string:deps_for;            // and what it says that of
     bool:deps_own;              // without the system's headers
     bool:deps_phony;
@@ -435,12 +436,18 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             continue;
         }
         if (raw a.eq("-E")) { job.only_pp = true; }
-        else if (raw a.eq("-dM")) { job.only_macros = true; }
+        else if (raw shows_macros(a)) {
+            for (int64:k in 2i64...a.len) {
+                uint8:c = a.ptr[k];
+                if (c == 77u8) { job.only_macros = true; }                                      // M, D, N and I, in any order
+                if (c == 68u8 || c == 78u8) { s.opt.keep_defines = true; s.opt.only_names = c == 78u8; }
+                if (c == 73u8) { s.opt.keep_includes = true; }
+            }
+        }
         else if (raw a.eq("-fpreprocessed")) { s.opt.preprocessed = true; }
         else if (raw a.eq("-fdirectives-only") || raw a.eq("-fno-directives-only")) { only_directives = raw a.eq("-fdirectives-only"); }              // which says nothing but of -E
         else if (raw starts(a, "--embed-dir=")) { drop list_push(@s.embed_roots, raw part(a, 12i64, a.len)); }
         else if (raw a.eq("-traditional-cpp")) { s.opt.traditional = true; }
-        else if (raw a.eq("-dD")) { s.opt.keep_defines = true; }
         else if (raw starts(a, "--now=")) { s.opt.now = raw long_number_after(s, a, 6i64, 12i64); }
         else if (raw starts(a, "--zone=")) { s.opt.zone = raw part(a, 7i64, a.len); }
         else if (raw starts(a, "--told-time=")) { s.opt.is_told = true; s.opt.told = raw part(a, 12i64, a.len); }
@@ -455,6 +462,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "--inlines=")) { job.inlines = raw part(a, 10i64, a.len); }
         else if (raw starts(a, "--careful=")) { job.careful = raw part(a, 10i64, a.len); }
         else if (raw starts(a, "--asm-outside=")) { job.outside = raw part(a, 14i64, a.len); }
+        else if (raw starts(a, "--stpcpy=")) { job.steps = raw part(a, 9i64, a.len); }
         else if (raw starts(a, "--deps=")) { job.deps = raw part(a, 7i64, a.len); }
         else if (raw starts(a, "--deps-for=")) { job.deps_for = raw part(a, 11i64, a.len); }
         else if (raw starts(a, "--gcov=")) { s.opt.gcov = raw part(a, 7i64, a.len); }
@@ -911,15 +919,61 @@ func:put_in = NIL(Session->:s, string:path, string:text, bool:added) {
     pass NIL;
 };
 
+// Is there a function with this name?
+func:knows = bool(Session->:s, string:name) never fails {
+    SymId:it = raw intern(s, name);
+    for (int64:i in 0i64...s.globals.count) { if (s.decls[s.globals[i].i].name.i == it.i) { pass true; } }
+    pass false;
+};
+
+// -dM and its like.
+func:shows_macros = bool(string:a) never fails {
+    if (a.len < 3i64 || a.ptr[0] != 45u8 || a.ptr[1] != 100u8) { pass false; }
+    for (int64:i in 2i64...a.len) { uint8:c = a.ptr[i]; if (c != 77u8 && c != 68u8 && c != 78u8 && c != 73u8) { pass false; } }
+    pass true;
+};
+
+// Each "#define f(x) x" of the text as "#define f".
+func:names_only = string(string:t) never fails {
+    string:r = "";
+    int64:at = 0i64;
+    while (at < t.len) decreases t.len - at {
+        int64:stop = at;
+        while (stop < t.len && t.ptr[stop] != 10u8) decreases t.len - stop { stop += 1i64; }
+        int64:name = at + 8i64;
+        bool:defines = raw (string_slice(t, at, is (name < stop) : name : stop) ?| "").eq("#define ");
+        int64:over = is (defines) : name : stop;
+        while (defines && over < stop && t.ptr[over] != 32u8 && t.ptr[over] != 40u8) decreases stop - over { over += 1i64; }
+        r = r + (string_slice(t, at, over) ?| "") + "\n";
+        at = stop + 1i64;
+    }
+    pass r;
+};
+
+// What's defined from the start without __OPTIMIZE__ and __OPTIMIZE_SIZE__, where the options don't say that (see show_speed in src/pp/pragmas.npk).
+func:without_speed = string(Session->:s, string:text) never fails {
+    string:r = text + "";
+    string[2]:lines = [ "#define __OPTIMIZE__ 1\n", "#define __OPTIMIZE_SIZE__ 1\n" ];
+    for (int64:i in 0i64...2i64) {
+        bool:there = is (i == 0i64) : s.opt.optimize : s.opt.small > 0i64;
+        if (there) { continue; }
+        for (int64:at in 0i64..r.len - lines[i].len) {
+            if (raw (string_slice(r, at, at + lines[i].len) ?| "").eq(lines[i])) { r = (string_slice(r, 0i64, at) ?| "") + (string_slice(r, at + lines[i].len, r.len) ?| ""); break; }
+        }
+    }
+    pass r;
+};
+
 func:write_kind = NIL(Session->:s, Job->:job, NioW->:out) {
     if (job.only_pp && s.opt.traditional) { relay emit_traditional(s, out, job.marks, job.only_macros); if (!job.only_macros) { pass NIL; } }
     if (job.only_pp && job.only_macros) { pass relay emit_macros(s, out); }
     if (job.only_pp && s.opt.keep_defines && !s.opt.preprocessed) {
         // What there is before the program's first line.
         if (job.marks) { relay nio_put(out, "# 1 \"<built-in>\"\n"); }
-        relay nio_put(out, raw predefined(s));
+        string:first = raw without_speed(s, raw predefined(s));
+        relay nio_put(out, is (s.opt.only_names) : raw names_only(first) : first + "");
         if (job.marks) { relay nio_put(out, "# 1 \"<command-line>\"\n"); }
-        relay nio_put(out, job.setup + "");
+        relay nio_put(out, is (s.opt.only_names) : raw names_only(job.setup) : job.setup + "");
     }
     s.unexpanded = job.only_pp && s.opt.only_directives;
     if (job.only_pp) { pass relay emit_preprocessed(s, out, job.marks); }
@@ -955,6 +1009,7 @@ func:make_files = NIL(Session->:s, Job->:job) {
     if (job.inlines.len > 0i64 && s.inlines && s.errors == 0i64) { relay put_in(s, job.inlines, "", false); }
     if (job.careful.len > 0i64 && s.careful && s.errors == 0i64) { relay put_in(s, job.careful, "", false); }
     if (job.outside.len > 0i64 && s.file_asm.count > 0i64 && s.errors == 0i64) { relay put_in(s, job.outside, "", false); }
+    if (job.steps.len > 0i64 && raw knows(s, "stpcpy") && s.errors == 0i64) { relay put_in(s, job.steps, "", false); }
     if (job.deps.len == 0i64) { pass NIL; }
     // What comes after the last error that's shown hasn't been read yet, and it can have headers too.
     while ((raw pp_next(s)).kind != Tok.Eof) unbounded { }             // the files end
@@ -970,7 +1025,7 @@ func:make_files = NIL(Session->:s, Job->:job) {
 
 func:main = int32(cstring[]:argv) {
     Session:s = raw new_session(raw new_options());
-    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", frames: "", careful: "", graph: "", prototypes: "", inlines: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, deps_added: false, deps_rest: false, setup: "", asserted: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
+    Job:job = Job{ only_pp: false, only_macros: false, only_check: false, only_options: false, marks: true, input: "", called: "", output: "", deps: "", deps_for: "", frames: "", careful: "", steps: "", graph: "", prototypes: "", inlines: "", outside: "", deps_own: false, deps_phony: false, deps_missing: false, deps_only: false, deps_beside: false, deps_added: false, deps_rest: false, setup: "", asserted: "", before: raw list_init::<string>(2i64), macros_of: raw list_init::<string>(2i64) };
     drop read_options(@s, @job, argv);
     if (!s.stopped && job.only_options) { nio_end(@s.err) ?! CannotWrite; exit EXIT_OK; }
     if (!s.stopped && job.input.len == 0i64) {

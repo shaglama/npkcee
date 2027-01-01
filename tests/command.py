@@ -1585,6 +1585,33 @@ for line, *told in each(DATED, [f"SOURCE_DATE_EPOCH='{epoch}' $CC -c {name}" for
 # -dD keeps the lines that make and forget macros where they were.
 kept = [[re.sub(r"/\*.*?\*/|\s", "", line) for line in typed("int before;\n" + macros + "int A = g;\n#define f3(q) \\\n q\nint f3(z);\n", c, "-E", "-dD", "-P", "-")[1].split("\n") if re.match(r"int |#undef g|#define ([a-z]\d?|A)\b", line)] for c in (NPKCEE, "clang-20")]
 check("-dD", kept[0] == kept[1] and len(kept[0]) == 14, f"\n  npkcee  {kept[0]}\n  Clang   {kept[1]}")
+# A file's first line can make a macro, and it's that file's, and not of what came before it.
+first = typed("#define A A\nint a;\n", NPKCEE, "-E", "-dD", "-")[1].split("\n")
+check("-dD on the first line", first[-4:] == ['# 1 "<stdin>"', "#define A A", "int a;", ""], f"{first[-6:]}")
+# The macros that npkcee's own headers make are GCC's, and no others: the other names are the program's.
+def names(compiler, header, words): return {l.split()[1].split("(")[0] for l in typed(f"#include <{header}.h>\n", compiler, *words.split(), "-E", "-dM", "-")[1].splitlines() if not l.split()[1].startswith("_")}
+for header in "limits", "stdarg", "stddef", "stdbool", "stdint", "iso646", "stdalign", "stdnoreturn", "stdatomic", "float":
+    for words in "-ansi", "-std=gnu89", "-std=c99", "-std=gnu99", "-std=c11", "-std=gnu17", "-ansi -D_GNU_SOURCE", "-std=gnu89 -ffreestanding":
+        ours, theirs = (names(c, header, words) for c in (NPKCEE, "gcc"))
+        check(f"the macros of <{header}.h> {words}", ours == theirs, f"only npkcee {sorted(ours - theirs)}, only GCC {sorted(theirs - ours)}")
+# They're written in one form, whatever blanks and comments there are: scripts read them, such as the one that tests glibc's headers.
+SPREAD = '#define\tA\t\t1\t+  2 /* x */  3\n#  define B( x,y )  x  ## y   # x\n#undef\tA\n#define C\n#define E   \\\n  "a\tb"  @\n#define V(x, ...)f(x,##__VA_ARGS__)\n#define G( r ... ) __VA_OPT__ ( r )\nint B;\n'
+def form(compiler, *words): return [l for l in typed(SPREAD, compiler, "-E", "-dD", *words, "-")[1].split("\n") if re.match(r"#(define [ABCEVG]\b|undef)|int", l)]
+for words in (), ("-P",):
+    check(f"the form of what -dD writes {words}", form(NPKCEE, *words) == form("gcc", *words) and len(form("gcc", *words)) == 8, f"\n  npkcee  {form(NPKCEE, *words)}\n  GCC     {form('gcc', *words)}")
+# -dN keeps their names, and -dI the lines with #include. Letters go together.
+PARTS = '#include "sub/c.h"\n#define ONE 1\n#define TWO(x) (x + \\\n ONE)\n#undef ONE\n#  include   <stddef.h>   /* and more */\n#define HEAD "sub/c.h"\n#include HEAD\nint a = TWO(3);\n'
+def parts(compiler, letters): return [re.sub(r"/\*.*?\*/", "", l).split() for l in typed(PARTS, compiler, "-E", "-P", "-d" + letters, "-")[1].split("\n") if re.search(r"include|ONE|TWO|int a", l)]
+for letters in "D", "N", "I", "DI", "NI":
+    check("-d" + letters, parts(NPKCEE, letters) == parts("gcc", letters), f"\n  npkcee  {parts(NPKCEE, letters)}\n  GCC     {parts('gcc', letters)}")
+# A call of a function with warning("...") asks the linker for that function. And nobody's asked for a name that C leaves to the program.
+TOLD = '__attribute__((warning("no"))) int odd(int, ...);\nint f(void) { return odd(1) + odd(2, 3); }\n'
+def asked(text, *words):
+    code, out, err = typed(text, NPKCEE, *words, "-x", "c", "-c", "-", "-o", "asked.o")
+    return {l.split()[-1] for l in subprocess.run(["nm", "-u", "asked.o"], cwd=folder, capture_output=True, text=True).stdout.splitlines()} - {"_GLOBAL_OFFSET_TABLE_"}, err.count("warning:")
+for words in ["-O0"], ["-O2"], ["-O2", "-m32"], ["-O2", "-fno-pic", "-g"]: check("a function to warn of, " + " ".join(words), asked(TOLD, *words) == ({"odd"}, 2), f"{asked(TOLD, *words)}")
+NAMES = "#include <stdio.h>\n#include <string.h>\nint same(const void *a, const void *b, size_t n) { return memcmp(a, b, n) == 0; }\nsize_t both(char *d, const char *a) { strcpy(d, a); return strlen(d); }\nint put(char *d, const char *a) { return sprintf(d, \"%s\", a); }\n"
+for words, more in (["-std=c17"], set()), (["-std=c17", "-D_GNU_SOURCE"], {"stpcpy"}): check("names that C leaves alone, " + " ".join(words), asked(NAMES, "-O2", *words)[0] - {"strlen", "strcpy", "memcpy", "sprintf"} == {"memcmp"} | more, f"{asked(NAMES, '-O2', *words)}")
 check("-dM of nothing", "#define __x86_64__ 1\n" in typed("", NPKCEE, "-E", "-dM", "-")[1])
 for limit, fine in (("999999999", True), ("1000000000", False), ("", False), ("1x", False), ("0", True)):
     code, out, err = run(folder, NPKCEE, "-c", "o.c", "-ferror-limit=" + limit)
@@ -1679,6 +1706,10 @@ int main(void) { char c = (char)200; printf("%d %d %d %d\\n", c, FIRST, (int)siz
 put("options", "-O2 -imacros only.h '-include' first.h\n -DNEVER=\"\\\"\" -funsigned-char")
 says("-include, -imacros, @file, -funsigned-char", "200 5 4 13\n", "@options", "deep/er/u.c")
 says("-fsigned-char", "-56 5 4 1\n", "-imacros", "only.h", "-include", "first.h", "-funsigned-char", "-fsigned-char", "deep/er/u.c")
+# A header that's compiled as a program finds itself, and as a header it asks for the next one.
+ITSELF = {"one/z.h": "#include_next <z.h>\n#ifndef ONE\n#define ONE\nint one;\n#endif\n", "two/z.h": "int two;\n"}
+for line, mine, theirs in each(ITSELF, [f"$CC -w -Ione -Itwo {how} one/z.h" for how in ("-E -P", "-P -E -x c", "-x c -MM")] + ["cd one && $CC -w -I. -I../two -E -P z.h"], NPKCEE, "gcc"):
+    check("a header by itself: " + line, (mine[0], set(mine[1].split())) == (theirs[0], set(theirs[1].split())) and mine[0] == 0, str((mine, theirs)))
 # A folder that's named twice is looked in once, or #include_next would find the same file again.
 put("one/z.h", "int one;\n#include_next <z.h>\n")
 put("two/z.h", "int two;\n#include_next <z.h>\n")
@@ -2429,6 +2460,7 @@ told = heard("ld", "--ld-path=./told", "-Wl,--compress-debug-sections=none", "-g
 check("what -gz tells a linker", told.index("--compress-debug-sections=zlib") < told.index("-o") < told.index("--compress-debug-sections=none"), str(told))
 told = heard("ld", "--ld-path=./told", "both.c", "other.s", "-o", "both")
 check("what a linker is told", told[:4] == ["--hash-style=gnu", "--eh-frame-hdr", "-m", "elf_x86_64"] and "--undefined-version" not in told and told[told.index("-o") + 1] == "both", str(told))
+check("a number for what's linked", "--build-id=sha1" in told and "--build-id=sha1" not in heard("ld", "--ld-path=./told", "-r", "both.c", "other.s", "-o", "both"), str(told))
 # -B is for the C library's files too.
 put("start/crt1.o", "")
 shutil.copy(run(folder, NPKCEE, "-print-file-name=Scrt1.o")[1].strip(), folder + "/start/Scrt1.o")
@@ -2704,7 +2736,7 @@ def calls_left(compiler, options):
     return {l.split()[-1] for l in subprocess.run(["nm", "-u", "maths.o"], cwd=folder, capture_output=True, text=True).stdout.splitlines()} - {"_GLOBAL_OFFSET_TABLE_"} if code == 0 else {err}
 for words, more in [(["-O2"], {"rint", "rintf"}), (["-O2", "-msse4.1", "-mfma"], set()), (["-O2", "-msse4.1", "-frounding-math"], set()), (["-O2", "-msse4.1", "-mfma", "-frounding-math", "-fno-math-errno"], {"lrint", "llrint"}),
                     (["-O1", "-fno-math-errno", "-msse4.1"], set()), (["-O2", "-fno-builtin", "-msse4.1"], set()), (["-O2", "-fno-builtin-floor", "-msse4.1"], set()), (["-O2", "-frounding-math"], {"rint", "rintf"})]:
-    mine, gccs = calls_left(NPKCEE, words), calls_left("gcc", words)
+    mine, gccs = calls_left(NPKCEE, words), calls_left("gcc", ["-march=x86-64", *words])         # some GCCs make code for x86-64-v3 if nobody says
     check("calls of <math.h> with " + " ".join(words), mine <= gccs | more, f"{sorted(mine - gccs)}")
 check("no call for a[i] - a[j] with -m32", "div" not in typed("struct s { char a[20]; }; int f(struct s *a, struct s *b) { return a - b; }", NPKCEE, "-m32", "-Os", "-x", "c", "-S", "-", "-o", "-")[1])
 

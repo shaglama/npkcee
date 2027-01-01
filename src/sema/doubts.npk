@@ -12,6 +12,7 @@ use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
 use "../source/warnings.npk".*;
 use "./changes.npk".*;
 use "./convert.npk".*;
@@ -351,7 +352,7 @@ pub func:doubt_pair = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, Exp
     if (raw is_float(s, raw part_type(s, p)) || raw is_float(s, raw part_type(s, q))) {
         if (equality && raw is_asked(s, loc, " float-equal ")) { drop warn_as(s, loc, " float-equal ", TYP + 217i64, "numbers with a fraction are rounded, so two that should be the same may not be"); }
     }
-    else if (!(raw is_vector(s, p) && raw is_float(s, raw elem_of(s, p))) && !(raw is_constant(s, a)) && !(raw is_expansion(loc)) && s.exprs[a.i].written != EOp.Cast && s.exprs[b.i].written != EOp.Cast && raw same_expression(s, a, b) && !(raw at_known_index(s, a)) && raw is_asked(s, loc, SAME)) {
+    else if (!(raw is_vector(s, p) && raw is_float(s, raw elem_of(s, p))) && !(raw is_constant(s, a)) && raw in_macro(s, loc) == 0i64 && s.exprs[a.i].written != EOp.Cast && s.exprs[b.i].written != EOp.Cast && raw same_expression(s, a, b) && !(raw at_known_index(s, a)) && raw is_asked(s, loc, SAME)) {
         drop warn_as(s, loc, SAME, TYP + 213i64, `both sides of this are the same, so it's &{raw always(raw comes_out(op, 0i64))}`);
     }
     ExprId:letter = is (raw is_pointer(s, p)) : y : (is (raw is_pointer(s, q)) : x : NO_EXPR);
@@ -389,9 +390,29 @@ pub func:doubt_inverted = NIL(Session->:s, ExprId:a, Loc:loc) never fails {
 
 fixed string:LOGIC = " logical-op ";
 
+// Does a macro write this operand of an && or an ||? It may be for more than this one use, and GCC says nothing then. The right one's operator counts, and
+// so does the left one's if that's a question already. If not, GCC asks whether it's 0 right there, and it's the operand's first word that counts.
+func:is_of_macro = bool(Session->:s, ExprId:e, bool:left) never fails {
+    ExprId:p = e;
+    while (s.exprs[p.i].op == EOp.Load || s.exprs[p.i].op == EOp.Cast && !(raw is_expansion(s.exprs[p.i].loc))) unbounded { p = s.exprs[p.i].a; }          // the tree ends
+    EOp:op = s.exprs[p.i].op;
+    bool:is_word = op == EOp.Var || op == EOp.Fun || op == EOp.Int || op == EOp.Flt || op == EOp.Str;
+    if (raw in_macro(s, s.exprs[p.i].loc) != 0i64 && (left || !is_word)) { pass true; }
+    if (!left || raw is_truth(s, e)) { pass false; }
+    while (!s.exprs[p.i].paren && s.exprs[p.i].a.i != 0i64) unbounded {
+        pick (s.exprs[p.i].op) {
+            (EOp.Deref) { if (!s.exprs[s.exprs[p.i].a.i].indexed) { pass false; } },
+            (EOp.Neg, EOp.BitNot, EOp.LogNot, EOp.AddrOf, EOp.StmtExpr, EOp.VaArg, EOp.Splat) { pass false; },
+            (*) {}
+        }
+        p = s.exprs[p.i].a;
+    }
+    pass !s.exprs[p.i].paren && raw in_macro(s, s.exprs[p.i].loc) != 0i64;
+};
+
 // The two sides of an && or an ||.
 func:doubt_logic = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
-    if (raw is_constant(s, a) || !(raw is_asked(s, loc, LOGIC))) { pass NIL; }
+    if (raw is_constant(s, a) || !(raw is_asked(s, loc, LOGIC)) || raw is_of_macro(s, a, true) || raw is_of_macro(s, b, false)) { pass NIL; }
     if (raw is_int(s, b) && s.exprs[b.i].v > 1u128 && !(raw is_truth(s, b))) { pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `what's right of this "&{raw op_text(op)}" is always true, so "&{is (op == EOp.LogAnd) : "&" : "|"}" may be meant`); }
     if (!(raw is_expansion(loc)) && raw same_expression(s, a, b)) { pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `both sides of this "&{raw op_text(op)}" are the same`); }
     // a || !a, and a == 0 && !(a != 0), which is that turned round.
@@ -421,7 +442,7 @@ func:bits_compared = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never
     want = raw extended(want, bits, true);
     mask = raw extended(mask, bits, true);
     bool:apart = is (x.op == EOp.BitAnd) : (mask & want) != want : (mask | want) != want;
-    if (apart && raw is_asked(s, loc, SAME)) {
+    if (apart && raw is_asked(s, loc, SAME) && raw in_macro(s, loc) == 0i64) {
         drop warn_as(s, loc, SAME, TYP + 228i64, `"&{raw op_text(x.op)}" with a number like this never gives the other one, so this is &{raw always(op == EOp.Ne)}`);
     }
     pass NIL;
@@ -479,8 +500,11 @@ func:places_compared = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, Ex
     }
     if (op != EOp.Eq && op != EOp.Ne) { pass NIL; }
     ExprId:other = is (zero_b) : a : (is (zero_a) : b : NO_EXPR);
-    if (other.i != 0i64) { drop doubt_never_null(s, other, loc); }
-    if (other.i == 0i64 || s.exprs[x.i].op == EOp.Str || s.exprs[y.i].op == EOp.Str || raw is_expansion(loc) || !(raw is_somewhere(s, other, true)) || !(raw is_asked(s, loc, PLACES))) { pass NIL; }
+    bool:by_name = raw is_expansion((s.exprs[is (zero_b) : y.i : x.i]).loc);                // NULL, and not 0
+    if (other.i != 0i64 && !(by_name && raw asked_by_system(s, loc))) { drop doubt_never_null(s, other, loc); }
+    // `(char *)0` isn't what C calls a null pointer constant, and neither GCC nor Clang says anything then.
+    QT:nulls = raw type_of(s, is (zero_b) : y : x);
+    if (other.i == 0i64 || raw is_pointer(s, nulls) && !(raw is_void(s, raw elem_of(s, nulls))) || s.exprs[x.i].op == EOp.Str || s.exprs[y.i].op == EOp.Str || raw in_macro(s, loc) != 0i64 || !(raw is_somewhere(s, other, true)) || !(raw is_asked(s, loc, PLACES))) { pass NIL; }
     pass raw warn_as(s, loc, PLACES, TYP + 218i64, `&{raw whose_address(s, other)}, so this is &{raw always(op == EOp.Ne)}`);
 };
 
@@ -507,12 +531,12 @@ pub func:doubt_truth = NIL(Session->:s, ExprId:x, ExprId:a, Loc:loc) never fails
         drop warn_as(s, e.loc, BRACKETS, TYP + 221i64, `this is "=" and not "==". If that's meant, another pair of brackets shows it`);
     }
     // A macro that asks doesn't know what it's given. Only for a variable or a function GCC says it there too.
-    bool:by_macro = (raw is_expansion(s.exprs[a.i].loc) || raw is_expansion(loc)) && (raw whose_address(s, a)).ptr[0i64] != 34u8;
+    bool:by_macro = raw is_pointer(s, raw type_of(s, a)) && (raw is_systems(s, loc) || (raw in_macro(s, s.exprs[a.i].loc) != 0i64 || raw in_macro(s, loc) != 0i64) && (raw whose_address(s, a)).ptr[0i64] != 34u8);
     if (raw is_pointer(s, raw type_of(s, a)) && !by_macro && raw is_somewhere(s, a, true) && s.exprs[x.i].op != EOp.Str && raw is_asked(s, s.exprs[a.i].loc, PLACES)) {
         drop warn_as(s, s.exprs[a.i].loc, PLACES, TYP + 218i64, `&{raw whose_address(s, a)}, so this is always true`);
     }
     if (raw is_integer(s, raw type_of(s, a))) { drop doubt_number_as_truth(s, a); drop doubt_text_equal(s, a, s.exprs[a.i].loc); }
-    if (raw is_pointer(s, raw type_of(s, a))) { drop doubt_never_null(s, a, s.exprs[a.i].loc); }
+    if (raw is_pointer(s, raw type_of(s, a)) && !(raw is_systems(s, loc))) { drop doubt_never_null(s, a, s.exprs[a.i].loc); }
     pass NIL;
 };
 
@@ -581,7 +605,7 @@ func:is_by_the_way = bool(Session->:s, QT:from, QT:to) never fails {
 
 pub func:use_of = Use(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
-    if (raw is_void(s, x.ty) || raw is_bad(x.ty)) { pass Use.Fine; }
+    if (raw is_void(s, x.ty) || raw is_bad(x.ty) || x.written == EOp.StmtExpr) { pass Use.Fine; }
     pick (x.op) {
         (EOp.Call) {
             // `const`, `pure` and the library's fabs only give something back.

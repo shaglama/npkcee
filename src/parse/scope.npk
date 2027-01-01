@@ -314,7 +314,7 @@ func:keep = NIL(Session->:s, Decl->:to, Decl:from) never fails {
     else if (from.section.i != 0i64 && from.section.i != to.section.i) {
         drop warn(s, from.loc, TYP + 52i64, `"&{raw name_of(s, from.name)}" goes into the section "&{raw name_of(s, to.section)}" as was said first, and not into "&{raw name_of(s, from.section)}"`);
     }
-    if (from.alias.i != 0i64) { to.alias = from.alias; to.chosen = from.chosen; }        // two that disagree have had their message
+    if (from.alias.i != 0i64) { to.alias = from.alias; to.chosen = from.chosen; to.alias_loc = from.loc; }        // two that disagree have had their message
     to.unprotected = to.unprotected || from.unprotected;
     to.guarded = to.guarded || from.guarded;
     to.unwatched = to.unwatched || from.unwatched;

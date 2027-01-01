@@ -20,6 +20,7 @@ use "../sema/operators.npk".*;
 use "../sema/settled.npk".*;
 use "../sema/types.npk".*;
 use "../source/diag.npk".*;
+use "./asm.npk".left_in;
 use "./brain.npk".*;
 use "./build.npk".*;
 use "./calls.npk".*;
@@ -101,6 +102,7 @@ func:variable_place = Place(Session->:s, int64:n, QT:ty) never fails {
     int64:at = 0i64;
     if (d.kind == DKind.Func) { at = raw function_address(s, n); }
     else if (d.in_rsp) { at = raw top_of_stack(s); }
+    else if (d.in_reg && !d.changed) { at = raw left_in(s, n); }
     else if (d.lasting) { at = is (s.regions.count > 1i64) : raw variable_slot(s, n) : raw global_address(s, n); }
     else {
         at = raw variable_slot(s, n);
@@ -175,7 +177,10 @@ func:behind_row = ExprId(Session->:s, ExprId:e) never fails {
 };
 
 pub func:place_of = Place(Session->:s, ExprId:e) never fails {
+    Loc:outer = s.cir.at;
+    if (s.exprs[e.i].loc.v != 0i64) { s.cir.at = s.exprs[e.i].loc; }
     Place:p = raw place_found(s, e);
+    s.cir.at = outer;
     if ((s.exprs[e.i].ty.q & (Q_FS | Q_GS)) != 0i64) { p.at = raw in_segment(s, p.at, s.exprs[e.i].ty.q); }
     p.kind = raw kind_of_place(s, e);
     pass p;
@@ -648,8 +653,12 @@ func:plain_branch = NIL(Session->:s, ExprId:e, int64:yes, int64:no) never fails 
     // In a copy of a function some of it is known, and that decides which calls there are: see copies.npk.
     Truth:t = is (s.copying >= 0i64) : raw truth_of(s, raw settled(s, e, true)) : Truth.Unknown;
     if (t != Truth.Unknown) { pass raw go_to(s, is (t == Truth.Yes) : yes : no); }
-    int64:v = raw truth_as(s, raw value(s, e), x.ty);
-    pass raw go_if(s, v, yes, no);
+    int64:v = raw value(s, e);
+    Loc:outer = s.cir.at;
+    s.cir.at = x.loc;
+    drop go_if(s, raw truth_as(s, v, x.ty), yes, no);
+    s.cir.at = outer;
+    pass NIL;
 };
 
 // For -fcondition-coverage. A decision's conditions are numbered as they stand. In each way out of one it's put down that it was so or that it wasn't,
@@ -755,6 +764,7 @@ func:is_plain_choice = bool(Session->:s, Expr:x, int64:m) never fails {
 };
 
 func:chosen = int64(Session->:s, Expr:x) never fails {
+    if (s.exprs[x.a.i].loc.v != 0i64) { s.cir.at = s.exprs[x.a.i].loc; }        // a debugger stops at the question, and not at the `?`. `value` puts this back.
     // For a struct it's the address that's chosen.
     int64:m = raw machine(s, x.ty);
     bool:none = raw is_void(s, x.ty);
@@ -911,6 +921,15 @@ pub func:next_value = int64(Session->:s, Expr:x, int64:was, int64:b, QT:ty) neve
 
 // The value of `e`. For a struct, where it is; for nothing, 0.
 pub func:value = int64(Session->:s, ExprId:e) never fails {
+    if (!s.opt.debug) { pass raw worked(s, e); }
+    Loc:outer = s.cir.at;
+    if (s.exprs[e.i].loc.v != 0i64) { s.cir.at = s.exprs[e.i].loc; }
+    int64:v = raw worked(s, e);
+    s.cir.at = outer;
+    pass v;
+};
+
+func:worked = int64(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     int64:m = raw machine(s, x.ty);
     pick (x.op) {

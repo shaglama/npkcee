@@ -142,6 +142,12 @@ pub func:said_by_options = Said(Session->:s, string:names, Said:usual) never fai
     pass is (off) : Said.Off : how;
 };
 
+// Does an option have the first of these names?
+func:is_named = bool(Session->:s, string:names) never fails {
+    for (int64:i in 0i64...s.opt.wishes.count) { if (raw found_in(names, raw name_of(s, s.opt.wishes[i].name)) == 1i64) { pass true; } }
+    pass false;
+};
+
 // How to say a warning with these names at `loc`: as the last #pragma GCC diagnostic before it has it, or the options, or else as `usual`.
 pub func:said_of = Said(Session->:s, Loc:loc, string:names, Said:usual) never fails {
     // What npkcee makes for a #pragma omp isn't the program's.
@@ -155,9 +161,18 @@ pub func:said_of = Said(Session->:s, Loc:loc, string:names, Said:usual) never fa
         if (c.back >= 0i64) { i = c.back; continue; }
         string:name = raw name_of(s, c.wish.name);
         int64:at = is (raw is_everything(name)) : 0i64 : raw found_in(names, name);
-        // As with GCC, to ignore a group does nothing to what's in it.
+        // As with GCC, to ignore a group does nothing to what's in it. But "format" is also the name of the warnings about what a format asks for.
         bool:group = raw name.eq("all") || raw name.eq("extra") || raw name.eq("unused") || raw name.eq("implicit") || raw name.eq("format");
-        if (at >= 0i64 && !(group && c.wish.what == Said.Off)) { pass c.wish.what; }
+        if (at < 0i64 && raw name.eq("format") && raw names.eq(" format-signedness ")) { if (c.wish.what == Said.Off) { pass Said.Off; } break; }
+        bool:second = raw name.eq("format") && c.wish.what != Said.Off && raw found_in(names, "format-2") >= 0i64;
+        if (at < 0i64 && !second || group && at > 1i64 && c.wish.what == Said.Off) { continue; }
+        if (second || group && at > 1i64) {
+            // To ask for a group leaves alone what an option names, and "-Wformat" takes back what only "-Wformat=2" asks for.
+            // GCC as most Linux distributions have it asks for "-Wformat-security" itself, if nobody says anything of formats.
+            if (raw is_named(s, names) || second && raw found_in(names, "format-security") == 1i64 && !(raw is_named(s, " format "))) { continue; }
+            if (second) { pass Said.Off; }
+        }
+        pass c.wish.what;
     }
     pass raw said_by_options(s, names, usual);
 };

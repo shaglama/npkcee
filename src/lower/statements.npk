@@ -290,6 +290,16 @@ func:local = NIL(Session->:s, Stmt:st) never fails {
         s.decls[st.n].owner = s.fun.i;
         pass NIL;
     }
+    if (d.in_rsp) {
+        // It needs no place but for a debugger, which is shown what the stack pointer was here.
+        if (!s.opt.debug) { pass NIL; }
+        Ins:i = raw step(IOp.Intrinsic, s.opt.bits, 0i64, 0i64);
+        i.which = Intrin.ReadTop;
+        int64:top = raw add(s, i);
+        int64:m = raw machine(s, d.ty);
+        if (raw is_int_m(m)) { top = raw resized(s, top, m, false); }
+        pass raw store_m(s, raw slot_address(s, raw slot_for(s, st.n)), top, raw align_of(s, d.ty), false);
+    }
     int64:slot = raw slot_for(s, st.n);
     if (d.ends == 2i64) { drop mark_life(s, Intrin.LifeStart, st.n); }
     if (raw is_variable(s, d.ty)) {
@@ -312,7 +322,7 @@ func:local = NIL(Session->:s, Stmt:st) never fails {
         if (raw needs_undo(s, st.n)) { s.cir.undo_now = s.decls[st.n].body; }
         pass NIL;
     }
-    if (s.opt.fills != 0i64 && !d.left_alone) {
+    if (s.opt.fills != 0i64 && !d.left_alone && !d.in_reg) {
         drop list_push(@s.cir.open, st.n);
         if (st.item == 0i64) { drop fill_variable(s, st.n); }
     }
@@ -539,6 +549,7 @@ func:it_is_meant = NIL(Session->:s) never fails {
 };
 
 func:one = NIL(Session->:s, Stmt:st) never fails {
+    s.cir.at = NO_LOC;
     if (st.loc.v != 0i64) { s.cir.here = st.loc; }
     if (st.op == SOp.Empty) { if (st.n == 1i64) { s.cir.did = NO_LOC; } }               // [[fallthrough]];
     else if (st.op != SOp.Block && st.op != SOp.Labeled && !(st.op == SOp.Local && st.item == 0i64)) { s.cir.did = st.loc; }

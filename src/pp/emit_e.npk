@@ -9,6 +9,7 @@ use "../contracts/session.npk".*;
 use "../contracts/source.npk".*;
 use "../source/intern.npk".*;
 use "../source/source_map.npk".*;
+use "./directives.npk".*;
 use "./later.npk".is_unseen;
 use "./macro_expand.npk".*;
 use "./pp_lexer.npk".*;
@@ -43,29 +44,7 @@ pub func:emit_macros = NIL(Session->:s, NioW->:out) {
         MacroId:id = s.syms[i].macro_id;
         if (id.i == 0i64 || s.macros[id.i].special != Special.Ordinary || raw is_unseen(s, id)) { continue; }
         Macro:m = s.macros[id.i];
-        relay nio_put(out, "#define " + raw name_of(s, m.name));
-        if (m.is_function) {
-            relay nio_put(out, "(");
-            for (int64:k in 0i64...m.params) {
-                if (k > 0i64) { relay nio_put(out, ","); }
-                bool:rest = m.variadic && k == m.params - 1i64;
-                if (!rest || m.gnu_rest) { relay nio_put(out, raw name_of(s, s.macro_params[m.first_param + k])); }
-                if (rest) { relay nio_put(out, "..."); }
-            }
-            relay nio_put(out, ")");
-        }
-        relay nio_put(out, " ");
-        if (s.opt.traditional) { relay nio_put(out, raw shown_body(s, m) + "\n"); continue; }
-        for (int64:k in 0i64...m.count) {
-            Token:t = s.macro_body[m.first + k];
-            bool:pasted = k > 0i64 && (s.macro_body[m.first + k - 1i64].flags & PASTE_LEFT) != 0i64;
-            if ((t.flags & AFTER_WS) != 0i64 && !pasted) { relay nio_put(out, " "); }
-            if ((t.flags & STRINGIFY) != 0i64) { relay nio_put(out, "#"); }
-            relay nio_put(out, raw text_of(s, t.at, t.len));
-            if (t.kind == Tok.VaOpt) { relay nio_put(out, "("); }
-            if ((t.flags & PASTE_LEFT) != 0i64) { relay nio_put(out, " ## "); }
-        }
-        relay nio_put(out, "\n");
+        relay nio_put(out, "#define " + (is (s.opt.traditional) : raw shown_head(s, m) + raw shown_body(s, m) : raw shown_macro(s, m)) + "\n");
     }
     pass NIL;
 };
@@ -83,6 +62,16 @@ pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
     }
     while (true) unbounded {                    // each turn writes a token
         Token:t = raw pp_next(s);
+        // For -dI: the #include stands in the file that has it, before the one that it asks for begins.
+        bool:includes = t.kind == Tok.PragmaLine && (t.flags & AFTER_WS) != 0i64 && s.passages.count > 0i64;
+        if (includes) {
+            Place:p = raw place_of(s, t.loc);
+            if (!fresh) { relay nio_put(out, "\n"); line += 1i64; }
+            while (line < p.line && p.line <= line + 8i64 && p.name.i == name.i) decreases p.line - line { relay nio_put(out, "\n"); line += 1i64; }
+            relay nio_put(out, "#" + raw text_of(s, t.at, t.len) + "\n");
+            fresh = true;
+            line += 1i64;
+        }
         for (int64:i in 0i64...(is (marks) : s.passages.count : 0i64)) {
             Passage:way = s.passages[i];
             Place:p = raw place_of(s, way.loc);
@@ -94,6 +83,7 @@ pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
         }
         drop list_clear(@s.passages);
         if (t.kind == Tok.Eof || s.stopped) { break; }
+        if (includes) { continue; }
         if ((t.flags & AT_BOL) != 0i64 || t.kind == Tok.PragmaLine || pragma) {
             Place:p = raw place_of(s, t.loc);
             if (!fresh) { relay nio_put(out, "\n"); line += 1i64; }

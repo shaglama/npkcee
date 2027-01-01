@@ -146,7 +146,7 @@ pub struct:PushedPack = { SymId:name; int64:was; };
 
 // Each time a macro was expanded. A token's place refers to one of these.
 #[derive(Copy)]
-pub struct:Expansion = { MacroId:which; Loc:loc; };
+pub struct:Expansion = { MacroId:which; Loc:loc; Loc:stop; };          // `stop` is the `)` after the arguments, if they're in a file's own text
 
 // Tokens waiting to be read before the file goes on.
 #[derive(Copy)]

@@ -104,8 +104,10 @@ func:visit = NIL(Session->:s, ExprId:e, List<Touch>->:all) never fails {
         (EOp.Cond) {
             drop visit(s, x.a, all);
             drop finish(all, from);
-            drop visit(s, x.b, all);
-            drop visit(s, x.c, all);
+            // Nothing happens on the side that's never taken.
+            Expr:asked = s.exprs[x.a.i];
+            if (asked.op != EOp.Int || asked.v != 0u128) { drop visit(s, x.b, all); }
+            if (asked.op != EOp.Int || asked.v == 0u128) { drop visit(s, x.c, all); }
         },
         (EOp.Call, EOp.BuiltinCall) {
             if (x.op == EOp.Call) { drop visit(s, x.a, all); }

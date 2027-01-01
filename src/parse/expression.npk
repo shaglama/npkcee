@@ -30,6 +30,7 @@ use "../sema/vector_ops.npk".*;
 use "../sema/wide.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/source_map.npk".*;
 use "../source/warnings.npk".*;
 use "./acc_rules.npk".check_routine;
 use "./acc_rules.npk".check_declared;
@@ -439,7 +440,9 @@ func:statement_expr = ExprId(Session->:s, Loc:loc) {
     }
     drop tell_extension(s, loc, SYN + 103i64, "only GNU C has statements inside an expression");
     drop open_reach(s, s.scope + 1i64, true);
+    int64:steps = s.dops.count;                 // this can be the length in a declarator, and what it declares has steps of its own
     StmtId:b = relay block(s);
+    drop list_truncate(@s.dops, steps);
     relay expect(s, Tok.RParen, `")"`);
     Expr:e = raw node(EOp.StmtExpr, raw plain(T_VOID), NO_EXPR, NO_EXPR, loc);
     e.n = b.i;
@@ -456,6 +459,14 @@ func:statement_expr = ExprId(Session->:s, Loc:loc) {
         drop mark_read(s, e.a);
         e.ty = raw type_of(s, e.a);
         s.stmts[last.i].op = SOp.Empty;
+        // `({ 1; })` is a 1, and `({ "a"; })` that text, but no constant that C knows.
+        next = s.stmts[b.i].s1;
+        while (next.i != 0i64 && s.stmts[next.i].op == SOp.Empty) unbounded { next = s.stmts[next.i].next; }        // the chain ends
+        if (next.i == 0i64 && (raw is_known_number(s, e.a) || s.exprs[e.a.i].op == EOp.AddrOf && s.exprs[s.exprs[e.a.i].a.i].op == EOp.Str)) {
+            ExprId:known = raw loosened(s, e.a, true);
+            s.exprs[known.i].written = EOp.StmtExpr;
+            pass known;
+        }
     }
     pass raw add_expr(s, e);
 };
@@ -674,6 +685,13 @@ func:is_the_library = bool(Session->:s, Expr:f) never fails {
     pass false;
 };
 
+// Or one that a header of the system declares?
+func:is_the_systems = bool(Session->:s, Expr:f) never fails {
+    if (f.op != EOp.AddrOf || s.exprs[f.a.i].op != EOp.Fun) { pass false; }
+    Loc:at = s.decls[s.exprs[f.a.i].n].loc;
+    pass at.v != 0i64 && (raw place_of(s, at)).system;
+};
+
 fixed string:OLD_WAY = " deprecated-non-prototype c11-c23-compat ";
 
 pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc:loc) never fails {
@@ -715,7 +733,7 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
         }
         if (i < d.count) {
             QT:to = raw unqual(s.params[d.first + i]);
-            if (raw is_record(s, to) && s.records[(raw desc(s, to)).rec.i].transparent && (raw type_of(s, a)).t.i != to.t.i) { a = raw to_transparent(s, a, to, !(raw is_the_library(s, whom)), loc); }
+            if (raw is_record(s, to) && s.records[(raw desc(s, to)).rec.i].transparent && (raw type_of(s, a)).t.i != to.t.i) { a = raw to_transparent(s, a, to, !(raw is_the_library(s, whom) || raw is_the_systems(s, whom)), loc); }
             else {
                 if (raw orders_differ(s, raw type_of(s, a), to) && !(raw is_null(s, a)) && !(raw is_the_library(s, whom))) { drop doubt_order(s, a, to, "an argument"); }
                 if (raw is_asked(s, s.exprs[a.i].loc, " traditional-conversion ")) { drop doubt_prototype(s, a, to, i + 1i64); }
@@ -1075,7 +1093,7 @@ func:operators_from = ExprId(Session->:s, int64:least) {
 };
 
 #[derive(Copy)]
-struct:Asked = { ExprId:c; ExprId:a; Loc:loc; };
+struct:Asked = { ExprId:c; ExprId:a; Loc:loc; int64:aside; };
 
 // `a ? b : c ? d : e` goes on to the right for as long as somebody's macro likes.
 pub func:conditional = ExprId(Session->:s) {
@@ -1087,7 +1105,7 @@ pub func:conditional = ExprId(Session->:s) {
     int64:liberties = s.liberties;
     relay deeper(s);
     while (raw at(s, Tok.Question)) unbounded {         // each turn reads one
-        Asked:q = Asked{ c: e, a: NO_EXPR, loc: s.tok.loc };
+        Asked:q = Asked{ c: e, a: NO_EXPR, loc: s.tok.loc, aside: s.aside };
         // `__builtin_constant_p(x) ? x : -1`: whoever asks that takes for a constant what npkcee does.
         if (s.exprs[e.i].op == EOp.Int && s.exprs[e.i].written == EOp.BuiltinCall) { asked = true; }
         drop advance(s);
@@ -1101,10 +1119,15 @@ pub func:conditional = ExprId(Session->:s) {
         drop list_push(@before, q);
         e = relay operators_from(s, 1i64);
     }
-    s.aside = outer;
     s.nest -= 1i64;
     int64:i = before.count;
-    while (i > 0i64) decreases i { i -= 1i64; e = raw choice(s, before[i].c, before[i].a, e, before[i].loc); s.exprs[e.i].written = EOp.Cond; }
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        s.aside = before[i].aside;
+        e = raw choice(s, before[i].c, before[i].a, e, before[i].loc);
+        s.exprs[e.i].written = EOp.Cond;
+    }
+    s.aside = outer;
     if (asked) { s.exprs[e.i].loose = false; s.liberties = liberties; }
     pass e;
 };
