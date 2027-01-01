@@ -30,6 +30,7 @@ use "./debug.npk".*;
 use "./function_text.npk".*;
 use "./harden_text.npk".harden_text;
 use "./tells_text.npk".*;
+use "../lower/kinds.npk".alias_lines;
 
 // --- the end of the file: C17 6.9.2 --------------------------------------------------------------------
 
@@ -719,7 +720,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
             if (d.linkage == Linkage.Internal) { kind = "internal "; }
             else if (raw only_here_too(s, d)) { kind = "available_externally "; }
             else if (d.weak) { kind = "weak "; }
-            relay nio_put(out, "\n" + `define &{kind}&{raw look(s, d, true)}`);
+            relay nio_put(out, "\n" + `define &{kind}&{raw look(s, d, !(raw only_here_too(s, d)))}`);
             relay write_code(s, out, s.bodies[d.body]);
             continue;
         }
@@ -784,6 +785,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     }
     if (s.opt.command_line.len > 0i64) { flags = flags + `!llvm.commandline = !{!13}` + "\n" + `!13 = !{!"&{raw quoted(s.opt.command_line)}"}` + "\n"; }
     relay nio_put(out, "\n" + `!llvm.module.flags = !{&{list}}` + "\n" + flags);
+    if (s.opt.aliases == 1i64 && s.opt.optimize) { relay nio_put(out, raw alias_lines()); }
     if (s.opt.no_ident) { pass NIL; }
     // For the section .comment, which the program `ident` reads
     string:idents = "!4";

@@ -56,6 +56,7 @@ pub func:optimize_attribute = NIL(Session->:s, Attrs->:a) {
                 if (raw one.eq("O0") || raw one.eq("0")) { a.d.hints = a.d.hints | HINT_NO_OPT; }
                 else if (one.len > 0i64 && (one.ptr[0i64] == 79u8 || one.ptr[0i64] >= 48u8 && one.ptr[0i64] <= 57u8)) { a.d.hints = a.d.hints & ~HINT_NO_OPT; }
                 if (raw one.eq("no-stack-protector")) { a.d.unprotected = true; }
+                if (raw one.eq("no-strict-aliasing") || raw one.eq("fno-strict-aliasing")) { s.any_kind = true; }          // for those that come later too
                 if (!(raw is_option(one))) { drop warn(s, s.tok.loc, TYP + 52i64, `"optimize" has no option "&{one}"`); }
             }
         }

@@ -26,6 +26,7 @@ use "../sema/softfloat.npk".*;
 use "../sema/type_keys.npk".*;
 use "../sema/types.npk".*;
 use "../source/intern.npk".*;
+use "../lower/kinds.npk".alias_word;
 
 // The low 64 bits of a number.
 pub func:low_half = uint128(uint128:v) pure never fails { pass (v << 64u128) >> 64u128; };
@@ -571,11 +572,11 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         (IOp.None, IOp.Const, IOp.BigConst, IOp.Null, IOp.Global, IOp.StrAddr, IOp.SlotAddr, IOp.Param, IOp.LabelAddr) { pass NIL; },
         (IOp.Load) {
             bool:shared = x.order != Order.None;
-            t = "load " + (is (shared) : "atomic " : "") + vol + `&{raw machine_name(x.ty)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}` + (is (x.wraps) : ", !nontemporal !{i32 1}" : "");
+            t = "load " + (is (shared) : "atomic " : "") + vol + `&{raw machine_name(x.ty)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}` + (is (x.wraps) : ", !nontemporal !{i32 1}" : "") + raw alias_word(x.count);
         },
         (IOp.Store) {
             bool:shared = x.order != Order.None;
-            t = "store " + (is (shared) : "atomic " : "") + vol + `&{raw typed(s, x.b)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}` + (is (x.wraps) : ", !nontemporal !{i32 1}" : "");
+            t = "store " + (is (shared) : "atomic " : "") + vol + `&{raw typed(s, x.b)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}` + (is (x.wraps) : ", !nontemporal !{i32 1}" : "") + raw alias_word(x.count);
         },
         (IOp.Copy) { t = `call void @llvm.memcpy.&{raw space_name(s, x.a)}.&{raw space_name(s, x.b)}.i64(&{raw kind_word(s, x.a)} align &{x.m} &{raw operand(s, x.a)}, &{raw kind_word(s, x.b)} align &{x.m} &{raw operand(s, x.b)}, i64 &{x.n}, i1 &{x.is_volatile})`; },
         (IOp.Clear) { t = `call void @llvm.memset.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, i8 &{raw constant_text(M_I8, x.v)}, i64 &{is (x.b != 0i64) : raw operand(s, x.b) : `&{x.n}`}, i1 &{x.is_volatile})`;
@@ -735,7 +736,7 @@ func:memory_word = string(Session->:s, Decl:d) never fails {
 
 // What's known of a function by its attributes, or asked for it. `here` is whether this is its body.
 pub func:hint_words = string(Session->:s, Decl:d, bool:here) never fails {
-    string:t = is ((s.opt.no_plt || (d.hints & HINT_NO_PLT) != 0i64) && !here) : " nonlazybind" : "" + "";
+    string:t = is ((s.opt.no_plt || (d.hints & HINT_NO_PLT) != 0i64) && (!here || raw only_here_too(s, d))) : " nonlazybind" : "" + "";
     bool:as_written = (d.hints & HINT_NO_OPT) != 0i64 && !d.inline_always;              // optimize(0): then it isn't made smaller either
     if (here && !as_written && s.opt.small > 0i64) { t = t + (is (s.opt.small == 2i64) : " minsize optsize" : " optsize"); }
     if ((d.hints & HINT_NO_CF) != 0i64 || here && s.opt.marked_by_hand && (d.hints & HINT_CF) == 0i64) { t = t + " nocf_check"; }

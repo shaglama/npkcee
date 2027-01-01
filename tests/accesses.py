@@ -7,18 +7,22 @@ A promise about alignment that isn't kept is seldom seen: most instructions of t
 volatile access that's done twice, or in two halves, gives the same value in a test, but not with a device. So
 random structs (packed, aligned, nested, in arrays, beside bit-fields) are made, their volatile members are read
 and written through pointers, and the loads and stores in npkcee's code have to be Clang's.
+
+With -fstrict-aliasing each of them also says what kind of thing it's about, and then LLVM takes it that it's nothing else.
+That has to be what Clang says too, or nothing.
 """
 import argparse, concurrent.futures, os, random, re, subprocess, sys
 
 NPKCEE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "build", "npkcee")
-NUMBERS = ["char", "short", "int", "long", "unsigned char", "unsigned", "float", "double", "long double", "char *", "_Bool", "__int128"]
+NUMBERS = ["char", "short", "int", "long", "unsigned char", "unsigned", "float", "double", "long double", "char *", "_Bool", "__int128",
+           "long long", "enum e", "any", "struct other **"]
 
 
 class Program:
     def __init__(self, seed):
         self.r = random.Random(seed)
+        self.lines = ["enum e { E0, E1 }; typedef int any __attribute__((may_alias));"]
         self.structs = []           # (name, [(member, type or struct's index, lengths of an array, bits)])
-        self.lines = []
 
     def struct(self):
         r = self.r
@@ -41,7 +45,7 @@ class Program:
             lengths = [r.randint(1, 5) for _ in range(r.choice([0, 0, 0, 1, 1, 2]))]
             text.append(f"{of} {name}{''.join(f'[{n}]' for n in lengths)}{packed}{aligned};")
             members.append((name, kind, lengths, 0))
-        words = r.choice(["", "", "", "packed", "packed", "aligned(16)", "packed, aligned(4)", "packed, aligned(2)"])
+        words = r.choice(["", "", "", "packed", "packed", "aligned(16)", "packed, aligned(4)", "packed, aligned(2)", "may_alias"])
         name = f"{r.choice(['struct', 'struct', 'struct', 'union'])} s{len(self.structs)}"
         before, after = r.choice([("", "")] * 4 + [("#pragma pack(push, %d)\n" % r.choice([1, 2, 4]), "\n#pragma pack(pop)")])
         self.lines.append(f"{before}{name} {{ {' '.join(text)} }}{f' __attribute__(({words}))' if words else ''};{after}")
@@ -80,27 +84,36 @@ class Program:
         return "\n".join(self.lines) + "\n"
 
 
-def accesses(compiler, text):
-    r = subprocess.run([compiler, "-w", "-O0", "-S", "-emit-llvm", "-x", "c", "-", "-o", "-"], input=text, capture_output=True, text=True, timeout=60)
+def accesses(compiler, text, options):
+    r = subprocess.run([compiler, "-w", *options, "-S", "-emit-llvm", "-x", "c", "-", "-o", "-"], input=text, capture_output=True, text=True, timeout=60)
     if r.returncode:
-        return [("doesn't compile", r.stderr[:300], 0)]
+        return [("doesn't compile", r.stderr[:300], 0, "")]
+    # !9 = !{!5, !7, i64 8} is about a !7, and that's !7 = !{!"int", ...
+    names = dict(re.findall(r'^!(\d+) = !\{!"([^"]*)", !', r.stdout, re.M))
+    about = {n: names.get(kind, "?") for n, kind in re.findall(r"^!(\d+) = !\{!\d+, !(\d+), i64 \d+", r.stdout, re.M)}
     found = []
     for line in r.stdout.splitlines():
         m = re.search(r"\b(load|store) volatile (\w+).*align (\d+)", line)
         if m:
-            found.append((m[1], m[2], int(m[3])))
+            kind = about.get((re.findall(r"!tbaa !(\d+)", line) or ["none"])[0], "")
+            kind = "any pointer" if re.match(r"p\d+ ", kind) else kind                 # Clang tells an int * from a char *
+            found.append((m[1], m[2], int(m[3]), "" if kind == "omnipotent char" else kind))
     return found
 
 
 def one(seed):
     text = Program(seed).text()
-    mine, theirs = (accesses(c, text) for c in (NPKCEE, "clang-20"))
-    if len(mine) != len(theirs):
-        return seed, len(theirs), f"npkcee has {len(mine)} accesses, Clang {len(theirs)}"
-    for i, (a, b) in enumerate(zip(mine, theirs)):
-        if a[:2] != b[:2] or a[2] > b[2]:           # less than Clang knows is no mistake
-            return seed, len(theirs), f"access {i}: npkcee {a}, Clang {b}"
-    return seed, len(theirs), ""
+    count = silent = 0
+    for mine, theirs in ((["-O0"], ["-O0"]), (["-O1", "-fstrict-aliasing"], ["-O1"])):
+        mine, theirs = accesses(NPKCEE, text, mine), accesses("clang-20", text, theirs)
+        if len(mine) != len(theirs):
+            return seed, len(theirs), 0, f"npkcee has {len(mine)} accesses, Clang {len(theirs)}"
+        for i, (a, b) in enumerate(zip(mine, theirs)):
+            if a[:2] != b[:2] or a[2] > b[2] or a[3] not in ("", b[3]):         # less than Clang knows is no mistake
+                return seed, len(theirs), 0, f"access {i}: npkcee {a}, Clang {b}"
+            silent += a[3] != b[3]
+        count += len(theirs)
+    return seed, count, silent, ""
 
 
 def main():
@@ -113,14 +126,15 @@ def main():
     if a.show:
         print(Program(a.first).text())
         return 0
-    bad = total = 0
+    bad = total = less = 0
     with concurrent.futures.ThreadPoolExecutor(a.j) as pool:
-        for seed, n, wrong in pool.map(one, range(a.first, a.first + a.count)):
+        for seed, n, silent, wrong in pool.map(one, range(a.first, a.first + a.count)):
             total += n
+            less += silent
             if wrong:
                 bad += 1
                 print(f"{seed}: {wrong}")
-    print(f"{a.count} programs, {total} accesses, {bad} programs with others than Clang's")
+    print(f"{a.count} programs, {total} accesses, {bad} programs with others than Clang's. Of {less} only Clang says what they're about")
     return bad > 0
 
 

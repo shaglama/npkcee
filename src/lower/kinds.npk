@@ -1,0 +1,92 @@
+// With -fstrict-aliasing LLVM is told what kind of thing each step reads or writes: writing a double then changes no int, and no pointer, so a loop needn't
+// read `m->data` again each time. C17 6.5p7 has the rule. Without the option nothing is said, and a program can read what's there as whatever it likes.
+//
+// Nothing is said either of a character, a member of a union, something with the attribute `may_alias`, a struct as a whole, a bit-field or an atomic. An enum is the
+// int that it's stored as.
+
+mod:kinds;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/c_types.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../sema/types.npk".*;
+
+// A kind is the number of its name here, from 1 on. They're Clang's, whose files can be put together with npkcee's by -flto.
+pub fixed int64:KINDS = 12i64;
+fixed string:NAMES = "_Bool,short,int,long,long long,__int128,float,double,long double,any pointer,_Float16,__float128,";
+
+// The first of the numbers that the kinds have in LLVM's text: the root, a character, and then for each kind its own and that of an access to one.
+fixed int64:FROM = 9200000i64;
+
+func:kind_of_type = int64(Session->:s, QT:ty) never fails {
+    if (raw is_pointer(s, ty)) { pass 10i64; }
+    pick (raw number_kind(s, ty)) {
+        (TKind.Bool) { pass 1i64; },
+        (TKind.Short, TKind.UShort) { pass 2i64; },
+        (TKind.Int, TKind.UInt) { pass 3i64; },
+        (TKind.Long, TKind.ULong) { pass 4i64; },
+        (TKind.LLong, TKind.ULLong) { pass 5i64; },
+        (TKind.Int128, TKind.UInt128) { pass 6i64; },
+        (TKind.Float) { pass 7i64; },
+        (TKind.Double) { pass 8i64; },
+        (TKind.LDouble) { pass 9i64; },
+        (TKind.Half) { pass 11i64; },
+        (TKind.Quad) { pass 12i64; },
+        (*) { pass 0i64; }
+    }
+};
+
+func:is_anywhere = bool(Session->:s, QT:ty) never fails {
+    if (raw has_q(ty, Q_ANYWHERE)) { pass true; }
+    if (!(raw is_record(s, ty))) { pass false; }
+    int64:r = (raw desc(s, ty)).rec.i;
+    pass s.records[r].anywhere || s.records[r].is_union;
+};
+
+// What the step that reads or writes the thing at `e` is told to be about, or 0.
+pub func:kind_of_place = int64(Session->:s, ExprId:e) never fails {
+    if (s.opt.aliases != 1i64 || !s.opt.optimize || s.any_kind) { pass 0i64; }
+    QT:ty = s.exprs[e.i].ty;
+    if (raw has_q(ty, Q_ANYWHERE) || raw has_q(ty, Q_ATOMIC) || raw has_q(ty, Q_SWAPPED) || s.exprs[e.i].op == EOp.Part) { pass 0i64; }
+    int64:kind = raw kind_of_type(s, ty);
+    ExprId:at = e;
+    while (kind > 0i64) unbounded {             // the tree ends
+        Expr:x = s.exprs[at.i];
+        if (x.op == EOp.Member) {
+            if (raw is_anywhere(s, s.exprs[x.a.i].ty)) { pass 0i64; }
+            at = x.a;
+            continue;
+        }
+        if (x.op != EOp.Deref) { break; }
+        // Through the additions and casts, down to the address of something, which can be in a union.
+        ExprId:p = x.a;
+        while (s.exprs[p.i].op == EOp.PtrAdd || s.exprs[p.i].op == EOp.Cast && raw is_pointer(s, s.exprs[s.exprs[p.i].a.i].ty)) unbounded {
+            if (raw is_anywhere(s, raw elem_of(s, s.exprs[p.i].ty))) { pass 0i64; }
+            p = s.exprs[p.i].a;
+        }
+        if (raw is_pointer(s, s.exprs[p.i].ty) && raw is_anywhere(s, raw elem_of(s, s.exprs[p.i].ty))) { pass 0i64; }
+        if (s.exprs[p.i].op != EOp.AddrOf) { break; }
+        at = s.exprs[p.i].a;
+    }
+    pass kind;
+};
+
+// What's written after a step about a thing of this kind.
+pub func:alias_word = string(int64:kind) never fails { pass is (kind == 0i64) : "" + "" : `, !tbaa !&{FROM + 2i64 * kind + 1i64}`; };
+
+// And what that stands for: each kind is one of its own, but that a character can be anything.
+pub func:alias_lines = string() never fails {
+    string:t = `!&{FROM} = !{!"Simple C/C++ TBAA"}` + "\n" + `!&{FROM + 1i64} = !{!"omnipotent char", !&{FROM}, i64 0}` + "\n";
+    int64:from = 0i64;
+    int64:kind = 0i64;
+    for (int64:i in 0i64...NAMES.len) {
+        if (NAMES.ptr[i] != 44u8) { continue; }
+        kind += 1i64;
+        int64:n = FROM + 2i64 * kind;
+        t = t + `!&{n} = !{!"&{string_slice(NAMES, from, i) ?| ""}", !&{FROM + 1i64}, i64 0}` + "\n" + `!&{n + 1i64} = !{!&{n}, !&{n}, i64 0}` + "\n";
+        from = i + 1i64;
+    }
+    pass t;
+};

@@ -31,7 +31,7 @@ func:is_beyond = bool(Session->:s, Place:p) never fails {
 func:part_place = Place(Session->:s, Place:p, int64:n) never fails {
     QT:part = raw elem_of(s, p.ty);
     int64:by = n * raw size_of(s, part);
-    pass Place{ at: raw offset_m(s, p.at, by), ty: QT{ t: part.t, q: p.ty.q }, align: is (p.align < raw size_of(s, part)) : p.align : raw size_of(s, part), width: 0i64, bit: 0i64, cell: 0i64 };
+    pass Place{ at: raw offset_m(s, p.at, by), ty: QT{ t: part.t, q: p.ty.q }, align: is (p.align < raw size_of(s, part)) : p.align : raw size_of(s, part), width: 0i64, bit: 0i64, cell: 0i64, kind: 0i64 };
 };
 
 // How many bits are read for a bit-field: whole bytes, and an even number of them if it's more than one, since that's what can be turned round.
@@ -105,7 +105,7 @@ pub func:write_text = NIL(Session->:s, Place:p, int64:lit, int64:size) never fai
     for (int64:i in 0i64...size / step) {
         uint128:v = 0u128;
         for (int64:k in 0i64...step) { v = v | (s.bytes[s.strs[lit].at + i * step + k] => uint128) << ((8i64 * k) =>! uint128); }
-        Place:to = Place{ at: raw offset_m(s, p.at, i * step), ty: QT{ t: one.t, q: p.ty.q }, align: is (p.align < step) : p.align : step, width: 0i64, bit: 0i64, cell: 0i64 };
+        Place:to = Place{ at: raw offset_m(s, p.at, i * step), ty: QT{ t: one.t, q: p.ty.q }, align: is (p.align < step) : p.align : step, width: 0i64, bit: 0i64, cell: 0i64, kind: 0i64 };
         discard(raw write_turned(s, to, raw const_m(s, raw machine(s, one), v)));
     }
     pass NIL;

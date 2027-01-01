@@ -709,7 +709,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     s.opt.sanitize = checks.asked;
     // What the libraries for these are given is a number as large as a pointer, and LLVM has them for few 32-bit systems.
     if (s.opt.bits == 32i64 && longer) { drop complain(s, "npkcee can't have a \"long double\" take 16 bytes with -m32, as -m128bit-long-double asks for"); }
-    if (s.opt.bits == 32i64 && without_x87) { drop complain(s, "npkcee can't have floating-point numbers come back in whole registers, as -mno-fp-ret-in-387 asks for"); }
+    s.opt.whole_back = s.opt.bits == 32i64 && without_x87;
     if (s.opt.bits == 32i64 && ((checks.asked & ~checks.traps) != 0i64 || checks.watch.len > 0i64)) { drop complain(s, "with -m32 there's no -fsanitize= but with -fsanitize-trap=, which ends the program without a word"); }
     // LLVM's linker has to change how a function begins that calls one of a library, and it can't do that for these.
     if (s.opt.splits && s.opt.bits == 32i64) { drop complain(s, "with -m32 there's no -fsplit-stack"); }

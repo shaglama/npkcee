@@ -51,6 +51,7 @@ step "what <math.h> gives in a constant, against GCC" tests/mathematics.py $(pic
 step "structs and calls, against Clang" tests/abi.py $(pick 200 10000)
 step "structs and calls, against GCC" tests/abi.py $(pick 50 1000) 5000 --other gcc
 step "structs and calls with -m32, against GCC" tests/abi.py $(pick 50 5000) 1 --m32 --other gcc
+step "calls with -m32 that give back floating-point numbers in whole registers" tests/abi.py $(pick 50 2000) 1 --m32 --other gcc --no-387
 step "attributes and options about calls with -m32, against GCC" tests/called.py $(pick 40 1000)
 step "structs and calls in Windows' way, against GCC" tests/abi.py $(pick 50 1500) 1 --other gcc --ms
 step "structs and calls with AVX, against Clang" tests/abi.py $(pick 100 3000) 1 --avx

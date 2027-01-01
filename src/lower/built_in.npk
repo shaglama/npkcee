@@ -217,7 +217,7 @@ func:with_overflow = int64(Session->:s, Expr:x) never fails {
         kept = raw resized(s, raw resized(s, r, M_I1, true), t, true);
     }
     else { kept = raw fit_bits(s, raw resized(s, r, t, true), tr); }
-    if (stores) { discard(raw write_place(s, Place{ at: to, ty: raw elem_of(s, s.exprs[s.elist[x.n + 2i64].i].ty), align: raw align_of(s, tr), width: 0i64, bit: 0i64, cell: 0i64 }, kept)); }
+    if (stores) { discard(raw write_place(s, Place{ at: to, ty: raw elem_of(s, s.exprs[s.elist[x.n + 2i64].i].ty), align: raw align_of(s, tr), width: 0i64, bit: 0i64, cell: 0i64, kind: 0i64 }, kept)); }
     int64:again = raw resized(s, kept, m, raw is_unsigned(s, tr));
     pass raw as_int(s, raw compare_m(s, Test.Ne, r, again), M_I8);
 };
