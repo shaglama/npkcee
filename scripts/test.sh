@@ -75,6 +75,7 @@ step "what GCC takes and refuses" tests/diagnoses.py $(pick 1/25 1/1)
 step "long programs that programs write" tests/long.py $(pick 3000 20000)
 step "what atomic work promises, against Clang" tests/atomics.py
 step "what accesses to memory promise" tests/accesses.py 500
+step "pointers that move" tests/steps.py 200
 step "what asm asks for" tests/asm_words.py 500
 step "asm that runs, against GCC" tests/asm_runs.py $(pick 40 2000)
 step "which names a file has" tests/linkage.py 200

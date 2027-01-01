@@ -207,6 +207,7 @@ func:moved = ExprId(Session->:s, ExprId:p, ExprId:by, bool:back, Loc:loc) never 
     if (back) { n = raw negative(s, n, loc); }
     Expr:e = raw node(EOp.PtrAdd, ty, p, n, loc);
     e.n = raw step_size(s, to);
+    e.v = is (!back && raw is_unsigned(s, raw type_of(s, by))) : 1u128 : 0u128;           // it only goes up
     if (raw is_variable(s, to)) { e.c = raw cast_to(s, raw size_expr(s, to, loc), raw plain(raw t_64(s))); }
     else if (raw is_int(s, n)) {
         uint128:by_bytes = s.exprs[n.i].v *% (e.n =>! uint128);
