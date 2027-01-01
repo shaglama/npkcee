@@ -25,7 +25,7 @@ pub enum:Word = {
     Format; FormatArg; NonNull; Sentinel; MustUse; NonString; CountedBy; NoSanitize; GivesPlace; Uncounted; Padded; MustTail; Target; TargetClones; PushOptions; PopOptions; ResetOptions;
     Beyond;             // one that changes what a program means, which npkcee can't do
     KnownAttribute;     // one that npkcee takes and does nothing with
-    MsAbi; SysvAbi; HowCalled; MsStruct; GccStruct; StorageOrder;
+    MsAbi; SysvAbi; Keeps; HowCalled; MsStruct; GccStruct; StorageOrder;
     Access; AllocAlign; EndsInZero; Descriptor; NotNullIf; StrictEnd;       // see parse/numbered.npk
     Hint; Optimize; AlignedPlace; CopyFrom; Assume;            // see parse/hints.npk
     // clobbers of an asm

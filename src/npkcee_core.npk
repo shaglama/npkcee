@@ -509,6 +509,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw starts(a, "-std=") && !(raw is_for_others(a))) { drop set_standard(s, raw part(a, 5i64, a.len)); }
         else if (raw read_floating(@s.opt, a)) { }
         else if (raw a.eq("-fno-inline") || raw a.eq("-finline")) { s.opt.never_inline = raw a.eq("-fno-inline"); }
+        else if (raw a.eq("-fno-inline-functions") || raw a.eq("-finline-functions")) { s.opt.only_hinted = raw a.eq("-fno-inline-functions"); }
         else if (raw a.eq("-fno-jump-tables")) { asked = asked + ` "no-jump-tables"="true"`; }
         else if (raw a.eq("-foptimize-sibling-calls") || raw a.eq("-fno-optimize-sibling-calls")) { last_calls = is (raw a.eq("-foptimize-sibling-calls")) : 1i64 : 2i64; }
         else if (raw a.eq("-fjump-tables")) { }

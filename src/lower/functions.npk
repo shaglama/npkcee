@@ -59,7 +59,7 @@ func:new_param = int64(Session->:s, int64:ty) never fails {
 func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fails {
     QT:ty = raw unqual(s.decls[d.i].ty);
     QT:arrives = is (old_style) : raw default_promoted(s, ty) : ty;
-    How:h = raw take(s, left, raw how_for(s, s.decls[s.fun.i].ty, arrives, false));
+    How:h = raw next_way(s, left, s.decls[s.fun.i].ty, arrives);
     if (h.skips) { discard(raw new_param(s, M_I32)); s.cir.params[s.cir.params.count - 1i64].given = true; }
     int64:slot = raw slot_for(s, d.i);
     int64:align = s.cir.slots[slot].align;
@@ -175,7 +175,7 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
     if (s.decls[f.i].naked) {
         // They're where the caller put them, and the assembly takes them from there.
         for (int64:i in 0i64...s.param_count) {
-            How:h = raw take(s, @left, raw how_for(s, s.decls[f.i].ty, raw unqual(s.decls[s.pdecls[s.first_param + i].i].ty), false));
+            How:h = raw next_way(s, @left, s.decls[f.i].ty, raw unqual(s.decls[s.pdecls[s.first_param + i].i].ty));
             if (h.skips) { discard(raw new_param(s, M_I32)); s.cir.params[s.cir.params.count - 1i64].given = true; }
             if (h.way == Way.Nothing) { continue; }
             discard(raw new_param(s, is (h.way == Way.Memory) : M_PTR : h.t1));
@@ -190,9 +190,10 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
             drop receive(s, s.pdecls[s.first_param + i], @left, s.decls[f.i].old_style);
             // Nobody may call it with a null pointer there.
             bool:asked = s.decls[f.i].nonnull == -1i64 || i < 62i64 && ((s.decls[f.i].nonnull >> i) & 1i64) == 1i64;
-            if (asked && s.cir.params.count == first + 1i64 && s.cir.params[first].ty == M_PTR && s.cir.params[first].byval == 0i64 && !s.opt.null_is_place && (s.opt.sanitize & SAN_NONNULL_ARG) == 0i64) {
-                s.cir.params[first].solid = true;
-            }
+            bool:pointer = s.cir.params.count == first + 1i64 && s.cir.params[first].ty == M_PTR && s.cir.params[first].byval == 0i64;
+            if (asked && pointer && !s.opt.null_is_place && (s.opt.sanitize & SAN_NONNULL_ARG) == 0i64) { s.cir.params[first].solid = true; }
+            QT:its = s.decls[s.pdecls[s.first_param + i].i].ty;
+            if (pointer && (its.q & Q_RESTRICT) != 0i64 && raw is_pointer(s, its)) { s.cir.params[first].alone = true; }
         }
         if ((s.decls[f.i].hints & HINT_INTERRUPT) != 0i64 && s.cir.params.count > 0i64) {
             // What the processor puts on the stack: five words.

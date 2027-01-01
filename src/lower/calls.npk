@@ -34,7 +34,7 @@ use "./values.npk".*;
 use "./vectors.npk".*;
 
 pub func:pass_of = Pass(int64:val, int64:ty) never fails {
-    pass Pass{ val: val, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false, given: false, chain: false };
+    pass Pass{ val: val, ty: ty, ext: 0i64, byval: 0i64, sret: 0i64, align: 0i64, solid: false, alone: false, given: false, chain: false };
 };
 
 // Where the variables of the function around the one that's called are.
@@ -232,7 +232,7 @@ pub func:call = int64(Session->:s, Expr:x) never fails {
         }
         if (i < 8i64) { steps[i] = v; }
         if (i < 62i64 && ((s.decls[n].nonnull >> i) & 1i64) == 1i64 && raw is_pointer(s, s.exprs[e.i].ty) && raw wants(s, SAN_NONNULL_ARG)) { drop check_argument(s, n, i, v, s.exprs[e.i].loc); }
-        How:h = raw take(s, @left, raw how_for(s, fty, s.exprs[e.i].ty, false));
+        How:h = raw next_way(s, @left, fty, s.exprs[e.i].ty);
         drop check_registers(s, h, s.exprs[e.i].loc);
         if (!its_own) { drop doubt_vector(s, fty, raw unqual(s.exprs[e.i].ty), false, x.loc); }
         // LLVM takes it that such a function takes a multiple of 16 bytes off the stack then, and it doesn't.
@@ -496,11 +496,11 @@ pub func:next_argument = int64(Session->:s, Expr:x) never fails {
             int64:made = raw slot_address(s, raw new_slot(s, 16i64, 16i64, 0i64, 0i64));
             if (h.way == Way.Plain) { drop copy_bytes(s, made, at_whole, h.size, 8i64, false); }
             else {
-                bool:first_whole = raw is_int_m(h.t1);
+                bool:first_whole = raw is_int_m(h.t1) || h.t1 == M_PTR;
                 int64:from = is (first_whole) : at_whole : at_other;
                 drop store_m(s, raw offset_m(s, made, h.at1), raw load_m(s, h.t1, from, 8i64, false), 8i64, false);
                 if (h.t2 != M_NONE) {
-                    bool:second_whole = raw is_int_m(h.t2);
+                    bool:second_whole = raw is_int_m(h.t2) || h.t2 == M_PTR;
                     int64:from2 = is (second_whole) : (is (first_whole) : raw offset_m(s, at_whole, 8i64) : at_whole) : (is (first_whole) : at_other : raw offset_m(s, at_other, 16i64));
                     drop store_m(s, raw offset_m(s, made, h.at2), raw load_m(s, h.t2, from2, 8i64, false), 8i64, false);
                 }

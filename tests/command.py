@@ -2963,6 +2963,48 @@ for words in "-mno-sse", "-mno-sse -O2", "-mno-sse2", "-mno-sse2 -O2":
         run(folder, "gcc", "first.o", "second.o", "third.o", "-o", "halves")
         told.append(run(folder, "./halves")[1])
         check(f"halves with {words}, by {first} and {second}", told == ["", "", "3 4 5 " + "".join(f"{i} " for i in range(22))], str(told)[:300])
+# `preserve_none`, `preserve_most` and `preserve_all`: half of the program by npkcee, the other half by Clang
+PRESERVES = """#include <stdio.h>
+struct two { long a; double b; }; typedef struct two __attribute__((preserve_none)) back(struct two t, long a, long b, long c, long d, float g);
+#define N __attribute__((preserve_none))
+N long many(int a, long b, short c, char d, long *e, double f, float g, long h, unsigned char i, long j, long k, long l, long m, long n);
+N struct two both(struct two t, back *then, long a, int b); N void none(void); __attribute__((preserve_most)) long most(long a, double b); __attribute__((preserve_all)) double all(long a, double b);
+"""
+put("keep1.c", PRESERVES + """N long many(int a, long b, short c, char d, long *e, double f, float g, long h, unsigned char i, long j, long k, long l, long m, long n) {
+  return a + b * 2 + c * 3 + d * 4 + *e * 5 + (long)(f * 6) + (long)(g * 7) + h * 8 + i * 9 + j * 10 + k * 11 + l * 12 + m * 13 + n * 14; }
+N struct two both(struct two t, back *then, long a, int b) { t.a += a; t.b += b; return then(t, a, b, 3, 4, 5.5f); }
+N void none(void) { puts("none"); } __attribute__((preserve_most)) long most(long a, double b) { return a * b; } __attribute__((preserve_all)) double all(long a, double b) { return a + b; }
+""")
+put("keep2.c", PRESERVES + """N struct two back1(struct two t, long a, long b, long c, long d, float g) { t.a += a * 1000 + b * 100 + c * 10 + d; t.b += g; return t; }
+int main(void) { long e = 5, k[6] = { 1, 2, 3, 4, 5, 6 }; double x = 1.5; printf("%ld\\n", many(1, 2, -3, 4, &e, 6.5, 7.5f, 8, 200, 10, 11, 12, 13, 14));
+  struct two t = both((struct two) { 7, 0.25 }, back1, 8, 9); printf("%ld %g\\n", t.a, t.b); none(); printf("%ld %g\\n", most(k[2], x), all(k[5], x));
+  printf("%ld %ld %ld %g\\n", k[0], k[4], e, x); return 0; }
+""")
+said = {}
+for first, second in ((NPKCEE, NPKCEE), (NPKCEE, "clang-20"), ("clang-20", NPKCEE), ("clang-20", "clang-20")):
+    for level in ("-O0", "-O2"):
+        run(folder, first, "-w", level, "-c", "keep1.c"); run(folder, second, "-w", level, "-c", "keep2.c"); run(folder, NPKCEE, "keep1.o", "keep2.o", "-o", "keep")
+        said[first, second, level] = run(folder, os.path.join(folder, "keep"))[1]
+check("`preserve_none` and its siblings with Clang's functions", len(set(said.values())) == 1 and "1 5 5 1.5" in said[NPKCEE, NPKCEE, "-O0"], said)
+
+# Which functions may have copies in others
+put("copies.c", """static int f(int a) { int s = 0; for (int i = 0; i < a; i++) s += i * i ^ a; return s; }
+static inline int g(int a) { int s = 0; for (int i = 0; i < a; i++) s += i * i ^ a + 1; return s; }
+int x(int a) { return f(a) + f(a + 1); } int y(int a) { return g(a) + g(a + 1); }
+""")
+for words, left in (("", []), ("-fno-inline", ["f", "g"]), ("-fno-inline-functions", ["f"]), ("-fno-inline-functions -finline-functions", [])):
+    text = run(folder, NPKCEE, "-O2", *words.split(), "-S", "-o", "-", "copies.c")[1]
+    check(f"calls that are left with '{words}'", sorted(set(re.findall(r"call\w*\s+(\w+)", text))) == left, text[:3000])
+
+# A parameter that's `restrict` is the only way to what it points at, which LLVM is told as by Clang.
+put("only.c", """typedef int *restrict lone; struct s { int *restrict p; };
+void a(int *restrict p, int *q) { } void b(int n, double x[restrict n], double y[n]) { } void c(int *restrict *p, int **restrict q) { } void d(const char *__restrict p, volatile void *restrict q) { }
+void e(lone x, const lone y) { } void f(struct s x, int (*restrict y)[3]) { } void g(p, q) int *restrict p; int *q; { } static inline void h(float *restrict p, ...) { } void *k(void) { return h; }
+""")
+def lonely(text): return {m[1]: [i for i, p in enumerate(m[2].split(", ")) if "noalias" in p] for m in re.finditer(r"^define [^@]*@(\w+)\((.*?)\)[^()]*\{$", text, re.M)}
+ours, theirs = (lonely(run(folder, c, "-w", "-O0", "-S", "-emit-llvm", "-std=gnu17", "-o", "-", "only.c")[1]) for c in (NPKCEE, "clang-20"))
+check("parameters with `restrict`", ours == theirs and ours["a"] == [0], f"{ours} and with Clang {theirs}")
+
 shutil.rmtree(folder)
 
 for b in bad:

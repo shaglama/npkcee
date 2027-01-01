@@ -258,7 +258,7 @@ pub func:pass_text = string(Pass:p) never fails {
     string:t = is (p.given) : " inreg" + "" : "";
     if (p.sret > 0i64) { pass "ptr" + t + ` sret([&{p.sret} x i8]) align &{p.align}`; }
     if (p.ext != 0i64) { pass raw machine_name(p.ty) + t + (is (p.ext == 1i64) : " zeroext" : " signext"); }
-    pass raw machine_name(p.ty) + t + (is (p.solid) : " nonnull" : "");
+    pass raw machine_name(p.ty) + t + (is (p.solid) : " nonnull" : "") + (is (p.alone) : " noalias" : "");
 };
 
 // Is this the frame of the function around the one that's called, which has no use for it?
@@ -754,7 +754,7 @@ func:place_of = int64(Session->:s, QT:ty, int64:i) never fails {
     Left:left = raw all_registers(s, ty, false);
     int64:at = 0i64;
     for (int64:k in 0i64...d.count) {
-        How:h = raw take(s, @left, raw how_for(s, ty, s.params[d.first + k], false));
+        How:h = raw next_way(s, @left, ty, s.params[d.first + k]);
         if (h.skips) { at += 1i64; }
         if (k == i) { pass is (h.way == Way.Plain && h.t1 <= M_I64) : at : -1i64; }
         at += is (h.way == Way.Nothing) : 0i64 : (is (h.way == Way.Pieces && h.t2 != M_NONE) : 2i64 : 1i64);
@@ -791,7 +791,7 @@ func:memory_word = string(Session->:s, Decl:d) never fails {
     bool:given = f.proto != Proto.Fixed;
     Left:left = raw all_registers(s, d.ty, writes);
     for (int64:i in 0i64...f.count) {
-        Way:way = (raw take(s, @left, raw how_for(s, d.ty, s.params[f.first + i], false))).way;
+        Way:way = (raw next_way(s, @left, d.ty, s.params[f.first + i])).way;
         if (way == Way.Memory || way == Way.Reference) { given = true; }
     }
     if (reads) { pass is (writes) : " memory(read, argmem: readwrite)" + "" : " memory(read)"; }
@@ -1001,7 +1001,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     else { drop put_code(s, `&{back}&{own}(&{given}&{is (!variadic) : "" : (is (some) : ", ..." : "...")})`); }
     if (splits && (!variadic || s.cir.apart)) { drop put_code(s, ` "split-stack"`); }
     if (d.inline_always && !d.naked && !s.cir.apart) { drop put_code(s, " alwaysinline"); s.inlines = true; }
-    if ((d.inline_never || s.cir.apart || s.opt.never_inline || (d.hints & (HINT_ALONE | HINT_NO_OPT)) != 0i64) && (!d.inline_always || s.cir.apart) || d.naked) { drop put_code(s, " noinline"); }
+    if ((d.inline_never || s.cir.apart || s.opt.never_inline || s.opt.only_hinted && !d.is_inline || (d.hints & (HINT_ALONE | HINT_NO_OPT)) != 0i64) && (!d.inline_always || s.cir.apart) || d.naked) { drop put_code(s, " noinline"); }
     if (d.naked) { drop put_code(s, " naked"); }
     if (!d.naked && d.is_inline && !d.inline_always && !d.inline_never) { drop put_code(s, " inlinehint"); }
     if (d.noreturn) { drop put_code(s, " noreturn"); }

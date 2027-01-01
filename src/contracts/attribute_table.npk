@@ -2,8 +2,8 @@
 
 mod:attribute_table;
 
-pub fixed int64:ATTRIBUTES = 115i64;
-pub fixed string[115]:CALLED = [
+pub fixed int64:ATTRIBUTES = 118i64;
+pub fixed string[118]:CALLED = [
     "access", "alias", "aligned", "alloc_align", "alloc_size", "always_inline", "artificial", "assume_aligned",
     "cf_check", "cleanup", "cold", "common", "const", "constructor", "counted_by", "designated_init",
     "destructor", "error", "expected_throw", "externally_visible", "fd_arg", "fd_arg_read", "fd_arg_write", "flag_enum",
@@ -18,9 +18,9 @@ pub fixed string[115]:CALLED = [
     "symver", "sysv_abi", "tainted_args", "target", "target_clones", "tls_model", "transaction_callable", "transaction_may_cancel_outer",
     "transaction_pure", "transaction_safe", "transaction_unsafe", "transparent_union", "uninitialized", "unsequenced", "unused", "used",
     "visibility", "volatile", "warn_if_not_aligned", "warn_unused_result", "warning", "weak", "weakref", "zero_call_used_regs",
-    "nodiscard", "fallthrough", "assume" ];
+    "preserve_all", "preserve_most", "preserve_none", "nodiscard", "fallthrough", "assume" ];
 // Things that have no use for the attribute
-pub fixed int64[115]:USELESS = [
+pub fixed int64[118]:USELESS = [
     270076i64, 384992i64, 0i64, 270076i64, 270076i64, 524286i64, 524284i64, 270076i64, 524284i64, 393207i64, 262140i64, 384992i64,
     270332i64, 524284i64, 3584i64, 0i64, 524284i64, 524284i64, 524284i64, 516088i64, 270076i64, 270076i64, 270076i64, 522111i64,
     524284i64, 270076i64, 270076i64, 270076i64, 524284i64, 522751i64, 524284i64, 262140i64, 384992i64, 524284i64, 270076i64, 270076i64,
@@ -30,9 +30,9 @@ pub fixed int64[115]:USELESS = [
     524284i64, 504127i64, 3584i64, 393207i64, 524284i64, 270076i64, 270076i64, 516072i64, 270076i64, 524284i64, 333856i64, 3584i64,
     270076i64, 524284i64, 524284i64, 3584i64, 516072i64, 270076i64, 507900i64, 524284i64, 524284i64, 384995i64, 268540i64, 270076i64,
     270076i64, 268540i64, 270076i64, 522623i64, 393207i64, 270076i64, 0i64, 482920i64, 516072i64, 270332i64, 0i64, 270076i64,
-    524284i64, 384992i64, 384992i64, 3584i64, 520700i64, 524287i64, 524287i64 ];
+    524284i64, 384992i64, 384992i64, 3584i64, 270076i64, 270076i64, 270076i64, 520700i64, 524287i64, 524287i64 ];
 // Things that can't have it
-pub fixed int64[115]:WRONG = [
+pub fixed int64[118]:WRONG = [
     0i64, 0i64, 331808i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64,
     0i64, 0i64, 504255i64, 523647i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64,
     0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64,
@@ -42,9 +42,9 @@ pub fixed int64[115]:WRONG = [
     0i64, 0i64, 0i64, 131080i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 512488i64,
     0i64, 0i64, 0i64, 504255i64, 16i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64,
     0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 471103i64, 0i64,
-    0i64, 131096i64, 0i64, 520700i64, 0i64, 0i64, 0i64 ];
+    0i64, 131096i64, 0i64, 520700i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64 ];
 // Those that take nothing in brackets
-pub fixed bool[115]:BARE = [
+pub fixed bool[118]:BARE = [
     false, false, false, false, false, true, true, false, true, false, true, true,
     true, false, false, true, false, false, true, true, false, false, false, true,
     true, true, false, false, false, true, true, true, false, false, true, true,
@@ -54,4 +54,4 @@ pub fixed bool[115]:BARE = [
     false, true, false, true, true, false, true, true, true, true, false, false,
     false, false, true, false, false, true, true, false, false, false, true, true,
     true, true, true, true, true, true, true, true, false, true, false, true,
-    false, true, false, false, false, true, false ];
+    false, true, false, false, true, true, true, false, true, false ];

@@ -167,6 +167,7 @@ func:what_is_there = int64(Session->:s, Word:which) {
              Word.KnownAttribute, Word.Hint, Word.Optimize, Word.AlignedPlace, Word.CopyFrom, Word.Assume, Word.Unavailable, Word.Cleanup, Word.Mode, Word.TransparentUnion, Word.Artificial, Word.MayAlias, Word.Weakref, Word.Ifunc, Word.Naked, Word.Symver, Word.Err, Word.Warn, Word.Unprotected, Word.Guarded, Word.Unwatched, Word.Nothrow, Word.LeftAlone, Word.Clears, Word.Format, Word.FormatArg, Word.NonNull, Word.Sentinel, Word.MustUse, Word.NonString, Word.CountedBy, Word.NoSanitize, Word.GivesPlace, Word.Uncounted, Word.Padded, Word.MustTail, Word.Target, Word.TargetClones, Word.AllocSize, Word.VectorSize, Word.Const, Word.TlsModel,
              Word.MsAbi, Word.SysvAbi, Word.HowCalled, Word.MsStruct, Word.GccStruct, Word.StorageOrder, Word.Access, Word.AllocAlign, Word.EndsInZero, Word.Descriptor, Word.NotNullIf, Word.StrictEnd,
              Word.WeakImport) { v = 1i64; },
+            (Word.Keeps) { v = is (s.opt.bits == 64i64) : 1i64 : 0i64; },
             (*) { v = is (y.tok == Tok.KwConst || y.tok == Tok.KwVolatile) : 1i64 : 0i64; }         // nothing else is an attribute that means something to npkcee
         }
         if (!of_gnu && (raw (raw spelling(s, t)).eq("unsequenced") || raw (raw spelling(s, t)).eq("reproducible"))) { v = 202311i64; standard = true;

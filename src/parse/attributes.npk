@@ -46,7 +46,7 @@ pub struct:Attrs = {
     int64:layout;       // where a struct's bit-fields go: 1 for `gcc_struct` and 2 for `ms_struct`, or 0
     bool:anywhere;      // `may_alias`
     int64:order;        // scalar_storage_order: 1 for "little-endian" and 2 for "big-endian", or 0
-    int64:calls;        // how the function is called: 1 more than its type has, so 1 for `sysv_abi` and `cdecl`, and 2 for `ms_abi`; or 0
+    int64:calls;        // how the function is called: 1 more than its type has, so 1 for `sysv_abi` and `cdecl`, 2 for `ms_abi`, and so on; or 0
     SymId:standard;     // the first of C23's own that's here
     bool:functions_only; // C23's `noreturn` is here, which has nothing to say of a pointer to a function, as GNU's has
     int64:of_type;      // those in [[ ]] that are read now stand where a type's do: 1 for one, 2 for a function's, and 0 where they're about what's declared
@@ -453,9 +453,12 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
         (Word.MsStruct, Word.GccStruct) { a.layout = is (w == Word.MsStruct) : 2i64 : 1i64; },
         (Word.MsAbi, Word.SysvAbi) {
             if (s.opt.bits == 32i64) { pass NIL; }              // there's only the one way
-            int64:calls = is (w == Word.MsAbi) : 2i64 : 1i64;
-            if (a.calls != 0i64 && a.calls != calls) { drop err(s, name.loc, TYP + 352i64, "a function can't be called in both ways, that of Windows and that of the others"); }
-            a.calls = calls;
+            drop add_calls(s, a, is (w == Word.MsAbi) : MS_CALLS + 1i64 : 1i64, name.loc);
+        },
+        (Word.Keeps) {
+            string:which = raw bare_name_of(raw name_of(s, name.sym) + "");
+            if (s.opt.bits == 32i64) { pass raw warn(s, name.loc, TYP + 52i64, `the attribute "&{which}" does nothing with -m32`); }
+            drop add_calls(s, a, 1i64 + (is (raw which.eq("preserve_none")) : KEEPS_NONE : (is (raw which.eq("preserve_most")) : KEEPS_MOST : KEEPS_ALL)), name.loc);
         },
         (Word.HowCalled) { pass relay calls_attribute(s, a, name); },
         (Word.Beyond) {
@@ -746,7 +749,7 @@ pub func:old_attributes = NIL(Session->:s, Attrs->:a) {
 
 // What GNU has for any type, and for a function's.
 fixed string:OF_TYPES = " unused may_alias aligned warn_if_not_aligned deprecated unavailable vector_size mode warn_unused copy ";
-fixed string:OF_FUNCTIONS = " warn_unused_result returns_nonnull ms_abi sysv_abi interrupt no_caller_saved_registers unsequenced reproducible nocf_check force_align_arg_pointer indirect_return format format_arg nonnull sentinel assume_aligned alloc_size alloc_align access null_terminated_string_arg fd_arg fd_arg_read fd_arg_write transaction_safe stdcall fastcall thiscall cdecl regparm sseregparm ";
+fixed string:OF_FUNCTIONS = " warn_unused_result returns_nonnull ms_abi sysv_abi preserve_none preserve_most preserve_all interrupt no_caller_saved_registers unsequenced reproducible nocf_check force_align_arg_pointer indirect_return format format_arg nonnull sentinel assume_aligned alloc_size alloc_align access null_terminated_string_arg fd_arg fd_arg_read fd_arg_write transaction_safe stdcall fastcall thiscall cdecl regparm sseregparm ";
 
 func:is_in = bool(string:list, string:name) never fails {
     int64:from = 1i64;
@@ -867,10 +870,16 @@ func:number_of_ways = int64(Ways:w) never fails {
 
 // The type of what's declared, called as the attributes say. What they don't say is as the options have it: a `cdecl` has its arguments in registers too with
 // -mregparm=.
-pub func:with_calls = QT(Session->:s, QT:ty, int64:calls) never fails {
+pub func:with_calls = QT(Session->:s, QT:ty, int64:calls, Loc:loc) never fails {
     if (calls == 0i64 || raw is_bad(ty)) { pass ty; }
     if (!(raw is_function(s, ty)) && raw sort_for(s, ty, Sort.Global, Sort.FuncPointer) == Sort.Global) { pass ty; }              // it does nothing, and that's told
-    if (s.opt.bits == 64i64) { pass raw called_as(s, ty, calls - 1i64); }
+    if (s.opt.bits == 64i64) {
+        QT:f = ty;
+        while (raw is_pointer(s, f) || raw is_array(s, f)) unbounded { f = raw elem_of(s, f); }
+        // `va_start` looks for the arguments in other registers than they're in, in LLVM too.
+        if (calls == KEEPS_NONE + 1i64 && raw is_function(s, f) && (raw desc(s, f)).proto == Proto.Variadic) { drop err(s, loc, TYP + 352i64, "a function that takes any number of arguments can't be `preserve_none`"); }
+        pass raw called_as(s, ty, calls - 1i64);
+    }
     Ways:w = raw ways_in(calls - 1i64);
     Ways:usual = raw ways_in(s.opt.calls);
     if (usual.sse) { w.sse = true; }
@@ -909,7 +918,7 @@ func:starts_low_name = bool(string:t) never fails { pass t.len > 2i64 && t.ptr[0
 pub func:add_calls = NIL(Session->:s, Attrs->:a, int64:calls, Loc:loc) never fails {
     if (calls == 0i64 || calls == a.calls) { pass NIL; }
     if (a.calls == 0i64) { a.calls = calls; pass NIL; }
-    if (s.opt.bits == 64i64) { pass raw err(s, loc, TYP + 352i64, "a function can't be called in both ways, that of Windows and that of the others"); }
+    if (s.opt.bits == 64i64) { pass raw err(s, loc, TYP + 352i64, "a function can only be called in one of these ways: `sysv_abi`, `ms_abi`, `preserve_none`, `preserve_most` and `preserve_all`"); }
     Ways:was = raw ways_in(a.calls - 1i64);
     Ways:now = raw ways_in(calls - 1i64);
     if (was.called == Called.Unsaid) { was.called = now.called; }

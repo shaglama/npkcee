@@ -238,7 +238,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         }
         drop check_member(s, @f, false);
         drop check_promises(s, @a, f.m.ty, d.name);
-        f.m.ty = raw with_calls(s, raw with_order(s, f.m.ty, a.order, d.loc), a.calls);
+        f.m.ty = raw with_calls(s, raw with_order(s, f.m.ty, a.order, d.loc), a.calls, d.loc);
         if (d.name.i != 0i64 && raw has_name_in(s, fields, d.name)) {
             drop err(s, d.loc, TYP + 68i64, `there's a member called "&{raw name_of(s, d.name)}" already`);
         }

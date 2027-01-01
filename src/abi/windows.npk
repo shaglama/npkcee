@@ -61,7 +61,15 @@ pub func:all_registers = Left(Session->:s, QT:fty, bool:hidden_pointer) never fa
     pass Left{ whole: is (hidden_pointer && n > 0i64) : n - 1i64 : n, sse: is ((raw desc(s, fty)).proto == Proto.Variadic) : 0i64 : 3i64 };
 };
 
-pub func:take = How(Session->:s, Left->:left, How:wanted) never fails { pass is (s.opt.bits == 64i64) : raw take_64(left, wanted) : raw take_32(left, wanted); };
+func:take = How(Session->:s, Left->:left, How:wanted) never fails { pass is (s.opt.bits == 64i64) : raw take_64(left, wanted) : raw take_32(left, wanted); };
+
+// How the next argument goes, of type `ty`, and what it leaves of the registers in `left`.
+pub func:next_way = How(Session->:s, Left->:left, QT:fty, QT:ty) never fails {
+    How:h = raw take(s, left, raw how_for(s, fty, ty, false));
+    // LLVM has a register for the address of what would be on the stack with `preserve_none`, but makes no copy of it: that's done here.
+    if (h.way == Way.Memory && s.opt.bits == 64i64 && raw calls_of(s, fty) == KEEPS_NONE) { h.way = Way.Reference; h.t1 = M_PTR; h.t2 = M_NONE; }
+    pass h;
+};
 
 // With -m32 the pointer to where a struct is to be returned has a register if any argument has.
 pub func:pointer_given = bool(Session->:s, QT:fty) never fails { pass s.opt.bits == 32i64 && raw registers_of(raw calls_of(s, fty)) > 0i64; };
@@ -69,7 +77,15 @@ pub func:pointer_given = bool(Session->:s, QT:fty) never fails { pass s.opt.bits
 // LLVM's word for that, and a space.
 pub func:calls_word = string(Session->:s, int64:calls) never fails {
     int64:n = calls % CALLS_SSE;
-    if (s.opt.bits == 64i64) { pass is (n == MS_CALLS) : "win64cc " + "" : ""; }
+    if (s.opt.bits == 64i64) {
+        pick (n) {
+            (MS_CALLS) { pass "win64cc "; },
+            (KEEPS_NONE) { pass "preserve_nonecc "; },
+            (KEEPS_MOST) { pass "preserve_mostcc "; },
+            (KEEPS_ALL) { pass "preserve_allcc "; },
+            (*) { pass ""; }
+        }
+    }
     // LLVM's own `thiscall` has the first argument in ecx even where that's the address of a struct to copy.
     if (n == CALLS_FAST || n == CALLS_THIS) { pass "x86_fastcallcc "; }
     pass is (n == CALLS_STD || n > CALLS_REGPARM + 3i64) : "x86_stdcallcc " + "" : "";

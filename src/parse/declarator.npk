@@ -199,7 +199,7 @@ func:parameter = DeclId(Session->:s) {
     v.kind = DKind.Var;
     v.name = d.name;
     if (a.calls == 0i64) { a.calls = p.at.calls; }
-    v.ty = raw with_calls(s, raw adjusted(s, raw sized_as(s, @a, @p.at, d.ty, d.loc), q), a.calls);
+    v.ty = raw with_calls(s, raw adjusted(s, raw sized_as(s, @a, @p.at, d.ty, d.loc), q), a.calls, d.loc);
     v.written = d.written;
     v.loc = d.loc;
     v.param = true;
@@ -506,7 +506,7 @@ func:apply = QT(Session->:s, QT:base, int64:from, int64:count) never fails {
         DOp:op = s.dops[i];
         pick (op.kind) {
             (DOpKind.Pointer) {
-                if (op.calls != 0i64 && raw is_function(s, ty)) { ty = raw with_calls(s, ty, op.calls); }
+                if (op.calls != 0i64 && raw is_function(s, ty)) { ty = raw with_calls(s, ty, op.calls, (raw peek(s)).loc); }
                 else if (op.calls != 0i64) { drop warn(s, op.loc, TYP + 52i64, "the attribute here says how a function is called, and this points at none: it does nothing"); }
                 QT:p = raw pointer_to(s, ty);
                 if ((op.q & Q_RESTRICT) != 0i64 && raw is_function(s, ty)) { drop err(s, op.loc, TYP + 53i64, `a pointer to a function can't be "restrict"`); }
@@ -620,7 +620,7 @@ pub func:type_with = QT(Session->:s, Spec->:with_it) {
     if (d.op_count == 0i64 && align > 0i64 && p.stated == 0i64 && raw is_complete(s, d.ty)) { d.ty = raw aligned_as(s, d.ty, align); }
     if ((a.anywhere || p.at.anywhere) && d.op_count == 0i64) { d.ty = raw qualified(s, d.ty, Q_ANYWHERE); }
     d.ty = raw with_order(s, d.ty, is (a.order != 0i64) : a.order : p.at.order, d.loc);
-    d.ty = raw with_calls(s, d.ty, is (a.calls != 0i64) : a.calls : p.at.calls);
+    d.ty = raw with_calls(s, d.ty, is (a.calls != 0i64) : a.calls : p.at.calls, d.loc);
     if (d.name.i != 0i64) { drop err(s, d.loc, SYN + 22i64, "a type alone has no name in it"); }
     pass d.ty;
 };
