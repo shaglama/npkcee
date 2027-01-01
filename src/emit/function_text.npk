@@ -96,12 +96,17 @@ func:outermost = int64(Session->:s, int64:f) never fails {
     pass n;
 };
 
-// What a function's body is called: see is_beside.
-pub func:body_name = string(Session->:s, int64:d) never fails {
+// What the body of a function is called that has a name of its own: see is_beside. Two functions can have one name to the linker, such as `open` and
+// `open64` in the C library's headers.
+pub func:beside_name = string(Session->:s, int64:d) never fails {
     string:t = raw global_name(s, d);
-    if (s.decls[d].beside != 1i64) { pass t; }
-    pass (string_slice(t, 0i64, t.len - 1i64) ?| "") + `.inline"`;
+    Decl:f = s.decls[d];
+    string:own = is (f.link_name.i != 0i64 && f.link_name.i != f.name.i) : "." + raw quoted(raw name_of(s, f.name)) : "" + "";
+    pass (string_slice(t, 0i64, t.len - 1i64) ?| "") + own + `.inline"`;
 };
+
+// What a function's body is called.
+pub func:body_name = string(Session->:s, int64:d) never fails { pass is (s.decls[d].beside == 1i64) : raw beside_name(s, d) : raw global_name(s, d); };
 
 // Is the definition only for this file's use, with the real one somewhere else? C17 6.7.4p7,
 // and GNU's older rule, by which `extern inline` says so. A weak one is there if no other is, as with Clang: C's rule doesn't have
@@ -283,10 +288,14 @@ func:call_text = string(Session->:s, Ins:x) never fails {
     Ins:whom = s.cir.ins[x.a];
     if (whom.op == IOp.Global && whom.n != s.fun.i && s.decls[whom.n].beside != 0i64 && !x.sig.real) {
         drop names(s, false, whom.n);
-        string:name = raw global_name(s, whom.n);
-        drop put_code(s, t + (string_slice(name, 0i64, name.len - 1i64) ?| "") + `.inline"`);
+        drop put_code(s, t + raw beside_name(s, whom.n));
     }
-    else { drop put_code(s, t + raw operand(s, x.a)); }
+    else {
+        drop put_code(s, t + raw operand(s, x.a));
+        // Its body can still come, and be the one that's meant. Then the blank tells write_code that this is a call.
+        bool:early = whom.op == IOp.Global && whom.n != s.fun.i && !x.sig.real && s.decls[whom.n].kind == DKind.Func && s.decls[whom.n].body == 0i64 && s.decls[whom.n].linkage == Linkage.External;
+        if (early) { s.decls[whom.n].called_early = true; drop put_code(s, " "); }
+    }
     drop put_arguments(s, x);
     t = "";
     if (x.sig.noreturn) { t = t + " noreturn"; }
@@ -816,7 +825,7 @@ func:key_words = string(Session->:s, Decl:d) never fails {
 };
 
 pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
-    if (raw is_beside(s, f.i)) { s.decls[f.i].beside = 1i64; }
+    if (raw is_beside(s, f.i)) { s.decls[f.i].beside = 1i64; s.some_early = s.some_early || s.decls[f.i].called_early; }
     else if (s.decls[f.i].beside != 0i64) { s.decls[f.i].beside = 2i64; }
     if (s.decls[f.i].home != 0i64 && s.decls[f.i].chained == 0i64) { s.decls[f.i].chained = 2i64; }
     Decl:d = s.decls[f.i];

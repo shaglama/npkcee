@@ -75,7 +75,7 @@ struct:Step = {
     bool:named;             // a designator goes in there
 };
 
-struct:Spot = { QT:ty; int64:offset; int64:bit; int64:width; };
+struct:Spot = { QT:ty; int64:offset; int64:bit; int64:width; bool:no_string; };
 
 fixed int64:NO_END = 4611686018427387904i64;
 
@@ -100,9 +100,9 @@ func:step_into = Step(Session->:s, QT:ty, int64:offset) never fails {
 
 func:spot_of = Spot(Session->:s, Step:p) never fails {
     TypeDesc:d = raw desc(s, p.ty);
-    if (d.kind != TKind.Record) { pass Spot{ ty: d.elem, offset: p.offset + p.next * raw size_of(s, d.elem), bit: 0i64, width: 0i64 }; }
+    if (d.kind != TKind.Record) { pass Spot{ ty: d.elem, offset: p.offset + p.next * raw size_of(s, d.elem), bit: 0i64, width: 0i64, no_string: false }; }
     Member:m = s.members[s.records[d.rec.i].first + p.next];
-    pass Spot{ ty: m.ty, offset: p.offset + m.offset, bit: m.bit, width: is (m.is_bits) : m.width : 0i64 };
+    pass Spot{ ty: m.ty, offset: p.offset + m.offset, bit: m.bit, width: is (m.is_bits) : m.width : 0i64, no_string: m.no_string };
 };
 
 func:go_on = NIL(Session->:s, Step->:p) never fails {
@@ -310,12 +310,14 @@ func:put_string = NIL(Session->:s, Fill->:f, Spot->:at, ExprId:e) never fails {
     int64:len = (raw desc(s, raw type_of(s, e))).len;
     TypeDesc:d = raw desc(s, at.ty);
     if (d.len == UNKNOWN_LEN) { drop open_ended(s, f, at.ty, at.offset, s.exprs[e.i].loc); }
-    if (d.len >= 0i64 && len - 1i64 == d.len && !s.no_string && !(raw is_asked(s, s.exprs[e.i].loc, UNENDED))) { drop doubt_no_end(s, s.exprs[e.i].loc); }
-    if (d.len >= 0i64 && len - 1i64 == d.len && !s.no_string && raw is_asked(s, s.exprs[e.i].loc, UNENDED)) {
+    bool:ends = !s.no_string && !at.no_string;
+    if (d.len >= 0i64 && len - 1i64 == d.len && ends && !(raw is_asked(s, s.exprs[e.i].loc, UNENDED))) { drop doubt_no_end(s, s.exprs[e.i].loc); }
+    if (d.len >= 0i64 && len - 1i64 == d.len && ends && raw is_asked(s, s.exprs[e.i].loc, UNENDED)) {
         drop warn_as(s, s.exprs[e.i].loc, UNENDED, TYP + 270i64, `there's no room for the 0 at the end of this string, and nothing says that it needs none: the attribute "nonstring" does`);
     }
     if (d.len >= 0i64 && len - 1i64 > d.len) { drop warn_rule(s, s.exprs[e.i].loc, TYP + 120i64, `this string is longer than the &{d.len} elements it's for`); }
     drop exact_string(s, e, raw elem_of(s, at.ty));
+    if (d.len == 0i64) { pass NIL; }            // nothing of it is anywhere
     pass raw put_item(s, f, at, e);
 };
 
@@ -475,7 +477,7 @@ func:repeat = NIL(Session->:s, Fill->:f, List<Step>->:steps, Range:many, int64:f
         for (int64:i in from...stop) {
             Item:it = f.items[i];
             if (it.offset < 0i64 || raw is_older(it, from)) { continue; }
-            Spot:at = Spot{ ty: it.ty, offset: it.offset + k * size, bit: it.bit, width: it.width };
+            Spot:at = Spot{ ty: it.ty, offset: it.offset + k * size, bit: it.bit, width: it.width, no_string: false };
             drop put_item(s, f, @at, it.e);
         }
     }
@@ -566,7 +568,7 @@ func:bytes_in_a_row = int64(Session->:s, Fill->:f, Step:p, Spot:spot) never fail
     int64:n = row.count;
     if (n < 16i64) {
         for (int64:i in 0i64...n) {
-            Spot:one = Spot{ ty: spot.ty, offset: spot.offset + i, bit: 0i64, width: 0i64 };
+            Spot:one = Spot{ ty: spot.ty, offset: spot.offset + i, bit: 0i64, width: 0i64, no_string: false };
             drop put_item(s, f, @one, raw int_expr(s, row[i] => uint128, elem, loc));
         }
         pass n;
@@ -574,7 +576,7 @@ func:bytes_in_a_row = int64(Session->:s, Fill->:f, Step:p, Spot:spot) never fail
     int64:at = s.bytes.count;
     for (int64:i in 0i64...n) { drop list_push(@s.bytes, row[i]); }
     drop list_push(@s.bytes, 0u8);
-    Spot:all = Spot{ ty: raw array_of(s, elem, n), offset: spot.offset, bit: 0i64, width: 0i64 };
+    Spot:all = Spot{ ty: raw array_of(s, elem, n), offset: spot.offset, bit: 0i64, width: 0i64, no_string: false };
     drop put_item(s, f, @all, raw string_expr(s, StrLit{ at: at, len: n + 1i64, width: 1i64, used: false }, elem, loc));
     pass n;
 };
@@ -639,7 +641,13 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
             drop warn_as(s, s.tok.loc, " designated-init ", TYP + 345i64, `a "&{raw type_text(s, raw unqual(steps[top].ty))}" wants the names of the members that it's given values for`);
         }
         drop open_ended(s, f, steps[top].ty, steps[top].offset, s.tok.loc);
-        if (steps[top].next >= steps[top].count) {
+        if (values == 1i64 && !named && raw at(s, Tok.Str) && raw is_array(s, ty) && (raw desc(s, ty)).len == 0i64) {
+            // `{ "" }` is as good as `""`, and there's room for that in an array without elements.
+            ExprId:e = relay assignment(s);
+            if (raw string_for(s, ty, e)) { drop put_string(s, f, whole, e); }
+            else { drop warn_rule(s, its, TYP + 121i64, "there's no place for this value"); }
+        }
+        else if (steps[top].next >= steps[top].count) {
             f.ranges -= many.count;
             drop warn_rule(s, s.tok.loc, TYP + 121i64, "there's no place for this value");
             if (raw at(s, Tok.LBrace)) { drop advance(s); drop skip_brackets(s); } else { discard(relay assignment(s)); }
@@ -661,7 +669,10 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
                 told = f.covered;
                 drop tell_covered(s, f, its);
                 if (!(raw is_aggregate(s, spot.ty))) { drop tell_braces(s); }
+                bool:only_bytes = s.no_string;
+                s.no_string = only_bytes || spot.no_string;
                 int64:n = relay braced(s, f, spot.ty, @spot);
+                s.no_string = only_bytes;
                 if ((raw desc(s, spot.ty)).len == UNKNOWN_LEN && raw is_array(s, spot.ty)) {
                     int64:stop = spot.offset + n * raw size_of(s, raw elem_of(s, spot.ty));
                     if (stop > f.extent) { f.extent = stop; }
@@ -671,7 +682,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
                 int64:room = steps[top].count - steps[top].next;
                 int64:n = is (raw in_blob(s) < room) : raw in_blob(s) : room;
                 QT:elem = raw unqual(spot.ty);
-                Spot:all = Spot{ ty: raw array_of(s, elem, n), offset: spot.offset, bit: 0i64, width: 0i64 };
+                Spot:all = Spot{ ty: raw array_of(s, elem, n), offset: spot.offset, bit: 0i64, width: 0i64, no_string: false };
                 drop put_item(s, f, @all, raw blob_string(s, n, elem));
                 steps[top].next += n - 1i64;
                 drop advance(s);
@@ -775,7 +786,7 @@ func:as_long = bool(Session->:s, QT:ty, QT:its) never fails {
 // answer is the first of its items, or 0 when there are none.
 pub func:initializer = int64(Session->:s, QT->:ty) {
     Fill:f = Fill{ blocks: raw list_init::<int64>(0i64), near: raw list_init::<Near>(0i64), wide: raw list_init::<int64>(0i64), sorted: 0i64, ranges: 0i64, emptied: raw list_init::<Spot>(0i64), picked: raw list_init::<Chosen>(0i64), unions: raw list_init::<int64>(0i64), items: raw list_init::<Item>(16i64), chosen: raw list_init::<Chosen>(2i64), extent: 0i64, shared: raw list_init::<ExprId>(1i64), jumped: false, covered: false, does_more: false, low: 0i64, high: 0i64, whole: <-ty, told: false };
-    Spot:whole = Spot{ ty: <-ty, offset: 0i64, bit: 0i64, width: 0i64 };
+    Spot:whole = Spot{ ty: <-ty, offset: 0i64, bit: 0i64, width: 0i64, no_string: false };
     TypeDesc:d = raw desc(s, whole.ty);
     int64:count = 0i64;
     if (raw at(s, Tok.LBrace)) { count = relay braced(s, @f, whole.ty, @whole); }

@@ -199,7 +199,8 @@ func:has_room = bool(uint8:c, uint128:v) never fails {
     }
 };
 
-struct:Wanted = { string:text; bool:memory; bool:both; bool:tied; };
+// `either` is for one that's in a register and could be in memory too.
+struct:Wanted = { string:text; bool:memory; bool:both; bool:tied; bool:either; };
 
 // A register's name, without the % or # that it can have.
 pub func:register_called = string(Session->:s, SymId:n) never fails {
@@ -246,7 +247,7 @@ func:as_number = AsmOperand(Session->:s, AsmOperand:given) never fails {
 
 // One operand's constraint. `loc` is for a message.
 func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:loc) never fails {
-    Wanted:w = Wanted{ text: "", memory: false, both: false, tied: false };
+    Wanted:w = Wanted{ text: "", memory: false, both: false, tied: false, either: false };
     bool:reg = false;
     bool:immediate = false;
     bool:room = false;
@@ -328,7 +329,7 @@ func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:
         reg = false;
         w.memory = true;
     }
-    if (reg || w.tied) { w.memory = false; }                    // a register does whenever it may
+    if (reg || w.tied) { w.either = w.memory && !w.tied; w.memory = false; }                    // a register does whenever it may
     if (!reg && !w.tied && !w.memory) {
         if (raw is_int(s, o.e)) { room = room && (raw extended(s.exprs[o.e.i].v, 64i64, true) == s.exprs[o.e.i].v || raw extended(s.exprs[o.e.i].v, 64i64, false) == s.exprs[o.e.i].v); }
         if (!immediate || is_out) { drop err(s, loc, SYN + 91i64, `npkcee doesn't know the constraint "&{raw text_of(s, o.at, o.len)}"`); }
@@ -336,7 +337,7 @@ func:constraint = Wanted(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out, Loc:
         else if (!room) { drop list_push(@s.misfits, Misfit{ block: s.cir.now, loc: loc, text: `this constant is outside of what "&{raw text_of(s, o.at, o.len)}" stands for` }); }
         w.text = "i";
     }
-    if (immediate && room && reg && raw is_constant(s, o.e)) { w.text = "i"; }
+    if (immediate && room && reg && raw is_constant(s, o.e)) { w.text = "i"; w.either = false; }
     if (w.memory) { w.text = "*m"; }
     // `register long x __asm__("r10")`
     Expr:e = s.exprs[o.e.i];
@@ -445,8 +446,58 @@ func:result_machine = int64(Session->:s, AsmStmt:x, int64:n) never fails {
     pass m;
 };
 
+// Is this one of the registers for numbers and addresses, and not the stack's?
+func:is_general = bool(string:name) never fails {
+    if (name.len < 2i64 || name.len > 4i64) { pass false; }
+    uint8:last = name.ptr[name.len - 1i64] | 32u8;
+    uint8:before = name.ptr[name.len - 2i64] | 32u8;
+    if ((name.ptr[0i64] | 32u8) == 114u8 && raw digits_at(name.ptr[1i64])) { pass true; }                     // r8 to r15, r8d
+    if (name.len == 4i64) { pass false; }
+    if (last == 120u8 || last == 108u8 || last == 104u8) { pass before >= 97u8 && before <= 100u8; }            // ax al ah, and of b c d
+    pass last == 105u8 && (before == 115u8 || before == 100u8) || last == 112u8 && before == 98u8;              // si di bp
+};
+
+// Is it one of the vectors', xmm0 to xmm15? They have other names as ymm and zmm.
+func:is_vectors = bool(string:name) never fails { pass name.len >= 4i64 && name.len <= 5i64 && (name.ptr[1i64] | 32u8) == 109u8 && (name.ptr[2i64] | 32u8) == 109u8; };
+
+// How many of those registers the operand `o` takes, going by the first of its alternatives. With `vectors`, how many of theirs.
+func:registers_for = int64(Session->:s, AsmOperand:o, bool:is_out, bool:vectors) never fails {
+    int64:most = 0i64;
+    bool:vector = false;
+    bool:immediate = false;
+    for (int64:i in 0i64...o.len) {
+        uint8:c = s.text[o.at + i];
+        if (c == 44u8 || c == 64u8) { break; }                                                             // , @
+        if (raw digits_at(c) || c == 91u8) { pass 0i64; }
+        pick (c) {
+            (114u8, 113u8, 81u8, 82u8, 108u8, 97u8, 98u8, 99u8, 100u8, 83u8, 68u8, 112u8) { if (most == 0i64) { most = 1i64; } },   // r q Q R l a b c d S D p
+            (103u8) { if (most == 0i64) { most = 1i64; } immediate = true; },
+            (65u8) { most = 2i64; },
+            (120u8, 118u8) { vector = true; },                                                             // x v
+            (105u8, 110u8, 101u8, 90u8) { immediate = immediate || raw is_int(s, o.e) && raw has_room(c, s.exprs[o.e.i].v); },
+            (*) { }
+        }
+    }
+    if (immediate && !is_out && raw is_constant(s, o.e)) { pass 0i64; }
+    if (vector || vectors || most == 0i64) { pass is (vector && vectors) : 1i64 : 0i64; }
+    pass is (s.opt.bits == 32i64 && raw size_of(s, raw type_of(s, o.e)) == 8i64) : 2i64 : most;
+};
+
+// How many registers too many would the asm `x` take? One is the stack's, and one each may be the frame's and its variables', or PIC's.
+func:registers_over = int64(Session->:s, AsmStmt:x, bool:vectors) never fails {
+    int64:all = 0i64;
+    for (int64:i in 0i64...x.outs + x.ins) { all += raw registers_for(s, s.asm_operands[x.first + i], i < x.outs, vectors); }
+    for (int64:i in 0i64...x.clobber_count) {
+        string:name = raw register_called(s, s.asm_clobbers[x.clobbers + i]);
+        if (is (vectors) : raw is_vectors(name) : raw is_general(name)) { all += 1i64; }
+    }
+    pass all - (is (vectors) : s.opt.bits / 4i64 : (is (s.opt.bits == 32i64) : 5i64 : 13i64));
+};
+
 pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     AsmStmt:x = s.asms[n];
+    int64:over = raw registers_over(s, x, false);
+    int64:vectors_over = raw registers_over(s, x, true);
     List<int64>:shown = raw list_init::<int64>(8i64);           // how many bytes a register's name in the text is about, where that isn't what LLVM has there
     string:list = "";
     string:returns = "";
@@ -491,6 +542,11 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
     for (int64:i in 0i64...x.ins) {
         AsmOperand:o = raw as_number(s, s.asm_operands[x.first + x.outs + i]);
         Wanted:w = raw constraint(s, x, o, false, s.exprs[o.e.i].loc);
+        // `"rm"` is in a register here, while there are some. LLVM doesn't look for another way, and gives up.
+        int64:takes = is (w.either && over > 0i64) : raw registers_for(s, o, false, false) : 0i64;
+        int64:vectors = is (w.either && vectors_over > 0i64) : raw registers_for(s, o, false, true) : 0i64;
+        bool:moved = takes + vectors > 0i64;
+        if (moved) { over -= takes; vectors_over -= vectors; w.memory = true; w.text = "*m"; }
         if (list.len > 0i64) { list = list + ","; }
         list = list + w.text;
         int64:which = is (w.tied) : raw tied_to(s, x, o) : -1i64;
@@ -501,9 +557,9 @@ pub func:asm_steps = NIL(Session->:s, int64:n) never fails {
         if (w.memory) {
             Pass:a = raw pass_of(0i64, M_PTR);
             QT:ty = s.exprs[o.e.i].ty;
-            if (s.exprs[o.e.i].lval) { a.val = raw bare_address(s, (raw place_of(s, o.e)).at); }
+            if (s.exprs[o.e.i].lval && !moved) { a.val = raw bare_address(s, (raw place_of(s, o.e)).at); }
             else {
-                int64:v = raw value(s, o.e);
+                int64:v = raw value(s, is (s.exprs[o.e.i].lval) : raw value_of(s, o.e) : o.e);
                 if (raw machine(s, ty) == M_NONE) { a.val = v; }            // where a struct is
                 else {
                     a.val = raw scratch(s, raw type_m(s, v));

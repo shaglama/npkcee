@@ -6,7 +6,7 @@ int s1(enum E e) { switch (e) { case A: return 1; case B: return 2; } return 0; 
 int s2(enum E e) { switch (e) { case A: return 1; default: return 2; } return 0; }
 int s3(enum E e) { switch (e) { case A: return 1; case 7: return 2; case B: case C: ; } return 0; } //~ warning TYP-239 TYP-241
 int s4(int e) { switch (e) { case A: return 1; } return 0; } //~ warning TYP-239
-int s5(enum E e) { switch ((int)e) { case A: return 1; } return 0; } //~ warning TYP-239 TYP-240 TYP-240
+int s5(enum E e) { switch ((int)e) { case A: return 1; } return 0; } //~ warning TYP-239
 int s6(enum F e) { switch (e) { case X ... Y: return 1; } return 0; } //~ warning TYP-239
 int s7(_Bool b, int n) { switch (b) { case 1: return 1; } switch (n > 1) { case 0: return 1; } switch (!n) { case 0: return 1; default: ; } return 0; } //~ warning TYP-239 TYP-239
 int s8(char c) { switch (c) { case 1000: return 1; case 128: return 2; case -129: return 1; } return 0; } //~ warning TYP-239 TYP-374 TYP-374 TYP-374
@@ -14,7 +14,7 @@ int s9(int n) { switch (n) { int q; q = 1; g(q); case 1: return q; } switch (n) 
 int s10(int n) { switch (n) { default: return 1; } }
 int t1(int n) { switch (n) { case 1: g(1); case 2: g(2); break; case 3: g(3); /* fall through */ case 4: g(4); __attribute__((fallthrough)); case 5: g(5); //~ warning TYP-232
    // FALLTHRU
-   case 6: if (n) return 1; else return 2; case 7: if (n) return 1; case 8: { g(1); } case 9: for (;;) ; case 10: g(1); { break; } case 11: g(1); //~ warning TYP-232 TYP-232 TYP-232
+   case 6: if (n) return 1; else return 2; case 7: if (n) return 1; case 8: { g(1); } case 9: for (;;) ; case 10: g(1); { break; } case 11: g(1); //~ warning TYP-232
    default: ; } return 0; }
 int t2(int n) { switch (n) { case 1: n++; lab: case 2: return 1; case 3: goto lab; case 4: ; case 5: n = 1; ; case 6: { n = 2; { n = 3; } } default: return 0; } } //~ warning TYP-232 TYP-232 TYP-232
 int t3(int n) { switch (n) { case 1: while (n) { if (n == 2) break; } case 2: do { return 1; } while (0); case 3: switch (n) { case 1: return 1; default: return 2; } case 4: n = 1; case 5: break; } return 0; } //~ warning TYP-239 TYP-232

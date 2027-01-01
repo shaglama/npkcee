@@ -187,11 +187,13 @@ func:has_text = bool(Session->:s, Decl:d) never fails {
 // The body has a name of its own, and the function's name means one in another file.
 func:stands_beside = bool(Session->:s, Decl:d) never fails { pass d.beside == 1i64 && raw only_here_too(s, d); };
 
-// Is there another declaration of what `n` is to the linker, that will be written?
+// Is there another declaration of what `n` is to the linker, that will be written? Of several that stand beside it, the first one writes it.
 func:said_elsewhere = bool(Session->:s, int64:n) never fails {
+    bool:first = true;
     for (int64:k in 0i64...s.globals.count) {
         Decl:o = s.decls[s.globals[k].i];
-        if (s.globals[k].i != n && o.needed && o.link_name.i == s.decls[n].link_name.i) { pass true; }
+        if (s.globals[k].i == n) { first = false; }
+        else if (o.needed && o.link_name.i == s.decls[n].link_name.i && (first || !(raw has_text(s, o)) || !(raw stands_beside(s, o)))) { pass true; }
     }
     pass false;
 };
@@ -209,7 +211,7 @@ func:join_names = NIL(Session->:s) never fails {
             if (m == n || o.link_name.i != d.link_name.i || o.same != 0i64 || raw stands_beside(s, o)) { continue; }
             if (!d.defined) { s.decls[n].same = m; break; }
             if (!o.defined) { s.decls[m].same = n; }
-            else if (o.link_name.i == o.name.i || n > m) {
+            else if (!(raw only_here_too(s, d)) && !(raw only_here_too(s, o)) && (o.link_name.i == o.name.i || n > m)) {
                 drop err(s, d.loc, TYP + 442i64, `the linker's name for "&{raw name_of(s, d.name)}" is "&{raw name_of(s, d.link_name)}", and there's another thing here with that name`);
                 drop note(s, o.loc, "here");
             }
@@ -482,6 +484,16 @@ func:renamed_since = int64(Session->:s, Body:b, string:name) never fails {
     pass 0i64;
 };
 
+// The function that's called `name` in `b`, and whose own body came after that, or 0.
+func:come_since = int64(Session->:s, Body:b, string:name) never fails {
+    for (int64:k in b.first...b.first + b.count) {
+        if (s.refs[k].is_str) { continue; }
+        Decl:d = s.decls[s.refs[k].n];
+        if (d.called_early && d.beside == 1i64 && raw (raw quoted(raw name_of(s, d.link_name))).eq(name)) { pass s.refs[k].n; }
+    }
+    pass 0i64;
+};
+
 // One of those that `target_clones` makes: the same text, under its own name and for its own processor. Only the usual one is for a debugger, as LLVM lets one function
 // have what's said of it.
 func:write_version = NIL(Session->:s, NioW->:out, int64:n) {
@@ -529,7 +541,7 @@ func:write_version = NIL(Session->:s, NioW->:out, int64:n) {
 func:write_code = NIL(Session->:s, NioW->:out, Body:b) {
     int64:from = b.at;
     int64:stop = b.at + b.len;
-    int64:i = is (s.renamed.count > 0i64) : b.at + 1i64 : stop;
+    int64:i = is (s.renamed.count > 0i64 || s.some_early) : b.at + 1i64 : stop;
     while (i < stop) decreases stop - i {
         i += 1i64;
         if (s.code[i - 2i64] != 64u8 || s.code[i - 1i64] != 34u8) { continue; }
@@ -538,9 +550,10 @@ func:write_code = NIL(Session->:s, NioW->:out, Body:b) {
         uint8[]:view = s.code[i...i + n];
         string:lent = string_from_bytes(view.ptr, view.len);
         int64:d = raw renamed_since(s, b, lent);
-        if (d != 0i64) {
+        int64:early = is (s.some_early && i + n + 2i64 < stop && s.code[i + n + 1i64] == 32u8 && s.code[i + n + 2i64] == 40u8) : raw come_since(s, b, lent) : 0i64;
+        if (d != 0i64 || early != 0i64) {
             relay write_pool(out, @s.code, from, i - 2i64 - from);
-            relay nio_put(out, raw global_name(s, d));
+            relay nio_put(out, is (early != 0i64) : raw beside_name(s, early) : raw global_name(s, d));
             from = i + n + 1i64;
         }
         i += n;
@@ -688,8 +701,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         if (!d.needed || d.kind != DKind.Func || d.alias.i != 0i64) { continue; }
         if (raw has_text(s, d)) {
             if (d.version != 0i64) { relay write_version(s, out, n); continue; }
-            string:own = `&{raw global_name(s, n)}`;
-            if (d.beside != 0i64) { own = (string_slice(own, 0i64, own.len - 1i64) ?| "") + `.inline"`; }
+            string:own = is (d.beside != 0i64) : raw beside_name(s, n) : raw global_name(s, n);
             if (raw stands_beside(s, d)) {
                 if (!(raw said_elsewhere(s, n))) { relay nio_put(out, "\n" + `declare &{raw look(s, d, false)}&{raw signature(s, n, raw global_name(s, n), false, "")}&{raw room_words(s, d)}` + "\n"); }
                 relay nio_put(out, "\ndefine internal ");

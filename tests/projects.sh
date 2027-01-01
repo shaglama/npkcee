@@ -147,10 +147,13 @@ one() {         # NAME -O0 or -O2
     cpython)    # Python 3.12, and all of its tests but for those that go out to the network, and test_socket, which
                 # fails here with GCC's build too. LLVM's code at -O0 needs 14 KB for each call of Python's main loop,
                 # Clang's as well, so some tests of deep recursion need more than the usual 8 MB of stack.
-        local stack=524288
-        [ $bits = 64 ] || stack=32768           # every thread gets as much, and 4 GB have to do for all of them
+        local stack=524288 without=test_socket
+        if [ $bits = 32 ]; then
+            stack=32768                         # every thread gets as much, and 4 GB have to do for all of them
+            [ $O = -O2 ] || without="test_socket test_isinstance"       # which needs more than that at -O0
+        fi
         copied && (cd "$P/source" && ./configure CC="$P/cc" && make -j4) > "$P/log" 2>&1 && grep -q "0 failed on import" "$P/log" &&
-        passes "CPython $O" "^Result: SUCCESS" alone_with_signals "$P/source" sh -c "ulimit -s $stack; exec ./python -m test -j3 --timeout 600 -x test_socket" ;;
+        passes "CPython $O" "^Result: SUCCESS" alone_with_signals "$P/source" sh -c "ulimit -s $stack; exec ./python -m test -j3 --timeout 600 -x $without" ;;
     git)        # t7528.2 can't work with OpenSSH 10, whoever builds git: the agent's socket is in a folder with a space in its name.
         copied && make -C "$P/source" -j4 CC="$P/cc" $NO all > "$P/log" 2>&1 &&
         passes "git $O" "^failed *0\$" sh -c 'cd "$1/t" && GIT_SKIP_TESTS=t7528.2 make -j4 $2 test; make aggregate-results' - "$P/source" "$NO" ;;

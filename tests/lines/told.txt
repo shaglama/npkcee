@@ -1789,3 +1789,87 @@ warned  -Wformat -Wformat-signedness | #include <stdio.h>⏎void f(unsigned char
 silent  -Wshadow | #include <unistd.h>⏎void f(int (*read)(void)) { read(); }
 warned  -Wshadow | int read(void);⏎void f(int (*read)(void)) { read(); }
 warned  -Wshadow -Wsystem-headers | #include <unistd.h>⏎void f(int (*read)(void)) { read(); }
+silent  -Wall -Wextra | struct s { unsigned char v[2]; }; int f(struct s *p, struct s *q) { return p->v == q->v; }
+warned  -Wall | extern int a[2], b[3]; int f(void) { int x[2]; return a == b || (x) != a; }
+silent  -Wall | long g(void); void f(void) { (unsigned long)g(); }
+silent  -Wall | int g(void); enum e { A }; void f(void) { (long)g(); (unsigned)g(); (enum e)g(); (int)(long)g(); }
+silent  -Wall | void *g(void); char *h(void); void f(void) { (char *)g(); (unsigned long)h(); (void *)h(); }
+silent  -Wall | double g(void); void f(void) { (float)g(); (long double)g(); (double _Complex)g(); }
+silent  -Wall | int g(void); void f(int c) { (char)(c ? g() : 0); (long)(g(), c); g(), (char)g(); }
+silent  -Wall | void f(int c, int *p) { (long)(c += 2); (long)(*p)++; (long)c++; }
+warned  -Wall | void f(int *p) { (long)*p++; }
+warned  -Wall | int g(void); void f(void) { (char)(long)g(); }
+warned  -Wall | long g(void); void f(void) { (int)g(); }
+warned  -Wall | int g(void); void f(void) { (char *)g(); }
+warned  -Wall | int g(void); void f(void) { (double)g(); }
+warned  -Wall | _Bool g(void); void f(void) { (int)g(); }
+warned  -Wall | void *g(void); void f(void) { (long)g(); }
+warned  -Wall | int g(void); void f(void) { (long)-g(); }
+warned  -Wall | void f(int c) { (float)(c += 2); }
+silent  -std=gnu99 -Wvariadic-macros | #define a(x, ...) f(x, ##__VA_ARGS__)⏎#define b(x...) f(x)⏎int f(int, ...);⏎int g(void) { return a(1) + b(2); }
+silent  -std=gnu17 -pedantic | #define a(x, ...) f(x, ##__VA_ARGS__)⏎int f(int, ...);⏎int g(void) { return a(1) + a(1, 2); }
+warned  -std=c17 -pedantic | #define a(x, ...) f(x)⏎int f(int);⏎int g(void) { return a(1); }
+warned  -std=gnu17 -pedantic | #define b(x...) f(x)⏎int f(int, ...);⏎int g(void) { return b(2); }
+silent  -std=gnu17 -pedantic -Wno-variadic-macros | #define b(x...) f(x)⏎int f(int, ...);⏎int g(void) { return b(2); }
+silent  -std=gnu89 -pedantic -Wno-variadic-macros | #define a(x, ...) f(x, __VA_ARGS__)⏎int f(int, ...);⏎int g(void) { return a(1, 2); }
+warned  -std=gnu89 -pedantic | #define a(x, ...) f(x, __VA_ARGS__)⏎int f(int, ...);⏎int g(void) { return a(1, 2); }
+silent  -Wall | int f(void) { struct { short a; char t[0]; } s = { 1, "" }; return s.a; }
+silent  -Wall | struct { int a; char b[0]; int c; } v = { 1, {""}, 4 }, w = { 1, "", 4 };
+warned  -Wall | struct { int a; char b[0]; int c; } v = { 1, {"a"}, 4 };
+silent  -O2 -Wextra | #include <setjmp.h>⏎extern jmp_buf b; void h(int); int *next(void); int f(int n) { for (int i = 0; i < n; i++) { int *p = next(); if (setjmp(b)) return -1; h(*p); } return 0; }
+silent  -O2 -Wextra | #include <setjmp.h>⏎extern jmp_buf b; void h(int); int *next(void); void f(int n) { for (volatile int i = 0; i < n; i++) { int *p = next(); if (setjmp(b)) h(*p); h(3); } }
+silent  -O2 -Wextra | #include <setjmp.h>⏎extern jmp_buf b; void g(void); int f(int n) { int i = 0; if (__builtin_expect(setjmp(b) != 0, 0)) return 1; i = n; g(); i++; g(); return i; }
+warned  -O2 -Wextra | #include <setjmp.h>⏎extern jmp_buf b; void g(void); int f(int n) { int i = 0; if (setjmp(b) == 0) { i = n; g(); i++; g(); } return i; }
+warned  -O2 -Wextra | #include <setjmp.h>⏎extern jmp_buf b; void g(void), h(int); void f(int n) { int i = 0; if (!setjmp(b)) { i = n; g(); i++; g(); } else h(i); }
+silent  -Wall -Wextra | enum E { A, B, C }; int f(enum E e) { switch ((int)e) { case A: return 1; case 7: return 2; } return 0; }
+warned  -Wall | enum E { A, B, C }; int f(enum E e) { switch ((e)) { case A: return 1; case B: return 2; } return 0; }
+warned  -Wall | enum E { A, B, C }; int f(int e) { switch ((enum E)e) { case A: return 1; case B: return 2; } return 0; }
+silent  -Wall -Wno-unused-value | char *steal(void *) __attribute__((warn_unused_result)); void f(void *p) { (1 == 2) ? steal(p) : 0; __builtin_constant_p(1) ? 1 ? (void)0 : (void)steal(p) : (void)0; }
+silent  -Wall | char *s(int) __attribute__((warn_unused_result)); char *t(int); void f(void) { __builtin_constant_p(1) ? (1 ? t(1) : s(2)) : t(2); }
+warned  -Wall | char *s(int) __attribute__((warn_unused_result)); char *t(int); void f(void) { __builtin_constant_p(1) ? (0 ? t(1) : s(2)) : t(2); }
+silent  -Wall | typedef struct { int a __attribute__((aligned(8))); } T; struct __attribute__((packed)) s { T t; };
+silent  -Wall | typedef int I __attribute__((aligned(8))); struct __attribute__((packed)) s { I i; };
+warned  -Wall | struct __attribute__((aligned(8))) T { int a; }; struct __attribute__((packed)) s { struct T t; };
+warned  -Wall | struct __attribute__((aligned(8))) T { int a; }; struct s { struct T t __attribute__((packed)); };
+silent  -O2 -Wall -Wextra | #include <string.h>⏎struct h { char a[4] __attribute__((nonstring)); char b[4]; }; void f(struct h *h, const char *s) { strncpy(h->a, s, sizeof h->a); } struct h v = { "abcd", "abc" };
+silent  -O2 -Wall -Wextra | struct h { char a[2][4] __attribute__((nonstring)); } v = { { "abcd", "efgh" } };
+warned  -O2 -Wall -Wextra | #include <string.h>⏎struct h { char a[4] __attribute__((nonstring)); char b[4]; }; void f(struct h *h, const char *s) { strncpy(h->b, s, sizeof h->b); }
+warned  -O2 -Wall -Wextra | #include <string.h>⏎struct h { char a[4] __attribute__((nonstring)); char b[4]; }; size_t f(struct h *h) { return strlen(h->a); }
+silent  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: g(); default: ; } }
+silent  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: g(); default: ; ; } }
+silent  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: g(); default: {} } }
+silent  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: g(); default: { break; } } }
+silent  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: g(); case 2: ; break; } }
+silent  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: g(); case 2: case 3: break; } }
+silent  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: g(); case 2: (void)0; break; case 3: h(1); } }
+silent  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: g(); case 2: do { } while (0); break; case 3: h(1); } }
+silent  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: g(); default: return; } }
+warned  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: g(); case 2: ; h(1); } }
+warned  -O2 -Wall -Wextra | void g(void); int h(int); int f(int n) { switch (n) { case 1: g(); default: return 1; } return 0; }
+warned  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: g(); case 2: { int k = n; h(k); } } }
+silent  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: if (n) { g(); } else break; case 2: h(1); } }
+silent  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: if (n) { g(); } else { break; } case 2: h(1); } }
+warned  -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: if (n) { g(); } else break; case 2: h(1); } }
+warned  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: if (n) { g(); } else return; case 2: h(1); } }
+warned  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: if (n) { g(); } else { h(3); break; } case 2: h(1); } }
+warned  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: if (n) { break; } else { g(); } case 2: h(1); } }
+warned  -O2 -Wall -Wextra | void g(void); int h(int); void f(int n) { switch (n) { case 1: if (n > 3) { if (n > 2) g(); else break; } else h(3); case 2: h(2); } }
+silent  -O2 -Wall -Wextra | #define V(v) (0x0 <= (v) && (v) <= 0x4)⏎int f(unsigned char *c) { return V(*c); }
+silent  -O2 -Wall -Wextra | #define V(v) (0x0 <= (v) && (v) <= 0x4)⏎struct s { unsigned char c; }; int f(struct s *s) { return V(s->c); }
+warned  -O2 -Wall -Wextra | #define V(v) (0x0 <= (v) && (v) <= 0x4)⏎int f(unsigned *c) { return V(*c); }
+warned  -O2 -Wall -Wextra | #define V(v) (0x0 <= (v) && (v) <= 0x4)⏎int f(unsigned char c) { return V(c); }
+warned  -O2 -Wall -Wextra | int f(unsigned char *c) { return 0 <= *c && *c <= 4; }
+warned  -O2 -Wall -Wextra | #define NONE 0⏎int f(unsigned char *c) { return *c >= NONE; }
+silent  -O2 -Wall -Wextra | #include <stdio.h>⏎void f(int e, const char *t) { printf(e ? "FAIL %s\n" : "OK\n", e ? t : NULL); }
+silent  -O2 -Wall -Wextra | #include <stdio.h>⏎void f(int e) { printf(e ? "a" : "b%d", e); }
+silent  -O2 -Wall -Wextra | #include <stdio.h>⏎void f(int e) { printf("%s", e ? "a" : NULL); }
+silent  -O2 -Wall -Wextra | #include <stdio.h>⏎void f(int e) { printf(e ? (e > 1 ? "%d %d" : "%d") : "b", e, e); }
+warned  -O2 -Wall -Wextra | #include <stdio.h>⏎void f(int e) { printf(e ? "a" : "b", e); }
+warned  -O2 -Wall -Wextra | #include <stdio.h>⏎void f(int e) { printf(1 ? "a" : "b%d", e); }
+warned  -O2 -Wall -Wextra | #include <stdio.h>⏎void f(int e) { printf("%s", e ? NULL : NULL); }
+silent  -O2 -Wall -Wextra | void f(long wide) { (char)(wide = 3); }
+warned  -O2 -Wall -Wextra | void f(long wide, int k) { (char)(wide = k); }
+warned  -O2 -Wall -Wextra | void f(int i) { (_Bool)(i = 1); }
+silent  -O2 -Wall -Wextra | void g(void); void f(int n) { switch (n) { case 1: g(); case 2: for (;;) ; } }
+warned  -O2 -Wall -Wextra | void g(void); void f(int n) { switch (n) { case 1: g(); case 2: for (;;) g(); } }
+silent  -O2 -Wall -Wextra | void g(void); void f(int n) { switch (n) { case 1: g(); case 2: while (1) { } } }

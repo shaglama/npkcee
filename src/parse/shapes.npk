@@ -129,8 +129,9 @@ func:all_flags = uint128(Session->:s, Record:r, QT:ty) never fails {
     pass all;
 };
 
-// Has the switch `id` a case for each constant of its enum? If it's asked for, what isn't there is told of.
-pub func:doubt_switch = NIL(Session->:s, StmtId:id) never fails {
+// Has the switch `id` a case for each constant of its enum? If it's asked for, what isn't there is told of. `written` is the type that the switch was given
+// in the program: with `switch ((int)e)` somebody says that it isn't only about those.
+pub func:doubt_switch = NIL(Session->:s, StmtId:id, QT:written) never fails {
     Stmt:st = s.stmts[id.i];
     bool:otherwise = st.label.i != 0i64;
     if (!otherwise && raw is_asked(s, st.loc, " switch-default ")) { drop warn_as(s, st.loc, " switch-default ", TYP + 239i64, "this switch has no default"); }
@@ -142,16 +143,18 @@ pub func:doubt_switch = NIL(Session->:s, StmtId:id) never fails {
     Record:r = s.records[(raw desc(s, ty)).rec.i];
     if (!r.complete) { pass NIL; }
     bool:uns = raw is_unsigned(s, raw type_of(s, st.a));
+    bool:by_name = raw kind_of(s, written) == TKind.Enum;
     int64:missing = 0i64;
     for (int64:i in r.first...r.first + r.count) {
         Decl:d = s.decls[i];
         if (d.kind != DKind.EnumConst || d.same != (raw desc(s, ty)).rec.i || raw has_case(s, st.n, raw fitted(s, d.v, raw type_of(s, st.a)), uns)) { continue; }
         missing += 1i64;
-        if (d.unused) { continue; }
+        if (d.unused || !by_name) { continue; }
         string:names = is (!otherwise && raw is_asked(s, st.loc, CASES)) : CASES + "" : " switch-enum " + "";
         if (raw is_asked(s, st.loc, names)) { drop warn_as(s, st.loc, names, TYP + 240i64, `this switch has nothing for "&{raw name_of(s, d.name)}"`); }
     }
     if (missing == 0i64) { s.stmts[id.i].item = 1i64; }
+    if (!by_name) { pass NIL; }
     int64:i = st.n;
     while (i != 0i64) unbounded {               // the chain ends
         Case:c = s.cases[i];

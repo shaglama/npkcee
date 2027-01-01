@@ -477,6 +477,26 @@ func:in_scope = NIL(Session->:s, Stmt:st, bool:again) never fails {
     pass NIL;
 };
 
+// The first thing that's done in this statement and what comes after it: Empty for nothing at all.
+func:first_done = SOp(Session->:s, StmtId:from) never fails {
+    StmtId:i = from;
+    while (i.i != 0i64) unbounded {             // the chain ends
+        Stmt:x = s.stmts[i.i];
+        i = x.next;
+        if (x.op == SOp.Empty) { if (x.n == 1i64) { pass SOp.Expr; } continue; }
+        if (x.op == SOp.Expr && raw is_quiet(s, x.a)) { continue; }
+        if (x.op == SOp.DoWhile && raw is_constant(s, x.a) && raw first_done(s, x.s1) == SOp.Empty) { continue; }
+        if (x.op == SOp.Return && x.a.i != 0i64) { pass SOp.Expr; }
+        bool:ever = x.a.i == 0i64 || raw is_constant(s, x.a) && s.exprs[x.a.i].v != 0u128;
+        if (x.op == SOp.While && ever && raw first_done(s, x.s1) == SOp.Empty) { pass SOp.Goto; }               // to itself
+        if (x.op == SOp.For && ever && x.b.i == 0i64 && x.s1.i == 0i64 && raw first_done(s, x.s2) == SOp.Empty) { pass SOp.Goto; }
+        if (x.op != SOp.Block && x.op != SOp.Labeled) { pass x.op; }
+        SOp:inside = raw first_done(s, x.s1);
+        if (inside != SOp.Empty) { pass inside; }
+    }
+    pass SOp.Empty;
+};
+
 // For the session's `did`: a branch has just begun. A `case` right here is jumped to, and nothing goes on into it but the branch.
 fixed Loc:AT_BRANCH = Loc{ v: 1i64 };
 
@@ -498,7 +518,12 @@ func:choice_of = NIL(Session->:s, Stmt:st) never fails {
         drop go_to(s, done);
         drop start_block(s, no);
         Stmt:other = s.stmts[x.s2.i];
-        if (other.op != SOp.If) { drop statements(s, x.s2); break; }
+        if (other.op != SOp.If) {
+            drop statements(s, x.s2);
+            // GCC doesn't see the way around `else break;` when it optimizes, and programs are written by what it says.
+            if (s.opt.optimize && raw first_done(s, x.s2) == SOp.Break) { goes_on = NO_LOC; s.cir.did = NO_LOC; }
+            break;
+        }
         s.cir.here = other.loc;
         x = other;
     }
@@ -537,11 +562,13 @@ func:one = NIL(Session->:s, Stmt:st) never fails {
         (SOp.Switch) { drop switch_to(s, st); s.cir.did = st.loc; },
         (SOp.Labeled) {
             if (s.labels[st.label.i].name.i == 0i64) {
-                SOp:next = s.stmts[(is (st.s1.i != 0i64) : st.s1 : st.next).i].op;
-                // It leaves the switch at once, or there's nothing more in that: then nobody needs to be told that the one before goes on.
-                bool:last = st.next.i == 0i64 && st.s1.i == 0i64;
-                bool:short = next == SOp.Break || next == SOp.Goto || next == SOp.Continue || last;
-                if (s.cir.now != 0i64 && s.cir.did.v != 0i64 && s.cir.did.v != AT_BRANCH.v && !s.labels[st.label.i].falls && !short) { drop list_push(@s.cir.falls, Fall{ block: s.cir.now, loc: s.cir.did, next: st.loc }); }
+                if (s.cir.now != 0i64 && s.cir.did.v != 0i64 && s.cir.did.v != AT_BRANCH.v && !s.labels[st.label.i].falls) {
+                    SOp:next = raw first_done(s, st.s1);
+                    if (next == SOp.Empty) { next = raw first_done(s, st.next); }
+                    // It leaves the switch at once, or there's nothing more in that: then nobody needs to be told that the one before goes on.
+                    bool:short = next == SOp.Empty || next == SOp.Break || next == SOp.Goto || next == SOp.Continue || next == SOp.Return;
+                    if (!short) { drop list_push(@s.cir.falls, Fall{ block: s.cir.now, loc: s.cir.did, next: st.loc }); }
+                }
                 s.cir.did = NO_LOC;
             }
             else if (s.labels[st.label.i].falls || s.cir.now == 0i64) { s.cir.did = NO_LOC; }

@@ -18,6 +18,7 @@ use "./convert.npk".*;
 use "./library.npk".makes_room;
 use "./operators.npk".*;
 use "./slips.npk".*;
+use "./settled.npk".settled;
 use "./types.npk".*;
 
 fixed string:BRACKETS = " parentheses all ";
@@ -256,6 +257,9 @@ func:with_number = NIL(Session->:s, EOp:op, ExprId:e, ExprId:known, Loc:loc) nev
     if (low < 0i128 && raw is_unsigned(s, both) || all && (v != 0i128 || !(raw is_unsigned(s, ty)))) { pass NIL; }              // what's below 0 is a large number then
     Truth:t = raw settled_by(op, low, high, v);
     if (t == Truth.Unknown || !(raw is_asked(s, loc, LIMITS))) { pass NIL; }
+    // A macro that looks whether something is in a range is for other types too, and GCC lets it be unless it's given a variable as such.
+    bool:by_macro = raw is_expansion(loc) || raw is_expansion(s.exprs[narrow.i].loc);
+    if (raw bits_of(s, ty) < raw bits_of(s, both) && by_macro && !(s.exprs[narrow.i].op == EOp.Load && s.exprs[s.exprs[narrow.i].a.i].op == EOp.Var)) { pass NIL; }
     pass raw warn_as(s, loc, LIMITS, TYP + 215i64, `this is &{raw always(t == Truth.Yes)}: nothing in "&{raw type_text(s, ty)}" makes a difference to it`);
 };
 
@@ -448,7 +452,8 @@ func:complement = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fa
 };
 
 func:places_compared = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, ExprId:b, Loc:loc) never fails {
-    if (raw is_array(s, raw type_of(s, x)) && raw is_array(s, raw type_of(s, y)) && s.exprs[x.i].op != EOp.Str && s.exprs[y.i].op != EOp.Str) {
+    // Only of whole variables, as with GCC and Clang: `p->name == q->name` asks whether it's the same place.
+    if (raw is_array(s, raw type_of(s, x)) && raw is_array(s, raw type_of(s, y)) && s.exprs[x.i].op == EOp.Var && s.exprs[y.i].op == EOp.Var) {
         if (raw is_asked(s, loc, " array-compare all ")) { drop warn_as(s, loc, " array-compare all ", TYP + 220i64, "this compares where two arrays are, and not what's in them"); }
         pass NIL;
     }
@@ -550,6 +555,17 @@ pub enum:Use = { Fine; Idle; Lost; };
 
 func:does_something = bool(Session->:s, ExprId:e) never fails { pass !(raw is_quiet(s, e)); };
 
+// Is a cast from `from` to `to` nothing to speak of? Macros end in `(void *)(p = q)` and `(unsigned long)clock()`, for those who want the value,
+// and GCC has nothing to say of it where the number isn't cut off or turned into another kind.
+func:is_by_the_way = bool(Session->:s, QT:from, QT:to) never fails {
+    if (raw is_float(s, from)) { pass raw is_float(s, to) || raw is_complex(s, to); }
+    bool:has_sign = !(raw is_integer(s, to)) || !(raw is_unsigned(s, to));
+    if (raw is_pointer(s, from)) { pass raw is_pointer(s, to) || !has_sign && raw kind_of(s, to) != TKind.Enum && raw size_of(s, to) == raw size_of(s, from); }
+    if (!(raw is_integer(s, from)) || !(raw is_integer(s, to))) { pass false; }
+    if (raw number_kind(s, from) == TKind.Bool) { pass !has_sign; }
+    pass raw number_kind(s, to) != TKind.Bool && (raw kind_of(s, to) == TKind.Enum || raw size_of(s, to) >= raw size_of(s, from));
+};
+
 pub func:use_of = Use(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (raw is_void(s, x.ty) || raw is_bad(x.ty)) { pass Use.Fine; }
@@ -566,16 +582,32 @@ pub func:use_of = Use(Session->:s, ExprId:e) never fails {
         (EOp.Comma) {
             // The left side has had its turn.
             Use:u = raw use_of(s, x.b);
-            pass is (u == Use.Idle && raw does_something(s, x.a)) : Use.Lost : u;
+            pass is (u == Use.Idle) : is (raw does_something(s, x.a)) : Use.Lost : u : Use.Fine;
         },
         (EOp.Cond) { pass is (raw does_something(s, e) && (raw use_of(s, x.b) != Use.Idle || raw use_of(s, x.c) != Use.Idle)) : Use.Fine : Use.Idle; },
         (EOp.Cast) {
-            // `(void *)(p = q)` is there for what it does, in macros, and GCC has nothing to say of it.
+            QT:from = raw type_of(s, x.a);
+            Expr:inner = s.exprs[x.a.i];
+            if (inner.op == EOp.Comma && raw does_something(s, x.a)) {
+                // It's what comes last that is converted, as good as written out: `(long)(f(), x)`.
+                ExprId:last = inner.b;
+                while (s.exprs[last.i].op == EOp.Comma) unbounded { last = s.exprs[last.i].b; }       // the tree ends
+                pass is (raw is_constant(s, last)) : Use.Lost : Use.Fine;
+            }
+            bool:both_ways = inner.op == EOp.Cond && raw does_something(s, x.a) && (raw number_kind(s, x.ty) == TKind.Bool || raw is_number(s, from) && raw is_arithmetic(s, x.ty));
+            if (both_ways) { pass Use.Fine; }
+            // Of `(char)(n = 3)` it's known what comes out, so GCC sees nothing that is cut off.
+            if (inner.op == EOp.Assign && raw is_constant(s, inner.b) && raw number_kind(s, x.ty) != TKind.Bool) { pass Use.Fine; }
+            // `(int)(long)f()` is as good as no cast, if it's an int that `f` returns.
             ExprId:of = x.a;
-            while (s.exprs[of.i].op == EOp.Cast) unbounded { of = s.exprs[of.i].a; }              // the tree ends
-            EOp:inner = s.exprs[of.i].op;
-            if (raw number_kind(s, x.ty) != TKind.Bool && (inner == EOp.Assign || inner == EOp.AssignOp || inner == EOp.Cond && raw does_something(s, of))) { pass Use.Fine; }
+            while (s.exprs[of.i].op == EOp.Cast && !(raw is_by_the_way(s, from, x.ty)) && raw is_by_the_way(s, raw type_of(s, s.exprs[of.i].a), from)) unbounded {      // the tree ends
+                of = s.exprs[of.i].a;
+                from = raw type_of(s, of);
+            }
+            if (raw is_by_the_way(s, from, x.ty)) { pass raw use_of(s, of); }
         },
+        // A real number that was made a complex one.
+        (EOp.Pair) { if (raw is_constant(s, x.b) && raw does_something(s, x.a)) { pass raw use_of(s, x.a); } },
         (EOp.LogAnd, EOp.LogOr) {
             // `ok || (stop(), 0)` is one way to write an `if`.
             ExprId:last = x.b;
@@ -612,7 +644,12 @@ pub func:told_by = DeclId(Session->:s, ExprId:e) never fails {
 func:doubt_left = NIL(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (x.op == EOp.Comma) { pass raw doubt_left(s, x.b); }
-    if (x.op == EOp.Cond) { drop doubt_left(s, x.b); pass raw doubt_left(s, x.c); }
+    if (x.op == EOp.Cond) {
+        // Only what's done. GCC and Clang have nothing to say of a choice that's made later.
+        ExprId:chosen = raw settled(s, x.a, false);
+        if (!(raw is_int(s, chosen))) { pass NIL; }
+        pass raw doubt_left(s, is (s.exprs[chosen.i].v != 0u128) : x.b : x.c);
+    }
     if (x.op == EOp.StmtExpr && x.a.i != 0i64) { pass raw doubt_left(s, x.a); }
     DeclId:d = raw told_by(s, e);
     if (x.op == EOp.Call && (raw is_record(s, x.ty) || raw kind_of(s, x.ty) == TKind.Enum)) {
