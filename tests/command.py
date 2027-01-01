@@ -2857,9 +2857,10 @@ check("no folder without -g", "//\"" not in subprocess.run([NPKCEE, "-E", "alone
       and "//\"" in subprocess.run([NPKCEE, "-fworking-directory", "-E", "alone.c"], cwd=folder, capture_output=True, text=True).stdout)
 
 # SSE taken away and given back, by options and by attributes. The names are those of sets of instructions. -m32 counts with SSE here, which GCC doesn't there.
+# Each GCC has a processor of its own to begin with, so that's named.
 SETS = re.compile("SSE|AVX|AES|SHA|GFNI|PCLMUL|CRC32|POPCNT|BMI|F16C|FMA|KL__|SM3|AMX|BIGGEST|FLT_EVAL|SOFT_FLOAT")
 def sets_in(compiler, words, text=""):
-    return {l for l in typed(text + "\n", compiler, "-dM", "-E", *words, "-")[1].splitlines() if SETS.search(l.split()[1])}
+    return {l for l in typed(text + "\n", compiler, "-dM", "-E", "-march=x86-64", *words, "-")[1].splitlines() if SETS.search(l.split()[1])}
 for words in ("-mno-sse", "-mno-sse2", "-mno-sse -msse", "-mno-sse2 -msse", "-mno-sse -mbmi -maes -msse3", "-maes -msha -mgfni -mno-sse", "-march=haswell -mno-sse", "-mno-sse -march=haswell -msse4.1",
               "-march=x86-64-v4 -mno-sse2 -msha", "-mno-sse -march=sapphirerapids", "-msse4.2 -mno-sse", "-msse4.2 -mcrc32 -mno-sse", "-msse4.2 -mgeneral-regs-only", "-mgeneral-regs-only -mavx", "-mno-sse -mavx -mno-avx",
               "-mkl -mno-sse", "-mno-sse -mwidekl", "-msm3 -mno-sse2", "-mno-sse -mno-sse4"):
@@ -2867,7 +2868,7 @@ for words in ("-mno-sse", "-mno-sse2", "-mno-sse -msse", "-mno-sse2 -msse", "-mn
     check("the sets with " + words, ours == theirs, f"only GCC {sorted(theirs - ours)}, only npkcee {sorted(ours - theirs)}")
 ASKED = "".join(f"#ifdef {name}\nhas {name[2:-2]}\n#endif\n" for name in ("__SSE__", "__SSE2__", "__SSE_MATH__", "__SSE2_MATH__", "__SSE3__", "__SSE4_2__", "__AVX__", "__AVX2__", "__FMA__", "__BMI__", "__POPCNT__", "__CRC32__"))
 for words, asked_for in ("", "no-sse"), ("", "no-sse2"), ("-march=haswell", "no-sse"), ("-march=haswell", "no-sse,sse3"), ("-mno-sse", "sse"), ("-mno-sse", "sse2"), ("-mno-sse", "avx"), ("", "general-regs-only"), ("-mavx2", "no-sse2,bmi"):
-    ours, theirs = (typed(f'#pragma GCC target("{asked_for}")\n' + ASKED, c, "-E", "-P", *words.split(), "-")[1].split() for c in (NPKCEE, "gcc"))
+    ours, theirs = (typed(f'#pragma GCC target("{asked_for}")\n' + ASKED, c, "-E", "-P", "-march=x86-64", *words.split(), "-")[1].split() for c in (NPKCEE, "gcc"))
     check(f"the sets with {words} and target({asked_for})", ours == theirs, f"{ours} and not {theirs}")
 NARROW = """typedef int v4 __attribute__((vector_size(16)));
 __attribute__((target("%s"))) void f(v4 *a, v4 *b) { *a += *b; }
@@ -2886,6 +2887,57 @@ for level in "-O0", "-O2":
     typed(FAR, NPKCEE, level, "-mcmodel=large", "-fno-pie", "-c", "-xc", "-o", "far.o", "-")
     text = run(folder, "readelf", "-rW", "far.o")[1]
     check("-mcmodel=large " + level, "R_X86_64_64" in text and not re.search("R_X86_64_(32S?|PC32) ", text), text)
+
+# GCC's long names do what the short ones do, with their value after a `=` or as the next word.
+put("long.h", "#define LONG 1\n")
+put("long.c", """int f(char *p) {
+#ifdef LONG
+  return 7;
+#endif
+#ifdef __AVX2__
+  return 2;
+#endif
+#ifdef __CHAR_UNSIGNED__
+  return 3;
+#endif
+#if defined __STRICT_ANSI__ && defined __STDC_VERSION__
+  return __STDC_VERSION__;
+#elif defined __STRICT_ANSI__
+  return 4;
+#endif
+#ifdef NDEBUG
+  return 5;
+#endif
+#ifndef __linux__
+  return 6;
+#endif
+  int unused; return p[0] * 2; }
+""")
+for long, short in (("--include long.h", "-include long.h"), ("--include=long.h", "-include long.h"), ("--imacros long.h", "-imacros long.h"), ("--imacros=long.h", "-imacros long.h"), ("--define-macro NDEBUG", "-DNDEBUG"),
+                    ("--define-macro=NDEBUG", "-DNDEBUG"), ("--undefine-macro __linux__", "-U__linux__"), ("--undefine-macro=__linux__", "-U__linux__"), ("--std c99", "-std=c99"), ("--std=c11", "-std=c11"),
+                    ("--ansi", "-ansi"), ("--machine-avx2", "-mavx2"), ("--machine=avx2", "-mavx2"), ("--machine avx2", "-mavx2"), ("--machine-avx2 --machine-no-avx2", ""), ("--unsigned-char", "-funsigned-char"),
+                    ("--warn-unused", "-Wunused"), ("--warn-unused --warn-no-unused", ""), ("--all-warnings", "-Wall"), ("--optimize", "-O"), ("--optimize=2", "-O2"), ("--debug=2 --std gnu11", "-g2 -std=gnu11"),
+                    ("--no-asynchronous-unwind-tables", "-fno-asynchronous-unwind-tables"), ("--language c", "-xc"), ("--pipe --pass-exit-codes --no-integrated-cpp --no-canonical-prefixes", ""), ("--PIC", "-fPIC")):
+    ours, theirs = (run(folder, NPKCEE, "-S", "-o", "-", *words.split(), "long.c") for words in (long, short))
+    check(long + " is " + short, ours == theirs and ours[0] == 0, str(ours)[:300])
+    check(long + " is an option of GCC's", run(folder, "gcc", "-S", "-o", "-", *long.split(), "long.c")[0] == 0)
+check("an option by its long name that's nobody's", '"--frobnicate"' in run(folder, NPKCEE, "-c", "--frobnicate", "long.c")[2])
+put("main.c", "int main(void) { return 0; }\n")
+for words in "--output long.x main.c", "--output=long.x main.c", "--for-linker --strip-all main.c --output long.x", "--for-linker=--strip-all main.c --output long.x", "--static main.c --output long.x", "--library-directory . --prefix ./ main.c --output long.x":
+    told = run(folder, NPKCEE, *words.split())
+    check(words, told[0] == 0 and run(folder, "./long.x")[0] == 0, str(told))
+    os.remove(f"{folder}/long.x")
+
+# What's reached by the table of addresses, and what's reached directly: as with GCC.
+TABLE = """extern int v, *pv, arr[]; extern int __attribute__((weak)) wk; void g(void); extern void __attribute__((weak)) wg(void); extern struct s big; extern const int cv; extern __thread int t; int own;
+extern int __attribute__((visibility("hidden"))) hid; int in(char *);
+void *a1(void) { return g; } void *a2(void) { return wg; } void *a3(void) { return &wk; } int a4(void) { return wk; } int a5(void) { return v++; } int a6(int i) { return arr[i]; } void *a7(void) { return &big; }
+int a8(void) { return cv + own; } void a9(void) { g(); } void *a10(void) { return &pv; } int a11(void) { return hid; } int a12(void) { return t; } int a13(void) { char b[40]; return in(b); }
+"""
+put("table.c", TABLE)
+for words in "-fpie", "-fpic", "-fno-pie", "-fpie -mno-direct-extern-access", "-fno-pie -mcmodel=kernel", "-fpie -fvisibility=hidden", "-fpic -fvisibility=hidden":
+    ours, theirs = ({n for n in re.findall(r"(\w+)@GOT(?!TP)", run(folder, c, "-O2", "-S", "-fstack-protector-strong", "-mstack-protector-guard=global", *words.split(), "-o", "-", "table.c")[1])} for c in (NPKCEE, "gcc"))
+    check("what's in the table with " + words, ours == theirs, f"{sorted(ours)}, and with GCC {sorted(theirs)}")
 
 shutil.rmtree(folder)
 

@@ -132,7 +132,8 @@ def main():
                 print(f"{options[0]}\n{text}    npkcee: {mine}\n    Clang:  {clang}\n    GCC:    {gcc}")
     ways = [["-fno-pic"], ["-fPIE"], ["-fPIC"], ["-fPIC", "-fvisibility=hidden"], []]
     for options in ways:
-        mine, theirs = reaches(NPKCEE, options), reaches("clang-20", options)
+        # For a program that can be anywhere, GCC reaches another file's variables directly and Clang by a table, unless it's told.
+        mine, theirs = reaches(NPKCEE, options), reaches("clang-20", options + ["-fdirect-access-external-data"] * (options in (["-fPIE"], [])))
         if options == ["-fno-pic"]:         # npkcee has what may not be there in a table all the same
             mine = [x for x in mine if x.split("@")[0] not in ("w", "gw")]
         if mine != theirs:

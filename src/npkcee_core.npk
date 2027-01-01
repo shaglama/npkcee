@@ -325,6 +325,14 @@ func:says = bool(cstring[]:argv, string:name) never fails {
     pass false;
 };
 
+// The options that start with `--` are between the command and its core, but for those that GCC has for its `-f...`.
+func:is_from_command = bool(string:a) never fails {
+    string[21]:own = [ "--asm-outside", "--called", "--callgraph", "--careful", "--command-line", "--counts", "--deps", "--direct", "--embed-dir", "--frames", "--gcov", "--inlines", "--max-expansions",
+        "--notes", "--now", "--only-options", "--param", "--prototypes", "--show-folders", "--stpcpy", "--told-time" ];
+    for (int64:i in 0i64...21i64) { if (raw starts(a, own[i])) { pass true; } }
+    pass raw starts(a, "--zone");
+};
+
 // Is `level` the last of the options that begin with -O?
 func:last_level = bool(cstring[]:argv, string:level) never fails {
     bool:is_it = false;
@@ -402,7 +410,9 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     int64:i = 1i64;
     while (i < argv.len && !s.stopped) decreases argv.len - i {
         string:a = string_from_bytes(argv[i].ptr, argv[i].len) + "";
+        string:word = a + "";
         i += 1i64;
+        if (raw starts(a, "--") && a.len > 2i64 && !(raw is_from_command(a))) { a = "-f" + raw part(a, 2i64, a.len); }           // `--unsigned-char`, as GCC has it
         // Options with a value, which can be part of the word or the next one.
         string[12]:valued = [ "-imacros", "-iquote", "-isystem", "-include", "-I", "-D", "-U", "-o", "-idirafter", "-isysroot", "-x", "-A" ];
         int64:which = -2i64;
@@ -759,7 +769,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-pedantic-errors")) { drop read_wish(s, "-Wpedantic"); s.opt.pedantic_errors = true; }
         else if (raw is_harmless(a)) { }
         else if (raw is_beyond(a)) { drop complain(s, `npkcee doesn't do what "&{a}" asks for`); }
-        else if (raw starts(a, "-") && a.len > 1i64) { drop complain(s, `npkcee doesn't know the option "&{a}"`); }
+        else if (raw starts(a, "-") && a.len > 1i64) { drop complain(s, `npkcee doesn't know the option "&{word}"`); }
         else if (job.input.len > 0i64) { drop complain(s, `one file at a time: "&{job.input}", and not "&{a}" too`); }
         else { job.input = move(a); }
     }

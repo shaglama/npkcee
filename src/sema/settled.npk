@@ -125,7 +125,7 @@ func:fixed_from = Fixed(Session->:s, ExprId:e, bool:reading) never fails {
         },
         (EOp.Call) { pass raw found_in_text(s, x); },
         (EOp.Cond) {
-            Truth:t = raw truth_of(s, x.a);
+            Truth:t = raw truth_now(s, x.a, true);
             if (t == Truth.Unknown) { pass NOT_FIXED; }
             pass raw fixed_from(s, is (t == Truth.Yes) : x.b : x.c, reading);
         },
@@ -289,6 +289,16 @@ func:same_place = Truth(Session->:s, Fixed:a, Fixed:b) never fails {
     }
     bool:apart = raw inside(s, a) && raw inside(s, b) || a.base == Base.Nothing && a.add == 0i64 && raw inside(s, b) || b.base == Base.Nothing && b.add == 0i64 && raw inside(s, a);
     pass is (apart) : Truth.No : Truth.Unknown;
+};
+
+// Is `e` true, as an address is that's somewhere?
+func:truth_now = Truth(Session->:s, ExprId:e, bool:given) never fails {
+    ExprId:now = raw settled(s, e, given);
+    Truth:t = raw truth_of(s, now);
+    Fixed:f = is (t == Truth.Unknown) : raw fixed_value(s, now) : NOT_FIXED;
+    if (!f.fine || f.minus != 0i64) { pass t; }
+    if (f.base == Base.Nothing) { pass is (f.add != 0i64) : Truth.Yes : Truth.No; }
+    pass is (raw inside(s, f)) : Truth.Yes : Truth.Unknown;
 };
 
 fixed int64:MOST_FAR = 4611686018427387904i64;
@@ -518,6 +528,8 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
         (EOp.Neg, EOp.BitNot, EOp.LogNot) {
             ExprId:a = raw settled(s, x.a, given);
             if (raw is_known_number(s, a)) { pass is (x.op == EOp.Neg) : raw minus(s, a, x.loc) : (is (x.op == EOp.BitNot) : raw inverted(s, a, x.loc) : raw opposite(s, a, x.loc)); }
+            Truth:t = is (x.op == EOp.LogNot) : raw truth_now(s, a, given) : Truth.Unknown;
+            if (t != Truth.Unknown) { pass raw yes_no(s, t == Truth.No, x.loc); }
         },
         (EOp.Mul, EOp.Div, EOp.Rem, EOp.Add, EOp.Sub, EOp.Shl, EOp.Shr, EOp.BitAnd, EOp.BitXor, EOp.BitOr, EOp.Eq, EOp.Ne, EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge) {
             ExprId:a = raw settled(s, x.a, given);
@@ -536,6 +548,11 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
                 ExprId:c = raw made(s, x.op, a, b, x.ty, x.loc);
                 s.rounds = rounds;
                 pass c;
+            }
+            if (x.op == EOp.Sub) {
+                // `(long)&v[2] - (long)v`
+                Fixed:f = raw fixed_value(s, e);
+                if (f.fine && f.base == Base.Nothing && f.minus == 0i64) { pass raw loosened(s, raw int_expr(s, raw fitted(s, (f.add => int128) =>! uint128, x.ty), x.ty, x.loc), true); }
             }
             if ((x.op == EOp.Eq || x.op == EOp.Ne) && raw holds_address(s, raw type_of(s, a)) && raw holds_address(s, raw type_of(s, b))) {
                 Truth:same = raw same_place(s, raw fixed_value(s, a), raw fixed_value(s, b));
@@ -557,13 +574,13 @@ pub func:settled = ExprId(Session->:s, ExprId:e, bool:given) never fails {
             if (f.fine && f.base == Base.Nothing && f.minus == 0i64) { pass raw loosened(s, raw int_expr(s, raw fitted(s, (f.add => int128) =>! uint128, x.ty), x.ty, x.loc), true); }
         },
         (EOp.LogAnd, EOp.LogOr) {
-            Truth:a = raw truth_of(s, raw settled(s, x.a, given));
+            Truth:a = raw truth_now(s, x.a, given);
             if (a == (is (x.op == EOp.LogAnd) : Truth.No : Truth.Yes)) { pass raw yes_no(s, x.op == EOp.LogOr, x.loc); }
-            Truth:b = raw truth_of(s, raw settled(s, x.b, given));
+            Truth:b = raw truth_now(s, x.b, given);
             if (a != Truth.Unknown && b != Truth.Unknown) { pass raw yes_no(s, b == Truth.Yes, x.loc); }
         },
         (EOp.Cond) {
-            Truth:a = raw truth_of(s, raw settled(s, x.a, given));
+            Truth:a = raw truth_now(s, x.a, given);
             if (a != Truth.Unknown) { pass raw settled(s, is (a == Truth.Yes) : x.b : x.c, given); }
         },
         (*) { }

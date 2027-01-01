@@ -2121,3 +2121,6 @@ silent  -O2 -Wall | int g(int); void f(int n) { int b; for (int i = 0; i < n; i+
 silent  -O2 -Wall | int g(int); void f(int n, int w) { int b; for (int i = 0; i < n; i++) { if (i * w == 0) { b = g(i); } g(i - b); } }
 silent  -O2 -Wall | int g(int); void f(int n, int w) { int b; for (int i = 0; i < n; i++) { if (i / w < 1) { b = g(i); } g(i - b); } }
 warned  -O2 -Wall | int g(int); void f(int n, int w) { int b; for (int i = 1; i < n; i++) { if (i % w == 0) { b = g(i); } g(i - b); } }
+silent  -Wall | /* this one ends so: /*/ int x;
+warned  -Wall | /* this one /* has another in it */ int x;
+warned  -Wall | /* and /**/ int x;

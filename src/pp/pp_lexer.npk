@@ -399,7 +399,7 @@ func:skip_blank = Blank(Session->:s, int64:from, int64:given) never fails {
             int64:starts = p;
             int64:q = p + 2i64;
             while (q < s.now.stop && !(s.text[q] == 42u8 && s.text[q + 1i64] == 47u8)) decreases s.now.stop - q {
-                if (s.text[q] == 47u8 && s.text[q + 1i64] == 42u8 && raw is_asked(s, raw here(s, q), IN_COMMENT)) { drop warn_as(s, raw here(s, q), IN_COMMENT, LEX + 60i64, `there's a "/*" in this comment, so one before it may not be closed`); }
+                if (s.text[q] == 47u8 && s.text[q + 1i64] == 42u8 && s.text[q + 2i64] != 47u8 && raw is_asked(s, raw here(s, q), IN_COMMENT)) { drop warn_as(s, raw here(s, q), IN_COMMENT, LEX + 60i64, `there's a "/*" in this comment, so one before it may not be closed`); }
                 q += 1i64;
             }
             if (q >= s.now.stop) {
