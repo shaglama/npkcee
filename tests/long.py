@@ -53,6 +53,13 @@ def programs(n):
     out["records"] = '\n'.join(f'struct s{i}{{int a; struct s{i} *n;}};' for i in range(n))+'struct s5 x; int main(void){return x.a;}'
     out["calls"] = 'int g(int x){return x;} int main(void){int s=0;'+'\n'.join(f's+=g({i%3});' for i in range(n))+f'return s-{sum(i%3 for i in range(n))};}}'
     out["params"] = 'int f('+',\n'.join(f'int p{i}' for i in range(n))+'){return p5;} int main(void){return f(0'+''.join(f',{i%5}' for i in range(1,n))+');}'
+    # What the warnings follow from step to step.
+    out["frees"] = '#include <stdlib.h>\n#include <string.h>\nint main(void){'+'\n'.join(f'{{char *r=malloc({i%9+1}); if(!r) return 1; r[0]={i%7}; if(r[0]!={i%7}) abort(); free(r);}}' for i in range(n))+'return 0;}'
+    out["freed"] = '#include <stdlib.h>\nint main(void){char *r;'+'\n'.join(f'r=malloc({i%9+1}); if(!r) return 1; r[0]={i%7}; if(r[0]!={i%7}) abort(); free(r);' for i in range(n))+'return 0;}'
+    out["perhaps"] = 'int cond; int main(void){int x=0;'+'\n'.join(f'int a{i}; if(cond) a{i}={i}; if(cond) x+=a{i};' for i in range(n))+'return x;}'
+    out["aims"] = 'int main(void){int v[16]={0},x=0,*p,*q;'+'\n'.join(f'p=v+{i%16}; *p=x; q=p; x+=*q;' for i in range(n))+'return x;}'
+    out["prints"] = '#include <stdio.h>\nint main(void){char b[99]; int x=0;'+'\n'.join(f'snprintf(b,sizeof b,"%d %s\\n",{i%9},"x{i%99}"); x+=b[0]-\'0\';' for i in range(n))+f'return x!={sum(i%9 for i in range(n))};}}'
+    out["cleanups"] = 'static int n; static void done(int *p){n+=*p;} static int f(int x){'+'\n'.join(f'{{__attribute__((cleanup(done))) int a=1; if(x=={i}) return 1;}}' for i in range(n))+f'return 0;}} int main(void){{return f(-1)+n-{n};}}'
     # An interpreter, at -O2: `goto *` in every one of its parts, to any other.
     k = min(n, 250)
     out["jumps -O2"] = 'long stack[99]; long f(const int *p){long a=0,b=1,*s=stack; const int *from=p; static void *const t[]={'+','.join(f'&&l{i}' for i in range(k))+'}; goto *t[*p++];\n'+'\n'.join(

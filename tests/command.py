@@ -1849,6 +1849,18 @@ for words in ["-m32", "-fPIE"], ["-m32", "-fPIC"], ["-fPIC", "-fvisibility=hidde
     out = typed(ATOI, NPKCEE, "-O1", "-fno-inline", *words, "-x", "c", "-S", "-", "-o", "-")[1]
     check("a header's inline function " + " ".join(words), not re.search(r"\.(hidden|protected)\s+g\b", out) and ("-m32" not in words or "g@PLT" in out), out)
 check("a header's inline function -fno-plt", "GOTPCREL" in typed(ATOI, NPKCEE, "-O1", "-fno-inline", "-fPIC", "-fno-plt", "-x", "c", "-S", "-", "-o", "-")[1])
+# SeaBIOS has -S write lines in an `asm` that no assembler reads, for a script.
+ODD = 'void f(void) { __asm__ __volatile__("\\n->here %0 x" : : "i"(4)); }\n'
+for words in [], ["-O2"], ["-O2", "-masm=intel"]:
+    code, out, err = typed(ODD, NPKCEE, *words, "-x", "c", "-S", "-", "-o", "-")
+    check("what an asm says with -S " + " ".join(words), code == 0 and re.search(r"^->here \$?4 x$", out, re.M) and out.count("f:\n") + out.count("f:  ") == 1 and not err, out + err)
+check("what an asm says with -c", typed(ODD, NPKCEE, "-x", "c", "-c", "-", "-o", os.devnull)[0] == 1)
+# A C library whose <limits.h> comes first, and asks for the compiler's, doesn't get another one's.
+os.makedirs(os.path.join(folder, "libc"), exist_ok=True)
+with open(os.path.join(folder, "libc", "limits.h"), "w") as f: f.write("#define _LIBC_LIMITS_H_\n#include_next <limits.h>\n")
+for compiler in NPKCEE, "gcc":
+    code, out, err = typed("#include <limits.h>\n#ifdef _FEATURES_H\n#error another\n#endif\nint a[INT_MAX == 2147483647 ? 1 : -1];\n", compiler, "-Ilibc", "-x", "c", "-c", "-", "-o", os.devnull)
+    check("a <limits.h> before the compiler's: " + compiler, code == 0, err)
 # -fstrict-aliasing: writing a double changes no int and no pointer, so a loop over m->d reads `m` once. Without the option nobody counts on that.
 SCALE = "struct m { int n; double *d; }; void f(struct m *m, double k) { for (int i = 0; i < m->n; i++) m->d[i] *= k; }\n"
 for words, counts in ([], False), (["-fstrict-aliasing"], True), (["-fstrict-aliasing", "-fno-strict-aliasing"], False), (["-fno-strict-aliasing", "-fstrict-aliasing"], True):
@@ -2650,6 +2662,167 @@ int g(void) { f2(); return 1; }
 for level in ("-O0", "-O2"):
     run(folder, NPKCEE, "-w", level, "-c", "inner.c", "-o", "inner.o")
     check("variables of functions " + level, re.findall(r" U (\w+)", run(folder, "nm", "inner.o")[1]) == ["b", "c"])
+
+# What's left of a file when nothing else has to do with it, and where its strings go, by nm and readelf.
+WHOLE = """#include <stddef.h>
+__attribute__((used)) int kept(int a) { return a * 77; }
+__attribute__((externally_visible)) int seen_v = 5;
+__attribute__((noipa)) int alone(int a) { return a; }
+void *memcpy(void *a, const void *b, size_t n) { char *p = a; const char *q = b; while (n--) *p++ = *q++; return a; }
+int nobodys(int a) { return a; }
+__attribute__((weak)) int weakly(int a) { return a; }
+__attribute__((section("x"))) int apart(int a) { return a; }
+static int still = 4; static const int fixed_one = 5;
+int tent, outside(int);
+int asked_for(int a) { return a + 9; }
+int (*tab[])(int) = { asked_for };
+int (**volatile use)(int);
+int main(int c, char **v) { use = tab; return outside(c) + tent++; }
+"""
+def symbols(compiler, options):
+    code, out, err = typed(WHOLE, compiler, "-w", *options, "-x", "c", "-c", "-", "-o", "whole.o")
+    table = subprocess.run(["nm", "whole.o"], cwd=folder, capture_output=True, text=True).stdout
+    return sorted(" ".join(l.split()[-2:]) for l in table.splitlines() if "GLOBAL_OFFSET" not in l and not ("-O0" in options and l.endswith((" still", " fixed_one")))) if code == 0 else err         # only GCC keeps those two then
+for words in ["-O2"], ["-O2", "-fwhole-program"], ["-O0", "-fwhole-program"], ["-O2", "-fwhole-program", "-fPIC", "-g"], ["-O2", "-fwhole-program", "-fno-whole-program"], ["-O2", "-fwhole-program", "-flto", "-ffat-lto-objects"], \
+             ["-O2", "-fno-toplevel-reorder"], ["-O1", "-fno-toplevel-reorder", "-fwhole-program"]:
+    check("what's left with " + " ".join(words), symbols(NPKCEE, words) == symbols("gcc", words), f"{symbols(NPKCEE, words)}\n    {symbols('gcc', words)}")
+def string_places(compiler, options):
+    typed('const char *a(void) { return "one"; }\nconst __WCHAR_TYPE__ *b(void) { return L"two"; }\nconst char *const c = "three";\n', compiler, "-w", "-fno-pic", *options, "-x", "c", "-c", "-", "-o", "strings.o")
+    table = subprocess.run(["readelf", "-SW", "strings.o"], cwd=folder, capture_output=True, text=True).stdout
+    return sorted({(m[1], m[2]) for m in re.finditer(r"\] (\.rodata\S*) +PROGBITS +\S+ \S+ (?!0+ )\S+ \S+ +(\w+)", table) if "str1" in m[1] or m[1] == ".rodata"})
+for words in ["-O2"], ["-O2", "-fno-merge-constants"], ["-Os", "-fno-merge-constants", "-fdata-sections"], ["-O2", "-fno-merge-constants", "-fmerge-constants"]:
+    mine, gccs = string_places(NPKCEE, words), string_places("gcc", words)
+    check("where strings are with " + " ".join(words), any("str1" in n for n, _ in mine) == any("str1" in n for n, _ in gccs) and mine, f"{mine}\n    {gccs}")
+
+# Which functions of <math.h> there are calls of: none that GCC hasn't, but for one that LLVM has no instructions for.
+MATHS = "".join(f"{t} {f}({', '.join([a] * n)}); {t} call_{f}({', '.join(f'{a} {x}' for x in 'xyz'[:n])}) {{ return {f}({', '.join('xyz'[:n])}); }}\n" for t, a, n, fs in [
+    ("double", "double", 1, "fabs floor ceil trunc rint nearbyint roundeven sqrt"), ("float", "float", 1, "fabsf floorf ceilf truncf rintf nearbyintf roundevenf sqrtf"), ("double", "double", 2, "copysign"),
+    ("float", "float", 2, "copysignf"), ("double", "double", 3, "fma"), ("float", "float", 3, "fmaf"), ("long double", "long double", 1, "fabsl"), ("long double", "long double", 2, "copysignl"),
+    ("_Float128", "_Float128", 1, "fabsf128"), ("_Float128", "_Float128", 2, "copysignf128"), ("long", "double", 1, "lrint"), ("long long", "double", 1, "llrint")] for f in fs.split())
+def calls_left(compiler, options):
+    code, out, err = typed(MATHS, compiler, "-w", *options, "-x", "c", "-c", "-", "-o", "maths.o")
+    return {l.split()[-1] for l in subprocess.run(["nm", "-u", "maths.o"], cwd=folder, capture_output=True, text=True).stdout.splitlines()} - {"_GLOBAL_OFFSET_TABLE_"} if code == 0 else {err}
+for words, more in [(["-O2"], {"rint", "rintf"}), (["-O2", "-msse4.1", "-mfma"], set()), (["-O2", "-msse4.1", "-frounding-math"], set()), (["-O2", "-msse4.1", "-mfma", "-frounding-math", "-fno-math-errno"], {"lrint", "llrint"}),
+                    (["-O1", "-fno-math-errno", "-msse4.1"], set()), (["-O2", "-fno-builtin", "-msse4.1"], set()), (["-O2", "-fno-builtin-floor", "-msse4.1"], set()), (["-O2", "-frounding-math"], {"rint", "rintf"})]:
+    mine, gccs = calls_left(NPKCEE, words), calls_left("gcc", words)
+    check("calls of <math.h> with " + " ".join(words), mine <= gccs | more, f"{sorted(mine - gccs)}")
+check("no call for a[i] - a[j] with -m32", "div" not in typed("struct s { char a[20]; }; int f(struct s *a, struct s *b) { return a - b; }", NPKCEE, "-m32", "-Os", "-x", "c", "-S", "-", "-o", "-")[1])
+
+# GNU's tools read the lines, and LLVM's assembler reads GCC's text with the same file twice.
+with open(os.path.join(folder, "alone.c"), "w") as f: f.write("int main(void)\n{\n    return 0;\n}\n")
+for words in ["-g"], ["-g", "-O2"], ["-gdwarf-4"], ["-g", "-gz=zlib"], ["-g", os.path.join(folder, "alone.c")], ["-g", "-fno-integrated-as"]:
+    subprocess.run([NPKCEE, *words, *([] if words[-1].endswith(".c") else ["alone.c"]), "-o", "alone"], cwd=folder)
+    at = next((l.split()[0] for l in subprocess.run(["nm", "alone"], cwd=folder, capture_output=True, text=True).stdout.splitlines() if l.endswith(" main")), "0")
+    r = subprocess.run(["addr2line", "-e", "alone", at], cwd=folder, capture_output=True, text=True)
+    check("addr2line after " + " ".join(words), re.search(r"/alone\.c:[123]\b", r.stdout) and not r.stderr, r.stdout + r.stderr)
+for compiler in "gcc", NPKCEE:
+    subprocess.run([compiler, "-g", "-gdwarf-5", "-S", "alone.c", "-o", "alone.s"], cwd=folder)
+    r = subprocess.run([NPKCEE, "-c", "alone.s", "-o", "alone.o"], cwd=folder, capture_output=True, text=True)
+    files = subprocess.run(["llvm-dwarfdump-20", "--debug-line", "alone.o"], cwd=folder, capture_output=True, text=True).stdout
+    check("assembly with lines, by " + compiler, r.returncode == 0 and not r.stderr and files.count('name: "alone.c"') == 2, r.stderr + files[:300])
+with open(os.path.join(folder, "alone.s"), "a") as f: f.write("nonsense here\n")
+r = subprocess.run([NPKCEE, "-c", "alone.s", "-o", "alone.o"], cwd=folder, capture_output=True, text=True)
+check("where a mistake in such assembly is", re.match(rf"alone\.s:{open(os.path.join(folder, 'alone.s')).read().count(chr(10))}:", r.stderr), r.stderr)
+
+# Options about what the optimizer makes of calls and loops.
+UNUSED = "#include <stdlib.h>\nint f(void) { void *p = malloc(10); free(p); return 1; }\n"
+COPIES = "void *my_set(void *p, int c, unsigned long n) { char *q = p; while (n--) *q++ = c; return p; }\n"
+SUMS = "int a[1024]; int f(void) { int n = 0; for (int i = 0; i < 1024; i++) n += a[i]; return n; }\n"
+def calls(source, word, *options):
+    return len(re.findall(r"^\s*(?:call|j\w+?)q?\s+" + word + r"\b", typed(source, NPKCEE, "-O2", *options, "-x", "c", "-S", "-", "-o", "-")[1], re.M))
+for words, kept in [([], 0), (["-fno-builtin"], 1), (["-ffreestanding"], 1), (["-fno-builtin-malloc"], 1), (["-fno-malloc-dce"], 1), (["-fmalloc-dce=0"], 1), (["-fno-malloc-dce", "-fmalloc-dce"], 0)]:
+    check("malloc that nobody uses with " + " ".join(words), calls(UNUSED, "malloc", *words) == kept)
+check("a loop like memset", calls(COPIES, "memset") == 1)
+check("a loop like memset, left alone", calls(COPIES, "memset", "-fno-tree-loop-distribute-patterns") == 0)
+check("a loop like memset, left alone by an attribute", calls('__attribute__((optimize("no-tree-loop-distribute-patterns"))) ' + COPIES, "memset") == 0)
+check("a loop like memset, left alone by a #pragma", calls('#pragma GCC optimize ("no-tree-loop-distribute-patterns")\n' + COPIES, "memset") == 0)
+for words, wide in [([], True), (["-fno-tree-vectorize"], False), (["-fno-tree-loop-vectorize"], False), (["-fno-vectorize"], False), (["-fno-tree-vectorize", "-ftree-vectorize"], True), (["-fno-tree-slp-vectorize"], True)]:
+    check("vectors with " + " ".join(words), ("paddd" in typed(SUMS, NPKCEE, "-O2", *words, "-x", "c", "-S", "-", "-o", "-")[1]) == wide)
+check("-falign-loops=", re.search(r"\.p2align\s+6", typed(SUMS, NPKCEE, "-O2", "-falign-loops=50:3", "-x", "c", "-S", "-", "-o", "-")[1]))
+def text_of(source, *options, by=NPKCEE):
+    return typed(source, by, "-O2", *options, "-x", "c", "-S", "-", "-o", "-")[1]
+CALLS = 'int printf(const char *, ...); int f(int x) { return printf("%d", x); }\n'
+check("-mskip-rax-setup", "%eax" in text_of(CALLS, "-mno-sse") and "%eax" not in text_of(CALLS, "-mno-sse", "-mskip-rax-setup") and "%eax" in text_of(CALLS, "-mskip-rax-setup"))
+check("-mtls-dialect=gnu2", "tlsdesc" in text_of("extern _Thread_local int x; int f(void) { return x; }\n", "-fPIC", "-mtls-dialect=gnu2").lower())
+check("-mno-implicit-float", "xmm" in text_of("struct s { long a[4]; } x, y; void f(void) { x = y; }\n") and "xmm" not in text_of("struct s { long a[4]; } x, y; void f(void) { x = y; }\n", "-mno-implicit-float"))
+ROOTS = "float sqrtf(float); float f(float a, float b) { return a / b; }\nfloat g(float a) { return 1 / sqrtf(a); }\n"
+for words, quick in [([], ["rsqrtss"]), (["-mrecip"], ["rcpss", "rsqrtss"]), (["-mrecip=none"], []), (["-mrecip=none,div"], ["rcpss"]), (["-mrecip=all,!sqrt"], ["rcpss"]), (["-mrecip=all,!div"], ["rsqrtss"])]:
+    check("estimates with " + " ".join(words), sorted(set(re.findall(r"rcpss|rsqrtss", text_of(ROOTS, "-ffast-math", *words)))) == quick, f"{re.findall(r'rcpss|rsqrtss', text_of(ROOTS, '-ffast-math', *words))}")
+check("-mrecip= with something else", "-mrecip=" in typed(ROOTS, NPKCEE, "-mrecip=rsqrt", "-x", "c", "-c", "-", "-o", "roots.o")[2])
+BLOCKS = "void g(char *); void f(int x) { if (x) { char a[4096]; g(a); } else { char b[4096]; g(b); } { char c[4096]; g(c); } }\n"
+def frame(*options):
+    return max(int(n) for n in re.findall(r"subq\s+\$(\d+), %rsp", typed(BLOCKS, NPKCEE, "-O2", *options, "-x", "c", "-S", "-", "-o", "-")[1]))
+check("-fstack-reuse=", frame() < 5000 < 12000 < frame("-fstack-reuse=none") and frame("-fstack-reuse=all") < 5000, f"{frame()} and {frame('-fstack-reuse=none')}")
+
+ENDS = "int g(int); int k(int a) { return g(a); }\nint r(int n, int a) { if (!n) return a; return r(n - 1, a * n); }\n"
+for words in ["-O1"], ["-Og"], ["-O2"], ["-Os"], ["-O1", "-foptimize-sibling-calls"], ["-O2", "-fno-optimize-sibling-calls"], ["-O2", "-fno-optimize-sibling-calls", "-foptimize-sibling-calls"]:
+    check("calls at the end with " + " ".join(words), "callq" not in text_of(ENDS, *words) if "call" not in text_of(ENDS, *words, by="gcc") else "call" in text_of(ENDS, *words))
+
+# An `asm` is in what -S writes as the program has it: others look for what they wrote there.
+SAYS = '__attribute__((retain, used)) int kept = 1; void f(void) { __asm__ volatile ("\\n#define OFFSET xyzzy%0\\n  here  #  as it is" : : "i" (8)); }\n'
+check("an asm in -S", "\n#define OFFSET xyzzy$8\n  here  #  as it is\n" in text_of(SAYS) and "R" in re.search(r"\.section\s+\.data[^,]*,\"(\w+)\"", text_of(SAYS))[1], text_of(SAYS)[:600])
+
+# Vectors of other types, and the sides of a ?:.
+LAX = """typedef int i4 __attribute__((vector_size(16))); typedef float f4 __attribute__((vector_size(16)));
+typedef short s8 __attribute__((vector_size(16))); typedef unsigned u4 __attribute__((vector_size(16)));
+i4 a(f4 x) { return x; }
+s8 b(i4 x) { return x; }
+u4 c(i4 x) { return x; }
+i4 d(i4 x, s8 y) { return x + y; }
+i4 e(i4 x, u4 y) { return x + y; }
+"""
+def refused(source, compiler, *options):
+    return [int(n) for n in re.findall(r"^<stdin>:(\d+):\d+: error", typed(source, compiler, *options, "-x", "c", "-c", "-", "-o", "lax.o")[2], re.M)]
+check("vectors of other types", refused(LAX, NPKCEE) == [] and refused(LAX, NPKCEE, "-flax-vector-conversions") == [3])
+check("vectors of other types, refused", refused(LAX, NPKCEE, "-fno-lax-vector-conversions") == refused(LAX, "gcc", "-fno-lax-vector-conversions") == [3, 4, 5, 6])
+ODD = "struct s { int a; } v;\nvoid f(int c) { c ? v : 1; }\n"
+check("-fcond-mismatch", refused(ODD, NPKCEE) == [2] and refused(ODD, NPKCEE, "-fcond-mismatch") == refused(ODD, "gcc", "-fcond-mismatch") == [])
+
+# What a debugger hears of unused types, and of the folder that a preprocessed file comes from.
+TYPES = "struct un { int a; }; typedef struct un untd; enum une { A1, B1 }; typedef int (*way)(struct un *); int main(void) { return 0; }\n"
+def told_types(compiler, *options):
+    typed(TYPES, compiler, "-g", *options, "-x", "c", "-c", "-", "-o", "types.o")
+    text = subprocess.run(["llvm-dwarfdump-20", "types.o"], cwd=folder, capture_output=True, text=True).stdout
+    return {"un", "untd", "une", "way", "B1"} & set(re.findall(r'DW_AT_name\s+\("(\w+)"\)', text))
+for words in [], ["-fno-eliminate-unused-debug-types"]:
+    check("types that nothing uses, " + " ".join(words), told_types(NPKCEE, *words) == told_types("gcc", *words) and len(told_types("gcc", *words)) == (5 if words else 0), f"{told_types(NPKCEE, *words)}")
+# Where a function starts: at its `{`. And an old one's parameter is where its type is.
+STARTS = """#define HEAD(n) int n(void)
+HEAD(a) { return 1; }
+int b(void)
+
+{
+    return 2;
+}
+__attribute__((noinline)) int
+c(int p,
+  int q) {
+  return p + q; }
+int
+d(x)
+  int x;
+{ return x; }
+"""
+def starts(compiler, *options):
+    typed(STARTS, compiler, "-w", "-g", *options, "-x", "c", "-c", "-", "-o", "starts.o")
+    at = [int(l.split()[0], 16) for l in subprocess.run(["nm", "starts.o"], cwd=folder, capture_output=True, text=True).stdout.splitlines() if " T " in l]
+    rows = re.findall(r"^0x([0-9a-f]+)\s+(\d+)", subprocess.run(["llvm-dwarfdump-20", "--debug-line", "starts.o"], cwd=folder, capture_output=True, text=True).stdout, re.M)
+    first = {}
+    for a, line in rows: first.setdefault(int(a, 16), int(line))
+    lines = re.findall(r"DW_AT_decl_line\s+\((\d+)\)", subprocess.run(["llvm-dwarfdump-20", "starts.o"], cwd=folder, capture_output=True, text=True).stdout)
+    return [first[a] for a in sorted(at)], sorted(lines, key=int)
+for words in [], ["-gdwarf-4"]:
+    check("where functions start " + " ".join(words), starts(NPKCEE, *words) == starts("gcc", *words), f"{starts(NPKCEE, *words)} and not {starts('gcc', *words)}")
+
+os.makedirs(os.path.join(folder, "elsewhere"), exist_ok=True)
+for first, second in (NPKCEE, NPKCEE), (NPKCEE, "gcc"), ("gcc", NPKCEE):
+    subprocess.run([first, "-g", "-E", "alone.c", "-o", "elsewhere/alone.i"], cwd=folder)
+    subprocess.run([second, "-g", "-c", "alone.i", "-o", "alone.o"], cwd=os.path.join(folder, "elsewhere"))
+    text = subprocess.run(["llvm-dwarfdump-20", "elsewhere/alone.o"], cwd=folder, capture_output=True, text=True).stdout
+    check(f"the folder of what {first} preprocessed, by {second}", re.search(r'DW_AT_comp_dir\s+\("(.*)"\)', text)[1] == os.path.realpath(folder), text[:400])
+check("no folder without -g", "//\"" not in subprocess.run([NPKCEE, "-E", "alone.c"], cwd=folder, capture_output=True, text=True).stdout
+      and "//\"" not in subprocess.run([NPKCEE, "-g", "-fno-working-directory", "-E", "alone.c"], cwd=folder, capture_output=True, text=True).stdout
+      and "//\"" in subprocess.run([NPKCEE, "-fworking-directory", "-E", "alone.c"], cwd=folder, capture_output=True, text=True).stdout)
 
 shutil.rmtree(folder)
 

@@ -25,6 +25,7 @@ use "./calls.npk".*;
 use "./checks.npk".*;
 use "./decimals.npk".*;
 use "./halves.npk".*;
+use "./libgcc.npk".quad_test;
 use "./regions.npk".*;
 use "./values.npk".*;
 use "./vectors.npk".*;
@@ -100,6 +101,16 @@ func:decimal_asked = int64(Session->:s, Expr:x) never fails {
 // The smaller of two sizes, or the first if there's no second.
 func:smaller = int64(Session->:s, int64:a, int64:b) never fails { pass is (b == 0i64) : a : raw select_m(s, raw compare_m(s, Test.Ult, a, b), a, b); };
 
+// Which kind of number the __float128 `v` is, by its bits: see quad_test.
+func:quad_kind = int64(Session->:s, Builtin:b, int64:v) never fails {
+    int64:bits = raw same_bits(s, v, 128i64);
+    int64:top = raw op2(s, IOp.And, M_I32, raw resized(s, raw op2(s, IOp.LShr, 128i64, bits, raw number_m(s, 128i64, 112i64)), M_I32, false), raw number_m(s, M_I32, 32767i64));
+    if (b == Builtin.IsFinite) { pass raw compare_m(s, Test.Ne, top, raw number_m(s, M_I32, 32767i64)); }
+    if (b == Builtin.IsNormal) { pass raw compare_m(s, Test.Ult, raw op2(s, IOp.Sub, M_I32, top, raw number_m(s, M_I32, 1i64)), raw number_m(s, M_I32, 32766i64)); }
+    int64:rest = raw compare_m(s, Test.Ne, raw op2(s, IOp.Shl, 128i64, bits, raw number_m(s, 128i64, 1i64)), raw number_m(s, 128i64, 0i64));
+    pass raw op2(s, IOp.And, M_I1, raw compare_m(s, Test.Eq, top, raw number_m(s, M_I32, 0i64)), rest);
+};
+
 func:float_question = int64(Session->:s, Expr:x) never fails {
     if (raw is_decimal(s, raw plain(x.ty2))) { pass raw decimal_asked(s, x); }
     if (x.bi == Builtin.FpClassify) {
@@ -109,7 +120,8 @@ func:float_question = int64(Session->:s, Expr:x) never fails {
         int64:v = raw arg(s, x, 5i64);
         int64:m = raw type_m(s, v);
         int64:size = raw intrinsic(s, Intrin.Fabs, m, v, 0i64, 0i64);
-        int64:r = raw select_m(s, raw compare_m(s, Test.Oge, size, raw real_m(s, raw smallest_normal(m), m)), names[2i64], names[3i64]);
+        int64:large = is (m == M_F128) : raw quad_kind(s, Builtin.IsNormal, v) : raw compare_m(s, Test.Oge, size, raw real_m(s, raw smallest_normal(m), m));
+        int64:r = raw select_m(s, large, names[2i64], names[3i64]);
         r = raw select_m(s, raw compare_m(s, Test.Oeq, v, raw const_m(s, m, 0u128)), names[4i64], r);
         r = raw select_m(s, raw compare_m(s, Test.Oeq, size, raw real_m(s, raw real_infinity(false), m)), names[1i64], r);
         pass raw select_m(s, raw compare_m(s, Test.Uno, v, v), names[0i64], r);
@@ -117,6 +129,7 @@ func:float_question = int64(Session->:s, Expr:x) never fails {
     int64:a = raw arg(s, x, 0i64);
     int64:m = raw type_m(s, a);
     int64:bit = 0i64;
+    if (m == M_F128 && (x.bi == Builtin.IsFinite || x.bi == Builtin.IsNormal || x.bi == Builtin.IsSubnormal)) { pass raw as_int(s, raw quad_kind(s, x.bi, a), M_I32); }
     pick (x.bi) {
         (Builtin.IsNan) { bit = raw compare_m(s, Test.Uno, a, a); },
         (Builtin.IsZero) { bit = raw compare_m(s, Test.Oeq, a, raw const_m(s, m, 0u128)); },
@@ -133,7 +146,8 @@ func:float_question = int64(Session->:s, Expr:x) never fails {
                 bit = raw op2(s, IOp.And, M_I1, raw compare_m(s, Test.Ogt, size, raw const_m(s, m, 0u128)), raw compare_m(s, Test.Olt, size, raw real_m(s, raw smallest_normal(m), m)));
             }
             else {
-                int64:sign = raw select_m(s, raw compare_m(s, Test.Olt, a, raw const_m(s, m, 0u128)), raw number_m(s, M_I32, -1i64), raw number_m(s, M_I32, 1i64));
+                int64:minus = is (m == M_F128) : raw compare_m(s, Test.Slt, raw same_bits(s, a, 128i64), raw number_m(s, 128i64, 0i64)) : raw compare_m(s, Test.Olt, a, raw const_m(s, m, 0u128));
+                int64:sign = raw select_m(s, minus, raw number_m(s, M_I32, -1i64), raw number_m(s, M_I32, 1i64));
                 pass raw select_m(s, raw compare_m(s, Test.Oeq, size, top), sign, raw number_m(s, M_I32, 0i64));
             }
         },
@@ -153,7 +167,7 @@ func:float_question = int64(Session->:s, Expr:x) never fails {
             if (x.bi == Builtin.IsLess) { t = Test.Olt; }
             if (x.bi == Builtin.IsLessEqual) { t = Test.Ole; }
             if (x.bi == Builtin.IsLessGreater) { t = Test.One; }
-            bit = raw compare_m(s, t, a, b);
+            bit = is (m == M_F128 && t != Test.Uno) : raw quad_test(s, t, a, b) : raw compare_m(s, t, a, b);
         }
     }
     pass raw as_int(s, bit, M_I32);
@@ -194,32 +208,64 @@ func:filled_room = int64(Session->:s, Ins:alloca) never fails {
     pass at;
 };
 
-// Worked out with room to spare, and then looked at: does it come back the same?
+// The sum, difference or product of two numbers as if there were no end to them, and whether that's what the result's type holds.
 func:with_overflow = int64(Session->:s, Expr:x) never fails {
     QT:ta = s.exprs[s.elist[x.n].i].ty;
     QT:tb = s.exprs[s.elist[x.n + 1i64].i].ty;
     QT:tr = raw plain(x.ty2);
-    int64:widest = raw size_of(s, ta);
-    if (raw size_of(s, tb) > widest) { widest = raw size_of(s, tb); }
-    if (raw size_of(s, tr) > widest) { widest = raw size_of(s, tr); }
-    int64:m = raw whole_m(is (widest <= 4i64) : 128i64 : (is (widest <= 8i64) : 192i64 : widest * 16i64 + 64i64));
-    int64:a = raw resized(s, raw arg(s, x, 0i64), m, raw is_unsigned(s, ta));
-    int64:b = raw resized(s, raw arg(s, x, 1i64), m, raw is_unsigned(s, tb));
     bool:stores = x.bi == Builtin.AddOverflow || x.bi == Builtin.SubOverflow || x.bi == Builtin.MulOverflow;
+    int64:k = is (x.bi == Builtin.AddOverflow || x.bi == Builtin.AddOverflows) : 0i64 : (is (x.bi == Builtin.SubOverflow || x.bi == Builtin.SubOverflows) : 1i64 : 2i64);
+    int64:a = raw arg(s, x, 0i64);
+    int64:b = raw arg(s, x, 1i64);
     int64:to = raw arg(s, x, 2i64);
-    IOp:op = is (x.bi == Builtin.AddOverflow || x.bi == Builtin.AddOverflows) : IOp.Add : (is (x.bi == Builtin.SubOverflow || x.bi == Builtin.SubOverflows) : IOp.Sub : IOp.Mul);
-    Ins:i = raw step(op, m, a, b);
-    i.wraps = true;
-    int64:r = raw add(s, i);
     int64:t = raw machine(s, tr);
     int64:kept = 0i64;
-    if (raw number_kind(s, tr) == TKind.Bool) {
-        kept = raw resized(s, raw resized(s, r, M_I1, true), t, true);
+    int64:wrong = 0i64;
+    if (raw are_alike(s, ta, tb) && raw are_alike(s, ta, tr) && raw bits_of(s, tr) <= s.opt.bits * 2i64) {
+        // Three of a kind: the processor itself knows.
+        Intrin[6]:which = [ Intrin.SAddO, Intrin.SSubO, Intrin.SMulO, Intrin.UAddO, Intrin.USubO, Intrin.UMulO ];
+        Ins:i = raw step(IOp.Overflow, t, raw resized(s, a, t, raw is_unsigned(s, ta)), raw resized(s, b, t, raw is_unsigned(s, tb)));
+        i.which = which[k + (is (raw is_unsigned(s, tr)) : 3i64 : 0i64)];
+        i.ty2 = M_I1;
+        int64:pair = raw add(s, i);
+        int64:all = raw extract(s, pair, 0i64, t);
+        wrong = raw extract(s, pair, 1i64, M_I1);
+        kept = raw fit_bits(s, all, tr);
+        if (kept != all) { wrong = raw op2(s, IOp.Or, M_I1, wrong, raw compare_m(s, Test.Ne, kept, all)); }
     }
-    else { kept = raw fit_bits(s, raw resized(s, r, t, true), tr); }
+    else {
+        // With room to spare, and then it's looked at whether it comes back the same.
+        bool:signed = !(raw is_unsigned(s, ta)) || !(raw is_unsigned(s, tb)) || k == 1i64;
+        int64:m = raw width_for(s, k, signed, ta, tb, tr);
+        IOp[3]:ops = [ IOp.Add, IOp.Sub, IOp.Mul ];
+        Ins:i = raw step(ops[k], m, raw resized(s, a, m, raw is_unsigned(s, ta)), raw resized(s, b, m, raw is_unsigned(s, tb)));
+        i.wraps = !signed;
+        int64:r = raw add(s, i);
+        if (raw number_kind(s, tr) == TKind.Bool) { kept = raw resized(s, raw resized(s, r, M_I1, true), t, true); }
+        else { kept = raw fit_bits(s, raw resized(s, r, t, true), tr); }
+        wrong = raw compare_m(s, Test.Ne, r, raw resized(s, kept, m, raw is_unsigned(s, tr)));
+    }
     if (stores) { discard(raw write_place(s, Place{ at: to, ty: raw elem_of(s, s.exprs[s.elist[x.n + 2i64].i].ty), align: raw align_of(s, tr), width: 0i64, bit: 0i64, cell: 0i64, kind: 0i64 }, kept)); }
-    int64:again = raw resized(s, kept, m, raw is_unsigned(s, tr));
-    pass raw as_int(s, raw compare_m(s, Test.Ne, r, again), M_I8);
+    pass raw as_int(s, wrong, M_I8);
+};
+
+// As many bits, and both with a sign or both without?
+func:are_alike = bool(Session->:s, QT:a, QT:b) never fails {
+    pass raw number_kind(s, a) != TKind.Bool && raw number_kind(s, b) != TKind.Bool && raw bits_of(s, a) == raw bits_of(s, b) && raw is_unsigned(s, a) == raw is_unsigned(s, b);
+};
+
+// A type of LLVM's that holds each `a` op `b`, and each number of the type `r` too.
+func:width_for = int64(Session->:s, int64:k, bool:signed, QT:a, QT:b, QT:r) never fails {
+    bool:both = !(raw is_unsigned(s, a)) && !(raw is_unsigned(s, b));
+    int64:la = raw bits_of(s, a) - (is (raw is_unsigned(s, a)) : 0i64 : 1i64);          // without the sign
+    int64:lb = raw bits_of(s, b) - (is (raw is_unsigned(s, b)) : 0i64 : 1i64);
+    int64:need = is (k == 2i64) : la + lb + (is (both) : 1i64 : 0i64) : (is (la > lb) : la : lb) + 1i64;
+    int64:back = raw bits_of(s, r) - (is (raw is_unsigned(s, r)) : 0i64 : 1i64);
+    if (back > need) { need = back; }
+    if (signed || !(raw is_unsigned(s, r))) { need += 1i64; }
+    if (need <= 32i64) { pass M_I32; }
+    if (need <= 64i64) { pass M_I64; }
+    pass raw whole_m(((need + 63i64) / 64i64) * 64i64);
 };
 
 // --- atomics ---------------------------------------------------------------------------------------------------

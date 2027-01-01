@@ -1,0 +1,54 @@
+// With -fwhole-program nothing else has to do with this file, as far as the program is concerned. So what it defines is its own, as if it were `static`,
+// and what nothing needs isn't there. As with GCC, that isn't so for `main`, for what has the attribute `used`, `externally_visible` or `noipa`, and for the
+// library's functions, which the compiler itself can call.
+
+mod:whole_program;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../parse/builtins.npk".is_of_library;
+use "./function_text.npk".only_here_too;
+use "../sema/types.npk".*;
+use "../source/intern.npk".*;
+
+// What LLVM calls for a copy or for arithmetic that the processor hasn't, whether or not -ffreestanding is there.
+fixed string[6]:CALLED = [ "memcpy", "memmove", "memset", "memcmp", "bcmp", "strlen" ];
+fixed string[30]:HELPS = [ "div", "mod", "udiv", "umod", "mul", "ash", "lsh", "fix", "float", "extend", "trunc", "add", "sub", "neg", "popcount", "clz", "ctz", "ffs",
+    "parity", "bswap", "pow", "stack_chk", "atomic", "sync", "cmp", "ucmp", "eq", "ne", "lt", "gt" ];
+
+func:is_called_unseen = bool(string:name) never fails {
+    for (int64:i in 0i64...6i64) { if (raw name.eq(CALLED[i])) { pass true; } }
+    if (name.len < 5i64 || name.ptr[0i64] != 95u8 || name.ptr[1i64] != 95u8) { pass false; }
+    string:rest = (string_slice(name, 2i64, name.len) ?| "") + "";
+    for (int64:i in 0i64...30i64) { if (rest.len >= HELPS[i].len && raw (string_slice(rest, 0i64, HELPS[i].len) ?| "").eq(HELPS[i])) { pass true; } }
+    pass false;
+};
+
+// Was it declared with the attribute `name`?
+func:says = bool(Session->:s, Decl:d, string:name) never fails {
+    int64:which = s.syms[(raw intern(s, name)).i].attribute;
+    pass which > 0i64 && ((is (which > 63i64) : d.attrs_too >> (which - 64i64) : d.attrs >> (which - 1i64)) & 1i64) != 0i64;
+};
+
+func:is_for_others = bool(Session->:s, Decl:d) never fails {
+    if (d.used || d.weakref || d.symver.i != 0i64 || d.clones.i != 0i64 || d.version != 0i64 || d.beside != 0i64) { pass true; }
+    if (raw says(s, d, "externally_visible") || (d.hints & HINT_ALONE) != 0i64) { pass true; }
+    if (d.kind != DKind.Func) { pass false; }
+    pass raw sym_reads(s, d.name, "main") || raw is_of_library(s, d.name) || raw is_called_unseen(raw name_of(s, d.link_name));
+};
+
+pub func:keep_to_itself = NIL(Session->:s) never fails {
+    if (s.opt.whole != 1i64) { pass NIL; }                  // not with -flto, where it's for the linker to say
+    for (int64:i in 0i64...s.globals.count) {
+        int64:n = s.globals[i].i;
+        Decl:d = s.decls[n];
+        if (d.linkage != Linkage.External || d.kind != DKind.Func && d.kind != DKind.Var) { continue; }
+        bool:here = is (d.kind == DKind.Func) : d.body != 0i64 && !(raw only_here_too(s, d)) : d.defined;
+        if (!here && d.alias.i == 0i64 || raw is_for_others(s, d)) { continue; }
+        s.decls[n].linkage = Linkage.Internal;
+        s.decls[n].weak = false;
+        if (!s.opt.optimize) { s.decls[n].used = true; }    // GCC lets go of nothing then
+    }
+    pass NIL;
+};

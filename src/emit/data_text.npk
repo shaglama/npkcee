@@ -354,7 +354,7 @@ func:block_name = string(Session->:s, Reloc:r, int64:block) never fails { pass `
 
 func:put_address = NIL(Session->:s, List<uint8>->:to, Reloc:r) never fails {
     if (r.base != Base.Str || r.minus != 0i64 || r.add != 0i64) { pass raw put_text(to, raw address_text(s, r)); }
-    drop put_text(to, "@.str.");
+    drop put_text(to, raw str_name(s));
     pass raw put_number(to, (raw pooled(s, r.n)) =>! uint64);
 };
 
@@ -362,7 +362,7 @@ func:address_text = string(Session->:s, Reloc:r) never fails {
     string:base = "null";
     pick (r.base) {
         (Base.Decl) { base = raw global_name(s, r.n); },
-        (Base.Str) { base = `@.str.&{raw pooled(s, r.n)}`; },
+        (Base.Str) { base = `&{raw str_name(s)}&{raw pooled(s, r.n)}`; },
         (Base.Label) { base = raw block_name(s, r, r.n); },
         (Base.Nothing) { }
     }

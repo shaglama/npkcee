@@ -61,11 +61,17 @@ func:go_together = bool(Session->:s, QT:a, QT:b) never fails {
     pass x.len == y.len && x.size == y.size && (raw is_float(s, x.elem)) == (raw is_float(s, y.elem));
 };
 
-// The vector `e` as a `to`, when its bytes will do: Clang takes any that are as many, and GCC doesn't. None if they won't.
-pub func:vector_as = ExprId(Session->:s, ExprId:e, QT:to, Loc:loc) never fails {
+// The vector `e` as a `to`, when its bytes will do: Clang takes any that are as many, and GCC doesn't. None if they won't. -fno-lax-vector-conversions takes none
+// of another type (`same` is for an operator, where the sign doesn't count), and -flax-vector-conversions all but whole numbers for others.
+pub func:vector_as = ExprId(Session->:s, ExprId:e, QT:to, bool:same, Loc:loc) never fails {
     QT:from = raw type_of(s, e);
     if (raw size_of(s, from) != raw size_of(s, to)) { pass NO_EXPR; }
-    if (!(raw go_together(s, from, to))) { drop warn(s, loc, TYP + 170i64, `this takes the bytes of a "&{raw type_text(s, from)}" for a "&{raw type_text(s, to)}"`); }
+    bool:near = raw go_together(s, from, to);
+    bool:mixed = (raw is_float(s, raw elem_of(s, from))) != (raw is_float(s, raw elem_of(s, to)));
+    if (s.opt.vectors == 2i64 && (!near || !same && !(raw compatible(s, raw unqual(from), raw unqual(to)))) || s.opt.vectors == 1i64 && mixed) {
+        drop err(s, loc, TYP + 170i64, `this takes the bytes of a "&{raw type_text(s, from)}" for a "&{raw type_text(s, to)}"&{is (s.opt.vectors == 2i64) : ", which -fno-lax-vector-conversions doesn't allow" : ""}`);
+    }
+    else if (!near && s.opt.vectors == 0i64) { drop warn(s, loc, TYP + 170i64, `this takes the bytes of a "&{raw type_text(s, from)}" for a "&{raw type_text(s, to)}"`); }
     pass raw cast_to(s, e, to);
 };
 
@@ -104,7 +110,7 @@ pub func:vector_side = ExprId(Session->:s, EOp:op, ExprId:e, QT:ty, Loc:loc) nev
     QT:from = raw type_of(s, e);
     if (raw is_vector(s, from)) {
         bool:counts = op == EOp.Shl || op == EOp.Shr;
-        ExprId:v = is (counts && !(raw go_together(s, from, ty)) || !(raw takes_vector(s, op, from))) : NO_EXPR : raw vector_as(s, e, ty, loc);
+        ExprId:v = is (counts && !(raw go_together(s, from, ty)) || !(raw takes_vector(s, op, from))) : NO_EXPR : raw vector_as(s, e, ty, true, loc);
         if (v.i == 0i64) { drop err(s, loc, TYP + 171i64, `these vectors don't go together: "&{raw type_text(s, ty)}" and "&{raw type_text(s, from)}"`); }
         pass v;
     }

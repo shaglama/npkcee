@@ -13,7 +13,7 @@ use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
 use "../source/diag.npk".*;
-use "./function_text.npk".global_name;
+use "./function_text.npk".counted_name;
 
 fixed string:TOO_MANY = " coverage-too-many-conditions ";
 
@@ -36,10 +36,7 @@ pub func:number_decisions = int64(Session->:s) never fails {
     pass n;
 };
 
-pub func:judges_name = string(Session->:s, int64:d) never fails {
-    string:t = raw global_name(s, d);
-    pass `@"__gcov8.` + (string_slice(t, 2i64, t.len) ?| "");
-};
+pub func:judges_name = string(Session->:s, int64:d) never fails { pass `@"__gcov8.` + raw counted_name(s, d); };
 
 // What the step `n` of the function comes to: the start of a decision, or one way out of a condition.
 pub func:judge_text = string(Session->:s, int64:n, Ins:x, int64:counters) never fails {

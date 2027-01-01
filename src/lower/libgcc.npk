@@ -75,6 +75,34 @@ pub func:quad_sum = int64(Session->:s, EOp:op, int64:a, int64:b, QT:ty) never fa
     pass raw libgcc_call(s, is (op == EOp.Add) : "__addtf3" : (is (op == EOp.Sub) : "__subtf3" : (is (op == EOp.Mul) : "__multf3" : "__divtf3")), of, @args);
 };
 
+// Is `a` less than `b`, and the like, for two __float128 of which one may be no number? LLVM asks __lttf2, and that tells of an "invalid" sum then, as `<` does
+// and isless doesn't. So it's only asked about numbers.
+pub func:quad_test = int64(Session->:s, Test:t, int64:a, int64:b) never fails {
+    List<Given>:args = raw list_init::<Given>(2i64);
+    drop list_push(@args, Given{ v: a, ty: raw plain(T_QUAD) });
+    drop list_push(@args, Given{ v: b, ty: raw plain(T_QUAD) });
+    string:name = "__netf2";
+    Test:is_so = Test.Ne;
+    pick (t) {
+        (Test.Olt) { name = "__lttf2"; is_so = Test.Slt; },
+        (Test.Ole) { name = "__letf2"; is_so = Test.Sle; },
+        (Test.Ogt) { name = "__gttf2"; is_so = Test.Sgt; },
+        (Test.Oge) { name = "__getf2"; is_so = Test.Sge; },
+        (*) { }                                                     // Test.One
+    }
+    int64:slot = raw scratch(s, M_I32);
+    drop store_m(s, slot, raw number_m(s, M_I32, 0i64), 4i64, false);
+    int64:numbers = raw new_block(s);
+    int64:after = raw new_block(s);
+    int64:none = raw libgcc_call(s, "__unordtf2", raw plain(T_INT), @args);
+    drop go_if(s, raw compare_m(s, Test.Ne, none, raw number_m(s, M_I32, 0i64)), after, numbers);
+    drop start_block(s, numbers);
+    int64:how = raw libgcc_call(s, name, raw plain(T_INT), @args);
+    drop store_m(s, slot, raw resized(s, raw compare_m(s, is_so, how, raw number_m(s, M_I32, 0i64)), M_I32, true), 4i64, false);
+    drop start_block(s, after);
+    pass raw compare_m(s, Test.Ne, raw load_m(s, M_I32, slot, 4i64, false), raw number_m(s, M_I32, 0i64));
+};
+
 // --- more than 4,096 bits: LLVM would take minutes to multiply two of these ----------------------------------------------
 
 pub fixed int64:FAST_BITS = 4096i64;

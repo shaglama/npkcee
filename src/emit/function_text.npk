@@ -100,11 +100,15 @@ func:outermost = int64(Session->:s, int64:f) never fails {
 // What the body of a function is called that has a name of its own: see is_beside. Two functions can have one name to the linker, such as `open` and
 // `open64` in the C library's headers.
 pub func:beside_name = string(Session->:s, int64:d) never fails {
-    string:t = raw global_name(s, d);
     Decl:f = s.decls[d];
-    string:own = is (f.link_name.i != 0i64 && f.link_name.i != f.name.i) : "." + raw quoted(raw name_of(s, f.name)) : "" + "";
-    pass (string_slice(t, 0i64, t.len - 1i64) ?| "") + own + `.inline"`;
+    // By its name in C, since the linker's can still change.
+    if (f.link_name.i != 0i64 && f.link_name.i != f.name.i && f.home == 0i64) { pass `@"&{raw quoted(raw name_of(s, f.name))}.inline"`; }
+    string:t = raw global_name(s, d);
+    pass (string_slice(t, 0i64, t.len - 1i64) ?| "") + `.inline"`;
 };
+
+// The end of what the counters of a function are called, with its `"`: by its name in C as well, and a number, since there can be more than one of that name.
+pub func:counted_name = string(Session->:s, int64:d) never fails { pass `&{raw quoted(raw name_of(s, s.decls[d].name))}.&{d}"`; };
 
 // What a function's body is called.
 pub func:body_name = string(Session->:s, int64:d) never fails { pass is (s.decls[d].beside == 1i64) : raw beside_name(s, d) : raw global_name(s, d); };
@@ -159,6 +163,9 @@ pub func:pooled = int64(Session->:s, int64:n) never fails {
     if (s.str_same[n] == 0i64) { int64:first = raw first_like(s, n); s.str_same[n] = first + 1i64; }
     pass s.str_same[n] - 1i64;
 };
+
+// How the names of strings start. LLVM would say of every other that its address means nothing, and then the linker makes one of two; it leaves its own alone.
+pub func:str_name = string(Session->:s) never fails { pass is (s.opt.apart) : "@llvm.str." : "@.str."; };
 
 func:first_like = int64(Session->:s, int64:n) never fails {
     StrLit:x = s.strs[n];
@@ -217,7 +224,7 @@ pub func:operand = string(Session->:s, int64:v) never fails {
             for (int64:i in 0i64...x.count) { t = t + raw hex(s.limbs[x.n + x.count - 1i64 - i] => uint128, 16i64); }
             pass t;
         },
-        (IOp.StrAddr) { int64:n = raw pooled(s, x.n); drop names(s, true, n); pass `@.str.&{n}`; },
+        (IOp.StrAddr) { int64:n = raw pooled(s, x.n); drop names(s, true, n); pass `&{raw str_name(s)}&{n}`; },
         (IOp.SlotAddr) { pass `%s&{x.n}`; },
         (IOp.Param) { pass `%p&{x.n}`; },
         (IOp.LabelAddr) { pass `blockaddress(&{raw body_name(s, s.fun.i)}, %b&{x.n})`; },
@@ -388,7 +395,20 @@ func:named_call = string(Session->:s, Ins:x) never fails {
     if (x.b != 0i64) { all = all + ", " + raw typed(s, x.b); }
     if (x.c != 0i64) { all = all + ", " + raw typed(s, x.c); }
     if (raw name.eq("abs")) { all = all + ", i1 false"; }           // of the lowest number there is, that's itself
-    pass `call &{t} @llvm.&{name}&{last}(&{all})`;
+    if (s.rounds_somewhere) {
+        bool:rounds = raw is_one_of(" rint nearbyint sqrt fma pow sin cos tan exp exp2 log log2 log10 lrint.i32 lrint.i64 llrint.i64 ", name);
+        if (rounds || raw is_one_of(" floor ceil trunc round roundeven ", name)) {
+            pass `call &{t} @llvm.experimental.constrained.&{name}&{last}(&{all}&{is (rounds) : `, metadata !"round.dynamic"` : ""}, metadata !"fpexcept.strict") strictfp`;
+        }
+    }
+    string:flags = is (raw is_float_m(raw elem_m(x.ty))) : raw flags_here(s) : "";
+    pass `call &{flags}&{t} @llvm.&{name}&{last}(&{all})`;
+};
+
+func:is_one_of = bool(string:list, string:name) never fails {
+    string:word = ` &{name} `;
+    for (int64:i in 0i64..list.len - word.len) { if (raw word.eq(string_slice(list, i, i + word.len) ?| "")) { pass true; } }
+    pass false;
 };
 
 func:intrinsic_text = string(Session->:s, Ins:x) never fails {
@@ -624,7 +644,10 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
             drop put_code(s, `  %v&{n} = load &{"{ ptr, i32 }"}, &{raw typed(s, x.a)}, align 8` + "\n");
             t = `resume &{"{ ptr, i32 }"} %v&{n}`;
         },
-        (IOp.Intrinsic) { t = raw intrinsic_text(s, x); },
+        (IOp.Intrinsic) {
+            if (s.opt.no_reuse && (x.which == Intrin.LifeStart || x.which == Intrin.LifeEnd)) { pass NIL; }
+            t = raw intrinsic_text(s, x);
+        },
         (IOp.Overflow) {
             string:name = "smul";
             pick (x.which) {
@@ -734,14 +757,22 @@ func:memory_word = string(Session->:s, Decl:d) never fails {
     pass is (writes) : " memory(argmem: readwrite)" + "" : (is (given) : " memory(argmem: read)" : " memory(none)");
 };
 
+// Which functions of the library are just anyone's here. LLVM looks for it at those that call them, and at their declarations.
+pub func:builtin_words = string(Session->:s) never fails {
+    if (s.opt.no_builtin) { pass ` "no-builtins"`; }
+    pass s.opt.not_built_in + (is (!s.opt.keeps_blocks) : "" : ` "no-builtin-malloc" "no-builtin-calloc" "no-builtin-realloc" "no-builtin-aligned_alloc" "no-builtin-memalign" "no-builtin-posix_memalign" "no-builtin-valloc" "no-builtin-strdup" "no-builtin-strndup" "no-builtin-free"`);
+};
+
 // What's known of a function by its attributes, or asked for it. `here` is whether this is its body.
 pub func:hint_words = string(Session->:s, Decl:d, bool:here) never fails {
     string:t = is ((s.opt.no_plt || (d.hints & HINT_NO_PLT) != 0i64) && (!here || raw only_here_too(s, d))) : " nonlazybind" : "" + "";
+    if (!here) { t = t + raw builtin_words(s); }
     bool:as_written = (d.hints & HINT_NO_OPT) != 0i64 && !d.inline_always;              // optimize(0): then it isn't made smaller either
     if (here && !as_written && s.opt.small > 0i64) { t = t + (is (s.opt.small == 2i64) : " minsize optsize" : " optsize"); }
     if ((d.hints & HINT_NO_CF) != 0i64 || here && s.opt.marked_by_hand && (d.hints & HINT_CF) == 0i64) { t = t + " nocf_check"; }
     if (d.hints == 0i64) { pass t; }
-    if (!d.noreturn && !d.returns_twice) {
+    // Not where its body is: LLVM finds out by itself what that does, and if it isn't what the program says, GCC goes by the body too.
+    if (!d.noreturn && !d.returns_twice && !here) {
         if ((d.hints & (HINT_CONST | HINT_PURE)) != 0i64) { t = t + raw memory_word(s, d) + " willreturn nounwind"; }
     }
     if ((d.hints & HINT_COLD) != 0i64) { t = t + " cold"; }

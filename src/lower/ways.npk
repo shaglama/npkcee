@@ -125,60 +125,64 @@ enum:What = { Born; Given; Asked; };
 
 // In a block, in the order in which it happens: a variable comes into being, it has a value from here on, or somebody reads it.
 #[derive(Copy)]
-struct:Event = { What:what; int64:var; Loc:loc; };
+struct:Event = { What:what; int64:var; int64:block; Loc:loc; };
 
 struct:Study = {
     List<int64>:vars;       // the slots that are looked at
     List<int64>:var_of;     // and which of those each slot is, or -1
     List<Event>:events;
-    List<int64>:first;      // where each block's start, and after the last one's
     List<int64>:succ;       // what comes after each block
     List<int64>:succ_first;
     List<int64>:pred;
     List<int64>:pred_first;
     List<uint8>:in_state;   // for a block and a variable: 1 if a way without a value leads there, 2 if one with a value does, 3 for both
     List<uint8>:out_state;
+    List<int64>:own;        // the events of one variable after another: those of `v` are from own_first[v] up to own_first[v + 1]
+    List<int64>:own_first;
+    List<int64>:head;       // where in `own` a block's are, and up to where, for the variable that's looked at now
+    List<int64>:tail;
+    List<uint8>:plain;      // what is_plain said of each slot: 0 if nobody asked, 1 for yes, 2 for no
 };
 
-func:put_event = NIL(Study->:w, What:what, int64:slot, Loc:loc) never fails {
+func:put_event = NIL(Study->:w, What:what, int64:slot, int64:b, Loc:loc) never fails {
     int64:v = w.var_of[slot];
-    if (v >= 0i64) { drop list_push(@w.events, Event{ what: what, var: v, loc: loc }); }
+    if (v >= 0i64) { drop list_push(@w.events, Event{ what: what, var: v, block: b, loc: loc }); }
     pass NIL;
 };
 
 // A step has this value among what it works with, for more than to read or write there: then anybody can have written to the variable.
-func:let_out = NIL(Session->:s, Study->:w, int64:v) never fails {
+func:let_out = NIL(Session->:s, Study->:w, int64:b, int64:v) never fails {
     if (v == 0i64) { pass NIL; }
     int64:at = v;
     while (s.cir.ins[at].op == IOp.Offset || s.cir.ins[at].op == IOp.Index) unbounded { at = s.cir.ins[at].a; }             // each is after what it's made of
-    if (s.cir.ins[at].op == IOp.SlotAddr) { drop put_event(w, What.Given, s.cir.ins[at].n, NO_LOC); }
+    if (s.cir.ins[at].op == IOp.SlotAddr) { drop put_event(w, What.Given, s.cir.ins[at].n, b, NO_LOC); }
     pass NIL;
 };
 
 func:study_block = NIL(Session->:s, Study->:w, int64:b, int64->:next_read, int64->:next_birth) never fails {
     for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
         while (<-next_birth < s.cir.births.count && s.cir.births[<-next_birth].before <= i) unbounded {
-            if (s.cir.births[<-next_birth].before == i) { drop put_event(w, What.Born, s.cir.births[<-next_birth].slot, NO_LOC); }
+            if (s.cir.births[<-next_birth].before == i) { drop put_event(w, What.Born, s.cir.births[<-next_birth].slot, b, NO_LOC); }
             <-next_birth = <-next_birth + 1i64;
         }
         Ins:x = s.cir.ins[i];
         pick (x.op) {
             (IOp.SlotAddr, IOp.Offset, IOp.Index, IOp.Const) { },
             (IOp.Intrinsic) {
-                if (x.which != Intrin.LifeStart && x.which != Intrin.LifeEnd) { drop let_out(s, w, x.a); drop let_out(s, w, x.b); drop let_out(s, w, x.c); }
+                if (x.which != Intrin.LifeStart && x.which != Intrin.LifeEnd) { drop let_out(s, w, b, x.a); drop let_out(s, w, b, x.b); drop let_out(s, w, b, x.c); }
             },
             (IOp.Load) {
                 while (<-next_read < s.cir.reads.count && s.cir.reads[<-next_read].at < i) unbounded { <-next_read = <-next_read + 1i64; }
                 int64:at = x.a;
                 while (s.cir.ins[at].op == IOp.Offset || s.cir.ins[at].op == IOp.Index) unbounded { at = s.cir.ins[at].a; }
-                if (<-next_read < s.cir.reads.count && s.cir.reads[<-next_read].at == i && s.cir.ins[at].op == IOp.SlotAddr) { drop put_event(w, What.Asked, s.cir.ins[at].n, s.cir.reads[<-next_read].loc); }
+                if (<-next_read < s.cir.reads.count && s.cir.reads[<-next_read].at == i && s.cir.ins[at].op == IOp.SlotAddr) { drop put_event(w, What.Asked, s.cir.ins[at].n, b, s.cir.reads[<-next_read].loc); }
             },
             (*) {
-                drop let_out(s, w, x.a);
-                drop let_out(s, w, x.b);
-                drop let_out(s, w, x.c);
-                if (x.op == IOp.Call || x.op == IOp.Invoke || x.op == IOp.Intrinsic) { for (int64:k in 0i64...x.count) { drop let_out(s, w, s.cir.args[x.n + k].val); } }
-                if (x.op == IOp.Asm || x.op == IOp.AsmGoto) { for (int64:k in 0i64...x.count) { drop let_out(s, w, s.cir.args[x.m + k].val); } }
+                drop let_out(s, w, b, x.a);
+                drop let_out(s, w, b, x.b);
+                drop let_out(s, w, b, x.c);
+                if (x.op == IOp.Call || x.op == IOp.Invoke || x.op == IOp.Intrinsic) { for (int64:k in 0i64...x.count) { drop let_out(s, w, b, s.cir.args[x.n + k].val); } }
+                if (x.op == IOp.Asm || x.op == IOp.AsmGoto) { for (int64:k in 0i64...x.count) { drop let_out(s, w, b, s.cir.args[x.m + k].val); } }
             }
         }
     }
@@ -186,10 +190,10 @@ func:study_block = NIL(Session->:s, Study->:w, int64:b, int64->:next_read, int64
 };
 
 // Nothing goes on past the event `last`: so this is how things are when it happens for the first time.
-func:after_events = uint8(Study->:w, int64:b, int64:v, uint8:before, int64:last) never fails {
+func:after_events = uint8(Study->:w, int64:b, uint8:before, int64:last) never fails {
     uint8:now = before;
-    for (int64:i in w.first[b]...w.first[b + 1i64]) {
-        if (w.events[i].var != v) { continue; }
+    for (int64:k in w.head[b]...w.tail[b]) {
+        int64:i = w.own[k];
         if (i == last) { pass 0u8; }
         if (w.events[i].what == What.Born) { now = 1u8; }
         if (w.events[i].what == What.Given) { now = 2u8; }
@@ -198,7 +202,7 @@ func:after_events = uint8(Study->:w, int64:b, int64:v, uint8:before, int64:last)
 };
 
 // One variable at a time: most are given a value at once, and those aren't looked at.
-func:flow = NIL(Session->:s, Study->:w, int64:v, int64:last) never fails {
+func:flow = NIL(Session->:s, Study->:w, int64:last) never fails {
     int64:blocks = s.cir.blocks.count;
     for (int64:b in 0i64...blocks) { w.in_state[b] = 0u8; w.out_state[b] = 0u8; }
     List<int64>:left = raw list_init::<int64>(16i64);
@@ -207,7 +211,7 @@ func:flow = NIL(Session->:s, Study->:w, int64:v, int64:last) never fails {
     while (left.count > 0i64) unbounded {       // a block comes again only when more is known of it, twice at most
         int64:b = left[left.count - 1i64];
         drop list_truncate(@left, left.count - 1i64);
-        uint8:out = raw after_events(w, b, v, w.in_state[b], last);
+        uint8:out = raw after_events(w, b, w.in_state[b], last);
         w.out_state[b] = out;
         for (int64:i in w.succ_first[b]...(is (out == 0u8) : w.succ_first[b] : w.succ_first[b + 1i64])) {
             int64:to = w.succ[i];
@@ -343,7 +347,7 @@ func:decider = int64(Session->:s, int64:b) never fails {
 
 // Does the variable `v` have a value by the event `last` of the block `reader`, since `flag` is known for as long as it has none? `if (n == 0) { v = 1; n = 9; }` in
 // a loop gives it one at once when `n` is 0 before. Each way without a value is followed here, with what's in `flag` then.
-func:comes_with_flag = bool(Session->:s, Study->:w, int64:v, int64:reader, int64:last, int64:flag) never fails {
+func:comes_with_flag = bool(Session->:s, Study->:w, int64:reader, int64:last, int64:flag) never fails {
     int64:blocks = s.cir.blocks.count;
     List<uint8>:seen = raw list_init::<uint8>(blocks);          // 1 where it's known what's in `flag`, and 2 where that can be anything
     List<uint128>:value = raw list_init::<uint128>(blocks);
@@ -354,12 +358,12 @@ func:comes_with_flag = bool(Session->:s, Study->:w, int64:v, int64:reader, int64
     for (int64:b in 2i64...blocks) {
         // Where it begins anew after it had a value, nothing is known.
         if (w.in_state[b] < 2u8) { continue; }
-        for (int64:i in w.first[b]...w.first[b + 1i64]) { if (w.events[i].var == v && w.events[i].what == What.Born) { seen[b] = 2u8; drop list_push(@left, b); break; } }
+        for (int64:k in w.head[b]...w.tail[b]) { if (w.events[w.own[k]].what == What.Born) { seen[b] = 2u8; drop list_push(@left, b); break; } }
     }
     while (left.count > 0i64) unbounded {       // a block comes again when less is known of it, once at most
         int64:b = raw list_pop(@left);
         Told:now = Told{ known: seen[b] == 1u8, v: value[b] };
-        uint8:out = raw after_events(w, b, v, 1u8, is (b == reader) : last : -1i64);
+        uint8:out = raw after_events(w, b, 1u8, is (b == reader) : last : -1i64);
         if (out == 0u8) { pass false; }         // the event itself
         if (out == 2u8) { continue; }
         int64:stop = s.cir.blocks[b].stop;
@@ -390,7 +394,8 @@ func:comes_first = bool(Session->:s, Study->:w, int64:v, int64:reader, int64:las
         for (int64:i in 0i64...tried.count) { again = again || tried[i] == flag; }
         if (again) { continue; }
         drop list_push(@tried, flag);
-        if (raw is_plain(s, flag) && raw comes_with_flag(s, w, v, reader, last, flag)) { pass true; }
+        if (w.plain[flag] == 0u8) { w.plain[flag] = is (raw is_plain(s, flag)) : 1u8 : 2u8; }
+        if (w.plain[flag] == 1u8 && raw comes_with_flag(s, w, reader, last, flag)) { pass true; }
     }
     pass false;
 };
@@ -398,24 +403,29 @@ func:comes_first = bool(Session->:s, Study->:w, int64:v, int64:reader, int64:las
 func:tell_of_variable = NIL(Session->:s, Study->:w, int64:v) never fails {
     Decl:d = s.decls[s.cir.slots[w.vars[v]].decl];
     int64:tries = 0i64;
+    int64:looks = 0i64;
     for (int64:o in 0i64...s.cir.order.count) {
         int64:b = s.cir.order[o];
         if (!s.cir.blocks[b].reached || w.in_state[b] == 0u8) { continue; }
         uint8:now = w.in_state[b];
-        for (int64:i in w.first[b]...w.first[b + 1i64]) {
+        for (int64:own in w.head[b]...w.tail[b]) {
+            int64:i = w.own[own];
             Event:e = w.events[i];
-            if (e.var != v) { continue; }
             if (e.what == What.Born) { now = 1u8; }
             if (e.what == What.Given) { now = 2u8; }
             if (e.what != What.Asked || now == 2u8) { continue; }
+            looks += 1i64;
+            if (looks > 1000i64) { pass NIL; }              // each costs a walk through the function
             string:name = raw name_of(s, d.name);
             uint8:first = now;
+            bool:again = false;
             if (now == 3u8 && tries < 40i64) {
                 // It can come here once more, and by then it has one. What counts is the first time.
                 tries += 1i64;
-                drop flow(s, w, v, i);
+                again = true;
+                drop flow(s, w, i);
                 first = w.in_state[b];
-                for (int64:k in w.first[b]...i) { if (w.events[k].var == v) { first = is (w.events[k].what == What.Born) : 1u8 : (is (w.events[k].what == What.Given) : 2u8 : first); } }
+                for (int64:k in w.head[b]...own) { What:what = w.events[w.own[k]].what; first = is (what == What.Born) : 1u8 : (is (what == What.Given) : 2u8 : first); }
             }
             if (first == 1u8) {
                 if (!(raw is_asked(s, e.loc, NO_VALUE)) || raw told_already(s, e.loc)) { pass NIL; }
@@ -424,7 +434,7 @@ func:tell_of_variable = NIL(Session->:s, Study->:w, int64:v) never fails {
                 pass NIL;
             }
             bool:branches = raw is_asked(s, e.loc, MAYBE_NONE) && raw deciding_branch(s, w, b) && !(raw comes_first(s, w, v, b, i));
-            drop flow(s, w, v, -1i64);
+            if (again) { drop flow(s, w, -1i64); }
             if (branches && !(raw told_already(s, e.loc))) {
                 drop warn_as(s, e.loc, MAYBE_NONE, TYP + 234i64, `"&{name}" may have no value here`);
                 if (s.said) { drop note(s, d.loc, "it's declared here"); }
@@ -435,15 +445,38 @@ func:tell_of_variable = NIL(Session->:s, Study->:w, int64:v) never fails {
     pass NIL;
 };
 
+// The events of each variable, in the order in which they are.
+func:sort_events = NIL(Study->:w) never fails {
+    for (int64:v in 0i64..w.vars.count) { drop list_push(@w.own_first, 0i64); }
+    for (int64:i in 0i64...w.events.count) { int64:v = w.events[i].var; w.own_first[v + 1i64] = w.own_first[v + 1i64] + 1i64; drop list_push(@w.own, 0i64); }
+    List<int64>:next = raw list_init::<int64>(w.vars.count);
+    for (int64:v in 0i64...w.vars.count) { w.own_first[v + 1i64] = w.own_first[v + 1i64] + w.own_first[v]; drop list_push(@next, w.own_first[v]); }
+    for (int64:i in 0i64...w.events.count) { int64:v = w.events[i].var; w.own[next[v]] = i; next[v] = next[v] + 1i64; }
+    pass NIL;
+};
+
+// Notes for each block where the events of `v` are, or forgets that.
+func:take_events = NIL(Study->:w, int64:v, bool:notes) never fails {
+    for (int64:k in w.own_first[v]...w.own_first[v + 1i64]) {
+        int64:b = w.events[w.own[k]].block;
+        if (!notes) { w.head[b] = 0i64; w.tail[b] = 0i64; continue; }
+        if (w.tail[b] == 0i64) { w.head[b] = k; }
+        w.tail[b] = k + 1i64;
+    }
+    pass NIL;
+};
+
 pub func:tell_of_no_value = NIL(Session->:s) never fails {
     if (s.cir.reads.count == 0i64) { pass NIL; }
     int64:blocks = s.cir.blocks.count;
     Study:w = Study{
-        vars: raw list_init::<int64>(16i64), var_of: raw list_init::<int64>(s.cir.slots.count), events: raw list_init::<Event>(64i64), first: raw list_init::<int64>(blocks + 1i64),
+        vars: raw list_init::<int64>(16i64), var_of: raw list_init::<int64>(s.cir.slots.count), events: raw list_init::<Event>(64i64),
         succ: raw list_init::<int64>(blocks), succ_first: raw list_init::<int64>(blocks + 1i64), pred: raw list_init::<int64>(blocks), pred_first: raw list_init::<int64>(blocks + 1i64),
-        in_state: raw list_init::<uint8>(blocks), out_state: raw list_init::<uint8>(blocks)
+        in_state: raw list_init::<uint8>(blocks), out_state: raw list_init::<uint8>(blocks),
+        own: raw list_init::<int64>(64i64), own_first: raw list_init::<int64>(16i64), head: raw list_init::<int64>(blocks), tail: raw list_init::<int64>(blocks),
+        plain: raw list_init::<uint8>(s.cir.slots.count)
     };
-    for (int64:i in 0i64...s.cir.slots.count) { drop list_push(@w.var_of, -1i64); }
+    for (int64:i in 0i64...s.cir.slots.count) { drop list_push(@w.var_of, -1i64); drop list_push(@w.plain, 0u8); }
     // Only those that come into being without a value, and that somebody reads.
     for (int64:i in 0i64...s.cir.births.count) {
         int64:slot = s.cir.births[i].slot;
@@ -453,11 +486,12 @@ pub func:tell_of_no_value = NIL(Session->:s) never fails {
     int64:next_read = 0i64;
     int64:next_birth = 0i64;
     for (int64:b in 0i64...blocks) {
-        drop list_push(@w.first, w.events.count);
         drop list_push(@w.succ_first, w.succ.count);
         drop list_push(@w.pred_first, 0i64);
         drop list_push(@w.in_state, 0u8);
         drop list_push(@w.out_state, 0u8);
+        drop list_push(@w.head, 0i64);
+        drop list_push(@w.tail, 0i64);
         if (b == 0i64 || !s.cir.blocks[b].reached) { continue; }
         // The blocks' numbers aren't in the order of their steps.
         next_read = 0i64;
@@ -467,7 +501,6 @@ pub func:tell_of_no_value = NIL(Session->:s) never fails {
         drop study_block(s, @w, b, @next_read, @next_birth);
         drop successors(s, b, @w.succ);
     }
-    drop list_push(@w.first, w.events.count);
     drop list_push(@w.succ_first, w.succ.count);
     drop list_push(@w.pred_first, 0i64);
     // The same the other way round.
@@ -479,9 +512,12 @@ pub func:tell_of_no_value = NIL(Session->:s) never fails {
         for (int64:i in w.succ_first[b]...w.succ_first[b + 1i64]) { int64:to = w.succ[i]; w.pred[next[to]] = b; next[to] = next[to] + 1i64; }
     }
     if (w.vars.count * blocks > 100000000i64) { pass NIL; }                 // no program that somebody wrote
+    drop sort_events(@w);
     for (int64:v in 0i64...w.vars.count) {
-        drop flow(s, @w, v, -1i64);
+        drop take_events(@w, v, true);
+        drop flow(s, @w, -1i64);
         drop tell_of_variable(s, @w, v);
+        drop take_events(@w, v, false);
     }
     pass NIL;
 };

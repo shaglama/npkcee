@@ -41,8 +41,19 @@ pub struct:Aim = {
 fixed Aim:NOWHERE = Aim{ ground: Ground.Unknown, size: -1i64, offset: 0i64, exact: false, held: false, decl: 0i64, maker: 0i64 };
 
 // What's put in each of the function's slots, and which ones anyone can write to who has their address.
-struct:Kept = { int64:slot; int64:value; };
-pub struct:Trail = { List<Kept>:kept; List<bool>:open; List<bool>:asked; };
+struct:Kept = { int64:value; int64:next; };           // `next` is what's put there after it, or -1
+pub struct:Trail = {
+    List<Kept>:kept; List<bool>:open; List<bool>:asked;
+    List<int64>:first;          // in `kept`, for each slot, or -1
+    List<int64>:last;
+    List<int64>:known;          // where in `aims` is what the slot's pointer points at, or -1 before somebody asks
+    List<Aim>:aims;
+    List<int64>:read;           // the last step that reads each slot
+    List<int64>:ways;           // the blocks before each block, one after another: those of `b` are from ways_of[b] up to ways_of[b + 1]. It's made when it's asked for
+    List<int64>:ways_of;
+    List<int64>:been;           // the walk that came to a block last
+    int64:walk;
+};
 
 func:open_it = NIL(Session->:s, Trail->:t, int64:v) never fails {
     int64:at = v;
@@ -51,18 +62,38 @@ func:open_it = NIL(Session->:s, Trail->:t, int64:v) never fails {
     pass NIL;
 };
 
+func:keep = NIL(Trail->:t, int64:slot, int64:value) never fails {
+    int64:at = t.kept.count;
+    drop list_push(@t.kept, Kept{ value: value, next: -1i64 });
+    if (t.last[slot] >= 0i64) { t.kept[t.last[slot]].next = at; }
+    else { t.first[slot] = at; }
+    t.last[slot] = at;
+    pass NIL;
+};
+
 // For the function that has just been lowered.
 pub func:new_trail = Trail(Session->:s) never fails {
-    Trail:t = Trail{ kept: raw list_init::<Kept>(16i64), open: raw list_init::<bool>(s.cir.slots.count), asked: raw list_init::<bool>(s.cir.slots.count) };
-    for (int64:i in 0i64...s.cir.slots.count) { drop list_push(@t.open, s.cir.slots[i].ty != M_PTR); drop list_push(@t.asked, false); }
+    Trail:t = Trail{ kept: raw list_init::<Kept>(16i64), open: raw list_init::<bool>(s.cir.slots.count), asked: raw list_init::<bool>(s.cir.slots.count),
+        ways: raw list_init::<int64>(0i64), ways_of: raw list_init::<int64>(0i64), been: raw list_init::<int64>(0i64), walk: 0i64,
+        first: raw list_init::<int64>(s.cir.slots.count), last: raw list_init::<int64>(s.cir.slots.count), known: raw list_init::<int64>(s.cir.slots.count), aims: raw list_init::<Aim>(0i64),
+        read: raw list_init::<int64>(s.cir.slots.count) };
+    for (int64:i in 0i64...s.cir.slots.count) {
+        drop list_push(@t.open, s.cir.slots[i].ty != M_PTR);
+        drop list_push(@t.asked, false);
+        drop list_push(@t.first, -1i64);
+        drop list_push(@t.last, -1i64);
+        drop list_push(@t.known, -1i64);
+        drop list_push(@t.read, 0i64);
+    }
     for (int64:b in 1i64...s.cir.blocks.count) {
         if (!s.cir.blocks[b].reached) { continue; }
         for (int64:i in s.cir.blocks[b].first...s.cir.blocks[b].stop) {
             Ins:x = s.cir.ins[i];
             pick (x.op) {
-                (IOp.SlotAddr, IOp.Offset, IOp.Index, IOp.Const, IOp.Load) { },
+                (IOp.SlotAddr, IOp.Offset, IOp.Index, IOp.Const) { },
+                (IOp.Load) { if (s.cir.ins[x.a].op == IOp.SlotAddr && i > t.read[s.cir.ins[x.a].n]) { t.read[s.cir.ins[x.a].n] = i; } },
                 (IOp.Store) {
-                    if (s.cir.ins[x.a].op == IOp.SlotAddr) { drop list_push(@t.kept, Kept{ slot: s.cir.ins[x.a].n, value: x.b }); }
+                    if (s.cir.ins[x.a].op == IOp.SlotAddr) { drop keep(@t, s.cir.ins[x.a].n, x.b); }
                     else { drop open_it(s, @t, x.a); }
                     drop open_it(s, @t, x.b);
                 },
@@ -205,19 +236,24 @@ pub func:aim_of = Aim(Session->:s, Trail->:t, int64:v) never fails {
             if (s.cir.ins[x.a].op != IOp.SlotAddr || x.is_volatile) { pass NOWHERE; }
             int64:slot = s.cir.ins[x.a].n;
             if (t.open[slot] || t.asked[slot]) { pass NOWHERE; }                    // p = p + 1
+            if (t.known[slot] >= 0i64) { pass t.aims[t.known[slot]]; }
             t.asked[slot] = true;
             bool:some = false;
-            for (int64:i in 0i64...t.kept.count) {
-                if (t.kept[i].slot != slot) { continue; }
-                Ins:from = s.cir.ins[t.kept[i].value];
-                if (from.op == IOp.Null) { continue; }                              // nobody writes there
-                Aim:one = raw aim_of(s, t, t.kept[i].value);
+            int64:i = t.first[slot];
+            while (i >= 0i64) unbounded {                                           // each is after the one before
+                int64:value = t.kept[i].value;
+                i = t.kept[i].next;
+                if (s.cir.ins[value].op == IOp.Null) { continue; }                  // nobody writes there
+                Aim:one = raw aim_of(s, t, value);
                 r = is (some) : raw either(r, one) : one;
                 some = true;
                 if (r.ground == Ground.Unknown) { break; }
             }
             t.asked[slot] = false;
             r.held = true;
+            // A ring of variables isn't known for any of them, so it's the same whichever is asked about first.
+            t.known[slot] = t.aims.count;
+            drop list_push(@t.aims, is (some) : r : NOWHERE);
             pass is (some) : r : NOWHERE;
         },
         (*) { pass NOWHERE; }
@@ -258,17 +294,39 @@ func:compares = bool(Session->:s, int64:i, int64:v) never fails {
     pass x.op == IOp.ICmp && (x.a == v || x.b == v);
 };
 
+// Which blocks go to each block.
+func:find_ways = NIL(Session->:s, Trail->:t) never fails {
+    int64:n = s.cir.blocks.count;
+    for (int64:i in 0i64..n) { drop list_push(@t.ways_of, 0i64); drop list_push(@t.been, 0i64); }
+    List<int64>:from = raw list_init::<int64>(2i64 * n);
+    List<int64>:to = raw list_init::<int64>(2i64 * n);
+    for (int64:b in 1i64...n) {
+        if (!s.cir.blocks[b].reached) { continue; }
+        drop successors(s, b, @to);
+        while (from.count < to.count) decreases to.count - from.count { drop list_push(@from, b); }
+    }
+    for (int64:i in 0i64...to.count) { t.ways_of[to[i]] = t.ways_of[to[i]] + 1i64; drop list_push(@t.ways, 0i64); }
+    int64:sum = 0i64;
+    for (int64:b in 0i64..n) { sum += t.ways_of[b]; t.ways_of[b] = sum; }
+    // Each goes before those of its block that are there already.
+    for (int64:i in 0i64...to.count) { int64:at = t.ways_of[to[i]] - 1i64; t.ways_of[to[i]] = at; t.ways[at] = from[i]; }
+    pass NIL;
+};
+
 // `free(p);` and then `p->next`, with nothing put in `p` on the way. The step `from` of the block `b` is that call, and it's of the variable in `slot`. A block that
 // can be come to in another way as well isn't looked at: there an `if` can have seen to it.
-func:tell_gone = NIL(Session->:s, int64:b, int64:from, int64:slot) never fails {
-    List<bool>:been = raw list_init::<bool>(s.cir.blocks.count);
-    for (int64:i in 0i64...s.cir.blocks.count) { drop list_push(@been, false); }
+func:tell_gone = NIL(Session->:s, Trail->:t, int64:b, int64:from, int64:slot) never fails {
+    // What can only be come to from there was also lowered after it.
+    if (t.read[slot] <= from) { pass NIL; }
+    if (t.been.count == 0i64) { drop find_ways(s, t); }
+    t.walk += 1i64;
     List<int64>:left = raw list_init::<int64>(8i64);
     drop list_push(@left, b);
+    List<int64>:next = raw list_init::<int64>(2i64);
     int64:turn = 0i64;
     while (turn < left.count) unbounded {               // each block is looked at once
         int64:here = left[turn];
-        been[here] = true;
+        t.been[here] = t.walk;
         bool:ends = false;
         for (int64:i in (is (turn == 0i64) : from + 1i64 : s.cir.blocks[here].first)...s.cir.blocks[here].stop) {
             Ins:x = s.cir.ins[i];
@@ -287,18 +345,14 @@ func:tell_gone = NIL(Session->:s, int64:b, int64:from, int64:slot) never fails {
         }
         turn += 1i64;
         if (ends) { continue; }
-        List<int64>:next = raw list_init::<int64>(2i64);
+        drop list_truncate(@next, 0i64);
         drop successors(s, here, @next);
         for (int64:i in 0i64...next.count) {
-            if (been[next[i]]) { continue; }
+            int64:then_to = next[i];
+            if (t.been[then_to] == t.walk) { continue; }
             bool:only = true;
-            for (int64:p in 1i64...s.cir.blocks.count) {
-                if (!s.cir.blocks[p].reached || been[p]) { continue; }
-                List<int64>:to = raw list_init::<int64>(2i64);
-                drop successors(s, p, @to);
-                for (int64:k in 0i64...to.count) { if (to[k] == next[i]) { only = false; } }
-            }
-            if (only) { been[next[i]] = true; drop list_push(@left, next[i]); }
+            for (int64:k in t.ways_of[then_to]...t.ways_of[then_to + 1i64]) { if (t.been[t.ways[k]] != t.walk) { only = false; break; } }
+            if (only) { t.been[then_to] = t.walk; drop list_push(@left, then_to); }
         }
     }
     pass NIL;
@@ -337,7 +391,7 @@ func:tell_mismatched = NIL(Session->:s, Trail->:t, Ins:x, int64:b, int64:at) nev
     if (!is_free && !s.decls[g].frees && pair < 0i64 || s.cir.ins[s.cir.args[x.n].val].ty != M_PTR) { pass NIL; }
     Ins:given = s.cir.ins[s.cir.args[x.n].val];
     if (given.op == IOp.Load && s.cir.ins[given.a].op == IOp.SlotAddr && !t.open[s.cir.ins[given.a].n] && !(raw sym_reads(s, name, "realloc")) && !(raw sym_reads(s, name, "reallocarray"))) {
-        drop tell_gone(s, b, at, s.cir.ins[given.a].n);
+        drop tell_gone(s, t, b, at, s.cir.ins[given.a].n);
     }
     Aim:a = raw aim_of(s, t, s.cir.args[x.n].val);
     if (a.maker == 0i64 || a.maker == g) { pass NIL; }

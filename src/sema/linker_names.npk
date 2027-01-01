@@ -61,11 +61,12 @@ pub func:is_version = bool(string:t) never fails {
 };
 
 // The linker calls it `name` from now on. False if it has a name for good: the first other one that it was given is that, and once it
-// has a body or a value it's the one that it has then. That's so with GCC. With Clang it's enough that it has been used.
+// has a body or a value it's the one that it has then, but for what's only for this file. That's so with GCC. With Clang it's enough that it has been used.
 func:rename = bool(Session->:s, DeclId:d, SymId:name) never fails {
     Decl:o = s.decls[d.i];
     if (o.link_name.i == name.i) { pass true; }
-    if (o.defined || o.link_name.i != o.name.i) { pass false; }
+    bool:own = o.linkage == Linkage.Internal || o.kind == DKind.Func && o.is_inline && (is (o.by_gnu) : o.copy_only && !o.inline_alone : o.only_inline);
+    if (o.defined && !own || o.link_name.i != o.name.i) { pass false; }
     if (s.code.count > 0i64) { drop list_push(@s.renamed, Renamed{ decl: d, was: o.link_name, before: s.code.count }); }
     s.decls[d.i].link_name = name;
     pass true;

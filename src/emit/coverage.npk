@@ -422,10 +422,7 @@ pub func:write_bumps = NIL(Session->:s, int64:at, bool:after, int64:counters, st
     pass NIL;
 };
 
-pub func:counters_name = string(Session->:s, int64:d) never fails {
-    string:t = raw global_name(s, d);
-    pass `@"__gcov0.` + (string_slice(t, 2i64, t.len) ?| "");
-};
+pub func:counters_name = string(Session->:s, int64:d) never fails { pass `@"__gcov0.` + raw counted_name(s, d); };
 
 // How many kinds of counters the library has, by its version. Only the first kind is used here.
 func:kinds_of = int64(string:version) never fails {

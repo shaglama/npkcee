@@ -1,0 +1,76 @@
+// The functions of <math.h> that are one instruction, or a few: nobody calls those, as with GCC and Clang. Which ones they are depends on the processor that the
+// function is made for. Where there has to be a call, it stays one.
+
+mod:maths;
+
+use "../contracts/c_ast.npk".*;
+use "../contracts/cir.npk".*;
+use "../contracts/handles.npk".*;
+use "../contracts/session.npk".*;
+use "../driver/processor.npk".*;
+use "../source/intern.npk".*;
+use "./build.npk".*;
+use "./overflows.npk".is_built_in;
+
+// How many numbers each takes, and what there has to be for it: nothing (0), SSE4.1 (1), FMA (2), or that nobody looks at errno (3). Where that's
+// asked for, `lrint` and its like are an instruction too, unless the rounding can be changed (4).
+fixed string[12]:NAMES = [ "fabs", "copysign", "floor", "ceil", "trunc", "rint", "nearbyint", "roundeven", "fma", "sqrt", "lrint", "llrint" ];
+fixed int64[12]:TAKE = [ 1i64, 2i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 3i64, 1i64, 1i64, 1i64 ];
+fixed int64[12]:NEED = [ 0i64, 0i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 2i64, 3i64, 4i64, 4i64 ];
+
+// What can come after such a name for numbers of this type.
+func:ends_well = bool(int64:m, string:rest) never fails {
+    if (m == M_F64) { pass rest.len == 0i64 || raw rest.eq("f64") || raw rest.eq("f32x"); }
+    if (m == M_F32) { pass raw rest.eq("f") || raw rest.eq("f32"); }
+    if (m == M_F80) { pass raw rest.eq("l") || raw rest.eq("f64x"); }
+    pass m == M_F128 && (raw rest.eq("f128") || raw rest.eq("l") || raw rest.eq("f64x"));
+};
+
+func:which_is = int64(string:name, int64:m) never fails {
+    for (int64:i in 0i64...12i64) {
+        int64:n = NAMES[i].len;
+        if (name.len < n || !(raw NAMES[i].eq(string_slice(name, 0i64, n) ?| ""))) { continue; }
+        if (raw ends_well(m, (string_slice(name, n, name.len) ?| "") + "")) { pass i; }
+    }
+    pass -1i64;
+};
+
+func:is_there = bool(Session->:s, int64:need, int64:m) never fails {
+    bool:changes = s.opt.rounding || s.rounds_somewhere;
+    pick (need) {
+        (0i64) { pass true; },
+        (1i64) { pass (m == M_F64 || m == M_F32) && (s.cpu_here & CPU_SSE41) != 0i64; },
+        (2i64) { pass (m == M_F64 || m == M_F32) && (s.cpu_here & CPU_FMA) != 0i64; },
+        (3i64) { pass s.opt.no_errno && m != M_F128; },
+        (*) { pass s.opt.no_errno && !changes && !s.opt.no_sse2 && (m == M_F64 || m == M_F32); }
+    }
+};
+
+// The call of `f`, if it's one of those: what it gives. Otherwise 0. `real` is for a function that's meant whatever this file has under its name: __builtin_floor.
+pub func:by_itself = int64(Session->:s, int64:f, bool:real, Pass[]:args, int64:back) never fails {
+    if (s.opt.no_builtin && !real || s.cir.ins[f].op != IOp.Global || args.len < 1i64 || args.len > 3i64) { pass 0i64; }
+    Decl:d = s.decls[s.cir.ins[f].n];
+    if (d.linkage != Linkage.External || d.defined && !real) { pass 0i64; }
+    int64:m = args[0i64].ty;
+    if (!(raw is_float_m(m)) || raw lanes_m(m) > 0i64) { pass 0i64; }
+    string:name = raw name_of(s, d.name) + "";
+    int64:k = raw which_is(name, m);
+    if (k < 0i64 || TAKE[k] != args.len || !(raw is_there(s, NEED[k], m)) || !real && !(raw is_built_in(s, d.name))) { pass 0i64; }
+    for (int64:i in 0i64...args.len) { if (args[i].ty != m || args[i].byval > 0i64 || args[i].sret > 0i64) { pass 0i64; } }
+    if (NEED[k] == 4i64) {
+        if (back != M_I64 && back != M_I32) { pass 0i64; }
+        pass raw named(s, `&{NAMES[k]}.i&{back}`, back, args[0i64].val, 0i64, 0i64);
+    }
+    if (back != m) { pass 0i64; }
+    if (k == 0i64) { pass raw intrinsic(s, Intrin.Fabs, m, args[0i64].val, 0i64, 0i64); }
+    if (k == 1i64) { pass raw intrinsic(s, Intrin.Copysign, m, args[0i64].val, args[1i64].val, 0i64); }
+    pass raw named(s, NAMES[k] + "", m, args[0i64].val, is (args.len > 1i64) : args[1i64].val : 0i64, is (args.len > 2i64) : args[2i64].val : 0i64);
+};
+
+func:named = int64(Session->:s, string:name, int64:ty, int64:a, int64:b, int64:c) never fails {
+    Ins:i = raw step(IOp.Intrinsic, ty, a, b);
+    i.c = c;
+    i.which = Intrin.Named;
+    i.m = (raw intern(s, name)).i;
+    pass raw add(s, i);
+};

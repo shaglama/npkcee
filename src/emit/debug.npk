@@ -90,8 +90,21 @@ func:file_node = int64(Session->:s, SymId:name) never fails {
     }
     int64:n = raw new_node(s);
     drop list_push(@s.dbg.files, NamedNode{ name: name, node: n });
-    drop shared(s, n, `!DIFile(filename: &{raw in_quotes(raw mapped(@s.opt.debug_paths, raw name_of(s, name)))}, directory: &{raw in_quotes(raw mapped(@s.opt.debug_paths, s.opt.folder))})`);
+    string:path = raw mapped(@s.opt.debug_paths, raw name_of(s, name)) + "";
+    string:folder = raw mapped(@s.opt.debug_paths, s.opt.folder) + "";
+    if (s.opt.dwarf >= 5i64 && name.i == s.files[s.main_file.i].name.i) {
+        // The unit itself has number 0. LLVM leaves this one out if it reads the same, and GNU's tools take a list of one file for a broken one.
+        int64:stop = path.len;
+        while (stop > 0i64 && path.ptr[stop - 1i64] != 47u8) decreases stop { stop -= 1i64; }
+        if (path.len > 0i64 && path.ptr[0i64] == 47u8) { folder = (string_slice(path, 0i64, is (stop > 1i64) : stop - 1i64 : 1i64) ?| "") + ""; path = (string_slice(path, stop, path.len) ?| "") + ""; }
+        else { path = (is (folder.len == 0i64) : "." + "" : folder + "") + "/" + path; }
+    }
+    drop file_text(s, n, path, folder);
     pass n;
+};
+
+func:file_text = NIL(Session->:s, int64:n, string:path, string:folder) never fails {
+    pass raw shared(s, n, `!DIFile(filename: &{raw in_quotes(path)}, directory: &{raw in_quotes(folder)})`);
 };
 
 func:at_words = string(Session->:s, Loc:loc) never fails {
@@ -392,6 +405,9 @@ pub func:open_function = int64(Session->:s, DeclId:f) never fails {
     s.cir.function = n;                     // the types of its parameters can have variables in them
     Decl:d = s.decls[f.i];
     Place:p = raw place_of(s, d.loc);
+    // Its first step is where the body starts, and not at its name.
+    Place:start = raw place_of(s, d.opens);
+    if (d.opens.v == 0i64 || start.name.i != p.name.i) { start = p; }
     int64:file = raw file_node(s, p.name);
     int64:ty = raw written_node(s, d.written, is (d.copy_of != 0i64) : s.decls[d.copy_of].ty : d.ty);         // a copy is what it's a copy of
     int64:none = raw new_node(s);
@@ -401,7 +417,7 @@ pub func:open_function = int64(Session->:s, DeclId:f) never fails {
     string:sp = "DISPFlagDefinition";
     if (d.linkage == Linkage.Internal) { sp = "DISPFlagLocalToUnit | " + sp; }
     if (s.opt.optimize) { sp = sp + " | DISPFlagOptimized"; }
-    drop own(s, n, `distinct !DISubprogram(&{raw name_word(s, d.name)}scope: !&{file}, file: !&{file}, line: &{p.line}, type: !&{ty}, scopeLine: &{p.line}&{flags}, spFlags: &{sp}, unit: !&{UNIT}, retainedNodes: !&{none})`);
+    drop own(s, n, `distinct !DISubprogram(&{raw name_word(s, d.name)}scope: !&{file}, file: !&{file}, line: &{p.line}, type: !&{ty}, scopeLine: &{start.line}&{flags}, spFlags: &{sp}, unit: !&{UNIT}, retainedNodes: !&{none})`);
     pass n;
 };
 
@@ -454,12 +470,36 @@ pub func:lasting_node = int64(Session->:s, int64:d) never fails {
     pass n;
 };
 
+// For -fno-eliminate-unused-debug-types: a list of all types that the program has a name for outside of its functions. 0 without it.
+func:unused_types = int64(Session->:s) never fails {
+    if (!s.opt.all_types || !s.opt.variables) { pass 0i64; }
+    List<int64>:list = raw list_init::<int64>(64i64);
+    for (int64:i in 1i64...s.records.count) {
+        Record:r = s.records[i];
+        if (r.complete && r.tag.i != 0i64 && r.depth == 0i64 && r.loc.v != 0i64) { drop list_push(@list, raw type_node(s, QT{ t: r.ty, q: 0i64 })); }
+    }
+    for (int64:i in 1i64...s.decls.count) {
+        Decl:d = s.decls[i];
+        if (d.kind != DKind.Typedef || d.depth != 0i64 || d.loc.v == 0i64) { continue; }
+        int64:base = raw written_node(s, d.written, d.ty);
+        int64:n = raw new_node(s);
+        drop shared(s, n, `!DIDerivedType(tag: DW_TAG_typedef, &{raw name_word(s, d.name)}baseType: &{raw node(base)}&{raw at_words(s, d.loc)})`);
+        drop list_push(@list, n);
+    }
+    int64:all = raw new_node(s);
+    drop put_list(s, all, @list, true);
+    pass all;
+};
+
 // At the end: what the rest hangs from.
 pub func:unit_text = string(Session->:s) never fails {
+    s.dbg.for_all = true;
+    int64:unused = raw unused_types(s);
     drop finish_types(s);
     SymId:main = s.files[s.main_file.i].name;
-    int64:file = raw file_node(s, main);
-    string:t = `!llvm.dbg.cu = !{!&{UNIT}}` + "\n" + `!&{UNIT} = distinct !DICompileUnit(language: DW_LANG_C11, file: !&{file}, producer: "npkcee", isOptimized: &{is (s.opt.optimize) : "true" : "false"}, runtimeVersion: 0, emissionKind: &{is (s.opt.variables) : "FullDebug" : "LineTablesOnly"}, globals: !&{VARIABLES}, splitDebugInlining: false, nameTableKind: &{s.opt.name_list})` + "\n";
+    int64:file = raw new_node(s);
+    drop file_text(s, file, raw mapped(@s.opt.debug_paths, raw name_of(s, main)), raw mapped(@s.opt.debug_paths, s.opt.folder));
+    string:t = `!llvm.dbg.cu = !{!&{UNIT}}` + "\n" + `!&{UNIT} = distinct !DICompileUnit(language: DW_LANG_C11, file: !&{file}, producer: "npkcee", isOptimized: &{is (s.opt.optimize) : "true" : "false"}, runtimeVersion: 0, emissionKind: &{is (s.opt.variables) : "FullDebug" : "LineTablesOnly"}, globals: !&{VARIABLES}&{is (unused != 0i64) : `, retainedTypes: !&{unused}` : ""}, splitDebugInlining: false, nameTableKind: &{s.opt.name_list})` + "\n";
     drop put_list(s, VARIABLES, @s.dbg.variables, true);
     pass t;
 };

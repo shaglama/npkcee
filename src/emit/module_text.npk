@@ -30,6 +30,7 @@ use "./debug.npk".*;
 use "./function_text.npk".*;
 use "./harden_text.npk".harden_text;
 use "./tells_text.npk".*;
+use "./whole_program.npk".keep_to_itself;
 use "../lower/kinds.npk".alias_lines;
 
 // --- the end of the file: C17 6.9.2 --------------------------------------------------------------------
@@ -55,15 +56,18 @@ func:settle_variable = NIL(Session->:s, int64:d) never fails {
     pass NIL;
 };
 
-// What's behind an alias of an alias: LLVM wants that itself.
-func:stands_for = int64(Session->:s, int64:n) never fails {
+// What's behind an alias of an alias: LLVM wants that itself. An `ifunc` has something behind it too, the function that says which one it is, and that's only for `to_the_end`.
+func:stands_for = int64(Session->:s, int64:n, bool:to_the_end) never fails {
     int64:to = n;
     for (int64:i in 0i64...s.globals.count) {
-        if (s.decls[to].alias.i == 0i64 || s.decls[to].slot == 0i64) { pass to; }
+        if (s.decls[to].alias.i == 0i64 || s.decls[to].slot == 0i64 || s.decls[to].chosen && !to_the_end) { pass to; }
         to = s.decls[to].slot;
     }
     pass to;
 };
+
+// Is it an `ifunc`, or an alias of one? LLVM makes an ordinary function of an alias, and then the one that says which it is would be called. So each is an `ifunc`.
+func:is_chosen = bool(Session->:s, int64:n) never fails { pass s.decls[n].chosen || s.decls[n].alias.i != 0i64 && s.decls[raw stands_for(s, n, false)].chosen; };
 
 // Does it get the names that symver("f@V_1") says? What's only declared here has none, and neither has the copy of an inline function.
 func:gets_versions = bool(Session->:s, Decl:d) never fails {
@@ -165,7 +169,7 @@ pub func:end_of_file = NIL(Session->:s) never fails {
     }
     for (int64:i in 0i64...s.globals.count) {
         int64:n = s.globals[i].i;
-        if (s.decls[n].slot != 0i64 && s.decls[n].alias.i != 0i64 && s.decls[raw stands_for(s, n)].alias.i != 0i64) {
+        if (s.decls[n].slot != 0i64 && s.decls[n].alias.i != 0i64 && s.decls[raw stands_for(s, n, true)].alias.i != 0i64) {
             drop err(s, s.decls[n].loc, TYP + 184i64, `"&{raw name_of(s, s.decls[n].name)}" stands for itself in the end, and nothing says what it is`);
         }
     }
@@ -204,14 +208,28 @@ func:join_names = NIL(Session->:s) never fails {
     for (int64:i in 0i64...s.globals.count) {
         int64:n = s.globals[i].i;
         Decl:d = s.decls[n];
-        if (d.link_name.i == d.name.i || d.same != 0i64 || d.alias.i != 0i64 || d.copy_of != 0i64) { continue; }
+        if (d.link_name.i == d.name.i || d.same != 0i64 || d.copy_of != 0i64) { continue; }
+        if (d.alias.i != 0i64) {
+            // Two ways to say that one name stands for something are one. glibc says it twice of its own functions.
+            for (int64:k in 0i64...s.globals.count) {
+                int64:m = s.globals[k].i;
+                Decl:o = s.decls[m];
+                if (m == n || o.link_name.i != d.link_name.i || o.same != 0i64 || o.alias.i == 0i64 || o.chosen != d.chosen || o.slot == 0i64 || d.slot == 0i64) { continue; }
+                if ((raw stands_for(s, o.slot, false)) != raw stands_for(s, d.slot, false)) { continue; }
+                s.decls[n].same = m;
+                if (d.visibility != Visibility.Unsaid) { s.decls[m].visibility = d.visibility; }
+                break;
+            }
+            continue;
+        }
         if (raw stands_beside(s, d)) { continue; }
         for (int64:k in 0i64...s.globals.count) {
             int64:m = s.globals[k].i;
             Decl:o = s.decls[m];
             if (m == n || o.link_name.i != d.link_name.i || o.same != 0i64 || raw stands_beside(s, o)) { continue; }
-            if (!d.defined) { s.decls[n].same = m; break; }
-            if (!o.defined) { s.decls[m].same = n; }
+            // An inline body is only for where there's no other.
+            if (!d.defined || o.defined && raw only_here_too(s, d) && !(raw only_here_too(s, o))) { s.decls[n].same = m; break; }
+            if (!o.defined || raw only_here_too(s, o) && !(raw only_here_too(s, d))) { s.decls[m].same = n; }
             else if (!(raw only_here_too(s, d)) && !(raw only_here_too(s, o)) && (o.link_name.i == o.name.i || n > m)) {
                 drop err(s, d.loc, TYP + 442i64, `the linker's name for "&{raw name_of(s, d.name)}" is "&{raw name_of(s, d.link_name)}", and there's another thing here with that name`);
                 drop note(s, o.loc, "here");
@@ -295,6 +313,7 @@ func:is_kept = bool(Session->:s, Decl:d) never fails {
 
 func:mark_needed = NIL(Session->:s) never fails {
     drop join_names(s);
+    drop keep_to_itself(s);
     List<int64>:left = raw list_init::<int64>(64i64);
     List<int64>:inner = raw list_init::<int64>(4i64);
     for (int64:i in 0i64...s.globals.count) {
@@ -479,7 +498,7 @@ func:renamed_since = int64(Session->:s, Body:b, string:name) never fails {
         Renamed:r = s.renamed[i];
         if (b.at >= r.before || !(raw (raw quoted(raw name_of(s, r.was))).eq(name))) { continue; }
         Decl:d = s.decls[r.decl.i];
-        if (d.body != 0i64 && s.bodies[d.body].at == b.at) { pass r.decl.i; }                           // it's its own
+        if (d.body != 0i64 && s.bodies[d.body].at == b.at && d.beside != 1i64) { pass r.decl.i; }                           // it's its own
         for (int64:k in b.first...b.first + b.count) { if (!s.refs[k].is_str && s.refs[k].n == r.decl.i) { pass r.decl.i; } }
     }
     pass 0i64;
@@ -669,9 +688,9 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     for (int64:i in 1i64...s.strs.count) {
         StrLit:x = s.strs[i];
         if (!x.used) { continue; }
-        relay nio_put(out, `@.str.&{i} = private unnamed_addr constant [&{x.len} x i8] c"`);
+        relay nio_put(out, `&{raw str_name(s)}&{i} = private &{is (s.opt.apart) : "" : "unnamed_addr "}constant [&{x.len} x i8] c"`);
         relay write_bytes(s, out, x.at, x.len);
-        relay nio_put(out, `", align &{x.width}` + "\n");
+        relay nio_put(out, `"&{is (s.opt.apart) : `, section ".rodata"` : ""}, align &{x.width}` + "\n");
     }
     for (int64:i in 0i64...s.globals.count) {
         int64:n = s.globals[i].i;
@@ -680,7 +699,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         if (d.alias.i != 0i64) {
             string:kind = is (d.linkage == Linkage.Internal) : "internal " : (is (d.weak) : "weak " : "");
             string:ty = is (d.kind == DKind.Func) : "void ()" : `[&{raw size_of(s, d.ty)} x i8]`;
-            relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}&{raw thread_words(s, d)}&{is (d.chosen) : "ifunc" : "alias"} &{ty}, ptr &{raw global_name(s, raw stands_for(s, d.slot))}` + "\n");
+            relay nio_put(out, `&{raw global_name(s, n)} = &{kind}&{raw look(s, d, true)}&{raw thread_words(s, d)}&{is (raw is_chosen(s, n)) : "ifunc" : "alias"} &{ty}, ptr &{raw global_name(s, raw stands_for(s, d.slot, true))}` + "\n");
         }
         else if (d.kind == DKind.Var) { relay write_variable(s, out, n); }
     }
@@ -745,7 +764,7 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     if (s.opt.realigns) { asks = asks + ` "stackrealign"`; }
     if (s.opt.no_x87) { asks = asks + ` "use-soft-float"="true"`; }
     asks = asks + s.opt.more_words;
-    asks = asks + (is (s.opt.no_builtin) : ` "no-builtins"` : s.opt.not_built_in + "") + (is (s.opt.probes) : ` "probe-stack"="inline-asm"` : "");
+    asks = asks + raw builtin_words(s) + (is (s.opt.lone_loops) : ` "no-builtin-memset" "no-builtin-memcpy" "no-builtin-memmove"` : "") + (is (s.opt.probes) : ` "probe-stack"="inline-asm"` : "");
     asks = `&{is (raw s.opt.frames.eq("none")) : "" : ` "frame-pointer"="&{s.opt.frames}"`}&{asks} }` + "\n";
     string:same = `= {&{is (s.opt.exceptions) : "" : " nounwind"}&{is (s.opt.no_tables) : "" : " uwtable"}&{is (s.opt.no_red_zone) : " noredzone" : ""} `;
     for (int64:i in 0i64..s.cpu_groups.count) {

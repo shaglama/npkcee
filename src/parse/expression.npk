@@ -374,7 +374,10 @@ func:generic = ExprId(Session->:s, Loc:loc) {
     int64:before = s.liberties;
     if (by_type) { drop tell_newer(s, 26i64, s.tok.loc, SYN + 102i64, "a _Generic that asks about a type"); asked = relay type_name(s); }
     else {
+        int64:aside = s.aside;
+        s.aside += 1i64;
         ExprId:e = raw value_of(s, relay assignment(s));
+        s.aside = aside;
         asked = raw unqual(raw type_of(s, e));
         s.liberties = before;               // only its type matters
     }

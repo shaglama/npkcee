@@ -155,15 +155,10 @@ __NPKCEE_SSE int _mm_movemask_ps(__m128 __a) { int __r; __asm__("%vmovmskps %1, 
     } while (0)
 
 // --- the processor -------------------------------------------------------------------------------------------
-#define _MM_HINT_ET0 7
-#define _MM_HINT_ET1 6
-#define _MM_HINT_T0 3
-#define _MM_HINT_T1 2
-#define _MM_HINT_T2 1
-#define _MM_HINT_NTA 0
-#define _MM_HINT_IT0 19
-#define _MM_HINT_IT1 18
-#define _MM_HINT_RST2 9
+enum _mm_hint {
+    _MM_HINT_IT0 = 19, _MM_HINT_IT1 = 18, _MM_HINT_RST2 = 9, _MM_HINT_ET0 = 7, _MM_HINT_T0 = 3, _MM_HINT_T1 = 2, _MM_HINT_T2 = 1, _MM_HINT_NTA = 0
+};
+#define _MM_HINT_ET1 6              // GCC 15 has dropped this one, and Clang hasn't
 #define __npkcee_ahead(__what, __p) (__extension__({ __asm__ __volatile__(__what " %0" : : "m"(*(const char *)(__p))); (void)0; }))
 #define _mm_prefetch(__p, __n) \
     ((__n) == 19 ? __npkcee_ahead("prefetchit0", __p) : (__n) == 18 ? __npkcee_ahead("prefetchit1", __p) : (__n) == 9 ? __npkcee_ahead("prefetchrst2", __p) : __builtin_prefetch((__p), (__n) >> 2 & 1, (__n) & 3))
