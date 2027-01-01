@@ -217,12 +217,12 @@ pub func:offset_m = int64(Session->:s, int64:from, int64:by) never fails {
 };
 
 // `to` was made from `from` by C's arithmetic on pointers, so both are in one object or right behind it, and LLVM may count on that: -fwrapv-pointer is for
-// programs that go elsewhere. With `up` it's known to be no lower. A step that's made of two counts for what both were.
-pub func:inside = int64(Session->:s, int64:from, int64:to, bool:up) never fails {
+// programs that go elsewhere. A step that's made of two counts for what both were.
+pub func:inside = int64(Session->:s, int64:from, int64:to) never fails {
     IOp:op = s.cir.ins[to].op;
     if (to == from || s.opt.pointers_wrap || op != IOp.Offset && op != IOp.Index) { pass to; }
     if (s.cir.ins[from].op == IOp.Null || op == IOp.Offset && s.cir.ins[from].op == IOp.Offset && s.cir.ins[from].count == 0i64) { pass to; }
-    s.cir.ins[to].count = is (op == IOp.Offset && s.cir.ins[to].n > 0i64 || op == IOp.Index && up) : 2i64 : 1i64;
+    s.cir.ins[to].count = is (op == IOp.Offset && s.cir.ins[to].n > 0i64) : 2i64 : 1i64;
     pass to;
 };
 

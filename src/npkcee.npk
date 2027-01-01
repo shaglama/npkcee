@@ -13,6 +13,7 @@ use "../.nitpick/lib/nsys.npk".sys_cwd;
 use "./contracts/debug_words.npk".*;
 use "./driver/assembling.npk".*;
 use "./driver/leftover.npk".*;
+use "./driver/listed_files.npk".told_apart;
 use "./driver/params.npk".*;
 use "./driver/machine.npk".*;
 use "./driver/profiles.npk".*;
@@ -125,6 +126,8 @@ struct:Work = {
     string:ld_name;                 // -fuse-ld
     string:as_path;                 // --as-path
     bool:as_apart;                  // -fno-integrated-as: C goes by way of the assembler too, and that's GNU's if nothing else is said
+    bool:lets_pass;                 // nothing is said yet if LLVM can't read what's in an `asm`
+    bool:unread;                    // and it couldn't
     List<string>:places;            // -B
     List<string>:for_as;            // -Wa and -Xassembler
     List<string>:folders;           // -I, where assembly finds what it includes too
@@ -132,6 +135,9 @@ struct:Work = {
     DebugAsked:debug;               // -g and the like
     string:dwo;                     // -gsplit-dwarf: where most of what's for a debugger goes, of the file that's compiled now, or ""
     string:folder;                  // -fdebug-compilation-dir
+    int64:without;                  // what LLVM doesn't do with loops: 1 for -fno-tree-loop-vectorize, 2 for -fno-tree-slp-vectorize and 4 for -fno-unroll-loops
+    bool:tls_described;             // -mtls-dialect=gnu2
+    int64:align_loops;              // -falign-loops=, or 0
     bool:fast;                      // -ffast-math or -Ofast: the program starts with small numbers taken for 0
     bool:fastest;                   // -Ofast itself, which does that whatever is said of its parts
     bool:hushed;                    // -w itself. `quiet` is also what keeps away npkcee's own warnings, and nobody else's
@@ -595,6 +601,10 @@ func:read_words = NIL(Work->:w, cstring[]:argv) {
         else if (raw a.eq("-fno-integrated-as")) { w.as_apart = true; }
         else if (raw a.eq("-fintegrated-as")) { w.as_apart = false; }
         else if (raw starts(a, "-fdebug-compilation-dir=")) { w.folder = raw part(a, 24i64, a.len); }
+        else if (raw about_loops(a) != 0i64) { w.without = is (raw starts(a, "-fno-")) : w.without | raw about_loops(a) : w.without & ~(raw about_loops(a)); }
+        else if (raw a.eq("-falign-loops") || raw a.eq("-fno-align-loops")) { w.align_loops = is (raw a.eq("-falign-loops")) : 0i64 : 1i64; }
+        else if (raw starts(a, "-mtls-dialect=")) { w.tls_described = raw a.eq("-mtls-dialect=gnu2"); }
+        else if (raw starts(a, "-falign-loops=")) { w.align_loops = raw power_after(a, 14i64); }
         else if (raw a.eq("-B")) { drop list_push(@w.places, relay next_word(argv, @i, a)); }
         else if (raw starts(a, "-B")) { drop list_push(@w.places, raw part(a, 2i64, a.len)); }
         else if (raw starts(a, "-Wa,")) {
@@ -784,6 +794,8 @@ func:run_through = NIL(Work->:w, string:exe, List<string>->:words) {
     if (w.watch.stopped) { fail Failed; }
     if (x.exited && x.status <= w.unheard) { x.err = ""; }
     if (!(raw stops(exe, "/npkcee_core"))) { x.err = raw in_own_words(x.err); }
+    w.unread = w.lets_pass && x.status == 1i64 && raw has_part(x.err, "<inline asm>:") && raw has_part(x.err, " error: ");
+    if (w.unread) { x.err = ""; x.out = ""; }
     // LLVM's own assembler doesn't know all of GNU's directives.
     if (x.status == 1i64 && !w.as_apart && raw has_part(x.err, "<inline asm>:") && raw has_part(x.err, " error: ") && (raw find_program(w, "as")).len > 0i64) {
         x.err = x.err + `npkcee: if GNU's assembler takes this "asm", -fno-integrated-as has it read by that one` + "\n";
@@ -1050,6 +1062,7 @@ func:core_words = NIL(Work->:w, string:path, List<string>->:words) never fails {
     drop add(words, @w.core);
     drop add(words, @w.for_core);
     drop list_push(words, "-fdebug-compilation-dir=" + (is (w.folder.len > 0i64) : w.folder + "" : raw here(w)));
+    if (w.folder.len > 0i64) { drop list_push(words, "-fno-working-directory"); }               // it's that one, whatever a preprocessed file says
     drop include_words(w, words);
     if (w.show && !w.only_told) { drop list_push(words, "--show-folders"); }
     if (w.records) { drop list_push(words, "--command-line=" + w.asked); }
@@ -1185,7 +1198,8 @@ func:translate = NIL(Work->:w, string:from, bool:careful, bool:text, bool:apart,
     drop list_push(@words, "-O" + (is (raw w.level.eq("s") || raw w.level.eq("z")) : "2" : w.level + ""));
     drop list_push(@words, is (w.pic || w.pie || w.shared) : "-relocation-model=pic" : "-relocation-model=static");
     drop list_push(@words, is (text) : "-filetype=asm" : "-filetype=obj");
-    if (apart) { drop list_push(@words, "--no-integrated-as"); } else { drop add(@words, both); }
+    // The second one is for an assembler from 2021 or later. Without it a variable with `retain` has no section of its own.
+    if (apart) { drop list_push(@words, "--no-integrated-as"); drop list_push(@words, "--binutils-version=none"); } else { drop add(@words, both); }
     // GNU's assembler only reads the folder apart from the name from version 5 on.
     if (text && w.debug.version < 5i64) { drop list_push(@words, "--dwarf-directory=false"); }
     if (w.debug.strict) { drop list_push(@words, "--strict-dwarf"); }
@@ -1196,6 +1210,8 @@ func:translate = NIL(Work->:w, string:from, bool:careful, bool:text, bool:apart,
         drop list_push(@words, "--split-dwarf-file=" + w.dwo);
         if (!text) { drop list_push(@words, "--split-dwarf-output=" + w.dwo); }
     }
+    if (w.tls_described) { drop list_push(@words, "--enable-tlsdesc"); }
+    if (w.align_loops > 0i64) { drop list_push(@words, `--align-loops=&{w.align_loops}`); }
     drop list_push(@words, `--function-sections=&{w.functions_apart}`);
     drop list_push(@words, `--data-sections=&{w.data_apart}`);
     if (w.frame_sizes) { drop list_push(@words, "--stack-size-section"); }
@@ -1265,6 +1281,27 @@ func:find_counts = NIL(Work->:w) {
     pass NIL;
 };
 
+// Which of LLVM's ways with loops `a` is about, by GCC's name or Clang's: see `without`.
+func:about_loops = int64(string:a) never fails {
+    if (!(raw starts(a, "-f"))) { pass 0i64; }
+    string:name = raw part(a, is (raw starts(a, "-fno-")) : 5i64 : 2i64, a.len);
+    if (raw name.eq("tree-vectorize")) { pass 3i64; }
+    if (raw name.eq("tree-loop-vectorize") || raw name.eq("vectorize")) { pass 1i64; }
+    if (raw name.eq("tree-slp-vectorize") || raw name.eq("slp-vectorize")) { pass 2i64; }
+    pass is (raw name.eq("unroll-loops") || raw name.eq("unroll-all-loops")) : 4i64 : 0i64;
+};
+
+// The number in `a` from `from` on, up to a `:` if there's one, as the next power of 2. 0 if it's none, or too much.
+func:power_after = int64(string:a, int64:from) never fails {
+    int64:n = 0i64;
+    int64:i = from;
+    while (i < a.len && i < from + 6i64 && a.ptr[i] >= 48u8 && a.ptr[i] <= 57u8) decreases a.len - i { n = n * 10i64 + (a.ptr[i] => int64) - 48i64; i += 1i64; }
+    if (n < 1i64 || n > 65536i64) { pass 0i64; }
+    int64:p = 1i64;
+    while (p < n) decreases n - p { p = p * 2i64; }
+    pass p;
+};
+
 // What opt does, and in which order.
 func:add_passes = NIL(Work->:w, List<string>->:words) never fails {
     string:after = raw check_passes(@w.checks);
@@ -1302,6 +1339,11 @@ func:back = NIL(Work->:w, string:from, string:to, bool:assembly, string:saved) {
     string:opt = relay llvm_program(w, "opt");
     relay find_counts(w);
     drop add_passes(w, @words);
+    if (!(raw w.level.eq("0"))) {
+        if ((w.without & 1i64) != 0i64) { drop list_push(@words, "--vectorize-loops=false"); }
+        if ((w.without & 2i64) != 0i64) { drop list_push(@words, "--vectorize-slp=false"); }
+        if ((w.without & 4i64) != 0i64) { drop list_push(@words, "--disable-loop-unrolling"); }
+    }
     drop list_push(@words, from + "");
     drop list_push(@words, "-o");
     if (w.llvm_text) {
@@ -1322,7 +1364,17 @@ func:back = NIL(Work->:w, string:from, string:to, bool:assembly, string:saved) {
     // C goes by way of the assembler when it's asked for something that llc can't do itself.
     bool:apart = w.as_apart || asked.apart.count > 0i64 || asked.wrong.len > 0i64;
     bool:careful = raw exists(from + ".careful");
-    if (assembly) { pass relay translate(w, better, careful, true, apart && !w.intel, @asked.both, to, to); }
+    if (assembly) {
+        // GCC doesn't look at what stands in an `asm`, and there are programs that have -S write something in it that no assembler reads, or look for it with its
+        // spaces as they were.
+        if (!w.intel) { pass relay translate(w, better, careful, true, true, @asked.both, to, to); }
+        w.lets_pass = true;
+        Result<NIL>:read = translate(w, better, careful, true, false, @asked.both, to, to);
+        w.lets_pass = false;
+        if (!read.is_error) { pass NIL; }
+        if (!w.unread) { fail Failed; }
+        pass relay translate(w, better, careful, true, true, @asked.both, to, to);
+    }
     if (apart || saved.len > 0i64) {
         string:text = is (saved.len > 0i64) : saved + "" : raw between(w, from, ".s");
         // -save-temps changes nothing about the object file: it's made as ever. What llc has to say, it says there.
@@ -1355,7 +1407,13 @@ func:assemble = NIL(Work->:w, string:from, string:to, bool:by_hand) {
             if (w.folder.len > 0i64) { drop list_push(@words, "--fdebug-compilation-dir=" + w.folder); }
         }
         if (w.dwo.len > 0i64) { drop list_push(@words, "--split-dwarf-file=" + w.dwo); }
-        drop list_push(@words, from + "");
+        string:text = is (w.only_told || !(raw mark_of(from)).plain) : "" + "" : raw told_apart(raw whole_file(from));
+        if (text.len > 0i64) {
+            string:mended = raw between(w, from, ".s");
+            relay put_in(mended, is (raw has_part(from, "\"") || raw has_part(from, "\\")) : text + "" : `# 1 "&{from}"` + "\n" + text);
+            drop list_push(@words, move(mended));
+        }
+        else { drop list_push(@words, from + ""); }
         drop list_push(@words, "-o");
         drop list_push(@words, to + "");
     }
@@ -1956,7 +2014,7 @@ func:all_of_it = NIL(Work->:w) {
 async func:main = int32(cstring[]:argv) {
     Work:w = Work{
         stage: Stage.Program, llvm_text: false, show: false, quiet: false, shared: false, is_static: false, pie: true, pic: false, hardened: false, by_hand: false, no_libraries: false, openmp: false, openacc: false, splits: false, no_start: false,
-        output: "", level: "0", intel: false, keep: "", counted: false, for_linker: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, graph: "", graph_to: "", prefix: "", traditional: false, stack_usage: false, limits: raw no_limits(), measures: false, functions_apart: false, data_apart: false, records: false, asked: "", frame_sizes: false, zeros_written: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", low: false, musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
+        output: "", level: "0", intel: false, keep: "", counted: false, for_linker: false, fast: false, fastest: false, checks: raw no_sanitizers(), machine: raw any_machine(), profile: raw no_profile(), counts: "", traced: false, graph: "", graph_to: "", prefix: "", traditional: false, stack_usage: false, limits: raw no_limits(), measures: false, functions_apart: false, data_apart: false, records: false, asked: "", frame_sizes: false, zeros_written: false, frames: "", usage_to: "", code_model: "", large: "65535", language: "none", entry: "main", sarif: "", deps: false, deps_only: false, deps_beside: false, deps_own: false, deps_added: false, deps_rest: false, deps_weight: 0i64, deps_phony: false, deps_missing: false, deps_file: "", deps_for: "", low: false, musl: false, no_headers: false, sysroot: "", header_root: "", only_joined: false, own_libgcc: false, ld_path: "", ld_name: "", as_path: "", as_apart: false, lets_pass: false, unread: false, places: raw list_init::<string>(2i64), for_as: raw list_init::<string>(2i64), folders: raw list_init::<string>(8i64), maps: raw list_init::<string>(2i64), debug: raw no_debug(), dwo: "", folder: "", without: 0i64, tls_described: false, align_loops: 0i64, hushed: false, only_told: false, saves: false, saves_here: false, saved: raw list_init::<string>(4i64), unheard: -1i64, now: 0i64, watch: NO_WATCH, question: "", core: raw list_init::<string>(16i64), for_core: raw list_init::<string>(2i64), files: raw list_init::<string>(4i64), kinds: raw list_init::<string>(4i64), said: raw list_init::<string>(4i64), rules: 0i64, given: raw list_init::<Mark>(4i64), link: raw list_init::<string>(8i64),
         env: raw list_init::<string>(64i64), home: "", room: "", made: 0i64, status: -1i64
     };
     if (argv.len < 2i64) { drop say(USAGE); exit 2i32; }

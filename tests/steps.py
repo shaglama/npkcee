@@ -9,8 +9,9 @@ may not. Two things are looked at:
 - Random programs that keep to that rule give the same as with GCC, with optimization and without.
 - Small functions such as `return p + n >= p;` are settled by the optimizer in the same way as Clang's, with each
   of the options about it. One that says too much would be settled where Clang's isn't.
-  (The address of a member is the exception. Clang says that it's inside the struct with -fwrapv-pointer too; GCC
-  works it out, and so does npkcee.)
+  (There are two exceptions, where GCC works it out and so does npkcee. Clang says that the address of a member is
+  inside the struct with -fwrapv-pointer too. And it settles `p + n < p` for a size_t `n`, with which programs find
+  out that it's too large: mbtowc in glibc does with SIZE_MAX.)
 """
 import argparse, concurrent.futures, itertools, os, random, re, shutil, subprocess, sys, tempfile
 
@@ -140,6 +141,7 @@ def main():
         ours, clangs = settled(NPKCEE, text, options), settled("clang-20", text, options)
         for f, line in lines.items():
             if MEMBER in line and (ours.get(f), clangs.get(f)) == ("worked out", "1"): continue
+            if "unsigned long n" in line and ours.get(f) == "worked out" and clangs.get(f) in "01" and re.search("p . n|p.n.", line): continue
             looked += 1
             if ours.get(f) != clangs.get(f):
                 wrong += 1

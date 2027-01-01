@@ -651,9 +651,10 @@ pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) nev
     }
     else if (raw is_record(s, p) && p.t.i == q.t.i) { ty = raw unqual(p); }
     else if (raw is_record(s, p) && raw is_record(s, q) && raw compatible(s, raw unqual(p), raw unqual(q))) { ty = raw unqual(p); b = raw as_twin(s, b, ty); }
-    else if (raw is_vector(s, p) && raw is_vector(s, q) && raw size_of(s, p) == raw size_of(s, q)) { ty = raw unqual(p); b = raw vector_as(s, b, ty, loc); }
+    else if (raw is_vector(s, p) && raw is_vector(s, q) && raw size_of(s, p) == raw size_of(s, q)) { ty = raw unqual(p); b = raw vector_as(s, b, ty, false, loc); }
     else if (raw kind_of(s, p) == TKind.Nullptr && raw kind_of(s, q) == TKind.Nullptr) { ty = p; }
     else { ty = raw pointer_choice(s, a, b, loc); }
+    if (ty.t.i == 0i64 && s.opt.odd_choice) { ty = raw plain(T_VOID); }
     if (ty.t.i == 0i64) {
         drop err(s, loc, TYP + 24i64, `the two sides of this are a "&{raw type_text(s, p)}" and a "&{raw type_text(s, q)}", which have no type in common`);
         pass raw bad_expr(s, loc);
@@ -896,6 +897,10 @@ pub func:written_cast = ExprId(Session->:s, QT:want, ExprId:x, Loc:loc) never fa
     QT:from = raw type_of(s, a);
     drop doubt_useless(s, from, ty, loc);
     if (raw is_void(s, ty)) { pass raw add_expr(s, raw node(EOp.Cast, ty, a, NO_EXPR, loc)); }
+    if (raw kind_of(s, ty) == TKind.Enum && !(raw is_complete(s, ty))) {
+        drop err(s, loc, TYP + 1i64, `nothing can be made a "&{raw type_text(s, ty)}", since what's in one isn't known yet`);
+        pass raw bad_expr(s, loc);
+    }
     if (raw is_record(s, ty) && ty.t.i == from.t.i) { drop tell_extension(s, loc, SYN + 103i64, "only GNU C has a cast of a struct to what it is already"); pass a; }
     if (raw is_record(s, ty) && raw is_record(s, from) && raw compatible(s, raw unqual(ty), raw unqual(from))) { pass raw as_twin(s, a, ty); }
     if (raw is_record(s, ty) && s.records[(raw desc(s, ty)).rec.i].is_union) {

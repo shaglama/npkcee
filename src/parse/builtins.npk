@@ -17,6 +17,7 @@ use "../sema/called.npk".doubt_absolute;
 use "../sema/counted.npk".*;
 use "../sema/operators.npk".*;
 use "../sema/room.npk".*;
+use "../sema/linker_names.npk".step_aside;
 use "../sema/settled.npk".*;
 use "../sema/seldom.npk".check_stack_room;
 use "../sema/softfloat.npk".*;
@@ -168,9 +169,9 @@ func:as_sized = NIL(Session->:s, Builtin:b, SymId:name, List<ExprId>->:args) nev
 
 // The rest of the library's that GCC has too, and what an unwinder is written with.
 func:rest_of_them = NIL(Session->:s) never fails {
-    drop library(s, "fork", "i"); drop library(s, "execl", "iSS."); drop library(s, "execlp", "iSS."); drop library(s, "execle", "iSS."); drop library(s, "execv", "iSP"); drop library(s, "execvp", "iSP");
-    drop library(s, "execve", "iSPP"); drop library(s, "gettext", "sS"); drop library(s, "dgettext", "sSS"); drop library(s, "dcgettext", "sSSi"); drop library(s, "strfmon", "lszS.");
-    drop library(s, "putc", "iip"); drop library(s, "putc_unlocked", "iip"); drop library(s, "posix_memalign", "ipzz");
+    drop library(s, "fork", "i"); drop library(s, "execl", "iSS."); drop library(s, "execlp", "iSS."); drop library(s, "execle", "iSS."); drop library(s, "execv", "iSA"); drop library(s, "execvp", "iSA");
+    drop library(s, "execve", "iSAA"); drop library(s, "gettext", "sS"); drop library(s, "dgettext", "sSS"); drop library(s, "dcgettext", "sSSi"); drop library(s, "strfmon", "lszS.");
+    drop library(s, "putc", "iip"); drop library(s, "putc_unlocked", "iip"); drop library(s, "posix_memalign", "iEzz");
     drop library(s, "fegetround", "i"); drop library(s, "fegetenv", "ip"); drop library(s, "feholdexcept", "ip"); drop library(s, "fesetenv", "iP"); drop library(s, "feupdateenv", "iP");
     string[4]:one = [ "fesetround", "feclearexcept", "feraiseexcept", "fetestexcept" ];
     for (int64:i in 0i64...4i64) { drop library(s, one[i] + "", "ii"); }
@@ -446,6 +447,8 @@ func:type_for = QT(Session->:s, uint8:c) never fails {
         (49u8) { pass raw plain(T_F32); }, (50u8) { pass raw plain(T_F64); }, (51u8) { pass raw plain(T_F32X); }, (52u8) { pass raw plain(T_F64X); },
         (53u8) { pass raw complex_of(s, raw plain(T_F32)); }, (54u8) { pass raw complex_of(s, raw plain(T_F64)); }, (55u8) { pass raw complex_of(s, raw plain(T_F32X)); }, (56u8) { pass raw complex_of(s, raw plain(T_F64X)); },
         (97u8) { pass raw pointer_to(s, raw plain(T_F32)); }, (98u8) { pass raw pointer_to(s, raw plain(T_F64)); }, (99u8) { pass raw pointer_to(s, raw plain(T_F32X)); }, (101u8) { pass raw pointer_to(s, raw plain(T_F64X)); },
+        // `char *const *` and `void **`
+        (65u8) { QT:one = raw pointer_to(s, raw plain(T_CHAR)); one.q = Q_CONST; pass raw pointer_to(s, one); }, (69u8) { pass raw pointer_to(s, raw pointer_to(s, raw plain(T_VOID))); },
         (*) { pass raw pointer_to(s, raw plain(T_FLOAT)); }
     }
 };
@@ -476,14 +479,21 @@ func:type_by = QT(Session->:s, string:kinds) never fails {
     pass raw function_of(s, ret, proto, params.count);
 };
 
-// Are these the same where it counts? With `files` a `void *` in the table stands for a `FILE *`.
-func:goes_for = bool(Session->:s, QT:have, QT:want, bool:files) never fails {
+// How far apart are these? 0: they're the same. 1: a call goes the same way all the same, and GCC only tells with -Wextra. 2: it doesn't. With `files` a `void *` in the
+// table stands for a `FILE *`.
+func:distance = int64(Session->:s, QT:have, QT:want, bool:files, bool:given_back) never fails {
     if (raw is_pointer(s, have) && raw is_pointer(s, want)) {
-        QT:a = raw unqual(raw elem_of(s, have));
-        QT:b = raw unqual(raw elem_of(s, want));
-        pass files && raw is_void(s, b) || raw compatible(s, a, b);
+        QT:a = raw elem_of(s, have);
+        QT:b = raw elem_of(s, want);
+        if (files && raw is_void(s, raw unqual(b))) { pass 0i64; }
+        if (raw is_function(s, a) != raw is_function(s, b)) { pass 2i64; }
+        if (!(raw compatible(s, raw unqual(a), raw unqual(b)))) { pass is (given_back) : 1i64 : 2i64; }
+        pass is ((a.q & Q_CONST) == (b.q & Q_CONST)) : 0i64 : 1i64;
     }
-    pass raw compatible(s, raw unqual(have), raw unqual(want)) || raw is_integer(s, have) && raw is_integer(s, want) && raw size_of(s, have) == raw size_of(s, want) && raw is_unsigned(s, have) == raw is_unsigned(s, want);
+    if (raw compatible(s, raw unqual(have), raw unqual(want))) { pass 0i64; }
+    if (raw is_integer(s, have) && raw is_integer(s, want)) { pass is (raw size_of(s, have) == raw size_of(s, want)) : 1i64 : 2i64; }
+    if (raw is_complex(s, have) && raw is_complex(s, want)) { pass raw distance(s, raw elem_of(s, have), raw elem_of(s, want), false, false); }
+    pass is (raw kind_of(s, have) == raw kind_of(s, want) && raw is_arithmetic(s, have)) : 1i64 : 2i64;            // float and _Float32
 };
 
 // In ISO C's modes a program can have functions of its own by the names of these.
@@ -535,22 +545,22 @@ pub func:doubt_library = NIL(Session->:s, Decl:v) never fails {
     if (kinds.len == 0i64) { pass NIL; }
     if (!s.opt.gnu && raw is_gnus(name)) { pass NIL; }
     QT:want = raw type_by(s, kinds);
-    bool:alike = v.kind == DKind.Func;
-    if (alike) {
+    int64:far = is (v.kind == DKind.Func) : 0i64 : 2i64;
+    if (v.kind == DKind.Func) {
         TypeDesc:a = raw desc(s, v.ty);
         TypeDesc:b = raw desc(s, want);
-        bool:files = name.ptr[0i64] == 102u8 || name.ptr[0i64] == 118u8 && name.ptr[1i64] == 102u8 || raw name.eq("putc") || raw name.eq("ungetc");           // f... and vf...
+        bool:files = name.ptr[0i64] == 102u8 || name.ptr[0i64] == 118u8 && name.ptr[1i64] == 102u8 || raw name.eq("putc") || raw name.eq("putc_unlocked") || raw name.eq("ungetc");           // f... and vf...
         files = files && !(raw name.eq("free")) || raw name.eq("strftime") || raw name.eq("__fprintf_chk") || raw name.eq("__vfprintf_chk");
-        alike = raw goes_for(s, a.elem, b.elem, files);
+        far = raw distance(s, a.elem, b.elem, files, true);
         // `float sqrtf();` is called with a "double".
-        if (a.proto == Proto.Open && b.proto == Proto.Variadic) { alike = false; }
-        if (a.proto == Proto.Open) { for (int64:k in 0i64...b.count) { QT:one = raw unqual(s.params[b.first + k]); if ((raw default_promoted(s, one)).t.i != one.t.i) { alike = false; } } }
+        if (a.proto == Proto.Open && b.proto == Proto.Variadic) { far = 2i64; }
+        if (a.proto == Proto.Open) { for (int64:k in 0i64...b.count) { QT:one = raw unqual(s.params[b.first + k]); if ((raw default_promoted(s, one)).t.i != one.t.i) { far = 2i64; } } }
         if (a.proto != Proto.Open) {
-            alike = alike && a.count == b.count && a.proto == b.proto;
-            if (alike) { for (int64:k in 0i64...a.count) { if (!(raw goes_for(s, s.params[a.first + k], s.params[b.first + k], files))) { alike = false; } } }
+            if (a.count != b.count || a.proto != b.proto) { far = 2i64; }
+            else { for (int64:k in 0i64...a.count) { int64:one = raw distance(s, s.params[a.first + k], s.params[b.first + k], files, false); if (one > far) { far = one; } } }
         }
     }
-    if (!alike) { drop warn_as(s, v.loc, MISTAKEN, TYP + 371i64, `"&{name}" is a function of the C library, and there it's a "&{raw type_text(s, want)}"`); }
+    if (far == 2i64 || far == 1i64 && raw is_asked(s, v.loc, " extra ")) { drop warn_as(s, v.loc, MISTAKEN, TYP + 371i64, `"&{name}" is a function of the C library, and there it's a "&{raw type_text(s, want)}"`); }
     pass NIL;
 };
 
@@ -585,7 +595,14 @@ pub func:library_function = DeclId(Session->:s, SymId:builtin, Loc:loc) never fa
         d.noreturn = raw sym_reads(s, name, "abort") || raw sym_reads(s, name, "exit") || raw sym_reads(s, name, "_exit") || raw sym_reads(s, name, "_Exit");
         if (was.i != 0i64 && s.decls[was.i].kind == DKind.Func && raw compatible(s, raw elem_of(s, s.decls[was.i].ty), ret)) { s.decls[was.i].ty = d.ty; pass was; }
         d.implied = true;
-        pass raw declare_unseen(s, d);
+        if (was.i == 0i64 || s.decls[was.i].kind != DKind.Var || s.decls[was.i].linkage != Linkage.Internal) { pass raw declare_unseen(s, d); }
+        // The program has a variable of its own by that name.
+        for (int64:k in 0i64...s.globals.count) { Decl:o = s.decls[s.globals[k].i]; if (o.name.i == name.i && raw is_librarys(s, o)) { pass s.globals[k]; } }
+        if (s.decls[was.i].link_name.i == name.i) { drop step_aside(s, was, raw intern(s, s.library[i].name + ".own")); }
+        s.syms[name.i].shared = NO_DECL;
+        DeclId:its = raw declare_unseen(s, d);
+        s.syms[name.i].shared = was;
+        pass its;
     }
     pass NO_DECL;
 };
@@ -1250,6 +1267,11 @@ func:by_type = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
         bool:differs = false;
         for (int64:k in 1i64...functions) { if (!(raw same(raw parameter_of(s, (<-args)[k], i), raw parameter_of(s, (<-args)[0i64], i)))) { differs = true; } }
         if (!differs) { continue; }
+        if (goes_by < 0i64) {
+            // Where there are only some for complex numbers, such as cargf and its like, it's one of those for a real number too.
+            cplx = true;
+            for (int64:k in 0i64...functions) { if (!(raw is_complex(s, raw parameter_of(s, (<-args)[k], i)))) { cplx = false; } }
+        }
         goes_by = i;
         QT:ty = raw unqual(raw type_of(s, (<-args)[functions + i]));
         if (raw is_complex(s, ty)) { cplx = true; ty = raw elem_of(s, ty); }
@@ -1269,7 +1291,7 @@ func:by_type = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
         if (!(raw is_float(s, ty))) { ty = raw plain(is (decimal || others) : T_DEC64 : (is (extended) : T_F32X : T_DOUBLE)); }
         if (want.t.i == 0i64 || raw wins(s, ty, want)) { want = ty; }
     }
-    // The one for that type, or else the one with the least that has all of it. Where there's only one for complex numbers, or only for real ones, that has to do.
+    // The one for that type, or else the first one that has all of it. Where there's only one for complex numbers, or only for real ones, that has to do.
     int64:best = -1i64;
     int64:best_rank = 0i64;
     for (int64:k in 0i64...functions) {
@@ -1285,7 +1307,7 @@ func:by_type = ExprId(Session->:s, List<ExprId>->:args, Loc:loc) {
             bool:both = raw is_complex(s, ty);
             if (turn == 0i64 && both != cplx) { continue; }
             int64:has = raw float_rank(raw kind_of(s, is (both) : raw elem_of(s, ty) : ty));
-            if (best < 0i64 || has >= rank && (best_rank < rank || has < best_rank)) { best = k; best_rank = has; }
+            if (best < 0i64 || best_rank < rank && has > best_rank) { best = k; best_rank = has; }
         }
         if (best >= 0i64) { break; }
     }
@@ -1777,8 +1799,8 @@ pub func:built = ExprId(Session->:s, Builtin:asked, SymId:name, List<ExprId>->:a
         },
         (Builtin.AssumeAligned) {
             relay count_args(s, args, 2i64, 3i64, loc);
-            drop converted(s, args, 0i64, p);
-            ExprId:e = (<-args)[0i64];
+            drop converted(s, args, 0i64, raw pointer_to(s, QT{ t: T_VOID, q: Q_CONST }));
+            ExprId:e = raw cast_to(s, (<-args)[0i64], p);
             for (int64:i in 1i64...args.count) {
                 drop converted(s, args, i, raw plain(raw t_size(s)));
                 e = raw with_effects(s, (<-args)[i], e, loc);

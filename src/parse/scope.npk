@@ -352,6 +352,17 @@ func:gives_way = bool(Session->:s, Decl:o, Decl:new) never fails {
 };
 func:of_headers = bool(Session->:s, Loc:loc) never fails { pass s.files[(raw loc_file(raw in_file(s, loc))).i].later; };
 
+// A function of the C library's that the program itself hasn't declared.
+pub func:is_librarys = bool(Session->:s, Decl:d) never fails {
+    pass d.implied && d.kind == DKind.Func && !d.defined && raw is_function(s, d.ty) && (raw desc(s, d.ty)).proto != Proto.Open;
+};
+
+// Does any function up to here have to do with it?
+func:is_referred_to = bool(Session->:s, DeclId:d) never fails {
+    for (int64:i in 0i64...s.refs.count) { if (!s.refs[i].is_str && s.refs[i].n == d.i) { pass true; } }
+    pass false;
+};
+
 // A function, or a variable that has linkage: every declaration of it is about the same
 // thing, wherever it stands. `new.linkage` is what this one says, and None when it says
 // neither `static` nor anything that settles it.
@@ -371,6 +382,13 @@ pub func:declare_shared = DeclId(Session->:s, Decl:given) never fails {
         SymId:other = raw intern(s, name + ".npkcee");
         drop step_aside(s, was, other);
         clash = NO_DECL;
+        was = NO_DECL;
+    }
+    // What only a __builtin_ name or an attribute has asked for is the library's, and what's `static` here by that name is something else. <string.h> says of strdup
+    // that __builtin_free is for what it gives back.
+    if (was.i != 0i64 && new.linkage == Linkage.Internal && raw is_librarys(s, s.decls[was.i])) {
+        if (raw is_referred_to(s, was)) { new.link_name = raw intern(s, name + ".own"); }
+        if (clash.i == was.i) { clash = NO_DECL; }
         was = NO_DECL;
     }
     if (clash.i != 0i64 && clash.i != was.i) {

@@ -51,6 +51,7 @@ pub struct:Spec = {
     bool:whole;         // it says something without a name after it: one with a tag, an enum, or attributes alone
     bool:infer;         // __auto_type, or C23's `auto` with no type
     int64:written;      // how the type was written: a typedef's name
+    bool:no_way_back;   // it's a typedef's name that stands for pointers to functions which never return
     DeclId:shunned;     // a typedef that nobody is to use any more, or a struct, union or enum
     TypeId:shunned_type;
     Loc:shunned_at;
@@ -59,8 +60,11 @@ pub struct:Spec = {
 };
 
 pub func:no_spec = Spec(Loc:loc) never fails {
-    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, bare: false, is_noreturn: false, is_constexpr: false, stated: 0i64, with_auto: false, unnamed: false, whole: false, infer: false, written: 0i64, shunned: NO_DECL, shunned_type: NO_TYPE, shunned_at: NO_LOC, at: raw no_attrs(), loc: loc };
+    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, bare: false, is_noreturn: false, is_constexpr: false, stated: 0i64, with_auto: false, no_way_back: false, unnamed: false, whole: false, infer: false, written: 0i64, shunned: NO_DECL, shunned_type: NO_TYPE, shunned_at: NO_LOC, at: raw no_attrs(), loc: loc };
 };
+
+// Is it said of `ty` as well that there's no way back from a call? With GCC, a typedef can only say so of a pointer.
+pub func:same_way = bool(Spec->:p, QT:ty) never fails { pass p.no_way_back && ty.t.i == p.ty.t.i; };
 
 // C17 6.7.5p4: _Alignas can only ask for more than a type has already.
 pub func:check_stated = NIL(Session->:s, Spec->:p, QT:ty, Loc:loc) never fails {
@@ -220,7 +224,8 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         f.m.advice = a.d.advice;
         f.m.no_string = a.d.no_string;
         // What is said of the functions that it points at is with a Decl of its own.
-        if (a.d.nonnull != 0i64 || a.d.must_use || a.d.sentinel != 0i64) { Decl:of = a.d; of.name = d.name; of.ty = d.ty; of.loc = d.loc; f.m.said = raw add_decl(s, of); }
+        a.d.noreturn = a.d.noreturn || raw same_way(@p, d.ty);
+        if (a.d.nonnull != 0i64 || a.d.must_use || a.d.sentinel != 0i64 || a.d.noreturn) { Decl:of = a.d; of.name = d.name; of.ty = d.ty; of.loc = d.loc; f.m.said = raw add_decl(s, of); }
         f.m.counted = a.counted;
         f.m.counted_at = a.counted_at;
         f.m.ends = a.ends;
@@ -855,6 +860,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                 if (d.format != 0i64) { p.at.d.format = d.format; }
                 p.at.d.nonnull = p.at.d.nonnull | d.nonnull;
                 p.at.d.says_signed = d.says_signed;
+                p.no_way_back = d.noreturn && raw is_pointer(s, d.ty);
                 p.ty = d.ty;
                 p.written = raw written_name(s, s.syms[t.sym.i].decl);
             },

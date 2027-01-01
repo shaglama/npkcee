@@ -203,7 +203,7 @@ func:place_found = Place(Session->:s, ExprId:e) never fails {
             Member:m = s.members[x.n];
             s.cir.touch = 3i64;
             Place:of = raw thing(s, x.a);
-            p.at = raw inside(s, of.at, raw offset_m(s, of.at, m.offset), true);
+            p.at = raw inside(s, of.at, raw offset_m(s, of.at, m.offset));
             // What's known of the alignment is what the record's and the offset leave of it.
             p.align = raw lowest_bit(of.align | m.offset | 1073741824i64);
             if (m.is_bits) {
@@ -213,7 +213,7 @@ func:place_found = Place(Session->:s, ExprId:e) never fails {
                 int64:whole = raw size_of(s, m.ty);
                 int64:apart = is (whole > 0i64) : m.offset % whole : 0i64;
                 if (s.opt.strict_fields && raw has_q(x.ty, Q_VOLATILE) && !(raw has_q(x.ty, Q_SWAPPED)) && whole <= 8i64 && of.align >= whole && apart * 8i64 + m.bit + m.width <= whole * 8i64) {
-                    p.at = raw inside(s, of.at, raw offset_m(s, of.at, m.offset - apart), true);
+                    p.at = raw inside(s, of.at, raw offset_m(s, of.at, m.offset - apart));
                     p.bit = apart * 8i64 + m.bit;
                     p.align = whole;
                     p.cell = whole * 8i64;
@@ -612,22 +612,25 @@ func:shifted_narrow = int64(Session->:s, IOp:op, int64:a, int64:c, int64:m) neve
     pass is (op == IOp.AShr) : r : raw select_m(s, far, raw const_m(s, m, 0u128), r);
 };
 
+// It may have moved down also by an unsigned number: programs ask whether `p + n < p` for a size_t that's too large (mbtowc in glibc, with SIZE_MAX), and
+// GCC works that out. LLVM finds by itself that a narrower one can't be.
 func:moved_m = int64(Session->:s, int64:p, int64:by, Expr:x) never fails {
-    bool:up = x.op == EOp.PtrAdd && x.v != 0u128;
-    if (x.c.i != 0i64) { pass raw inside(s, p, raw index_m(s, p, raw op2(s, IOp.Mul, M_I64, by, raw value(s, x.c)), 1i64), up); }
-    pass raw inside(s, p, raw index_m(s, p, by, x.n), up);
+    if (x.c.i != 0i64) { pass raw inside(s, p, raw index_m(s, p, raw op2(s, IOp.Mul, M_I64, by, raw value(s, x.c)), 1i64)); }
+    pass raw inside(s, p, raw index_m(s, p, by, x.n));
 };
 
 func:difference = int64(Session->:s, Expr:x) never fails {
-    int64:a = raw op2(s, IOp.PToI, M_I64, raw value(s, x.a), 0i64);
-    int64:b = raw op2(s, IOp.PToI, M_I64, raw value(s, x.b), 0i64);
-    int64:d = raw op2(s, IOp.Sub, M_I64, a, b);
+    // With -m32 a processor divides 32 bits by itself, and 64 with a call.
+    int64:m = is (x.n > 2147483647i64) : M_I64 : s.opt.bits;            // M_I64 or M_I32
+    int64:a = raw op2(s, IOp.PToI, m, raw value(s, x.a), 0i64);
+    int64:b = raw op2(s, IOp.PToI, m, raw value(s, x.b), 0i64);
+    int64:d = raw op2(s, IOp.Sub, m, a, b);
     s.cir.ins[d].wraps = true;
-    if (x.c.i == 0i64 && x.n == 1i64) { pass d; }
+    if (x.c.i == 0i64 && x.n == 1i64) { pass raw resized(s, d, M_I64, false); }
     // Both are in one array, so nothing is left over.
-    int64:q = raw op2(s, IOp.SDiv, M_I64, d, is (x.c.i != 0i64) : raw value(s, x.c) : raw number_m(s, M_I64, x.n));
+    int64:q = raw op2(s, IOp.SDiv, m, d, is (x.c.i != 0i64) : raw resized(s, raw value(s, x.c), m, false) : raw number_m(s, m, x.n));
     s.cir.ins[q].count = 1i64;
-    pass q;
+    pass raw resized(s, q, M_I64, false);
 };
 
 // Goes to `yes` or `no` by what `e` is.

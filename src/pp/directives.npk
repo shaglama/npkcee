@@ -642,6 +642,14 @@ func:line = NIL(Session->:s, Token:first, bool:marker) never fails {
     Place:p = raw place_of(s, raw loc_in_file(s.now.file, next));
     if (file.i == 0i64) { file = p.name; }
     // `# 1 "m.c"` at the start of what's preprocessed says what it was made of, and that's its name for a debugger too. GCC writes 0.
+    if (marker && says && s.opt.preprocessed && n.value == 1u64 && p.physical <= 3i64 && s.now.file.i == s.main_file.i) {
+        // `# 1 "/the/folder//"` comes next, if that was done for a debugger.
+        string:there = raw name_of(s, file) + "";
+        if (there.len > 2i64 && there.ptr[there.len - 1i64] == 47u8 && there.ptr[there.len - 2i64] == 47u8) {
+            if (s.opt.says_folder != 2i64) { s.opt.folder = (string_slice(there, 0i64, there.len - 2i64) ?| "") + ""; }
+            pass NIL;
+        }
+    }
     bool:at_start = marker && n.value < 2u64 && s.now.file.i == s.main_file.i && first.at == s.files[s.main_file.i].at + 2i64;
     if (s.opt.preprocessed && at_start) { s.files[s.main_file.i].name = file; }
     pass raw add_note(s, s.now.file, LineNote{ offset: next, physical: p.physical, line: n.value =>! int64, name: file, system: is (says) : system : p.system });

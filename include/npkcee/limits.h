@@ -3,7 +3,7 @@
    compiler's, so it's told that this is one. */
 #ifndef __NPKCEE_LIMITS_H
 #define __NPKCEE_LIMITS_H
-#if __STDC_HOSTED__ && __has_include_next(<limits.h>)
+#if __STDC_HOSTED__ && !defined _LIBC_LIMITS_H_ && __has_include_next(<limits.h>)
 #ifndef _GCC_LIMITS_H_
 #define _GCC_LIMITS_H_
 #endif

@@ -1,0 +1,13 @@
+ f:float d:double l:long double f32:_Float32 f64:_Float64 f32x:_Float32x f64x:_Float64x f128:_Float128 d:double d:double
+ f:float d:double l:long double d:double d:double
+ f:float d:double l:long double d:double d:double
+ nf64:_Float32 nf64:_Float32 nf128:_Float32 nf64:_Float32 nf64:_Float32 nf32x:_Float32 nf64x:_Float32 nf64:_Float32
+ nf128:_Float32 nf128:_Float32 nf128:_Float32 nf128:_Float32 nf128:_Float32 nf128:_Float32 nf64x:_Float32 nf128:_Float32
+ nf64x:_Float32 nf64x:_Float32 nf64x:_Float32 nf64x:_Float32 nf64:_Float32 nf64x:_Float32 nf64x:_Float32 nf64x:_Float32
+ nd:_Float32 nd:_Float32 nl:_Float32 nd:_Float32 nd:_Float32 nd:_Float32 nl:_Float32 nd:_Float32
+ nl:_Float32 nd:_Float32 nl:_Float32 nl:_Float32 nl:_Float32 nl:_Float32 nl:_Float32 nd:_Float32
+ cf:float cd:double cl:long double cd:double cd:double
+ f:float d:double l:long double d:double d:double
+ cf:float cd:double cf32:_Float32
+ f2:float d2:double d2:double f32x2:_Float32x f64x2:_Float64x l2:long double f128_2:_Float128 d2:double l2:long double
+ d2:double l2:long double f128_2:_Float128 f128_2:_Float128

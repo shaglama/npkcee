@@ -105,6 +105,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     v.written = d.written;
     v.loc = d.loc;
     drop tell_shunned(s, p, v);
+    v.noreturn = v.noreturn || raw same_way(p, ty);
     v.ty = raw with_calls(s, raw with_order(s, v.ty, a.order, d.loc), a.calls);
     if (a.anywhere) { v.ty = raw qualified(s, v.ty, Q_ANYWHERE); }
     v.kind = is (raw is_function(s, v.ty)) : DKind.Func : DKind.Var;
@@ -914,6 +915,7 @@ func:old_ones = NIL(Session->:s, DOp:op) {
                 QT:ty = raw adjusted(s, raw sized_as(s, @a, @p.at, d.ty, d.loc), 0i64);
                 s.decls[v.i].ty = ty;
                 s.decls[v.i].written = d.written;
+                s.decls[v.i].loc = d.loc;
                 s.decls[v.i].is_register = p.storage == Storage.Register;
                 s.decls[v.i].unused = a.d.unused || p.at.d.unused;
                 if ((raw here_already(s, d.name)).i == 0i64) { drop bind(s, d.name, v); }
@@ -1122,6 +1124,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     s.packs = 0i64;
     s.decls[f.i].tree = 0i64;
     bool:bare = !(raw at(s, Tok.LBrace));           // only a `defer` can have a statement without braces
+    s.decls[f.i].opens = s.tok.loc;
     if (!bare) { drop advance(s); }
     Result<StmtId>:r = is (bare) : statement(s) : block_items(s);
     s.rounds = rounds;

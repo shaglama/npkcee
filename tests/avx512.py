@@ -7,7 +7,7 @@ As with tests/avx.py, what's tried is read from npkcee's own headers: each funct
 takes one in N of them. It needs a processor that has it. Few have all of it, so of every function the instructions are compared too, or only
 those with --code.
 """
-import glob, os, random, re, struct, subprocess, sys, tempfile
+import functools, glob, os, random, re, struct, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -173,11 +173,19 @@ def normal(line):
     return re.sub("vmovnt(pd|dq) ", "vmovntps ", line).replace("vcvtph2psx ", "vcvtph2ps ")
 
 
+@functools.cache
+def assembler():
+    return subprocess.run([ROOT + "/build/npkcee", "-print-prog-name=llvm-mc"], capture_output=True, text=True).stdout.strip()
+
+
 def codes(cc, folder, i, name):
     p = subprocess.run([*cc, "-w", "-S", f"{i}.c", "-o", f"{i}.{name}.s"], cwd=folder, capture_output=True, text=True)
     if p.returncode: return p.stderr[:1500]
+    text = open(f"{folder}/{i}.{name}.s").read()
+    if name == "npkcee":             # an asm's text is as the header has it: the assembler's printer has one way for each instruction
+        text = subprocess.run([assembler(), "-triple=x86_64"], input=text, capture_output=True, text=True).stdout
     r, at = {}, None
-    for line in open(f"{folder}/{i}.{name}.s"):
+    for line in text.split("\n"):
         if m := re.match(r"try_(\w+):", line): at = r.setdefault(m[1], [])
         elif re.match(r"\w+:", line): at = None
         elif at is not None and (n := normal(line)): at.append(n)

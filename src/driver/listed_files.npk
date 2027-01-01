@@ -1,0 +1,99 @@
+// In DWARF 5 a list of source files starts with number 0, and GCC has the same one as number 1 again, for programs that count from there. LLVM's assembler
+// leaves a second one out that reads like number 0, and then it doesn't know what number 1 is. So that one is spelled differently for it: with its folder.
+// It also puts the names of its list into .debug_line_str and takes that to be empty, where GCC has names of its own there: those go behind it.
+
+mod:listed_files;
+
+func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
+
+func:is_blank = bool(uint8:c) never fails { pass c == 32u8 || c == 9u8; };
+
+func:after_blanks = int64(string:t, int64:from, int64:stop) never fails {
+    int64:i = from;
+    while (i < stop && raw is_blank(t.ptr[i])) decreases stop - i { i += 1i64; }
+    pass i;
+};
+
+// Where the string that starts at `from` ends, after its last `"`. -1 if there isn't one.
+func:after_string = int64(string:t, int64:from, int64:stop) never fails {
+    if (from >= stop || t.ptr[from] != 34u8) { pass -1i64; }
+    int64:i = from + 1i64;
+    while (i < stop) decreases stop - i {
+        if (t.ptr[i] == 92u8) { i += 2i64; continue; }
+        if (t.ptr[i] == 34u8) { pass i + 1i64; }
+        i += 1i64;
+    }
+    pass -1i64;
+};
+
+// `.file 1 "FOLDER" "NAME"`, as a line from `from` to `stop`.
+struct:Line = {
+    int64:number;               // -1 if it's another line
+    int64:strings;              // where they start, and where they end
+    int64:after;
+    string:folder;
+    string:name;
+};
+
+func:read_line = Line(string:t, int64:from, int64:stop) never fails {
+    Line:r = Line{ number: -1i64, strings: 0i64, after: 0i64, folder: "", name: "" };
+    int64:i = raw after_blanks(t, from, stop);
+    if (stop - i < 9i64 || !(raw (string_slice(t, i, i + 5i64) ?| "").eq(".file")) || !(raw is_blank(t.ptr[i + 5i64]))) { pass r; }
+    i = raw after_blanks(t, i + 5i64, stop);
+    int64:n = 0i64;
+    int64:first = i;
+    while (i < stop && i < first + 9i64 && t.ptr[i] >= 48u8 && t.ptr[i] <= 57u8) decreases stop - i { n = n * 10i64 + (t.ptr[i] => int64) - 48i64; i += 1i64; }
+    if (i == first) { pass r; }
+    int64:a = raw after_blanks(t, i, stop);
+    int64:b = raw after_string(t, a, stop);
+    if (b < 0i64) { pass r; }
+    int64:c = raw after_blanks(t, b, stop);
+    int64:d = raw after_string(t, c, stop);
+    r.number = n;
+    r.strings = a;
+    r.after = is (d < 0i64) : b : d;
+    if (d < 0i64) { r.name = raw part(t, a + 1i64, b - 1i64); }
+    else { r.folder = raw part(t, a + 1i64, b - 1i64); r.name = raw part(t, c + 1i64, d - 1i64); }
+    pass r;
+};
+
+// How it's spelled then.
+func:spelled = string(string:folder, string:name) never fails {
+    if (name.len == 0i64 || name.ptr[0i64] != 47u8) { pass `"&{is (folder.len > 0i64) : folder + "" : "." + ""}/&{name}"`; }
+    int64:at = name.len;
+    while (at > 0i64 && name.ptr[at - 1i64] != 47u8) decreases at { at -= 1i64; }
+    pass `"&{raw part(name, 0i64, is (at > 1i64) : at - 1i64 : 1i64)}" "&{raw part(name, at, name.len)}"`;
+};
+
+// The assembly `t` as LLVM's assembler can read it, or "" if it can already.
+pub func:told_apart = string(string:t) never fails {
+    string:all = "";
+    int64:done = 0i64;
+    bool:has_first = false;
+    string:folder = "";
+    string:name = "";
+    int64:from = 0i64;
+    while (from < t.len) decreases t.len - from {
+        int64:stop = from;
+        while (stop < t.len && t.ptr[stop] != 10u8) decreases t.len - stop { stop += 1i64; }
+        int64:i = raw after_blanks(t, from, stop);
+        if (stop - i > 8i64 && t.ptr[i] == 46u8 && t.ptr[i + 1i64] == 102u8 && t.ptr[i + 2i64] == 105u8) {
+            Line:one = raw read_line(t, from, stop);
+            if (one.number == 0i64 && !has_first) { has_first = true; folder = one.folder + ""; name = one.name + ""; }
+            else if (one.number > 0i64 && has_first && raw one.name.eq(name)) {
+                all = all + (string_slice(t, done, one.strings) ?| "") + raw spelled(is (one.folder.len > 0i64) : one.folder + "" : folder + "", one.name);
+                done = one.after;
+            }
+        }
+        else if (stop - i > 24i64 && raw (string_slice(t, i, i + 8i64) ?| "").eq(".section")) {
+            int64:k = raw after_blanks(t, i + 8i64, stop);
+            if (stop - k >= 15i64 && raw (string_slice(t, k, k + 15i64) ?| "").eq(".debug_line_str")) {
+                all = all + (string_slice(t, done, stop) ?| "") + "\n\t.subsection 1";
+                done = stop;
+            }
+        }
+        from = stop + 1i64;
+    }
+    if (done == 0i64) { pass ""; }
+    pass all + (string_slice(t, done, t.len) ?| "");
+};

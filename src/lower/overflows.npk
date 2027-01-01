@@ -103,7 +103,7 @@ pub func:name_fillers = NIL(Session->:s) never fails {
 };
 
 // Is a call by this name one of the library's, whoever declares it? Not with -fno-builtin, or with -fno-builtin-NAME.
-func:is_built_in = bool(Session->:s, SymId:name) never fails {
+pub func:is_built_in = bool(Session->:s, SymId:name) never fails {
     if (s.opt.no_builtin) { pass false; }
     if (s.opt.not_built_in.len == 0i64) { pass true; }
     string:off = `"no-builtin-&{raw name_of(s, name)}"`;

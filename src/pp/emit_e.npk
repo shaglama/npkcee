@@ -77,6 +77,10 @@ pub func:emit_preprocessed = NIL(Session->:s, NioW->:out, bool:marks) {
     bool:fresh = true;              // nothing is on this line yet
     bool:pragma = false;            // a #pragma came just before, and that can be from the middle of a line
     Token:last = NO_TOKEN;
+    // GNU's way to say which folder it's done in, for a debugger: a name that ends in `//`, right after the file's own.
+    if (marks && s.opt.folder.len > 0i64 && !s.opt.assembly && (s.opt.says_folder == 1i64 || s.opt.says_folder == 0i64 && s.opt.debug)) {
+        relay nio_put(out, `# 1 &{raw c_quoted(raw name_of(s, s.files[s.main_file.i].name))}` + "\n" + `# 1 &{raw c_quoted(s.opt.folder + "//")}` + "\n");
+    }
     while (true) unbounded {                    // each turn writes a token
         Token:t = raw pp_next(s);
         for (int64:i in 0i64...(is (marks) : s.passages.count : 0i64)) {

@@ -1,0 +1,55 @@
+a < b 1 0
+a > b 0 0
+a <= b 1 0
+a >= b 0 0
+a == b 0 0
+a != b 1 0
+a < n 0 1
+a == n 0 0
+a != n 1 0
+n >= a 0 1
+__builtin_isless(a, b) 1 0
+__builtin_isless(a, n) 0 0
+__builtin_isless(n, a) 0 0
+__builtin_isless(b, a) 0 0
+__builtin_isgreater(a, b) 0 0
+__builtin_isgreater(a, n) 0 0
+__builtin_isgreater(n, a) 0 0
+__builtin_isgreater(b, a) 1 0
+__builtin_islessequal(a, b) 1 0
+__builtin_islessequal(a, n) 0 0
+__builtin_islessequal(n, a) 0 0
+__builtin_islessequal(b, a) 0 0
+__builtin_islessequal(a, a) 1 0
+__builtin_isgreaterequal(a, b) 0 0
+__builtin_isgreaterequal(a, n) 0 0
+__builtin_isgreaterequal(n, a) 0 0
+__builtin_isgreaterequal(b, a) 1 0
+__builtin_isgreaterequal(a, a) 1 0
+__builtin_islessgreater(a, b) 1 0
+__builtin_islessgreater(a, n) 0 0
+__builtin_islessgreater(n, a) 0 0
+__builtin_islessgreater(b, a) 1 0
+__builtin_islessgreater(a, a) 0 0
+__builtin_isunordered(a, b) 0 0
+__builtin_isunordered(a, n) 1 0
+__builtin_isfinite(a) 1 0
+__builtin_isfinite(n) 0 0
+__builtin_isnormal(a) 1 0
+__builtin_isnormal(n) 0 0
+__builtin_isinf(a) 0 0
+__builtin_isinf(n) 0 0
+__builtin_isinf_sign(n) 0 0
+__builtin_isinf_sign(-1/(a-a)) -1 0
+__builtin_isnan(n) 1 0
+__builtin_isnan(a) 0 0
+__builtin_fpclassify(0, 1, 2, 3, 4, a) 2 0
+__builtin_fpclassify(0, 1, 2, 3, 4, n) 0 0
+__builtin_fpclassify(0, 1, 2, 3, 4, a - a) 4 0
+__builtin_fpclassify(0, 1, 2, 3, 4, 0x1p-16390F128 * a) 3 0
+__builtin_fpclassify(0, 1, 2, 3, 4, a / (a - a)) 1 0
+__builtin_signbit(n) 0 0
+__builtin_signbit(-a) != 0 1 0
+__builtin_iseqsig(a, n) 0 1
+__builtin_iseqsig(a, a) 1 0
+__builtin_iseqsig(a, b) 0 0

@@ -351,7 +351,7 @@ pub func:doubt_pair = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, Exp
     if (raw is_float(s, raw part_type(s, p)) || raw is_float(s, raw part_type(s, q))) {
         if (equality && raw is_asked(s, loc, " float-equal ")) { drop warn_as(s, loc, " float-equal ", TYP + 217i64, "numbers with a fraction are rounded, so two that should be the same may not be"); }
     }
-    else if (!(raw is_constant(s, a)) && !(raw is_expansion(loc)) && s.exprs[a.i].written != EOp.Cast && s.exprs[b.i].written != EOp.Cast && raw same_expression(s, a, b) && !(raw at_known_index(s, a)) && raw is_asked(s, loc, SAME)) {
+    else if (!(raw is_vector(s, p) && raw is_float(s, raw elem_of(s, p))) && !(raw is_constant(s, a)) && !(raw is_expansion(loc)) && s.exprs[a.i].written != EOp.Cast && s.exprs[b.i].written != EOp.Cast && raw same_expression(s, a, b) && !(raw at_known_index(s, a)) && raw is_asked(s, loc, SAME)) {
         drop warn_as(s, loc, SAME, TYP + 213i64, `both sides of this are the same, so it's &{raw always(raw comes_out(op, 0i64))}`);
     }
     ExprId:letter = is (raw is_pointer(s, p)) : y : (is (raw is_pointer(s, q)) : x : NO_EXPR);
@@ -651,6 +651,15 @@ pub func:told_by = DeclId(Session->:s, ExprId:e) never fails {
     Expr:from = s.exprs[p.a.i];
     if (from.op == EOp.Var) { pass DeclId{ i: from.n }; }
     pass is (from.op == EOp.Member) : s.members[from.n].said : NO_DECL;
+};
+
+// The same for what's only known by an expression `x` itself: does the program say of the pointer that there's no way back?
+pub func:never_back = bool(Session->:s, Expr:x) never fails {
+    Expr:p = s.exprs[x.a.i];
+    if (p.op != EOp.Load) { pass false; }
+    Expr:from = s.exprs[p.a.i];
+    if (from.op == EOp.Var) { pass s.decls[from.n].noreturn; }
+    pass from.op == EOp.Member && s.decls[s.members[from.n].said.i].noreturn;
 };
 
 // What some functions return isn't to be left lying, such as whether they worked.

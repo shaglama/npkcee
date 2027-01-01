@@ -569,7 +569,7 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
         pass raw cast_to(s, e, to);
     }
     if (t == TKind.Vector && raw is_vector(s, x.ty)) {
-        ExprId:v = raw vector_as(s, e, to, x.loc);
+        ExprId:v = raw vector_as(s, e, to, false, x.loc);
         if (v.i != 0i64) { pass v; }
     }
     if (t == TKind.Record) {

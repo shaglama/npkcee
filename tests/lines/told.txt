@@ -1902,3 +1902,28 @@ silent  -Wtrailing-whitespace | _Pragma("GCC diagnostic ignored \"-Wtrailing-whi
 refused -Wtrailing-whitespace | int a;  ⏎#pragma GCC diagnostic error "-Wtrailing-whitespace"⏎int b;  ⏎int c;
 warned  -Wtrailing-whitespace | #pragma GCC diagnostic push⏎#pragma GCC diagnostic ignored "-Wtrailing-whitespace"⏎int b;  ⏎#pragma GCC diagnostic pop⏎int c;  ⏎int d;
 silent  -Wleading-whitespace=spaces | #pragma GCC diagnostic ignored "-Wleading-whitespace="⏎	int b;
+silent  -Wall | int execv(const char *, char *const *); int execvp(const char *, char *const[]); int execve(const char *, char *const[], char *const *); int posix_memalign(void **, unsigned long, unsigned long); typedef struct file FILE; int putc_unlocked(int, FILE *);
+warned  -Wall | int execvp(const char *, const char *const *);
+warned  -Wall | int posix_memalign(void *, unsigned long, unsigned long);
+silent  -Wdouble-promotion | int f(float a, double b) { return _Generic(a + b, default: 1); }
+warned  -Wdouble-promotion | int f(float a, double b) { return _Generic(1, default: a + b > 1); }
+silent  -Wall -Wextra | typedef float V __attribute__((vector_size(16))); typedef int I __attribute__((vector_size(16))); I f(V a) { return a == a; }
+warned  -Wall -Wextra | typedef int I __attribute__((vector_size(16))); I f(I a) { return a == a; }
+silent  -std=gnu17 | #include <xmmintrin.h>⏎void f(const char *p) { _mm_prefetch(p, (enum _mm_hint)3); _mm_prefetch(p, _MM_HINT_NTA); }
+refused -std=gnu17 | int f(void) { return (enum never)1; }
+silent  -std=gnu17 | #include <string.h>⏎static int n; static void free(void *p) { n++; } void f(void) { free(strdup("a")); }
+silent  -std=gnu17 | void f(void *p) { __builtin_free(p); } static int free = 1; int g(void) { return free; }
+silent  -std=gnu17 | static int g(int a) { return a; } static int g(int) __asm__("h"); int f(int x) { return g(x); }
+silent  -std=gnu17 -Wall | float expf32(float);
+warned  -std=gnu17 -Wall -Wextra | float expf32(float);
+silent  -std=gnu17 -Wall | unsigned putchar(int);
+warned  -std=gnu17 -Wall -Wextra | unsigned putchar(int);
+warned  -std=gnu17 -Wall | float sqrtf32(double);
+warned  -std=gnu17 -Wall | int roundf32(float);
+silent  -std=gnu17 -Wall | extern void (*ex)(void) __attribute__((noreturn)); __attribute__((noreturn)) void a(void) { (*ex)(); }
+silent  -std=gnu17 -Wall | extern __attribute__((noreturn)) void (*ex)(void); int a(int n) { int r; if (n) r = n; else ex(); return r; }
+silent  -std=gnu17 -Wall | typedef void (*nr)(void) __attribute__((noreturn)); __attribute__((noreturn)) void a(nr g) { g(); }
+silent  -std=gnu17 -Wall | struct s { void (*f)(int) __attribute__((noreturn)); }; int a(struct s *v, int n) { if (n) return 1; v->f(1); }
+warned  -std=gnu17 -Wall | typedef void (*nr)(void) __attribute__((noreturn)); int a(nr *g, int n) { if (n) return 1; ((void (*)(void))*g)(); }
+silent  -std=gnu17 -Wall -Wextra | int a(const unsigned char p[2]) { short v; __builtin_memcpy(&v, __builtin_assume_aligned(p, 2), 2); return v; }
+silent  -std=gnu17 -Wall -Wextra | void *a(const unsigned char *p) { return __builtin_assume_aligned(p, 8); }
