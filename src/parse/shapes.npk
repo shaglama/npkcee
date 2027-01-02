@@ -8,6 +8,7 @@ use "../contracts/c_types.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../contracts/source.npk".*;
 use "../sema/convert.npk".*;
 use "../sema/doubts.npk".*;
 use "../sema/types.npk".*;
@@ -62,6 +63,24 @@ func:goes_out_between = bool(Session->:s, Loc:from, Loc:to, int64:column) never 
     pass false;
 };
 
+// The macro that was used after `guard` with both `a` and `b` between its name and the end of its arguments, or 0. All three are in a file's own text.
+func:used_around = int64(Session->:s, Loc:guard, Loc:a, Loc:b) never fails {
+    FileId:f = raw loc_file(a);
+    if (f.i != (raw loc_file(b)).i || f.i != (raw loc_file(guard)).i) { pass 0i64; }
+    int64:low = is (raw loc_offset(a) < raw loc_offset(b)) : raw loc_offset(a) : raw loc_offset(b);
+    int64:high = is (raw loc_offset(a) < raw loc_offset(b)) : raw loc_offset(b) : raw loc_offset(a);
+    for (int64:k in 1i64...s.exps.count) {
+        Expansion:x = s.exps[s.exps.count - k];
+        if (raw is_expansion(x.loc) || x.loc.v == 0i64) { continue; }
+        if ((raw loc_file(x.loc)).i != f.i || raw loc_offset(x.loc) < raw loc_offset(guard)) { pass 0i64; }
+        if (x.stop.v > 0i64 && (raw loc_file(x.stop)).i == f.i && raw loc_offset(x.loc) <= low && raw loc_offset(x.stop) >= high) { pass s.exps.count - k; }
+    }
+    pass 0i64;
+};
+
+// Is this token in the own text of the macro whose name stands at `name`, and not in that of another one that stands there?
+func:is_right_in = bool(Session->:s, Loc:loc, Loc:name) never fails { pass raw is_expansion(loc) && s.exps[raw loc_exp(loc)].loc.v == name.v; };
+
 // `guard` is where an `if`, an `else`, a `for` or a `while` is, and `body` the first token of what it's about, which has no braces. The parser is after that.
 pub func:doubt_indent = NIL(Session->:s, string:word, Loc:guard, Token:body) never fails {
     if (body.kind == Tok.LBrace || !(raw asks(s)) || s.stopped) { pass NIL; }
@@ -73,10 +92,20 @@ pub func:doubt_indent = NIL(Session->:s, string:word, Loc:guard, Token:body) nev
     Loc:to = raw in_file(s, next.loc);
     // What such a macro is given stands where it's used, and it isn't after the statement for that.
     if (raw is_expansion(guard) && (raw loc_file(to)).i == (raw loc_file(s.outer_end)).i && raw loc_offset(to) <= raw loc_offset(s.outer_end)) { pass NIL; }
-    if (middle.v == to.v && from.v != to.v && raw is_expansion(body.loc) && raw is_expansion(next.loc) && raw is_asked(s, middle, " multistatement-macros all ")) {
+    if (from.v == to.v) { pass NIL; }
+    int64:around = is (middle.v == to.v) : 0i64 : raw used_around(s, from, middle, to);
+    if (middle.v == to.v || around > 0i64) {
+        // As GCC does, nothing is said where one of the two comes from another macro that the first one's text has: `(void)x; NOTHING`.
+        bool:alike = body.loc.v == next.loc.v;
+        if (raw is_expansion(body.loc) && raw is_expansion(next.loc)) { alike = raw loc_exp(body.loc) == raw loc_exp(next.loc); }
+        if (around > 0i64) {
+            Loc:name = s.exps[around].loc;
+            alike = (middle.v != name.v || raw is_right_in(s, body.loc, name)) && (to.v != name.v || raw is_right_in(s, next.loc, name));
+        }
+        if (!alike || !(raw is_asked(s, middle, " multistatement-macros all "))) { pass NIL; }
         pass raw warn_as(s, middle, " multistatement-macros all ", TYP + 324i64, `this macro stands for more than one statement, and only the first belongs to the "&{word}"`);
     }
-    if (from.v == to.v || middle.v == to.v || (raw loc_file(from)).i != (raw loc_file(to)).i || (raw loc_file(middle)).i != (raw loc_file(to)).i) { pass NIL; }
+    if ((raw loc_file(from)).i != (raw loc_file(to)).i || (raw loc_file(middle)).i != (raw loc_file(to)).i) { pass NIL; }
     bool:nothing = body.kind == Tok.Semi;
     // A macro that ends with two loops, one in the other: what's given to them stands right for the second.
     if (next.kind == Tok.Semi || raw is_expansion(guard) && raw is_expansion(body.loc)) { pass NIL; }

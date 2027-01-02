@@ -15,6 +15,7 @@ use "../source/diag.npk".*;
 use "../source/warnings.npk".*;
 use "./convert.npk".*;
 use "./doubts.npk".*;
+use "./settled.npk".*;
 use "./softfloat.npk".*;
 use "./types.npk".*;
 
@@ -123,35 +124,313 @@ func:span = Span(Session->:s, ExprId:e) never fails {
 // Does the expression show that it's never below 0?
 pub func:is_above = bool(Session->:s, ExprId:e) never fails { pass raw is_integer(s, raw type_of(s, e)) && (raw span(s, e)).low >= 0i128; };
 
-// Is `e` narrow enough for work to go on with? As with GCC, `c + 1` is fine for a char, and `c + 1 + c` isn't.
-func:stays_narrow = bool(Session->:s, ExprId:e, QT:to, Span:room) never fails {
-    if (raw is_in(raw span(s, e), room)) { pass true; }
+// --- what a conversion can do, as GCC sees it ---------------------------------------------------------------------
+//
+// It goes by types, and not by values: `n % 10` is an int like any other, and too large for a char. What C has widened on its own counts as what it was,
+// `c & 7` is never more than 7, and of a sum it's the two numbers in it that have to fit.
+
+// What a number goes to: a type, or as much of it as a bit-field has. `digits` is 0 but for floating point.
+#[derive(Copy)]
+struct:Goal = { QT:ty; int64:bits; bool:bare; int64:digits; };
+
+// How many bits a number has, and whether it's without a sign.
+#[derive(Copy)]
+struct:Shape = { int64:bits; bool:bare; };
+
+// It stays what it is, its sign turns round, or some of it is cut off. `Sum`: only what's made of two numbers that fit can be too large. `Digits`: a number that's known
+// has more of them than the floating-point type.
+#[derive(Copy)]
+enum:Harm = { None; Sign; Cut; Sum; Digits; };
+
+func:shape_of_type = Shape(Session->:s, QT:ty) never fails {
+    if (raw number_kind(s, ty) == TKind.Bool) { pass Shape{ bits: 1i64, bare: true }; }
+    pass Shape{ bits: raw bits_of(s, ty), bare: raw is_unsigned(s, ty) };
+};
+
+func:goal_of = Goal(Session->:s, QT:to, int64:width) never fails {
+    if (raw is_float(s, to)) { pass Goal{ ty: to, bits: 0i64, bare: false, digits: raw digits_of(raw kind_of(s, to)) }; }
+    Shape:all = raw shape_of_type(s, to);
+    pass Goal{ ty: to, bits: is (width > 0i64) : width : all.bits, bare: all.bare, digits: 0i64 };
+};
+
+func:has_room = bool(int128:v, int64:bits, bool:bare) pure never fails {
+    if (bits > 126i64) { pass !bare || v >= 0i128; }
+    int128:most = 1i128 << ((is (bare) : bits : bits - 1i64) =>! int128);
+    pass v < most && v >= (is (bare) : 0i128 : 0i128 - most);
+};
+
+// What `e` has of its own, whatever it's made of.
+func:own_shape = Shape(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    Shape:all = raw shape_of_type(s, x.ty);
+    if (x.op == EOp.Load && raw is_bit_field(s, e)) { all.bits = s.members[s.exprs[x.a.i].n].width; }
+    pass all;
+};
+
+// `e` before it was widened, also by a cast.
+func:unwidened = ExprId(Session->:s, ExprId:e) never fails {
+    ExprId:r = e;
+    ExprId:at = e;
+    while (s.exprs[at.i].op == EOp.Cast && raw is_integer(s, s.exprs[at.i].ty) && raw is_integer(s, raw type_of(s, s.exprs[at.i].a))) unbounded {           // the tree ends
+        ExprId:a = s.exprs[at.i].a;
+        int64:outer = (raw own_shape(s, at)).bits;
+        int64:inner = (raw own_shape(s, a)).bits;
+        if (inner > outer) { break; }
+        if (inner < outer) { r = a; }
+        at = a;
+    }
+    pass r;
+};
+
+// Is it what a comparison says, or that together with something else so that only two values are left?
+func:is_yes_or_no = bool(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     pick (x.op) {
-        (EOp.Cast) { pass raw is_integer(s, raw type_of(s, x.a)) && x.written != EOp.Cast && raw stays_narrow(s, x.a, to, room); },
-        (EOp.BitAnd, EOp.BitOr, EOp.BitXor) { pass raw stays_narrow(s, x.a, to, room) && raw stays_narrow(s, x.b, to, room); },
-        (EOp.Shr) { pass raw stays_narrow(s, x.a, to, room); },
+        (EOp.Eq, EOp.Ne, EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge, EOp.LogNot, EOp.LogAnd, EOp.LogOr) { pass true; },
+        (EOp.Cast) { pass raw is_integer(s, x.ty) && raw number_kind(s, x.ty) != TKind.Bool && raw is_yes_or_no(s, x.a); },
+        (EOp.BitAnd, EOp.BitOr, EOp.BitXor) { pass raw is_yes_or_no(s, x.a) || raw is_yes_or_no(s, x.b); },
+        (EOp.Add, EOp.Sub, EOp.Mul) { pass raw is_int(s, x.b) && raw is_yes_or_no(s, x.a) || raw is_int(s, x.a) && raw is_yes_or_no(s, x.b); },
+        (EOp.Shl, EOp.Shr, EOp.Div, EOp.Rem) { pass raw is_int(s, x.b) && raw is_yes_or_no(s, x.a) || raw is_int(s, x.a) && s.exprs[x.a.i].v == 1u128 && (x.op == EOp.Shr || raw is_unsigned(s, x.ty) && (x.op == EOp.Div || x.op == EOp.Rem && (raw own_shape(s, raw unwidened(s, x.b))).bare)); },
         (*) { pass false; }
     }
 };
 
-// Does nobody expect a warning when `e` becomes a `to`?
-func:goes_in = bool(Session->:s, ExprId:e, QT:to, Span:room) never fails {
-    if (raw is_in(raw span(s, e), room)) { pass true; }
-    Expr:x = s.exprs[e.i];
-    if (x.op == EOp.Sub && raw is_int(s, x.b)) {        // `c - 128` is `c + -128`
-        int128:less = 0i128 - (s.exprs[x.b.i].v =>! int128);
-        if (less >= room.low && less <= room.high) { pass raw stays_narrow(s, x.a, to, room); }
-    }
+func:is_usual_width = bool(int64:bits) pure never fails { pass bits == 1i64 || bits == 8i64 || bits == 16i64 || bits >= 32i64 && bits % 32i64 == 0i64; };
+
+// What's made of `a` and `b` is as wide as they were before they were widened, if that makes no difference. Otherwise it's `own`.
+func:joint_shape = Shape(Session->:s, Shape:own, ExprId:a, ExprId:b, bool:by_bits) never fails {
+    Shape:p = raw shape(s, a);
+    Shape:q = raw shape(s, b);
+    bool:known = raw is_int(s, a);
+    bool:fixed_b = raw is_int(s, b);
+    if (known && fixed_b) { pass own; }
+    if (!by_bits && (own.bits <= 32i64 && (p.bare && !(raw is_usual_width(p.bits)) || q.bare && !(raw is_usual_width(q.bits))) || !known && !fixed_b && p.bits != q.bits)) { pass own; }
+    bool:bare = is (by_bits) : p.bare : own.bare;
+    if (known) { pass is ((q.bare || !bare) && q.bits < own.bits && raw has_room(s.exprs[a.i].v =>! int128, q.bits, q.bare)) : q : own; }
+    if (fixed_b) { pass is ((p.bare || !bare) && p.bits < own.bits && raw has_room(s.exprs[b.i].v =>! int128, p.bits, p.bare)) : p : own; }
+    int64:most = is (p.bits > q.bits) : p.bits : q.bits;
+    pass is (p.bare == q.bare && (p.bare || !bare) && most < own.bits) : Shape{ bits: most, bare: p.bare } : own;
+};
+
+// How wide `e` is for sure.
+func:shape = Shape(Session->:s, ExprId:e) never fails {
+    ExprId:r = raw unwidened(s, e);
+    Expr:x = s.exprs[r.i];
+    Shape:own = raw own_shape(s, r);
+    if ((x.op == EOp.Div || x.op == EOp.Rem || x.op == EOp.Shr) && raw is_int(s, x.b) && s.exprs[x.b.i].written == EOp.Load) { pass own; }      // of a const variable
     pick (x.op) {
-        (EOp.Cast) { pass raw is_integer(s, raw type_of(s, x.a)) && x.written != EOp.Cast && raw goes_in(s, x.a, to, room); },
-        (EOp.Add, EOp.Sub, EOp.Mul, EOp.Div, EOp.Rem) { pass raw stays_narrow(s, x.a, to, room) && raw stays_narrow(s, x.b, to, room); },
-        (EOp.BitAnd, EOp.BitOr, EOp.BitXor) { pass raw goes_in(s, x.a, to, room) && raw goes_in(s, x.b, to, room); },
-        (EOp.Shl) { pass raw goes_in(s, x.a, to, room); },
-        (EOp.Shr, EOp.Neg, EOp.BitNot) { pass raw stays_narrow(s, x.a, to, room); },
-        (EOp.Cond) { pass raw goes_in(s, x.b, to, room) && raw goes_in(s, x.c, to, room); },
-        (*) { pass false; }
+        (EOp.BitAnd, EOp.BitOr, EOp.BitXor) { pass raw joint_shape(s, own, x.a, x.b, true); },
+        (EOp.Div, EOp.Rem) {
+            bool:by_known = raw is_int(s, x.b) && s.exprs[x.b.i].v != 0u128 && s.exprs[x.b.i].v != ~0u128;
+            pass is (by_known || raw is_unsigned(s, raw type_of(s, raw before_widening(s, x.a)))) : raw joint_shape(s, own, x.a, x.b, false) : own;
+        },
+        (EOp.Shr) {
+            Shape:was = raw shape(s, x.a);
+            if (!(raw is_int(s, x.b)) || was.bits >= own.bits || own.bare && !was.bare || was.bare && !(raw is_usual_width(was.bits))) { pass own; }
+            pass is (s.exprs[x.b.i].v > 0u128 && s.exprs[x.b.i].v < (was.bits =>! uint128)) : was : own;
+        },
+        (*) { pass own; }
     }
+};
+
+// The bits that can be in `e` at most, if an `&` in it says so, also where that's shifted: `(n & 0xff00) >> 8` has 255. Otherwise -1.
+func:bits_left = int128(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[(raw unwidened(s, e)).i];
+    Shape:all = raw shape_of_type(s, x.ty);
+    if (x.op == EOp.Cast && raw is_integer(s, x.ty) && raw is_integer(s, raw type_of(s, x.a)) && raw bits_of(s, raw type_of(s, x.a)) == all.bits) { pass raw bits_left(s, x.a); }        // with another sign
+    if (!(raw is_int(s, x.b)) || all.bits > 64i64) { pass -1i128; }
+    int128:n = s.exprs[x.b.i].v =>! int128;
+    int128:most = (1i128 << (all.bits =>! int128)) - 1i128;
+    if (x.op == EOp.BitAnd) { pass is (n >= 0i128) : n : -1i128; }
+    if (x.op == EOp.Rem && all.bare && n > 0i128 && (n & (n - 1i128)) == 0i128) { pass n - 1i128; }           // `n % 256` is `n & 255`
+    if (x.op != EOp.Shl && x.op != EOp.Shr || n < 0i128 || n >= (all.bits =>! int128)) { pass -1i128; }
+    int128:was = raw bits_left(s, x.a);
+    if (was < 0i128) { pass -1i128; }
+    if (x.op == EOp.Shl) { pass (was << n) & most; }
+    pass is (was >> n == most >> n) : -1i128 : was >> n;            // the `&` took nothing but what goes anyway
+};
+
+// Is there room in `g` for a number with these bits? If it has a sign, as `bare` says, they shouldn't get to that of `g`, or of a number as wide as `g` that has one.
+func:has_room_for = bool(int128:bits, bool:bare, Goal:g) pure never fails {
+    if (bits < 0i128) { pass false; }
+    pass raw has_room(bits, g.bits, true) && raw has_room(bits, g.bits, false) || bare && raw has_room(bits, g.bits, g.bare);
+};
+
+// What can happen to a number that's any of its type?
+func:harm_of_any = Harm(Shape:have, Goal:g) pure never fails {
+    if (g.digits > 0i64) { pass is (have.bits - (is (have.bare) : 0i64 : 1i64) <= g.digits) : Harm.None : Harm.Cut; }
+    if (have.bits > g.bits) { pass Harm.Cut; }
+    pass is (g.bare && !have.bare || have.bits == g.bits && have.bare != g.bare) : Harm.Sign : Harm.None;
+};
+
+// What can happen to `e` on its way to `g`, if only its type counts?
+func:harm = Harm(Session->:s, ExprId:e, Goal:g) never fails {
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Int) {
+        int128:v = x.v =>! int128;
+        if (g.digits > 0i64) { pass is (v <= 1i128 << (g.digits =>! int128) && v >= 0i128 - (1i128 << (g.digits =>! int128))) : Harm.None : Harm.Digits; }
+        if (raw has_room(v, g.bits, g.bare)) { pass Harm.None; }
+        bool:bare = raw is_unsigned(s, x.ty);
+        pass is (g.bare && !bare && v < 0i128 || !g.bare && bare) : Harm.Sign : Harm.Cut;
+    }
+    ExprId:r = raw unwidened(s, e);
+    if (g.digits > 0i64) { pass raw harm_of_any(raw shape(s, r), g); }
+    Expr:y = s.exprs[r.i];
+    if (raw has_room_for(raw bits_left(s, r), raw is_unsigned(s, y.ty), g)) { pass Harm.None; }
+    if (y.op == EOp.BitAnd && raw is_int(s, y.a) && raw has_room_for(s.exprs[y.a.i].v =>! int128, raw is_unsigned(s, y.ty), g)) { pass Harm.None; }
+    pass raw harm_of_any(raw shape(s, e), g);
+};
+
+// The same for a sum: if all that's in it fits, it's only what comes of them that may not. `c - 128` is `c + -128`, and `c - 1` and `c + 1` are the same to a number without a sign.
+func:harm_of_sum = Harm(Session->:s, ExprId:e, Goal:g) never fails {
+    Harm:all = raw harm(s, e, g);
+    if (all == Harm.None) { pass all; }
+    Expr:x = s.exprs[e.i];
+    if (x.op == EOp.Add && raw is_int(s, x.a) && !(raw is_int(s, x.b))) { ExprId:first = x.a; x.a = x.b; x.b = first; }
+    pick (x.op) {
+        (EOp.Shl, EOp.Shr) {
+            // `(n & 15) << 4` is `n << 4 & 240`, but for an `n` that's narrow itself.
+            Expr:y = s.exprs[(raw unwidened(s, x.a)).i];
+            if (raw bits_left(s, e) >= 0i128 && !(y.op == EOp.BitAnd && (raw shape(s, x.a)).bits < raw bits_of(s, x.ty))) { pass all; }
+            pass is (raw harm(s, x.a, g) == Harm.None) : Harm.Sum : all;
+        },
+        (EOp.Neg, EOp.BitNot) {
+            Expr:y = s.exprs[x.a.i];
+            pass is (raw harm(s, is (y.op == EOp.Neg || y.op == EOp.BitNot) : y.a : x.a, g) == Harm.None) : Harm.Sum : all;              // `-~n` is `n + 1`
+        },
+        (EOp.Add, EOp.Sub, EOp.Mul, EOp.Div, EOp.Rem) { },
+        (*) { pass all; }
+    }
+    if ((x.op == EOp.Mul || x.op == EOp.Div) && raw is_int(s, x.b) && s.exprs[x.b.i].v == ~0u128) { pass is (raw harm(s, x.a, g) == Harm.None) : Harm.Sum : all; }
+    if (x.op == EOp.Mul && raw is_int(s, x.a) && s.exprs[x.a.i].v == ~0u128) { pass is (raw harm(s, x.b, g) == Harm.None) : Harm.Sum : all; }
+    if (x.op == EOp.Add && g.digits == 0i64) {
+        // `8 + (n ? 4 : 0)` is `n ? 12 : 8`.
+        ExprId:c = raw unwidened(s, is (raw is_int(s, x.b)) : x.a : x.b);
+        ExprId:k = is (raw is_int(s, x.b)) : x.b : x.a;
+        Expr:z = s.exprs[c.i];
+        if (raw is_int(s, k) && z.op == EOp.Cond && raw is_int(s, z.b) && raw is_int(s, z.c)) {
+            int128:more = s.exprs[k.i].v =>! int128;
+            if (raw has_room(more + (s.exprs[z.b.i].v =>! int128), g.bits, g.bare) && raw has_room(more + (s.exprs[z.c.i].v =>! int128), g.bits, g.bare)) { pass Harm.None; }
+        }
+    }
+    if ((x.op == EOp.Add || x.op == EOp.Sub) && raw is_int(s, x.b) && g.digits == 0i64) {
+        // `c + 1 + 1` is `c + 2`.
+        int128:more = is (x.op == EOp.Add) : s.exprs[x.b.i].v =>! int128 : 0i128 - (s.exprs[x.b.i].v =>! int128);
+        ExprId:at = x.a;
+        while ((s.exprs[at.i].op == EOp.Add || s.exprs[at.i].op == EOp.Sub) && raw is_int(s, s.exprs[at.i].b)) unbounded {            // the tree ends
+            int128:v = s.exprs[s.exprs[at.i].b.i].v =>! int128;
+            more = is (s.exprs[at.i].op == EOp.Add) : more + v : more - v;
+            at = s.exprs[at.i].a;
+        }
+        if ((s.exprs[at.i].op == EOp.Add || s.exprs[at.i].op == EOp.Sub) && raw is_int(s, s.exprs[at.i].a)) {          // and `8 - c - 1` is `7 - c`
+            more = more + (s.exprs[s.exprs[at.i].a.i].v =>! int128);
+            at = s.exprs[at.i].b;
+        }
+        if (raw harm(s, at, g) != Harm.None) { pass all; }
+        bool:bare = raw is_unsigned(s, x.ty);
+        if (bare) { more = (raw extended(more =>! uint128, raw bits_of(s, x.ty), true)) =>! int128; }
+        pass is (raw has_room(is (g.bare && !bare && more < 0i128) : 0i128 - more : more, g.bits, g.bare)) : Harm.Sum : all;
+    }
+    pass is (raw harm(s, x.a, g) == Harm.None && raw harm(s, x.b, g) == Harm.None) : Harm.Sum : all;
+};
+
+// Is it how far a number is from 0, as in `n < 0 ? -n : n`? Gives that number, before it was widened.
+func:magnitude = ExprId(Session->:s, Expr:x) never fails {
+    if (x.op != EOp.Cond) { pass NO_EXPR; }
+    Expr:asks = s.exprs[x.a.i];
+    bool:first = s.exprs[x.b.i].op == EOp.Neg;
+    ExprId:n = is (first) : x.c : x.b;
+    Expr:turned = s.exprs[(is (first) : x.b : x.c).i];
+    bool:fits = is (first) : asks.op == EOp.Lt || asks.op == EOp.Le : asks.op == EOp.Gt || asks.op == EOp.Ge;
+    if (!fits || turned.op != EOp.Neg || !(raw is_int(s, asks.b)) || s.exprs[asks.b.i].v != 0u128 || !(raw same_expression(s, turned.a, n)) || !(raw same_expression(s, asks.a, n))) { pass NO_EXPR; }
+    pass raw unwidened(s, n);
+};
+
+// What `e` is without an operator that changes nothing: `n + 0` is `n`, and so is `n & -1`. Of `n * 0` a 0 is left.
+func:without_idle = ExprId(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
+    if ((x.op == EOp.Neg || x.op == EOp.BitNot) && s.exprs[x.a.i].op == x.op && raw is_integer(s, x.ty)) { pass s.exprs[x.a.i].a; }
+    bool:turned = raw is_int(s, x.a) && !(raw is_int(s, x.b)) && (x.op == EOp.Add || x.op == EOp.Mul || x.op == EOp.BitAnd || x.op == EOp.BitOr || x.op == EOp.BitXor);
+    ExprId:n = is (turned) : x.b : x.a;
+    ExprId:k = is (turned) : x.a : x.b;
+    if (!(raw is_int(s, k)) || !(raw is_integer(s, x.ty))) {
+        bool:stays_zero = raw is_int(s, x.a) && s.exprs[x.a.i].v == 0u128 && (x.op == EOp.Div || x.op == EOp.Rem || x.op == EOp.Shl || x.op == EOp.Shr) && raw is_integer(s, raw type_of(s, x.b));
+        pass is (stays_zero) : x.a : e;
+    }
+    uint128:v = s.exprs[k.i].v;
+    bool:all_of_it = raw extended(v, raw bits_of(s, x.ty), false) == ~0u128;
+    Shape:was = raw own_shape(s, raw unwidened(s, n));
+    pick (x.op) {
+        (EOp.Add, EOp.Sub, EOp.BitXor, EOp.Shl) { if (v == 0u128) { pass n; } },
+        (EOp.BitOr) { if (v == 0u128) { pass n; } if (all_of_it) { pass k; } },
+        (EOp.Shr) {
+            if (v == 0u128) { pass n; }
+            if (was.bare && was.bits > 1i64 && was.bits < raw bits_of(s, x.ty) && s.exprs[k.i].written != EOp.Load && !(raw is_bit_field(s, raw unwidened(s, n))) && v >= was.bits =>! uint128) { pass raw int_expr(s, 0u128, x.ty, x.loc); }
+        },
+        (EOp.Mul) { if (v == 1u128) { pass n; } if (v == 0u128) { pass k; } },
+        (EOp.Div) { if (v == 1u128) { pass n; } },
+        (EOp.Rem) { if (v == 1u128 || all_of_it && !(raw is_unsigned(s, x.ty))) { pass raw int_expr(s, 0u128, x.ty, x.loc); } },
+        (EOp.BitAnd) {
+            if (v == 0u128) { pass k; }
+            if (all_of_it || was.bare && was.bits < 64i64 && (v & ((1u128 << (was.bits =>! uint128)) - 1u128)) == (1u128 << (was.bits =>! uint128)) - 1u128) { pass n; }
+        },
+        (*) { }
+    }
+    pass e;
+};
+
+// What's told of when `e` becomes a `g`. Of a `c ? a : b` and of `a | b` it's each side that counts, and first those that were something else before.
+func:harm_told = Harm(Session->:s, ExprId:given, Goal:g, bool:side) never fails {
+    ExprId:e = given;
+    // A cast to what it is already is none, and a `,` has the value of what's after it.
+    while (s.exprs[e.i].op == EOp.Comma || s.exprs[e.i].op == EOp.Cast && raw is_integer(s, raw type_of(s, s.exprs[e.i].a)) && !(raw is_bit_field(s, s.exprs[e.i].a)) && raw number_kind(s, raw type_of(s, s.exprs[e.i].a)) != TKind.Bool
+           && raw bits_of(s, s.exprs[e.i].ty) == raw bits_of(s, raw type_of(s, s.exprs[e.i].a)) && raw is_unsigned(s, s.exprs[e.i].ty) == raw is_unsigned(s, raw type_of(s, s.exprs[e.i].a)) && raw kind_of(s, raw type_of(s, s.exprs[e.i].a)) != TKind.Enum) unbounded {
+        e = is (s.exprs[e.i].op == EOp.Comma) : s.exprs[e.i].b : s.exprs[e.i].a;
+    }
+    ExprId:left = raw without_idle(s, e);
+    if (left.i != e.i) { pass raw harm_told(s, left, g, side); }
+    Expr:x = s.exprs[e.i];
+    if (side && x.op == EOp.Int && s.exprs[given.i].op == EOp.Comma) { pass raw harm_of_any(raw own_shape(s, e), g); }           // no constant any more
+    // Some of it can be worked out without knowing the numbers.
+    if (x.op == EOp.BitXor && raw is_int(s, x.b) && s.exprs[x.b.i].v == ~0u128 || (x.op == EOp.BitXor || x.op == EOp.Sub) && raw is_int(s, x.a) && s.exprs[x.a.i].v == ~0u128) {          // `~n`
+        Harm:all = raw harm(s, e, g);
+        ExprId:ones = is (raw is_int(s, x.b)) : x.b : x.a;
+        pass is (raw harm(s, is (raw is_int(s, x.b)) : x.a : x.b, g) == Harm.None && (all != Harm.None || s.exprs[ones.i].written == EOp.Load)) : Harm.Sum : all;
+    }
+    if ((x.op == EOp.Sub || x.op == EOp.BitXor || x.op == EOp.Div || x.op == EOp.Rem || x.op == EOp.Shr) && raw same_expression(s, x.a, x.b)) { pass Harm.None; }
+    if (x.op == EOp.Sub && g.digits == 0i64) {              // `n - (n & 7)` is `n & -8`
+        Expr:less = s.exprs[(raw unwidened(s, x.b)).i];
+        if (less.op == EOp.BitAnd && raw is_int(s, less.b) && raw same_expression(s, raw unwidened(s, x.a), raw unwidened(s, less.a)) && raw harm(s, x.a, g) == Harm.None) { pass is (g.bare && raw harm(s, e, g) != Harm.None) : Harm.Sign : Harm.None; }
+    }
+    Shape:own = raw own_shape(s, e);
+    ExprId:far = raw magnitude(s, x);
+    if (far.i != 0i64) {                                    // a narrow one has room for that if it's without a sign
+        Shape:was = raw own_shape(s, far);
+        if (was.bits < own.bits && !was.bare) { pass raw harm_of_any(Shape{ bits: was.bits, bare: true }, g); }
+    }
+    if (side && g.digits == 0i64 && own.bits == g.bits && own.bare == g.bare) { pass Harm.None; }
+    if (raw kind_of(s, x.ty) == TKind.Enum && x.op != EOp.Cast) { pass Harm.None; }            // an enum's values are small
+    if (raw is_yes_or_no(s, e)) { pass is (g.digits == 0i64 && g.bits == 1i64 && !g.bare) : Harm.Cut : Harm.None; }
+    bool:by_bits = x.op == EOp.BitAnd || x.op == EOp.BitOr || x.op == EOp.BitXor;
+    if (!by_bits && x.op != EOp.Cond) { pass raw harm_of_sum(s, e, g); }
+    if (by_bits && raw harm(s, e, g) == Harm.None) { pass Harm.None; }
+    Harm:late = Harm.None;
+    bool:known = true;
+    for (int64:i in 0i64...2i64) {
+        ExprId:y = is (i == 0i64 && by_bits) : x.a : (is (i == 1i64 && !by_bits) : x.c : x.b);
+        Expr:z = s.exprs[y.i];
+        bool:made = z.op == EOp.Cast || z.op == EOp.Cond || z.op == EOp.Comma || z.op == EOp.Add || z.op == EOp.Sub || z.op == EOp.Mul || z.op == EOp.Div || z.op == EOp.Rem || z.op == EOp.Shl || z.op == EOp.Shr || z.op == EOp.BitAnd || z.op == EOp.BitOr || z.op == EOp.BitXor || z.op == EOp.Neg || z.op == EOp.BitNot;
+        if (made || raw is_bit_field(s, y)) {
+            Harm:h = raw harm_told(s, y, g, true);
+            if (h != Harm.None) { pass h; }
+        }
+        else {
+            Harm:h = raw harm(s, y, g);
+            bool:number = z.op == EOp.Int;
+            if (h != Harm.None && (late == Harm.None || known && !number)) { late = is (number) : h : raw harm(s, e, g); known = number; }
+        }
+    }
+    pass late;
 };
 
 // -Wtraditional-conversion: argument `n` becomes a `to` since the function's prototype says so, and would have been something else without one.
@@ -179,129 +458,159 @@ pub func:doubt_prototype = NIL(Session->:s, ExprId:a, QT:to, int64:n) never fail
     pass raw warn_as(s, s.exprs[a.i].loc, " traditional-conversion ", TYP + 448i64, `argument &{n} is passed as &{why}, because of the function's prototype`);
 };
 
-func:exponent_room = int64(TKind:k) pure never fails { pass is (k == TKind.Float) : 24i64 : (is (k == TKind.Double) : 53i64 : 64i64); };
-
-// Is every whole number of this span one that a floating-point number with so many digits can be?
-func:all_exact = bool(Span:a, int64:digits) pure never fails {
-    int128:most = 1i128 << (digits =>! int128);
-    pass a.low >= 0i128 - most && a.high <= most;
+func:digits_of = int64(TKind:k) pure never fails {
+    pick (k) { (TKind.Brain) { pass 8i64; }, (TKind.Half) { pass 11i64; }, (TKind.Float) { pass 24i64; }, (TKind.Double) { pass 53i64; }, (TKind.Quad) { pass 113i64; }, (*) { pass 64i64; } }
 };
 
 fixed string:SUMS = " arith-conversion ";
 
-// Can what's made of small numbers this way be larger than they are, as GCC has it? `a & b` can't, and `a / b` neither if both have the same type.
-func:is_a_sum = bool(Session->:s, Expr:x, QT:to) never fails {
-    int64:from = raw bits_of(s, x.ty);
+// The same as `e` with the numbers that const variables have from the start in their places, which GCC looks at too when it optimizes. Or `e` itself.
+func:with_given = ExprId(Session->:s, ExprId:e) never fails {
+    Expr:x = s.exprs[e.i];
     pick (x.op) {
-        (EOp.Add, EOp.Sub, EOp.Mul, EOp.Shl, EOp.Shr) { pass from > raw bits_of(s, to); },
-        (EOp.Div, EOp.Rem) { pass from > raw bits_of(s, to) && !(raw same(raw type_of(s, raw before_widening(s, x.a)), raw type_of(s, raw before_widening(s, x.b)))); },
-        (EOp.Neg, EOp.BitNot) { pass from > raw bits_of(s, to) || from == raw bits_of(s, to) && raw is_unsigned(s, to) && !(raw is_unsigned(s, x.ty)); },
-        (*) { pass false; }
+        (EOp.Load) {
+            if (s.exprs[x.a.i].op != EOp.Var || !(raw has_q(s.decls[s.exprs[x.a.i].n].ty, Q_CONST)) || raw has_q(x.ty, Q_VOLATILE)) { pass e; }
+            ExprId:v = raw known_early(s, e);
+            pass is (raw is_constant(s, v)) : v : e;
+        },
+        (EOp.Cast, EOp.Neg, EOp.BitNot) { x.a = raw with_given(s, x.a); },
+        (EOp.Comma) { x.b = raw with_given(s, x.b); },
+        (EOp.Cond) {
+            ExprId:asks = raw with_given(s, x.a);
+            if (asks.i != x.a.i && raw is_int(s, asks)) { pass raw with_given(s, is (s.exprs[asks.i].v != 0u128) : x.b : x.c); }
+            x.b = raw with_given(s, x.b);
+            x.c = raw with_given(s, x.c);
+        },
+        (EOp.Mul, EOp.Div, EOp.Rem, EOp.Add, EOp.Sub, EOp.Shl, EOp.Shr, EOp.BitAnd, EOp.BitXor, EOp.BitOr, EOp.Eq, EOp.Ne, EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge) {
+            bool:narrow = (raw shape(s, e)).bits < raw bits_of(s, x.ty);
+            ExprId:first = is (narrow && (x.op == EOp.Div || x.op == EOp.Rem) && !(raw is_constant(s, raw with_given(s, x.b)))) : x.a : raw with_given(s, x.a);
+            if (x.op == EOp.BitXor && first.i != x.a.i && raw is_int(s, first)) { s.exprs[first.i].written = EOp.Load; }
+            x.a = first;
+            ExprId:by = raw with_given(s, x.b);
+            if (by.i != x.b.i && raw is_int(s, by) && !narrow) { s.exprs[by.i].written = EOp.Load; }
+            x.b = by;
+        },
+        (*) { pass e; }
     }
+    if (x.a.i == s.exprs[e.i].a.i && x.b.i == s.exprs[e.i].b.i && x.c.i == s.exprs[e.i].c.i) { pass e; }
+    ExprId:made_of_them = raw add_expr(s, x);
+    ExprId:v = raw known_early(s, made_of_them);
+    pass is (raw is_constant(s, v)) : v : made_of_them;
+};
+
+// Tells of what can be lost when a number `e` is given to a `to`, with `width` bits if that's not 0.
+pub func:doubt_given = NIL(Session->:s, ExprId:e, QT:to, int64:width, Loc:loc) never fails {
+    ExprId:v = is (s.opt.optimize && s.aside == 0i64) : raw with_given(s, e) : e;
+    if (v.i != e.i && s.exprs[v.i].op == EOp.Flt && raw is_integer(s, to)) {
+        // It's the variable that's told of if it has more than a whole number.
+        Real:r = raw real_of(s, v);
+        Whole:w = raw to_integer(r);
+        if (!w.fits || !(raw has_room(w.value =>! int128, raw bits_of(s, to), raw is_unsigned(s, to))) || raw real_compare(raw from_integer(is (r.neg) : 0u128 -% w.value : w.value, r.neg), r) != Compared.Same) { v = e; }
+    }
+    if (width == 0i64 || v.i != e.i) { drop doubt_number(s, v, to, width); }
+    pass raw doubt_change(s, v, to, width, loc);
 };
 
 // A number `e` becomes a `to`, without anybody having written that.
-pub func:doubt_change = NIL(Session->:s, ExprId:e, QT:to, Loc:loc) never fails { pass raw change_of(s, e, to, loc, false); };
+// `width` isn't 0 for a bit-field.
+pub func:doubt_change = NIL(Session->:s, ExprId:e, QT:to, int64:width, Loc:loc) never fails { discard(raw change_of(s, e, to, width, loc, false)); pass NIL; };
 
-// `side`: it's one side of a `c ? a : b`.
-func:change_of = NIL(Session->:s, ExprId:e, QT:to, Loc:loc, bool:side) never fails {
-    if (s.aside > 0i64 || s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass NIL; }
+// `side`: it's one side of a `c ? a : b`. Gives whether there was something to tell.
+func:change_of = bool(Session->:s, ExprId:e, QT:to, int64:width, Loc:loc, bool:side) never fails {
+    if (s.aside > 0i64 || s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass false; }
     Expr:x = s.exprs[e.i];
     QT:from = x.ty;
-    if (raw number_kind(s, to) == TKind.Bool || raw is_bad(from) || from.t.i == to.t.i) { pass NIL; }
-    if (x.op == EOp.Cond) {
-        drop change_of(s, x.b, to, loc, true);
-        pass raw change_of(s, x.c, to, loc, true);
-    }
+    if (raw number_kind(s, to) == TKind.Bool || raw is_bad(from) || from.t.i == to.t.i && width == 0i64) { pass false; }
     TKind:p = raw kind_of(s, from);
     TKind:q = raw kind_of(s, to);
-    string:both_types = "";
-    if (raw is_integer(s, from) && raw is_integer(s, to)) {
-        // An enum's values are small numbers, and what has one isn't told of but for its sign.
-        if (p == TKind.Enum && raw is_unsigned(s, from) || q == TKind.Enum || raw bits_of(s, from) > 64i64 || raw bits_of(s, to) > 64i64) { pass NIL; }
-        if (!(raw is_asked(s, loc, SIGN)) && !(raw is_asked(s, loc, CHANGES))) { pass NIL; }
-        Span:room = raw span_of_type(s, to);
-        if (raw goes_in(s, e, to, room)) {
-            if (raw is_a_sum(s, x, to) && raw is_asked(s, loc, CHANGES) && raw is_asked(s, loc, SUMS)) {
-                drop warn_as(s, loc, SUMS, TYP + 311i64, `this goes &{raw both(s, from, to)}, and what comes of sums with small numbers can be too large for it`);
+    if (raw is_integer(s, from) && (raw is_integer(s, to) && q != TKind.Enum || raw is_float_kind(q) && !(raw is_decimal_kind(q)))) {
+        if (raw bits_of(s, from) > 128i64 || raw bits_of(s, to) > 128i64) { pass false; }
+        if (!(raw is_asked(s, loc, SIGN)) && !(raw is_asked(s, loc, CHANGES)) && !(raw is_asked(s, loc, FRACTION))) { pass false; }
+        Goal:g = raw goal_of(s, to, width);
+        ExprId:last = e;
+        while (!side && s.exprs[last.i].op == EOp.Comma) unbounded { last = s.exprs[last.i].b; }
+        if (s.exprs[last.i].op == EOp.Int) {
+            int128:v = s.exprs[last.i].v =>! int128;
+            if (g.digits > 0i64) {
+                // A large number can be exact all the same.
+                ExprId:there = raw cast_to(s, last, to);
+                Whole:w = raw to_integer(raw real_of(s, there));
+                if (raw harm(s, last, g) == Harm.None || w.fits && w.value == s.exprs[last.i].v || !(raw is_asked(s, loc, FRACTION))) { pass false; }
+                drop warn_as(s, loc, FRACTION, TYP + 313i64, `this goes &{raw both(s, from, to)}, which has fewer digits`);
+                pass true;
             }
-            pass NIL;
+            if (!side && !(raw has_room(v, g.bits, true)) && !(raw has_room(v, g.bits, false))) { pass false; }          // that's told of in any case
         }
-        // With the other sign it may have as many bits as it needs.
-        int64:bits = raw bits_of(s, to);
-        Span:other = is (raw is_unsigned(s, to)) : Span{ low: 0i128 - (1i128 << ((bits - 1i64) =>! int128)), high: (1i128 << ((bits - 1i64) =>! int128)) - 1i128 } : Span{ low: 0i128, high: (1i128 << (bits =>! int128)) - 1i128 };
-        Span:have = raw span(s, e);
-        // GCC has -Wconversion for a number that's known.
-        if (raw is_in(have, other) && !(x.op == EOp.Int && !(raw is_unsigned(s, to)) && raw bits_of(s, from) > bits)) {
-            if (!(raw is_asked(s, loc, SIGN))) { pass NIL; }
-            pass raw warn_as(s, loc, SIGN, TYP + 310i64, `this goes &{raw both(s, from, to)}, and &{is (raw is_unsigned(s, to)) : "what's below 0 becomes a large number" : "a large number becomes one below 0"}`); }
-        if (!side && x.op == EOp.Int && !(raw is_in(have, Span{ low: raw smaller(room.low, other.low), high: raw greater(room.high, other.high) }))) { pass NIL; }          // that's told of in any case
-        if (p != TKind.Enum && raw is_asked(s, loc, CHANGES)) { drop warn_as(s, loc, CHANGES, TYP + 311i64, `this goes &{raw both(s, from, to)}, where not all of it fits`); }
-        pass NIL;
+        pick (raw harm_told(s, e, g, side)) {
+            (Harm.None) { pass false; },
+            (Harm.Sign) { if (raw is_asked(s, loc, SIGN)) { drop warn_as(s, loc, SIGN, TYP + 310i64, `this goes &{raw both(s, from, to)}, and &{is (raw is_unsigned(s, to)) : "what's below 0 becomes a large number" : "a large number becomes one below 0"}`); } },
+            (Harm.Cut) {
+                if (raw is_asked(s, loc, CHANGES)) { drop warn_as(s, loc, CHANGES, TYP + (is (g.digits > 0i64) : 313i64 : 311i64), `this goes &{raw both(s, from, to)}, &{is (g.digits > 0i64) : "which has fewer digits" : (is (width > 0i64) : `where not all of it fits in &{width} bits` : "where not all of it fits" + "")}`); }
+            },
+            (Harm.Digits) { if (raw is_asked(s, loc, FRACTION)) { drop warn_as(s, loc, FRACTION, TYP + 313i64, `this goes &{raw both(s, from, to)}, which has fewer digits`); } },
+            (Harm.Sum) { if (raw is_asked(s, loc, CHANGES) && raw is_asked(s, loc, SUMS)) { drop warn_as(s, loc, SUMS, TYP + 311i64, `this goes &{raw both(s, from, to)}, and what comes of sums with small numbers can be too large for it`); } }
+        }
+        pass true;
     }
-    if (raw is_decimal_kind(p) || raw is_decimal_kind(q)) { pass NIL; }
+    if (x.op == EOp.Cond) { pass raw change_of(s, x.b, to, width, loc, true) || raw change_of(s, x.c, to, width, loc, true); }
+    if (raw is_decimal_kind(p) || raw is_decimal_kind(q)) { pass false; }
     if (raw is_complex(s, from)) {
         if (!(raw is_complex(s, to))) {
             if (raw is_asked(s, loc, CHANGES)) { drop warn_as(s, loc, CHANGES, TYP + 440i64, `this goes &{raw both(s, from, to)}, and its imaginary part is lost`); }
-            pass NIL;
+            pass false;
         }
         QT:a = raw elem_of(s, from);
         QT:b = raw elem_of(s, to);
-        bool:fewer = raw is_float(s, a) && (raw is_integer(s, b) || raw exponent_room(raw kind_of(s, b)) < raw exponent_room(raw kind_of(s, a)));
+        bool:fewer = raw is_float(s, a) && (raw is_integer(s, b) || raw digits_of(raw kind_of(s, b)) < raw digits_of(raw kind_of(s, a)));
         if (fewer && raw is_asked(s, loc, FRACTION)) { drop warn_as(s, loc, FRACTION, TYP + 313i64, `this goes &{raw both(s, from, to)}, which has fewer digits`); }
-        pass NIL;
+        pass false;
     }
-    if (raw is_float_kind(p) && raw is_integer(s, to)) {
-        if (!(raw is_asked(s, loc, FRACTION))) { pass NIL; }
+    if (raw is_float_kind(p) && raw is_integer(s, to) && q != TKind.Enum) {
+        if (!(raw is_asked(s, loc, FRACTION))) { pass false; }
         if (x.op == EOp.Flt) {
             Whole:w = raw to_integer(raw real_of(s, e));
             Real:back = raw from_integer(w.value, false);
             Real:was = raw real_of(s, e);
             was.neg = false;
-            if (!w.fits) { pass NIL; }                      // that's told of in any case
+            if (!w.fits) { pass false; }                      // that's told of in any case
             int128:v = w.value =>! int128;
             Real:whole = raw from_integer(is (v < 0i128) : (0i128 - v) =>! uint128 : w.value, false);
-            if (raw real_compare(was, whole) == Compared.Same) { pass NIL; }
+            if (raw real_compare(was, whole) == Compared.Same) { pass false; }
         }
-        pass raw warn_as(s, loc, FRACTION, TYP + 312i64, `this goes &{raw both(s, from, to)}, and what's after the point is lost`);
+        drop warn_as(s, loc, FRACTION, TYP + 312i64, `this goes &{raw both(s, from, to)}, and what's after the point is lost`);
+        pass true;
     }
-    if (raw is_integer(s, from) && raw is_float_kind(q)) {
-        if (p == TKind.Enum) { pass NIL; }
-        if (!(raw is_asked(s, loc, is (x.op == EOp.Int) : FRACTION + "" : CHANGES + "")) || raw bits_of(s, from) > 64i64) { pass NIL; }
-        if (raw all_exact(raw span(s, e), raw exponent_room(q))) { pass NIL; }
-        if (x.op == EOp.Int) {
-            // A large number can be exact all the same.
-            ExprId:there = raw cast_to(s, e, to);
-            Whole:w = raw to_integer(raw real_of(s, there));
-            if (w.fits && w.value == x.v) { pass NIL; }
-        }
-        pass raw warn_as(s, loc, is (x.op == EOp.Int) : FRACTION + "" : CHANGES + "", TYP + 313i64, `this goes &{raw both(s, from, to)}, which has fewer digits`);
-    }
-    if (raw is_float_kind(p) && raw is_float_kind(q) && raw exponent_room(q) < raw exponent_room(p)) {
-        if (!(raw is_asked(s, loc, FRACTION))) { pass NIL; }
+    if (raw is_float_kind(p) && raw is_float_kind(q) && raw digits_of(q) < raw digits_of(p)) {
+        if (!(raw is_asked(s, loc, FRACTION))) { pass false; }
         if (x.op == EOp.Flt) {
             Real:there = raw unpack(raw pack(raw real_of(s, e), raw float_kind(s, to)), raw float_kind(s, to));
             Compared:c = raw real_compare(there, raw real_of(s, e));
-            if (c == Compared.Same || (raw real_of(s, e)).class == Class.Nan) { pass NIL; }
+            if (c == Compared.Same || (raw real_of(s, e)).class == Class.Nan) { pass false; }
         }
-        pass raw warn_as(s, loc, FRACTION, TYP + 313i64, `this goes &{raw both(s, from, to)}, which has fewer digits`);
+        drop warn_as(s, loc, FRACTION, TYP + 313i64, `this goes &{raw both(s, from, to)}, which has fewer digits`);
+        pass true;
     }
-    pass NIL;
+    pass false;
 };
 
 // One side of an operator becomes a `ty`, which the other one brings along.
-pub func:doubt_side = NIL(Session->:s, ExprId:e, QT:ty, Loc:loc) never fails {
+pub func:doubt_side = NIL(Session->:s, EOp:op, ExprId:e, ExprId:other, QT:ty, Loc:loc) never fails {
     if (s.aside > 0i64 || s.opt.wishes.count == 0i64 && s.changes.count == 0i64) { pass NIL; }
     QT:from = raw type_of(s, e);
     if (from.t.i == ty.t.i) { pass NIL; }
     if (raw kind_of(s, from) == TKind.Float && !(raw is_constant(s, e)) && raw is_float(s, ty) && raw is_asked(s, loc, TO_DOUBLE)) {
         pass raw warn_as(s, loc, TO_DOUBLE, TYP + 314i64, `this "float" becomes a "&{raw type_text(s, ty)}" here, since the other side is one`);
     }
-    if (raw is_integer(s, from) && raw is_integer(s, ty)) {
-        if (raw is_unsigned(s, from) || !(raw is_unsigned(s, ty)) || raw never_negative(s, e)) { pass NIL; }
-        pass raw doubt_change(s, e, ty, loc);
+    if (!(raw is_integer(s, from))) { pass NIL; }
+    if (raw is_integer(s, ty)) {
+        if (raw is_unsigned(s, from) || !(raw is_unsigned(s, ty))) { pass NIL; }
+        // `c & 1u` can be done with as many bits as `c` has.
+        if ((op == EOp.BitAnd || op == EOp.BitOr || op == EOp.BitXor) && raw is_int(s, other)) {
+            Shape:was = raw shape(s, e);
+            if (was.bits < raw bits_of(s, ty) && was.bits < 32i64 && raw has_room(s.exprs[other.i].v =>! int128, was.bits, was.bare)) { pass NIL; }
+        }
     }
-    if (raw is_integer(s, from) && !(raw is_constant(s, e))) { pass raw doubt_change(s, e, ty, loc); }
+    discard(raw change_of(s, is (raw kind_of(s, from) == TKind.Enum) : raw promoted(s, e) : e, ty, 0i64, loc, op == EOp.Cond));
     pass NIL;
 };
 

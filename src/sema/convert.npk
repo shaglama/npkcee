@@ -555,14 +555,16 @@ pub func:as_twin = ExprId(Session->:s, ExprId:e, QT:to) never fails {
     pass raw add_expr(s, raw node(EOp.Cast, raw unqual(to), e, NO_EXPR, s.exprs[e.i].loc));
 };
 
-pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never fails {
+pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never fails { pass raw assign_in(s, e, want, 0i64, what); };
+
+// The same for a bit-field with `width` bits, whose caller looks at whether a constant fits.
+pub func:assign_in = ExprId(Session->:s, ExprId:e, QT:want, int64:width, string:what) never fails {
     QT:to = raw unqual(want);
     Expr:x = s.exprs[e.i];
     if (raw is_bad(x.ty) || raw is_bad(to)) { pass e; }
     TKind:t = raw kind_of(s, to);
     if (raw is_arithmetic(s, x.ty) && raw is_arithmetic(s, to)) {
-        drop doubt_number(s, e, to, 0i64);
-        drop doubt_change(s, e, to, x.loc);
+        drop doubt_given(s, e, to, width, x.loc);
         drop doubt_enums(s, e, to);
         if (s.beside_cpp) { drop doubt_enum(s, raw enum_of(s, is (x.op == EOp.Cond && (raw enum_of(s, x.b)).t.i == (raw enum_of(s, x.c)).t.i) : x.b : e), to, x.loc); }
         if (raw number_kind(s, to) == TKind.Bool && raw number_kind(s, x.ty) != TKind.Bool) { drop doubt_truth(s, e, e, true, s.exprs[e.i].loc); }

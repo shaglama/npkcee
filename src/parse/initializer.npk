@@ -342,7 +342,8 @@ func:put_value = NIL(Session->:s, Fill->:f, List<Step>->:steps, Spot:first, Expr
         drop list_push(steps, into);
         at = raw spot_of(s, into);
     }
-    v = raw assign_to(s, raw exactly(s, raw value_of(s, e), at.ty, at.width), at.ty, "a value");
+    v = raw exactly(s, raw value_of(s, e), at.ty, at.width);
+    v = raw assign_in(s, v, at.ty, is (raw is_int(s, v)) : 0i64 : at.width, "a value");
     if (at.width > 0i64 && raw is_int(s, v)) {
         bool:uns = raw is_unsigned(s, at.ty);
         uint128:n = s.exprs[v.i].v;
@@ -606,7 +607,7 @@ func:braced = int64(Session->:s, Fill->:f, QT:ty, Spot->:whole) {
         else if (raw at(s, Tok.LBrace)) { drop tell_braces(s); discard(relay braced(s, f, ty, whole)); }
         else {
             ExprId:e = raw value_of(s, relay assignment(s));
-            drop put_item(s, f, whole, raw assign_to(s, raw exactly(s, e, ty, whole.width), ty, "a value"));
+            drop put_item(s, f, whole, raw assign_in(s, raw exactly(s, e, ty, whole.width), ty, is (raw is_int(s, e)) : 0i64 : whole.width, "a value"));
         }
         if (raw accept(s, Tok.Comma) && !(raw at(s, Tok.RBrace))) {
             drop warn_rule(s, s.tok.loc, TYP + 121i64, "there's no place for this value");

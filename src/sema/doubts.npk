@@ -285,7 +285,7 @@ func:with_number = NIL(Session->:s, EOp:op, ExprId:e, ExprId:known, Loc:loc) nev
 };
 
 // The number that `e` is before the program starts, by what a const variable was given and how long a string is. Nobody takes a liberty by asking.
-func:known_early = ExprId(Session->:s, ExprId:e) never fails {
+pub func:known_early = ExprId(Session->:s, ExprId:e) never fails {
     int64:liberties = s.liberties;
     ExprId:k = raw settled(s, e, true);
     s.liberties = liberties;
