@@ -528,7 +528,7 @@ warned  -Wconversion | void f(char x, int y) { x += y; }
 silent  -Wconversion | void f(short x, short y) { x = x + y; }
 silent  -Wconversion | unsigned char f(unsigned char x) { return x << 1; }
 silent  -Wconversion | unsigned char f(unsigned char x) { return x & 0xf0; }
-warned  -Wconversion | unsigned char f(int x) { return x & 0xf0; }  //! nothing of it is lost but what a program wants to lose
+warned  -Wconversion | unsigned char f(int x) { return x & 0xf0; }
 warned  -Wconversion | unsigned char f(int x) { return x % 5; }
 warned  -Wconversion | unsigned char f(int x, int y) { return x ? 3 : y; }
 warned  -Wconversion | float f(void) { return 0.1; }
@@ -762,7 +762,7 @@ warned  -pedantic -std=c17 | unsigned d = (unsigned)-1.0;  //! it's told of wher
 warned  -pedantic -std=c17 | int d = (int)1e300;
 warned  -Wsign-conversion | void f(int x) { unsigned ui = x ? -5 : 1U; }
 warned  -Wsign-conversion | void f(int x) { unsigned ui = -5; }
-warned  -Wsign-conversion | struct { unsigned x : 1; } s; void f(int x) { s.x = x != 0 ? 0 : -1; }  //! -1 is what a bit is when it's set
+warned  -Wsign-conversion | struct { unsigned x : 1; } s; void f(int x) { s.x = x != 0 ? 0 : -1; }
 warned  -Wdouble-promotion | float f(float x) { return 1.0f * 1.0; }  //! both numbers are known
 warned  -Wdouble-promotion | float f(float x) { return x * 1.0; }
 silent  -Wdouble-promotion | double f(float x) { return x; }
@@ -780,7 +780,7 @@ warned  -Wconversion | void f(_Complex float x) { float y = x; }
 warned  -Wconversion | void f(_Complex float x) { int y = x; }
 warned  -Wconversion | void f(_Complex double x) { _Complex float y = x; }
 warned  -Wconversion | void f(char c, int x) { c /= x; }
-warned  -Wconversion | void f(char c, int x) { c %= 200; }  //! it's smaller than what it was
+warned  -Wconversion | void f(char c, int x) { c %= 200; }
 warned  -Wconversion | void f(float c) { c = 2147483647; }
 warned  -Wconversion | void f(float c) { c = 16777217; }
 silent  -Wconversion | void f(float c) { c = 16777216; }
@@ -2327,3 +2327,24 @@ silent  -O2 -Wextra | int f(int n) { const unsigned k = 3; return k != n; }
 warned  -O2 -Wextra | int f(int n) { const unsigned k = 3; return k < n; }
 silent  -O2 -Wextra | int f(unsigned n) { const int k = 3; return k < n; }
 warned  -O2 -Wextra | int f(unsigned n) { const int k = -3; return k < n; }
+warned  -O2 | unsigned char c; void f(void) { const int k = 300; c = k; }
+silent  -O0 | unsigned char c; void f(void) { const int k = 300; c = k; }
+warned  -O1 | static const long k = 300; void g(unsigned char); void f(void) { g(k + 1); }
+silent  -O2 -Wconversion | int i; void f(void) { const unsigned bits = sizeof(int) * 8; i = bits; }
+warned  -O0 -Wconversion | int i; void f(void) { const unsigned bits = sizeof(int) * 8; i = bits; }
+warned  -O2 -Wconversion | unsigned char c; void f(const int k) { c = k; }
+warned  -O2 -Wconversion | unsigned u; static const double d = 1.5; void f(void) { u = d; }
+silent  -O2 -Wconversion | unsigned u; static const double d = 2; void f(void) { u = d; }
+silent  -Wconversion | unsigned char c; void f(void) { c = c & -1; c = c + 0; c = c % 1; }
+warned  -Wmultistatement-macros | #define TWO(x) (void)x; (void)x⏎void f(int a) { if (a) TWO(a); }
+warned  -Wmultistatement-macros | #define S(x, y) x; y⏎int b; void f(int a) { if (a) S(b = 1, b = 2); }
+warned  -Wmultistatement-macros | #define T(x) x; g()⏎void g(void); int b; void f(int a) { while (a) T(b = 1); }
+warned  -Wmultistatement-macros | #define U(x) g(); x⏎void g(void); int b; void f(int a) { if (a) U(b = 1); }
+warned  -Wmultistatement-macros | #define S(x, y) x; y⏎#define W(x) S(x, x)⏎int b; void f(int a) { if (a) W(b = 1); }
+warned  -Wmultistatement-macros | #define G g()⏎#define T(x) x; g()⏎void g(void); void f(int a) { if (a) T(G); }
+silent  -Wall | #define NOP do { } while (0)⏎#define ONE(x) (void)x; NOP⏎void f(int a) { if (a) ONE(a); }
+silent  -Wall | #define VOID (void)0⏎#define SIX(x) x = 1; VOID⏎int b; void f(int a) { if (a) SIX(b); }
+silent  -Wall | #define VOID (void)0⏎#define FIVE(x) VOID; x = 1⏎int b; void f(int a) { if (a) FIVE(b); }
+silent  -Wmisleading-indentation | #define T(x) x; g()⏎void g(void); int b; void f(int a) { if (a) T(b = 1); }
+warned  -Wmisleading-indentation | #define G g()⏎void g(void); int b; void f(int a) {⏎if (a) b = 2; G; }
+warned  -Wmisleading-indentation | #define T(x) x; g()⏎void g(void); int b; void f(int a) {⏎if (a) b = 2; T(b = 2); }

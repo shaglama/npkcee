@@ -7,7 +7,7 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 | 0 | the build, and the tables all parts share | done, but for `npkg`, which can't build npkcee ([WORKSPACE.md](../WORKSPACE.md)) |
 | 1 | a whole compiler for programs of numbers, pointers and calls | done |
 | 2 | structs, unions, bit-fields, initializers, the calling rules, `va_arg`, inline assembly, labels as values | done |
-| 3 | conformance: c-testsuite, the torture tests, debug information, NIKOS | c-testsuite 220 of 220, torture tests 1,673 of 1,695, debug information compared with Clang's in gdb, and NIKOS's own tests on npkcee's code |
+| 3 | conformance: c-testsuite, the torture tests, debug information, NIKOS | c-testsuite 220 of 220, torture tests 1,674 of 1,695, debug information compared with Clang's in gdb, and NIKOS's own tests on npkcee's code |
 | 4 | scale: random programs, Lua, SQLite, chibicc, DOOM | Lua, SQLite, chibicc, DOOM and random programs done. 100,000 damaged programs in one go: npkcee itself failed on none |
 | 5 | chibicc through npkcee rebuilds itself, the `--elide` build, and the independent audit (WP-47), which is for another model family | the first is done, and the audit has been, on 26 December ([answers](AUDIT-ANSWERS.md)). `--elide` needs `npkg` |
 
@@ -20,7 +20,7 @@ From the [round 2 plan](../research/round2/05-MASTER-PARALLEL-EXECUTION-PLAN.md)
 
 ## Open
 
-What's known to be missing, on 1 January 2027. npkcee gives an error for what it doesn't have, but for the ones marked *quiet*.
+What's known to be missing, on 2 January 2027. npkcee gives an error for what it doesn't have, but for the ones marked *quiet*.
 
 | What | State |
 |---|---|

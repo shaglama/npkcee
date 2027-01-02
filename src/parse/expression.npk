@@ -777,7 +777,9 @@ pub func:call_with = ExprId(Session->:s, ExprId:callee, List<ExprId>->:args, Loc
 // The 1 that ++ and -- add to `e` or take from it. For a _BitInt it's one too, and the sum isn't an int's: that shows where -ftrapv ends the program.
 func:one_for = ExprId(Session->:s, ExprId:e, Loc:loc) never fails {
     QT:ty = raw type_of(s, e);
-    pass raw int_of(s, 1i64, is (raw kind_of(s, ty) == TKind.BitInt) : ty.t : T_INT, loc);
+    ExprId:one = raw int_of(s, 1i64, is (raw kind_of(s, ty) == TKind.BitInt) : ty.t : T_INT, loc);
+    s.exprs[one.i].written = EOp.PostOp;            // so that it isn't taken for the 1 of `n += 1`
+    pass one;
 };
 
 func:postfix = ExprId(Session->:s, ExprId:first) {

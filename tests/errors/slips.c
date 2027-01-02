@@ -53,7 +53,7 @@ void q5(int x) { if (x) g(1); else TWO; } //~ warning TYP-324 TYP-372
 #define IFTWO if (a) g(1); g(2)
 void q6(void) { IFTWO; }
 #define SWAP(x, y) t = x; x = y; y = t
-void q7(int x, int y) { int t; if (x) SWAP(x, y); } //~ warning TYP-234
+void q7(int x, int y) { int t; if (x) SWAP(x, y); } //~ warning TYP-234 TYP-324
 void *r1(void) { return __builtin_frame_address(1); } //~ warning TYP-380
 void *r2(void) { return __builtin_return_address(0); }
 void v1(int n, int m, ...) { va_list ap; va_start(ap, n); va_end(ap); } //~ warning TYP-384 TYP-230

@@ -517,7 +517,7 @@ pub func:binary = ExprId(Session->:s, EOp:op, ExprId:x, ExprId:y, Loc:loc) never
     }
     QT:ty = raw number_type(s, op, a, b);
     if (ty.t.i == 0i64) { pass raw wrong_pair(s, op, a, b, loc); }
-    if (!compares && op != EOp.Shl && op != EOp.Shr) { drop doubt_side(s, a, ty, s.exprs[a.i].loc); drop doubt_side(s, b, ty, s.exprs[b.i].loc); }
+    if (!compares && op != EOp.Shl && op != EOp.Shr) { drop doubt_side(s, op, a, b, ty, s.exprs[a.i].loc); drop doubt_side(s, op, b, a, ty, s.exprs[b.i].loc); }
     if (op == EOp.Shl) { drop doubt_shift(s, a, b, ty, loc); }
     a = raw cast_to(s, a, ty);
     b = is (op == EOp.Shl || op == EOp.Shr) : raw promoted(s, b) : raw cast_to(s, b, ty);
@@ -672,7 +672,7 @@ pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) nev
         drop doubt_sides(s, a, b, ty);
         if (s.beside_cpp) { drop doubt_two_enums(s, raw enum_of(s, a), raw enum_of(s, b), loc); }
         drop doubt_choice(s, a, b, loc);
-        if (raw is_number(s, p) && raw is_number(s, q)) { drop doubt_side(s, a, ty, s.exprs[a.i].loc); drop doubt_side(s, b, ty, s.exprs[b.i].loc); }
+        if (raw is_number(s, p) && raw is_number(s, q)) { drop doubt_side(s, EOp.Cond, a, b, ty, s.exprs[a.i].loc); drop doubt_side(s, EOp.Cond, b, a, ty, s.exprs[b.i].loc); }
     }
     a = raw cast_to(s, a, ty);
     b = raw cast_to(s, b, ty);
@@ -732,12 +732,15 @@ pub func:assign = ExprId(Session->:s, ExprId:a, ExprId:y, Loc:loc) never fails {
     ExprId:b = raw value_of(s, y);
     if (!(raw can_change(s, a, loc)) || raw is_bad_expr(s, b)) { pass raw bad_expr(s, loc); }
     QT:ty = raw unqual(raw type_of(s, a));
-    if (raw is_bit_field(s, a)) { drop doubt_number(s, b, ty, s.members[s.exprs[a.i].n].width); s.aside += 1i64; }
-    b = raw assign_to(s, b, ty, "what's assigned");
-    if (raw is_bit_field(s, a)) { s.aside -= 1i64; }
+    int64:width = is (raw is_bit_field(s, a)) : s.members[s.exprs[a.i].n].width : 0i64;
+    if (width > 0i64) { drop doubt_number(s, b, ty, width); }
+    b = raw assign_in(s, b, ty, width, "what's assigned");
     if (raw is_bad_expr(s, b)) { pass b; }
     pass raw add_expr(s, raw node(EOp.Assign, ty, a, b, loc));
 };
+
+// Is it the 1 of a `++` or a `--`?
+func:is_step = bool(Session->:s, ExprId:b) never fails { pass raw is_int(s, b) && s.exprs[b.i].written == EOp.PostOp; };
 
 // `a` op= `b`; and ++ and --, whose value can be the old one.
 pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc:loc) never fails {
@@ -745,8 +748,8 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
     drop mark_read(s, a);
     if (!(raw can_change(s, a, loc)) || raw is_bad_expr(s, b)) { pass raw bad_expr(s, loc); }
     QT:ty = raw unqual(raw type_of(s, a));
-    if (raw is_complex(s, ty) && s.exprs[b.i].op == EOp.Int && s.exprs[b.i].loc.v == loc.v) { drop tell_newer(s, 26i64, loc, TYP + 359i64, "`++` and `--` for a complex number"); }
-    if (s.beside_cpp && raw kind_of(s, ty) == TKind.Enum) { if (s.exprs[b.i].loc.v == loc.v) { drop doubt_enum_steps(s, ty, loc); } else { drop doubt_enum(s, NO_QT, ty, loc); } }
+    if (raw is_complex(s, ty) && raw is_step(s, b)) { drop tell_newer(s, 26i64, loc, TYP + 359i64, "`++` and `--` for a complex number"); }
+    if (s.beside_cpp && raw kind_of(s, ty) == TKind.Enum) { if (raw is_step(s, b)) { drop doubt_enum_steps(s, ty, loc); } else { drop doubt_enum(s, NO_QT, ty, loc); } }
     Expr:e = raw node(is (post) : EOp.PostOp : EOp.AssignOp, ty, a, b, loc);
     e.op2 = op;
     if (raw is_pointer(s, ty) && (op == EOp.Add || op == EOp.Sub) && raw is_integer(s, raw type_of(s, b))) {
@@ -760,7 +763,7 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
         if (raw is_variable(s, to)) { e.c = raw cast_to(s, raw size_expr(s, to, loc), raw plain(raw t_64(s))); }
         pass raw add_expr(s, e);
     }
-    if (raw number_kind(s, ty) == TKind.Bool && raw is_int(s, b) && s.exprs[b.i].v == 1u128 && (op == EOp.Add || op == EOp.Sub) && s.exprs[b.i].loc.v == loc.v && raw is_asked(s, loc, " bool-operation all ")) {
+    if (raw number_kind(s, ty) == TKind.Bool && raw is_step(s, b) && raw is_asked(s, loc, " bool-operation all ")) {
         drop warn_as(s, loc, " bool-operation all ", TYP + 321i64, `"&{is (op == EOp.Add) : "++" : "--"}" on what's 0 or 1 &{is (op == EOp.Add) : "always gives 1" : "only turns it round"}`);
     }
     // The left side's type once it's a value is what counts.
@@ -784,9 +787,9 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
     QT:work = raw number_type(s, op, was, b);
     if (work.t.i == 0i64) { pass raw wrong_pair(s, op, was, b, loc); }
     e.ty2 = work.t;
-    if (op != EOp.Shl && op != EOp.Shr) { drop doubt_side(s, was, work, loc); drop doubt_side(s, b, work, loc); }
+    if (op != EOp.Shl && op != EOp.Shr) { drop doubt_side(s, op, was, b, work, loc); drop doubt_side(s, op, b, was, work, loc); }
     e.b = is (op == EOp.Shl || op == EOp.Shr) : raw promoted(s, b) : raw cast_to(s, b, work);
-    drop doubt_change(s, raw add_expr(s, raw node(op, work, raw cast_to(s, was, work), e.b, loc)), ty, loc);
+    if (!(raw is_step(s, b))) { drop doubt_given(s, raw add_expr(s, raw node(op, work, raw cast_to(s, was, work), e.b, loc)), ty, is (raw is_bit_field(s, a)) : s.members[s.exprs[a.i].n].width : 0i64, loc); }
     drop check_shift(s, op, raw promoted(s, was), e.b, loc);
     drop check_divisor(s, op, e.b, loc);
     pass raw add_expr(s, e);
