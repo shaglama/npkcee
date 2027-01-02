@@ -2563,6 +2563,13 @@ for words, wanted, unwanted in ((["-fsanitize=kernel-address"], "__asan_load4_no
     check(" ".join(words), code == 0 and all(n in names for n in wanted.split()) and not any(n in names for n in unwanted.split()), said + " ".join(names))
 for word in "trace-pc-guard trace-pc trace-cmp trace-div trace-gep trace-loads trace-stores inline-8bit-counters inline-bool-flag pc-table no-prune stack-depth func bb edge".split():
     check("-fsanitize-coverage=" + word, run(folder, NPKCEE, "-O2", "-fsanitize-coverage=" + word, "-c", "kasan.c", "-o", "kasan.o")[0] == 0)
+# Several options add up.
+with open(folder + "/watched.c", "w") as f: f.write("int f(int n) { return n == 77 ? 3 : n; }\n")
+for words, wanted in (("-fsanitize-coverage=trace-pc -fsanitize-coverage=trace-cmp", "cmp pc"), ("-fsanitize-coverage=trace-cmp -fsanitize-coverage=trace-pc", "cmp pc"),
+                      ("-fsanitize-coverage=trace-pc,trace-cmp -fno-sanitize-coverage=trace-cmp", "pc")):
+    run(folder, NPKCEE, "-O2", *words.split(), "-c", "watched.c", "-o", "kasan.o")
+    names = set(re.findall(r"__sanitizer_cov_trace_(?:const_)?([a-z]+)", run(folder, "nm", "kasan.o")[1]))
+    check(words, " ".join(sorted(names)) == wanted, str(names))
 check("pairs of pointers need the rest", run(folder, NPKCEE, "-fsanitize=pointer-compare", "-c", "kasan.c")[0] != 0 and run(folder, NPKCEE, "-fsanitize=address,pointer-compare,pointer-subtract", "-c", "kasan.c", "-o", "kasan.o")[0] == 0)
 
 # What Meson and CMake look at to know what a compiler is, how it links and where its headers are.
@@ -2582,6 +2589,42 @@ with open(folder + "/ways.c", "w") as f: f.write("void (*g)(void);\nvoid f(void)
 for words, many in (("-mindirect-branch=thunk-extern -mfunction-return=thunk-extern", 2), ("-mindirect-branch=thunk-extern -mfunction-return=thunk-extern -mindirect-branch=keep -mfunction-return=keep", 0)):
     run(folder, NPKCEE, "-O2", *words.split(), "-c", "ways.c", "-o", "ways.o")
     check(words, run(folder, "nm", "ways.o")[1].count("thunk") == many)
+# A function that jumps in the usual way still gets what small ones make of its constants.
+with open(folder + "/keeps.c", "w") as f: f.write("""extern void wrong(void) __attribute__((error("not a constant")));
+static inline __attribute__((const)) _Bool is_power(unsigned long n) { return n != 0 && (n & (n - 1)) == 0; }
+static inline _Bool is_small(unsigned long n) { return is_power(n) && n < 64; }
+static inline int of_kind(int n) { switch (n) { case 0: return 5; case 1: return 9; case 2: return 1; case 3: return 77; case 4: return 3; case 5: return 31; } return 0; }
+__attribute__((indirect_branch("keep"), cold)) void f(void (*g)(void)) { if (!is_power(1 << 3) || !is_small(8) || of_kind(3) != 77) wrong(); g(); }
+void h(void (*g)(void)) { if (!is_small(8)) wrong(); g(); }
+""")
+code, _, said = run(folder, NPKCEE, "-O2", "-mindirect-branch=thunk-extern", "-c", "keeps.c", "-o", "keeps.o")
+check("constants in a function with indirect_branch(keep)", code == 0 and run(folder, "objdump", "-dr", "keeps.o")[1].count("__x86_indirect_thunk") == 1, said)
+# The address of a function that's chosen at the start is the same for all who ask, with GNU's linker as well.
+with open(folder + "/chosen.c", "w") as f: f.write("""extern int foo(void);
+static int one(void) { return 30; }
+static void *choose(void) __asm__("foo");
+__asm__(".type foo, %gnu_indirect_function");
+static void *__attribute__((used)) choose(void) { return one; }
+int (*there)(void) = foo;
+__attribute__((noinline)) int (*asked(void))(void) { return foo; }
+int main(void) { return !(asked() == there && there == foo && foo() == 30 && there() == 30 && asked()() == 30); }
+""")
+for words in ("-O2 -pie -fPIE", "-O0", "-O2 -no-pie", "-O2 -static"):
+    code, _, said = run(folder, NPKCEE, *words.split(), "-fuse-ld=bfd", "chosen.c", "-o", "chosen")
+    check("a function with a type from an asm, " + words, code == 0 and run(folder, "./chosen")[0] == 0, said)
+# A file that includes itself doesn't get what -include names again.
+with open(folder + "/once.h", "w") as f: f.write("#ifdef SEEN\n#error twice\n#endif\n#define SEEN\n")
+with open(folder + "/itself.c", "w") as f: f.write("""#ifndef AGAIN
+#define AGAIN
+int n = __LINE__;
+#include "itself.c"
+int main(void) { return n != 3 || m != 7; }
+#else
+int m = __LINE__;
+#endif
+""")
+code, _, said = run(folder, NPKCEE, "-include", "once.h", "itself.c", "-o", "itself")
+check("a file that includes itself, with -include", code == 0 and run(folder, "./itself")[0] == 0, said)
 with open(folder + "/clones.c", "w") as f: f.write('__attribute__((target_clones("default", "sse4.2", "arch=haswell"))) int sum(int *p, int n) { int s = 0; for (int i = 0; i < n; i++) s += p[i]; return s; }\n')
 run(folder, NPKCEE, "-O2", "-c", "clones.c", "-o", "clones.o")
 names = re.findall(r" (\w) (sum\S*)", run(folder, "nm", "clones.o")[1])

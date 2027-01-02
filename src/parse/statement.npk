@@ -456,7 +456,7 @@ func:asm_operand_list = int64(Session->:s, bool:outputs, List<AsmOperand>->:to) 
         bool:only_there = true;
         for (int64:i in 0i64...o.len) {
             uint8:c = s.text[o.at + i];
-            if (c == 109u8) { in_memory = true; }                                       // "m"
+            if (raw is_place(c)) { in_memory = true; }
             else if (c != 37u8 && c != 42u8) { only_there = false; }                    // "%" and "*" ask for nothing
         }
         if (!outputs && in_memory && only_there && !s.exprs[e.i].lval && !(raw is_bad_expr(s, e))) {

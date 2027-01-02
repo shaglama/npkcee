@@ -825,3 +825,11 @@ The documents in [research/](../research) are the plan as it was written, and st
 337. **A table in a function is copied from where constants are**, as with GCC and Clang: `const int days[] = { 31, 28, … };`. Each element was written by an instruction of its own. A function with an array of 10,000 elements took LLVM over a minute, and takes a tenth of a second now.
 338. OpenMP's clauses that count, such as `num_threads(0)` and `schedule(static, 0)`: npkcee warns of a number below 1 and takes the clause as not there, and refuses `safelen(0)`. It did as it was told, without a word.
 339. `-Wzero-length-bounds` and `-Wmissing-parameter-type`, as GCC has them.
+340. `-fdefer-ts`, as GCC 16 and Clang 22 have it: `_Defer` was there without it. `__builtin_bswapg`, `__builtin_bitreverseg`, and `__builtin_elementwise_` with `maxnum`, `minnum`, `maximumnum`, `minimumnum`, `fshl` and `fshr`, as Clang has them from 21 and 22 on.
+341. **An array as an operand of an `asm` with `"o"` or `"V"` is that place in memory**, as with `"m"`. It was a copy of a pointer to it, so OpenBLAS's kernel for AVX-512 multiplied with wrong numbers.
+342. Several `-fsanitize-coverage=` add up, as with GCC and Clang, and `-fno-sanitize-coverage=` takes away only what it names. Only the last one counted.
+343. A file that includes itself gets what `-include` names only once. Linux has such files.
+344. With `-mindirect-branch=`, a function with `indirect_branch("keep")` still gets what small functions make of its constants. Linux checks some in such a function, and that was an error.
+345. A function of a file's own that is called `foo` to the linker, with `.type foo, %gnu_indirect_function` beside it, isn't taken for the `foo` that it chooses: `foo` has the same address for all who ask, as with GCC.
+346. A file with its own `memcpy` that is put into each caller, and the C library's as `extern void *real_copy(void *, const void *, size_t) asm("memcpy");`, can be linked: the real one was looked for under a wrong name.
+347. OpenMP's clauses that say how many, such as `num_threads(x)` and `schedule(static, x)`, refuse anything but an integer, as with GCC. `1.5` was taken as 1 without a word.

@@ -14,6 +14,9 @@ use "../sema/types.npk".*;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 
+// "m", "o" and "V": an operand that's a place in memory, and not its value. An array is all of it there, and not where it starts.
+pub func:is_place = bool(uint8:letter) pure never fails { pass letter == 109u8 || letter == 111u8 || letter == 86u8; };
+
 func:has = bool(Session->:s, AsmOperand:o, uint8:c) never fails {
     for (int64:i in 0i64...o.len) { if (s.text[o.at + i] == c) { pass true; } }
     pass false;
@@ -124,7 +127,7 @@ func:check_operand = NIL(Session->:s, AsmStmt:x, AsmOperand:o, bool:is_out) neve
     bool:memory = false;
     for (int64:i in 0i64...o.len) {
         uint8:c = s.text[o.at + i];
-        if (c == 109u8) { memory = true; continue; }
+        if (raw is_place(c)) { memory = true; continue; }
         if (c != 61u8 && c != 43u8 && c != 37u8 && c != 42u8 && c != 38u8) { memory = false; break; }
     }
     if (memory && raw is_bit_field(s, o.e)) { drop err(s, loc, SYN + 51i64, "an asm wants this in memory, and a bit-field has no address of its own"); }

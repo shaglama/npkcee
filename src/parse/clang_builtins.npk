@@ -26,14 +26,17 @@ use "./tokens.npk".*;
 
 // __builtin_elementwise_...: how many it's given, and what LLVM calls that for whole numbers and for others, or nothing where it isn't for those.
 // Instead of the * there's an s for numbers with a sign, and a u for those without. `abs` is for those with one.
-fixed string[33]:EACH = [ "abs", "add_sat", "sub_sat", "bitreverse", "popcount", "max", "min", "maximum", "minimum", "copysign", "fmod", "pow", "atan2", "fma",
-    "acos", "asin", "atan", "canonicalize", "ceil", "cos", "cosh", "exp", "exp2", "floor", "log", "log10", "log2", "nearbyint", "rint", "round", "roundeven", "sin", "sinh" ];
-fixed int64[33]:TAKES = [ 1i64, 2i64, 2i64, 1i64, 1i64, 2i64, 2i64, 2i64, 2i64, 2i64, 2i64, 2i64, 2i64, 3i64,
-    1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64 ];
-fixed string[33]:FOR_WHOLE = [ "abs", "*add.sat", "*sub.sat", "bitreverse", "ctpop", "*max", "*min", "", "", "", "", "", "", "",
-    "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "" ];
-fixed string[33]:FOR_REAL = [ "fabs", "", "", "", "", "maxnum", "minnum", "maximum", "minimum", "copysign", "frem", "pow", "atan2", "fma",
-    "acos", "asin", "atan", "canonicalize", "ceil", "cos", "cosh", "exp", "exp2", "floor", "log", "log10", "log2", "nearbyint", "rint", "round", "roundeven", "sin", "sinh" ];
+fixed string[39]:EACH = [ "abs", "add_sat", "sub_sat", "bitreverse", "popcount", "max", "min", "maximum", "minimum", "copysign", "fmod", "pow", "atan2", "fma",
+    "acos", "asin", "atan", "canonicalize", "ceil", "cos", "cosh", "exp", "exp2", "floor", "log", "log10", "log2", "nearbyint", "rint", "round", "roundeven", "sin", "sinh",
+    "maxnum", "minnum", "maximumnum", "minimumnum", "fshl", "fshr" ];       // which Clang has from 21 and 22 on
+fixed int64[39]:TAKES = [ 1i64, 2i64, 2i64, 1i64, 1i64, 2i64, 2i64, 2i64, 2i64, 2i64, 2i64, 2i64, 2i64, 3i64,
+    1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64, 1i64,
+    2i64, 2i64, 2i64, 2i64, 3i64, 3i64 ];
+fixed string[39]:FOR_WHOLE = [ "abs", "*add.sat", "*sub.sat", "bitreverse", "ctpop", "*max", "*min", "", "", "", "", "", "", "",
+    "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "", "fshl", "fshr" ];
+fixed string[39]:FOR_REAL = [ "fabs", "", "", "", "", "maxnum", "minnum", "maximum", "minimum", "copysign", "frem", "pow", "atan2", "fma",
+    "acos", "asin", "atan", "canonicalize", "ceil", "cos", "cosh", "exp", "exp2", "floor", "log", "log10", "log2", "nearbyint", "rint", "round", "roundeven", "sin", "sinh",
+    "maxnum", "minnum", "maximum", "minimum", "", "" ];
 fixed string[4]:MORE_EACH = [ "sqrt", "tan", "tanh", "trunc" ];             // of one number that isn't whole, under the same name
 
 // __builtin_reduce_...
@@ -42,7 +45,7 @@ fixed string[9]:ALL_WHOLE = [ "add", "mul", "and", "or", "xor", "*max", "*min", 
 fixed string[9]:ALL_REAL = [ "", "", "", "", "", "fmax", "fmin", "fmaximum", "fminimum" ];
 
 // The rest, after __builtin_.
-fixed string[52]:PLAIN = [ "rotateleft8", "rotateleft16", "rotateleft32", "rotateleft64", "rotateright8", "rotateright16", "rotateright32", "rotateright64",
+fixed string[54]:PLAIN = [ "bswapg", "bitreverseg", "rotateleft8", "rotateleft16", "rotateleft32", "rotateleft64", "rotateright8", "rotateright16", "rotateright32", "rotateright64",
     "bitreverse8", "bitreverse16", "bitreverse32", "bitreverse64", "align_up", "align_down", "is_aligned", "readcyclecounter", "readsteadycounter", "unpredictable", "addressof", "launder",
     "bit_cast", "vectorelements", "preserve_access_index", "canonicalize", "canonicalizef", "canonicalizel", "canonicalizef16", "isfpclass", "nondeterministic_value", "flt_rounds",
     "set_flt_rounds", "memcpy_inline", "memset_inline", "char_memchr", "COLUMN", "FILE_NAME", "assume_separate_storage", "alloca_uninitialized", "alloca_with_align_uninitialized",
@@ -60,10 +63,10 @@ func:mine = NIL(Session->:s, string:name) never fails {
 };
 
 pub func:fill_clangs = NIL(Session->:s) never fails {
-    for (int64:i in 0i64...33i64) { drop mine(s, "__builtin_elementwise_" + EACH[i]); }
+    for (int64:i in 0i64...39i64) { drop mine(s, "__builtin_elementwise_" + EACH[i]); }
     for (int64:i in 0i64...4i64) { drop mine(s, "__builtin_elementwise_" + MORE_EACH[i]); }
     for (int64:i in 0i64...9i64) { drop mine(s, "__builtin_reduce_" + ALL[i]); }
-    for (int64:i in 0i64...52i64) { drop mine(s, "__builtin_" + PLAIN[i]); }
+    for (int64:i in 0i64...54i64) { drop mine(s, "__builtin_" + PLAIN[i]); }
     for (int64:i in 0i64...28i64) { drop mine(s, WHOLE_NAMES[i] + ""); }
     string[5]:sizes = [ "1", "2", "4", "8", "16" ];
     for (int64:i in 0i64...5i64) { drop mine(s, "__sync_swap_" + sizes[i]); }
@@ -144,9 +147,21 @@ func:known_now = ExprId(Session->:s, string:word, List<ExprId>->:args, QT:ty, Lo
     pass raw int_expr(s, raw extended(r =>! uint128, bits, uns), ty, loc);
 };
 
+// `a`, and `b` where that is no number.
+func:first_number = ExprId(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
+    ExprId:none = raw binary(s, EOp.Ne, a, a, loc);
+    QT:ty = raw unqual(raw type_of(s, a));
+    if (!(raw is_vector(s, ty))) { pass raw choice(s, none, b, a, loc); }
+    // The bits of one or the other: all of them are set in `none` where there's none.
+    QT:bits = raw unqual(raw type_of(s, none));
+    ExprId:theirs = raw binary(s, EOp.BitAnd, raw cast_to(s, b, bits), none, loc);
+    ExprId:own = raw binary(s, EOp.BitAnd, raw cast_to(s, a, bits), raw binary(s, EOp.Eq, a, a, loc), loc);
+    pass raw cast_to(s, raw binary(s, EOp.BitOr, theirs, own, loc), ty);
+};
+
 func:each = ExprId(Session->:s, SymId:name, string:word, List<ExprId>->:args, Loc:loc) {
     int64:which = -1i64;
-    for (int64:i in 0i64...33i64) { if (raw word.eq(EACH[i])) { which = i; } }
+    for (int64:i in 0i64...39i64) { if (raw word.eq(EACH[i])) { which = i; } }
     int64:count = is (which < 0i64) : 1i64 : TAKES[which];
     relay count_args(s, args, count, count, loc);
     QT:ty = raw unqual(raw type_of(s, (<-args)[0i64]));
@@ -173,6 +188,16 @@ func:each = ExprId(Session->:s, SymId:name, string:word, List<ExprId>->:args, Lo
     string:mine = is (which < 0i64) : (is (real) : word + "" : "") : (is (real) : FOR_REAL[which] + "" : (is (raw is_integer(s, elem)) : FOR_WHOLE[which] + "" : ""));
     if (mine.len == 0i64 || raw word.eq("abs") && !real && raw is_unsigned(s, elem)) {
         pass relay refused(s, name, (<-args)[0i64], is (real) : "whole numbers" : (is (raw word.eq("abs")) : "numbers with a sign" : "floating-point numbers"));
+    }
+    if ((raw mine.eq("maximum") || raw mine.eq("minimum")) && raw kind_of(s, elem) == TKind.LDouble) { pass relay refused(s, name, (<-args)[0i64], "numbers of other types than long double"); }
+    if (raw word.eq("maximumnum") || raw word.eq("minimumnum")) {
+        // LLVM's own takes -0 for the larger one now and then. What is no number counts only where neither is one.
+        ExprId:first = NO_EXPR;
+        ExprId:a = raw held(s, (<-args)[0i64], @first, loc);
+        ExprId:b = raw held(s, (<-args)[1i64], @first, loc);
+        (<-args)[0i64] = raw first_number(s, a, b, loc);
+        (<-args)[1i64] = raw first_number(s, b, a, loc);
+        pass raw behind(s, first, raw by_name(s, mine, elem, args, ty, loc), loc);
     }
     if (!real && !(raw is_vector(s, ty))) {
         ExprId:now = raw known_now(s, word, args, ty, loc);
@@ -451,6 +476,22 @@ pub func:clang_call = ExprId(Session->:s, SymId:name, List<ExprId>->:args, Loc:l
         drop converted(s, args, 0i64, ty);
         drop converted(s, args, 1i64, ty);
         pass relay built(s, is (raw starts_with(word, "rotateleft")) : Builtin.RotateLeft : Builtin.RotateRight, name, args, loc);
+    }
+    if (raw word.eq("bswapg") || raw word.eq("bitreverseg")) {
+        // Of a number with as many bits as it has.
+        relay count_args(s, args, 1i64, 1i64, loc);
+        QT:ty = raw unqual(raw type_of(s, (<-args)[0i64]));
+        bool:swaps = raw word.eq("bswapg");
+        if (!(raw is_integer(s, ty)) || !swaps && !(raw is_unsigned(s, ty))) { pass relay refused(s, name, (<-args)[0i64], is (swaps) : "whole numbers" : "whole numbers without a sign"); }
+        int64:bits = raw bits_of(s, ty);
+        if (bits > 128i64 || swaps && bits > 8i64 && bits % 16i64 != 0i64) { pass relay refused(s, name, (<-args)[0i64], is (swaps) : "numbers of a multiple of 16 bits, up to 128" : "numbers of up to 128 bits"); }
+        if (swaps && bits <= 8i64) { pass (<-args)[0i64]; }
+        if (bits <= 64i64 && raw is_int(s, (<-args)[0i64])) {
+            uint128:v = raw reversed(s.exprs[(<-args)[0i64].i].v, bits);
+            if (swaps) { uint128:r = 0u128; for (int64:i in 0i64...bits / 8i64) { uint128:at = (8i64 * i) =>! uint128; r = r | (raw reversed((v >> at) & 255u128, 8i64)) << at; } v = r; }
+            pass raw int_expr(s, raw extended(v, bits, raw is_unsigned(s, ty)), ty, loc);
+        }
+        pass raw by_name(s, is (swaps) : "bswap" : "bitreverse", ty, args, ty, loc);
     }
     if (raw starts_with(word, "bitreverse")) {
         relay count_args(s, args, 1i64, 1i64, loc);

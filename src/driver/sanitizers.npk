@@ -61,12 +61,14 @@ pub struct:Sanitize = {
     bool:pairs;                 // one of these is about pairs of pointers
     string:asan;                // --param asan-stack=0 and its like, as options of LLVM's pass
     string:watch;               // -fsanitize-coverage=: what LLVM's pass is asked for
+    int64:watches;              // and which of WATCHED that is, a bit for each
+    int64:watch_level;          // 1 for each function, 2 for each block, 3 for each way from block to block, or 0
     string:wrong;               // what's wrong with an option, or nothing
 };
 
 pub func:no_sanitizers = Sanitize() never fails {
     // As with GCC and Clang: a mistake in the use of memory ends the program, and one about C's rules doesn't.
-    pass Sanitize{ asked: 0i64, goes_on: 49807344i64, traps: 0i64, minimal: false, scopes: true, origins: 0i64, shared: false, unlinked: false, kernel: false, aborts: false, pairs: false, asan: "", watch: "", wrong: "" };
+    pass Sanitize{ asked: 0i64, goes_on: 49807344i64, traps: 0i64, minimal: false, scopes: true, origins: 0i64, shared: false, unlinked: false, kernel: false, aborts: false, pairs: false, asan: "", watch: "", watches: 0i64, watch_level: 0i64, wrong: "" };
 };
 
 func:part = string(string:t, int64:from, int64:stop) never fails { pass (string_slice(t, from, stop) ?| "") + ""; };
@@ -116,31 +118,39 @@ func:listed = int64(Sanitize->:w, string:a, int64:from) never fails {
     pass all;
 };
 
-// The names after -fsanitize-coverage=, as the options of LLVM's pass. GCC only has trace-pc and trace-cmp.
-func:coverage_words = string(Sanitize->:w, string:a, int64:from) never fails {
-    string[12]:known = [ "trace-pc-guard", "trace-pc", "trace-cmp", "trace-div", "trace-gep", "trace-loads", "trace-stores", "inline-8bit-counters", "inline-bool-flag", "pc-table", "no-prune", "stack-depth" ];
-    string:t = "";
-    string:level = "";
+// What -fsanitize-coverage= can ask for, as LLVM's pass calls it. GCC only has trace-pc and trace-cmp.
+fixed string[12]:WATCHED = [ "trace-pc-guard", "trace-pc", "trace-cmp", "trace-div", "trace-gep", "trace-loads", "trace-stores", "inline-8bit-counters", "inline-bool-flag", "pc-table", "no-prune", "stack-depth" ];
+
+// The names after -fsanitize-coverage=, which come to those of the ones before it, or go from them with -fno-sanitize-coverage=.
+func:note_coverage = NIL(Sanitize->:w, string:a, int64:from, bool:more) never fails {
     int64:start = from;
     for (int64:i in from..a.len) {
         if (i < a.len && a.ptr[i] != 44u8) { continue; }
         string:name = raw part(a, start, i);
         start = i + 1i64;
-        if (raw name.eq("func")) { level = "1"; continue; }
-        if (raw name.eq("bb")) { level = "2"; continue; }
-        if (raw name.eq("edge")) { level = "3"; continue; }
+        string[3]:levels = [ "func", "bb", "edge" ];
         bool:good = false;
+        for (int64:k in 0i64...3i64) { if (raw levels[k].eq(name)) { good = true; w.watch_level = is (more) : k + 1i64 : 0i64; } }
         for (int64:k in 0i64...12i64) {
-            if (!(raw known[k].eq(name))) { continue; }
+            if (!(raw WATCHED[k].eq(name))) { continue; }
             good = true;
-            if (raw name.eq("no-prune")) { t = t + " -sanitizer-coverage-prune-blocks=false"; }
-            else if (raw name.eq("trace-cmp")) { t = t + " -sanitizer-coverage-trace-compares"; }
-            else if (raw name.eq("trace-div") || raw name.eq("trace-gep")) { t = t + ` -sanitizer-coverage-&{name}s`; }
-            else { t = t + ` -sanitizer-coverage-&{name}`; }
+            w.watches = is (more) : w.watches | 1i64 << k : w.watches & ~(1i64 << k);
         }
         if (!good) { w.wrong = `npkcee doesn't know the "&{name}" in "&{a}"`; }
     }
-    pass ` -sanitizer-coverage-level=&{is (level.len > 0i64) : level + "" : "3"}&{t}`;
+    w.watch = "";
+    if (w.watches == 0i64 && w.watch_level == 0i64) { pass NIL; }
+    string:t = ` -sanitizer-coverage-level=&{is (w.watch_level > 0i64) : w.watch_level : 3i64}`;
+    for (int64:k in 0i64...12i64) {
+        if ((w.watches & 1i64 << k) == 0i64) { continue; }
+        string:name = WATCHED[k] + "";
+        if (raw name.eq("no-prune")) { t = t + " -sanitizer-coverage-prune-blocks=false"; }
+        else if (raw name.eq("trace-cmp")) { t = t + " -sanitizer-coverage-trace-compares"; }
+        else if (raw name.eq("trace-div") || raw name.eq("trace-gep")) { t = t + ` -sanitizer-coverage-&{name}s`; }
+        else { t = t + ` -sanitizer-coverage-&{name}`; }
+    }
+    w.watch = move(t);
+    pass NIL;
 };
 
 // Is `a` one of these options? Then what it says is in `w`.
@@ -174,8 +184,8 @@ pub func:read_sanitizer = bool(Sanitize->:w, string:a) never fails {
     else if (raw a.eq("-fsanitize-address-use-odr-indicator")) { drop ask(w, "asan-use-odr-indicator", "1"); }
     // Where the bytes are that say which others can be used.
     else if (raw starts(a, "-fasan-shadow-offset=") && a.len > 21i64) { drop ask(w, "asan-mapping-offset", raw part(a, 21i64, a.len)); }
-    else if (raw starts(a, "-fsanitize-coverage=")) { w.watch = raw coverage_words(w, a, 20i64); }
-    else if (raw starts(a, "-fno-sanitize-coverage=")) { w.watch = ""; }
+    else if (raw starts(a, "-fsanitize-coverage=")) { drop note_coverage(w, a, 20i64, true); }
+    else if (raw starts(a, "-fno-sanitize-coverage=")) { drop note_coverage(w, a, 23i64, false); }
     // About how LLVM goes about it.
     else if (raw starts(a, "-fsanitize-address-") || raw starts(a, "-fno-sanitize-address-") || raw starts(a, "-fsanitize-memory-") || raw starts(a, "-fno-sanitize-memory-") || raw starts(a, "-fsanitize-thread-") || raw starts(a, "-fno-sanitize-thread-") || raw starts(a, "-fsanitize-undefined-strip-path-components=") || raw starts(a, "-fsanitize-stable-abi") || raw starts(a, "-fno-sanitize-stable-abi")) { }
     else { pass false; }

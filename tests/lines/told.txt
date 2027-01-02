@@ -1816,11 +1816,11 @@ warned  -std=gnu89 -pedantic | #define a(x, ...) f(x, __VA_ARGS__)⏎int f(int, 
 silent  -Wall | int f(void) { struct { short a; char t[0]; } s = { 1, "" }; return s.a; }
 silent  -Wall | struct { int a; char b[0]; int c; } v = { 1, {""}, 4 }, w = { 1, "", 4 };
 warned  -Wall | struct { int a; char b[0]; int c; } v = { 1, {"a"}, 4 };
-silent  -O2 -Wextra | #include <setjmp.h>⏎extern jmp_buf b; void h(int); int *next(void); int f(int n) { for (int i = 0; i < n; i++) { int *p = next(); if (setjmp(b)) return -1; h(*p); } return 0; }
+warned  -O2 -Wextra | #include <setjmp.h>⏎extern jmp_buf b; void h(int); int *next(void); int f(int n) { for (int i = 0; i < n; i++) { int *p = next(); if (setjmp(b)) return -1; h(*p); } return 0; }  //! `p` isn't used after the second return of setjmp: GCC warns all the same
 silent  -O2 -Wextra | #include <setjmp.h>⏎extern jmp_buf b; void h(int); int *next(void); void f(int n) { for (volatile int i = 0; i < n; i++) { int *p = next(); if (setjmp(b)) h(*p); h(3); } }
 silent  -O2 -Wextra | #include <setjmp.h>⏎extern jmp_buf b; void g(void); int f(int n) { int i = 0; if (__builtin_expect(setjmp(b) != 0, 0)) return 1; i = n; g(); i++; g(); return i; }
 warned  -O2 -Wextra | #include <setjmp.h>⏎extern jmp_buf b; void g(void); int f(int n) { int i = 0; if (setjmp(b) == 0) { i = n; g(); i++; g(); } return i; }
-warned  -O2 -Wextra | #include <setjmp.h>⏎extern jmp_buf b; void g(void), h(int); void f(int n) { int i = 0; if (!setjmp(b)) { i = n; g(); i++; g(); } else h(i); }
+silent  -O2 -Wextra | #include <setjmp.h>⏎extern jmp_buf b; void g(void), h(int); void f(int n) { int i = 0; if (!setjmp(b)) { i = n; g(); i++; g(); } else h(i); }  //! `i` was changed between setjmp and longjmp, so its value isn't certain (C17 7.13.2.1): GCC says nothing
 silent  -Wall -Wextra | enum E { A, B, C }; int f(enum E e) { switch ((int)e) { case A: return 1; case 7: return 2; } return 0; }
 warned  -Wall | enum E { A, B, C }; int f(enum E e) { switch ((e)) { case A: return 1; case B: return 2; } return 0; }
 warned  -Wall | enum E { A, B, C }; int f(int e) { switch ((enum E)e) { case A: return 1; case B: return 2; } return 0; }
@@ -2116,10 +2116,10 @@ silent  -O1 -Wall | int g(void); void h(long); void f(void) { struct { int a[40]
 silent  -O1 -Wall | int g(void); void h(long); int in(int *); void f(void) { struct { int a, b; } x; if (g()) in(&x.a); h(x.a); }
 warned  -O1 -Wall | int g(void); void h(long); void f(void) { struct { int a, b; } x; if (g()) x.a = g(); h(x.a); }
 warned  -O1 -Wall | int g(void); void h(long); void f(void) { union { long l; int a; } x; if (g()) x.l = g(); h(x.l); }
-silent  -O2 -Wall | int g(int); void f(unsigned n, unsigned m) { unsigned b; for (unsigned i = 0; i < n; i++) { if (i % m == 0) { b = g(i); } g(i - b); } }
-silent  -O2 -Wall | int g(int); void f(int n) { int b; for (int i = 0; i < n; i++) { if (!(i & 7)) { b = g(i); } g(i - b); } }
+warned  -O2 -Wall | int g(int); void f(unsigned n, unsigned m) { unsigned b; for (unsigned i = 0; i < n; i++) { if (i % m == 0) { b = g(i); } g(i - b); } }  //! the first time around it always has a value: GCC warns all the same
+warned  -O2 -Wall | int g(int); void f(int n) { int b; for (int i = 0; i < n; i++) { if (!(i & 7)) { b = g(i); } g(i - b); } }  //! the first time around it always has a value: GCC warns all the same
 silent  -O2 -Wall | int g(int); void f(int n, int w) { int b; for (int i = 0; i < n; i++) { if (i * w == 0) { b = g(i); } g(i - b); } }
-silent  -O2 -Wall | int g(int); void f(int n, int w) { int b; for (int i = 0; i < n; i++) { if (i / w < 1) { b = g(i); } g(i - b); } }
+warned  -O2 -Wall | int g(int); void f(int n, int w) { int b; for (int i = 0; i < n; i++) { if (i / w < 1) { b = g(i); } g(i - b); } }  //! the first time around it always has a value: GCC warns all the same
 warned  -O2 -Wall | int g(int); void f(int n, int w) { int b; for (int i = 1; i < n; i++) { if (i % w == 0) { b = g(i); } g(i - b); } }
 silent  -Wall | /* this one ends so: /*/ int x;
 warned  -Wall | /* this one /* has another in it */ int x;
@@ -2220,3 +2220,10 @@ warned  -fopenmp | void f(void) {⏎#pragma omp teams num_teams(0) thread_limit(
 refused -fopenmp | void f(void) { int i;⏎#pragma omp simd safelen(0)⏎ for (i = 0; i < 3; i++) ; }
 refused -fopenmp | void f(void) { int i;⏎#pragma omp simd simdlen(-4)⏎ for (i = 0; i < 3; i++) ; }
 silent  -O2 | struct s { int n; int a[0]; int b[4]; }; int f(struct s *p) { return p->a[2]; }
+refused -fopenmp | void f(int *a, double d) {⏎#pragma omp parallel for schedule(static, 1.5)⏎ for (int i = 0; i < 9; i++) a[i] = i; }
+refused -fopenmp | void f(int *a, double d) {⏎#pragma omp parallel num_threads(d)⏎ a[0] = 1; }
+refused -fopenmp | void f(int *a) {⏎#pragma omp parallel num_threads(a)⏎ a[0] = 1; }
+refused -fopenmp | void f(int *a, double d) {⏎#pragma omp task priority(d)⏎ a[0] = 1; }
+refused -fopenmp | void f(int *a, double d) {⏎#pragma omp taskloop grainsize(d)⏎ for (int i = 0; i < 9; i++) a[i] = i; }
+refused -fopenmp | void f(int *a, double d) {⏎#pragma omp teams num_teams(d)⏎ a[0] = 1; }
+silent  -fopenmp | enum e { TWO = 2 }; void f(int *a, enum e e, char c, int (*g)(void)) {⏎#pragma omp parallel num_threads(e)⏎ a[0] = 1;⏎#pragma omp parallel num_threads(g())⏎ a[0] = 1;⏎#pragma omp parallel for schedule(static, c)⏎ for (int i = 0; i < 9; i++) a[i] = i;⏎#pragma omp parallel for num_threads(a[3]) schedule(dynamic, a[2])⏎ for (int i = 0; i < 9; i++) a[i] = i; }

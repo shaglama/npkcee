@@ -202,6 +202,15 @@ pub func:put_own = NIL(Session->:s, int64:first, int64:count) never fails {
     pass NIL;
 };
 
+// `(x)`, which has to be a whole number.
+pub func:put_amount = NIL(Session->:s, int64:first, int64:count) never fails {
+    drop put(s, "({ _Static_assert(__builtin_classify_type(");
+    drop put_own(s, first, count);
+    drop put(s, ") < 5, \"a clause that says how many needs an integer\"); (");
+    drop put_own(s, first, count);
+    pass raw put(s, "); })");
+};
+
 pub func:put_name = NIL(Session->:s, SymId:name) never fails {
     pass raw put_token(s, Token{ kind: Tok.Ident, flags: FROM_OMP, sym: name, at: s.syms[name.i].at, len: s.syms[name.i].len, loc: s.omp_loc });
 };
@@ -409,6 +418,7 @@ pub func:has_clause = bool(Directive->:d, Of:of) never fails { pass raw clause_a
 pub func:put_clause = NIL(Session->:s, Directive->:d, Of:of, string:usual) never fails {
     int64:i = raw clause_at(d, of);
     if (i < 0i64) { pass raw put(s, usual); }
+    if (of != Of.Detach && of != Of.Novariants && of != Of.Nocontext) { pass raw put_amount(s, d.clauses[i].first, d.clauses[i].count); }
     drop put(s, "(");
     drop put_own(s, d.clauses[i].first, d.clauses[i].count);
     pass raw put(s, ")");

@@ -32,7 +32,7 @@ func:symbol_text = string(Session->:s, Fixed:f) never fails {
 // The operand `o` where the text has it with the letters `how`: "" for as it is, and "c" and "cc" for no more than the number or the name.
 func:operand_text = string(Session->:s, AsmOperand:o, string:how, Loc:loc) never fails {
     if (raw is_bad_expr(s, o.e)) { pass ""; }
-    if (raw has_letter(s, o, 109u8)) {                      // "m": a place
+    if (raw has_letter(s, o, 109u8) || raw has_letter(s, o, 111u8)) {          // "m" and "o": a place
         Fixed:p = raw fixed_place(s, o.e);
         if (!s.exprs[o.e.i].lval || !p.fine || p.base != Base.Decl) { drop err(s, s.exprs[o.e.i].loc, SYN + 96i64, "outside of a function an asm knows only what's there for as long as the program is"); pass ""; }
         pass raw symbol_text(s, p) + "(%rip)";

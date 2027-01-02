@@ -381,9 +381,10 @@ pub struct:Body = {
     int64:decl;
     int64:covered;      // its place in the session's `covered`, or 0
     bool:grows;         // it takes more of the stack as it goes
+    bool:fixed_ways;    // it has no jump to an address that it reads, and neither has what it calls of this file
 };
 
-pub fixed Body:BLANK_BODY = Body{ at: 0i64, len: 0i64, notes: 0i64, notes_len: 0i64, first: 0i64, count: 0i64, decl: 0i64, covered: 0i64, grows: false };
+pub fixed Body:BLANK_BODY = Body{ at: 0i64, len: 0i64, notes: 0i64, notes_len: 0i64, first: 0i64, count: 0i64, decl: 0i64, covered: 0i64, grows: false, fixed_ways: false };
 
 pub func:new_cir = Cir() never fails {
     pass Cir{

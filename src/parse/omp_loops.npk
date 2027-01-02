@@ -717,9 +717,7 @@ pub func:share_of = Share(Session->:s, Directive->:d, Of:of, int64->:chunk, int6
 
 pub func:put_chunk = NIL(Session->:s, int64:first, int64:count) never fails {
     if (count == 0i64) { pass raw put(s, "1"); }
-    drop put(s, "(");
-    drop put_own(s, first, count);
-    pass raw put(s, ")");
+    pass raw put_amount(s, first, count);
 };
 
 pub fixed string:THREADS = "extern int omp_get_num_threads(void); extern int omp_get_thread_num(void);";
