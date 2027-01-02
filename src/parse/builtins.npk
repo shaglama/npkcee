@@ -29,6 +29,7 @@ use "../source/diag.npk".*;
 use "../source/intern.npk".*;
 use "../source/warnings.npk".*;
 use "../source/source_map.npk".*;
+use "./attributes.npk".is_in;
 use "./bit_builtins.npk".*;
 use "./clang_builtins.npk".*;
 use "./declarator.npk".*;
@@ -497,7 +498,12 @@ func:distance = int64(Session->:s, QT:have, QT:want, bool:files, bool:given_back
 };
 
 // In ISO C's modes a program can have functions of its own by the names of these.
-fixed string:GNUS = " exp10 pow10 gamma lgamma_r gamma_r significand drem j0 j1 jn y0 y1 yn scalb stpcpy stpncpy mempcpy strdup strndup strnlen strcasecmp strncasecmp index rindex bcmp bcopy bzero ffs ffsl ffsll alloca _exit isascii toascii fputs_unlocked fputc_unlocked fwrite_unlocked putchar_unlocked puts_unlocked printf_unlocked fprintf_unlocked sincos signbit isinf isnan finite dcgettext dgettext gettext execl execv fork imaxabs ";
+fixed string:GNUS = " exp10 pow10 gamma lgamma_r gamma_r significand drem j0 j1 jn y0 y1 yn scalb stpcpy stpncpy mempcpy strdup strndup strnlen strcasecmp strncasecmp index rindex bcmp bcopy bzero ffs ffsl ffsll alloca _exit isascii toascii fputs_unlocked fputc_unlocked fwrite_unlocked putchar_unlocked puts_unlocked printf_unlocked fprintf_unlocked sincos signbit isinf isnan finite dcgettext dgettext gettext execl execv execle execlp execve execvp fork posix_memalign putc_unlocked lgammaf_r lgammal_r gammaf_r gammal_r __clear_cache strfmon ";
+// These came into C with C23 and C99.
+fixed string:GNUS_BEFORE_23 = " strdup strndup ";
+fixed string:GNUS_BEFORE_99 = " imaxabs fegetenv fegetexceptflag fegetround feholdexcept fesetenv fesetexceptflag feupdateenv towlower towupper ";
+// And GCC doesn't know these, which are the C library's all the same.
+fixed string:NOBODYS = " nextafterf16b sincosf128 __strlcat_chk __strlcpy_chk ";
 
 func:is_gnus = bool(string:name) never fails {
     int64:len = name.len;
@@ -532,6 +538,9 @@ func:kinds_as_well = string(Session->:s, string:name) never fails {
     pass "";
 };
 
+// __memcpy_chk and the like
+func:is_checked = bool(string:name) never fails { pass name.len > 6i64 && name.ptr[0i64] == 95u8 && name.ptr[1i64] == 95u8 && raw (string_slice(name, name.len - 4i64, name.len) ?| "").eq("_chk"); };
+
 fixed string:MISTAKEN = " builtin-declaration-mismatch incompatible-library-redeclaration ";
 
 // The program declares a function of the C library, and not as that has it. What's compiled goes by the library's, or else by what's written, and so calls can go
@@ -543,7 +552,11 @@ pub func:doubt_library = NIL(Session->:s, Decl:v) never fails {
     for (int64:i in 0i64...s.library.count) { if (s.library[i].name.len == name.len && raw name.eq(s.library[i].name)) { kinds = s.library[i].kinds + ""; break; } }
     if (kinds.len == 0i64) { kinds = raw kinds_as_well(s, name); }
     if (kinds.len == 0i64) { pass NIL; }
-    if (!s.opt.gnu && raw is_gnus(name)) { pass NIL; }
+    if (raw is_in(NOBODYS, name)) { pass NIL; }
+    if (!s.opt.gnu) {
+        if (s.opt.std >= 23i64 && raw is_in(GNUS_BEFORE_23, name)) { }
+        else if (raw is_gnus(name) || s.opt.c89 && raw is_in(GNUS_BEFORE_99, name) || raw is_checked(name)) { pass NIL; }
+    }
     QT:want = raw type_by(s, kinds);
     int64:far = is (v.kind == DKind.Func) : 0i64 : 2i64;
     if (v.kind == DKind.Func) {

@@ -51,6 +51,8 @@ pub struct:Trail = {
     List<int64>:read;           // the last step that reads each slot
     List<int64>:ways;           // the blocks before each block, one after another: those of `b` are from ways_of[b] up to ways_of[b + 1]. It's made when it's asked for
     List<int64>:ways_of;
+    List<int64>:rank;           // which one a block is if each that isn't in a loop comes after those before it, from 1 on
+    List<int64>:above;          // the last block that the program always comes through before it comes to this one
     List<int64>:been;           // the walk that came to a block last
     int64:walk;
 };
@@ -74,7 +76,7 @@ func:keep = NIL(Trail->:t, int64:slot, int64:value) never fails {
 // For the function that has just been lowered.
 pub func:new_trail = Trail(Session->:s) never fails {
     Trail:t = Trail{ kept: raw list_init::<Kept>(16i64), open: raw list_init::<bool>(s.cir.slots.count), asked: raw list_init::<bool>(s.cir.slots.count),
-        ways: raw list_init::<int64>(0i64), ways_of: raw list_init::<int64>(0i64), been: raw list_init::<int64>(0i64), walk: 0i64,
+        ways: raw list_init::<int64>(0i64), ways_of: raw list_init::<int64>(0i64), rank: raw list_init::<int64>(0i64), above: raw list_init::<int64>(0i64), been: raw list_init::<int64>(0i64), walk: 0i64,
         first: raw list_init::<int64>(s.cir.slots.count), last: raw list_init::<int64>(s.cir.slots.count), known: raw list_init::<int64>(s.cir.slots.count), aims: raw list_init::<Aim>(0i64),
         read: raw list_init::<int64>(s.cir.slots.count) };
     for (int64:i in 0i64...s.cir.slots.count) {
@@ -294,23 +296,145 @@ func:compares = bool(Session->:s, int64:i, int64:v) never fails {
     pass x.op == IOp.ICmp && (x.a == v || x.b == v);
 };
 
+// The block that the program comes through last on its way to `a` as well as on that to `b`.
+func:both_come_through = int64(Trail->:t, int64:a, int64:b) never fails {
+    int64:x = a;
+    int64:y = b;
+    while (x != y) unbounded {                          // both go up to the first block
+        while (t.rank[x] > t.rank[y]) unbounded { x = t.above[x]; }
+        while (t.rank[y] > t.rank[x]) unbounded { y = t.above[y]; }
+    }
+    pass x;
+};
+
+// `rank` and `above`, as Cooper, Harvey and Kennedy find them. The blocks after `b` are in `to`, from turn[b] up to turn[b + 1].
+func:find_above = NIL(Trail->:t, List<int64>->:turn, List<int64>->:to, int64:first) never fails {
+    int64:n = t.ways_of.count - 1i64;
+    List<int64>:next = raw list_init::<int64>(n);
+    for (int64:i in 0i64..n) { drop list_push(@t.rank, 0i64); drop list_push(@t.above, 0i64); drop list_push(@next, (<-turn)[i]); }
+    List<int64>:open = raw list_init::<int64>(16i64);
+    List<int64>:after = raw list_init::<int64>(n);      // each comes after all that it leads to
+    drop list_push(@open, first);
+    t.rank[first] = -1i64;
+    while (open.count > 0i64) unbounded {               // each block is opened once
+        int64:b = open[open.count - 1i64];
+        int64:k = next[b];
+        if (k >= (<-turn)[b + 1i64]) { drop list_truncate(@open, open.count - 1i64); drop list_push(@after, b); continue; }
+        next[b] = k + 1i64;
+        int64:then_to = (<-to)[k];
+        if (t.rank[then_to] == 0i64) { t.rank[then_to] = -1i64; drop list_push(@open, then_to); }
+    }
+    for (int64:i in 0i64...after.count) { t.rank[after[i]] = after.count - i; }
+    t.above[first] = first;
+    bool:again = true;
+    while (again) unbounded {                           // each time some go further up
+        again = false;
+        int64:i = after.count - 1i64;
+        while (i > 0i64) decreases i {
+            i -= 1i64;
+            int64:b = after[i];
+            int64:best = 0i64;
+            for (int64:k in t.ways_of[b]...t.ways_of[b + 1i64]) {
+                int64:p = t.ways[k];
+                if (t.above[p] != 0i64) { best = is (best == 0i64) : p : raw both_come_through(t, p, best); }
+            }
+            if (t.above[b] != best) { t.above[b] = best; again = true; }
+        }
+    }
+    pass NIL;
+};
+
+// Does the way from the block `from` to the block `to` go round a loop that begins there?
+func:goes_back = bool(Trail->:t, int64:from, int64:to) never fails {
+    int64:at = from;
+    while (t.rank[at] > t.rank[to]) unbounded { at = t.above[at]; }
+    pass at == to;
+};
+
 // Which blocks go to each block.
 func:find_ways = NIL(Session->:s, Trail->:t) never fails {
     int64:n = s.cir.blocks.count;
     for (int64:i in 0i64..n) { drop list_push(@t.ways_of, 0i64); drop list_push(@t.been, 0i64); }
     List<int64>:from = raw list_init::<int64>(2i64 * n);
     List<int64>:to = raw list_init::<int64>(2i64 * n);
+    List<int64>:turn = raw list_init::<int64>(n + 1i64);            // where in `to` the blocks after each block begin
+    drop list_push(@turn, 0i64);
     for (int64:b in 1i64...n) {
+        drop list_push(@turn, to.count);
         if (!s.cir.blocks[b].reached) { continue; }
         drop successors(s, b, @to);
         while (from.count < to.count) decreases to.count - from.count { drop list_push(@from, b); }
     }
+    drop list_push(@turn, to.count);
     for (int64:i in 0i64...to.count) { t.ways_of[to[i]] = t.ways_of[to[i]] + 1i64; drop list_push(@t.ways, 0i64); }
     int64:sum = 0i64;
     for (int64:b in 0i64..n) { sum += t.ways_of[b]; t.ways_of[b] = sum; }
     // Each goes before those of its block that are there already.
     for (int64:i in 0i64...to.count) { int64:at = t.ways_of[to[i]] - 1i64; t.ways_of[to[i]] = at; t.ways[at] = from[i]; }
+    drop find_above(t, @turn, @to, s.cir.order[0]);
     pass NIL;
+};
+
+// Does the block put something in the variable, from the step `from` on?
+func:puts_in = bool(Session->:s, int64:b, int64:from, int64:slot) never fails {
+    for (int64:i in from...s.cir.blocks[b].stop) {
+        if (s.cir.ins[i].op == IOp.Store && s.cir.ins[s.cir.ins[i].a].op == IOp.SlotAddr && s.cir.ins[s.cir.ins[i].a].n == slot) { pass true; }
+    }
+    pass false;
+};
+
+fixed int64:FAR = 1000i64;          // so many blocks are looked at for one `free`
+
+// The blocks where a variable has what it had at the step `from` of the block `b`, whichever way the program came there: that one, which is first, and those that only
+// it leads to, if nothing was put in the variable on any way. `been` is the walk's number for these, and less than 0 if the block itself puts something in it. What a loop
+// puts in it counts for nothing where the loop begins, as with GCC: the first time round it's still the same.
+func:still_the_same = List<int64>(Session->:s, Trail->:t, int64:b, int64:from, int64:slot) never fails {
+    if (t.been.count == 0i64) { drop find_ways(s, t); }
+    t.walk += 1i64;
+    List<int64>:found = raw list_init::<int64>(8i64);
+    drop list_push(@found, b);
+    List<int64>:next = raw list_init::<int64>(2i64);
+    int64:turn = 0i64;
+    while (turn < found.count) unbounded {              // each block is taken once
+        int64:here = found[turn];
+        bool:puts = raw puts_in(s, here, is (turn == 0i64) : from + 1i64 : s.cir.blocks[here].first, slot);
+        t.been[here] = is (puts) : -t.walk : t.walk;
+        turn += 1i64;
+        if (puts) { continue; }
+        drop list_truncate(@next, 0i64);
+        drop successors(s, here, @next);
+        for (int64:i in 0i64...next.count) {
+            int64:to = next[i];
+            if (t.been[to] == t.walk || t.been[to] == -t.walk || found.count >= FAR) { continue; }
+            t.been[to] = t.walk;
+            drop list_push(@found, to);
+        }
+    }
+    // A block that can be come to in another way is out, and so is all that it leads to.
+    List<int64>:out = raw list_init::<int64>(8i64);
+    for (int64:i in 1i64...found.count) {
+        int64:here = found[i];
+        for (int64:k in t.ways_of[here]...t.ways_of[here + 1i64]) {
+            if (t.been[t.ways[k]] == t.walk || t.been[here] == t.walk && raw goes_back(t, t.ways[k], here)) { continue; }
+            drop list_push(@out, here);
+            break;
+        }
+    }
+    for (int64:i in 0i64...out.count) { t.been[out[i]] = 0i64; }
+    turn = 0i64;
+    while (turn < out.count) unbounded {                // here too
+        int64:gone = out[turn];
+        drop list_truncate(@next, 0i64);
+        drop successors(s, gone, @next);
+        turn += 1i64;
+        for (int64:i in 0i64...next.count) {
+            if (next[i] == b || t.been[next[i]] != t.walk && t.been[next[i]] != -t.walk) { continue; }
+            if (t.been[next[i]] == t.walk && raw goes_back(t, gone, next[i])) { continue; }
+            t.been[next[i]] = 0i64;
+            drop list_push(@out, next[i]);
+        }
+    }
+    pass found;
 };
 
 // `free(p);` and then `p->next`, with nothing put in `p` on the way. The step `from` of the block `b` is that call, and it's of the variable in `slot`. A block that
@@ -318,19 +442,13 @@ func:find_ways = NIL(Session->:s, Trail->:t) never fails {
 func:tell_gone = NIL(Session->:s, Trail->:t, int64:b, int64:from, int64:slot) never fails {
     // What can only be come to from there was also lowered after it.
     if (t.read[slot] <= from) { pass NIL; }
-    if (t.been.count == 0i64) { drop find_ways(s, t); }
-    t.walk += 1i64;
-    List<int64>:left = raw list_init::<int64>(8i64);
-    drop list_push(@left, b);
-    List<int64>:next = raw list_init::<int64>(2i64);
-    int64:turn = 0i64;
-    while (turn < left.count) unbounded {               // each block is looked at once
-        int64:here = left[turn];
-        t.been[here] = t.walk;
-        bool:ends = false;
+    List<int64>:found = raw still_the_same(s, t, b, from, slot);
+    for (int64:turn in 0i64...found.count) {
+        int64:here = found[turn];
+        if (t.been[here] != t.walk && t.been[here] != -t.walk) { continue; }
         for (int64:i in (is (turn == 0i64) : from + 1i64 : s.cir.blocks[here].first)...s.cir.blocks[here].stop) {
             Ins:x = s.cir.ins[i];
-            if (x.op == IOp.Store && s.cir.ins[x.a].op == IOp.SlotAddr && s.cir.ins[x.a].n == slot) { ends = true; break; }
+            if (x.op == IOp.Store && s.cir.ins[x.a].op == IOp.SlotAddr && s.cir.ins[x.a].n == slot) { break; }
             if (x.op != IOp.Load || s.cir.ins[x.a].op != IOp.SlotAddr || s.cir.ins[x.a].n != slot) { continue; }
             bool:closely = raw is_asked(s, x.loc, " use-after-free-3 ");
             for (int64:k in i + 1i64...s.cir.blocks[here].stop) {
@@ -342,17 +460,6 @@ func:tell_gone = NIL(Session->:s, Trail->:t, int64:b, int64:from, int64:slot) ne
                 if (s.said && s.cir.ins[from].loc.v != 0i64) { drop note(s, s.cir.ins[from].loc, "here"); }
                 pass NIL;
             }
-        }
-        turn += 1i64;
-        if (ends) { continue; }
-        drop list_truncate(@next, 0i64);
-        drop successors(s, here, @next);
-        for (int64:i in 0i64...next.count) {
-            int64:then_to = next[i];
-            if (t.been[then_to] == t.walk) { continue; }
-            bool:only = true;
-            for (int64:k in t.ways_of[then_to]...t.ways_of[then_to + 1i64]) { if (t.been[t.ways[k]] != t.walk) { only = false; break; } }
-            if (only) { t.been[then_to] = t.walk; drop list_push(@left, then_to); }
         }
     }
     pass NIL;

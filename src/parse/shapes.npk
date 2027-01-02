@@ -85,11 +85,15 @@ pub func:doubt_indent = NIL(Session->:s, string:word, Loc:guard, Token:body) nev
     Seen:b = raw seen_at(s, middle);
     Seen:n = raw seen_at(s, to);
     bool:wrong = false;
-    if (n.line == b.line) { wrong = !nothing && (g.line < b.line || g.column == g.first); }
-    else if (n.line > b.line && n.column == n.first && !(raw goes_out_between(s, middle, to, n.column))) {
-        // `while (x);` and then something that's further right, or a block.
-        if (nothing) { wrong = n.column > g.first || next.kind == Tok.LBrace && n.column == g.first; }
-        else { wrong = b.column == n.column && g.first != b.column && b.column == b.first && b.column > g.first; }
+    if (n.line == b.line) { wrong = g.line < b.line || g.column == g.first; }
+    else if (n.line > b.line && n.column == n.first) {
+        // `while (x);` and then something that's further right, or a block. On a line of its own the `;` is meant, unless a comment hides it.
+        if (nothing && b.line == g.line) { wrong = n.column > g.first || next.kind == Tok.LBrace && n.column == g.first; }
+        else {
+            int64:column = is (nothing) : b.first : b.column;
+            bool:alike = !(raw word.eq("else")) && column == g.column;                 // whoever wrote that moves nothing to the right
+            wrong = n.column == column && (!nothing || b.first != b.column) && column > g.first && !alike && !(raw goes_out_between(s, middle, to, n.column));
+        }
     }
     if (!wrong) { pass NIL; }
     drop warn_as(s, guard, MISLED, TYP + 236i64, `this "&{word}" is only about the statement after it`);

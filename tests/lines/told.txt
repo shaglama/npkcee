@@ -1215,7 +1215,7 @@ silent  -Wall | int f(int (*a)(int), int (*b)(int)) { return a > b; }
 warned  -Wconversion | void f(char c) { c = (short)c + 1 + c * 2; }
 warned  -Wstrict-prototypes | int vfprintf();
 warned  -pedantic | int vfprintf();  //! nothing is wrong with it
-silent  -Wcast-function-type | typedef void f4(); f4 *d; int g(int (*x)(long)) { d = (f4 *)x; return 0; }
+silent  -std=gnu23 -Wcast-function-type | typedef void f4(); f4 *d; int g(int (*x)(long)) { d = (f4 *)x; return 0; }
 warned  -Wcast-function-type | typedef int f4(); f4 *d; int g(int (*x)(long)) { d = (f4 *)x; return 0; }  //! in C17 it says nothing of its parameters
 silent  -Wcast-function-type | typedef void f4(void); f4 *d; int g(int (*x)(long)) { d = (f4 *)x; return 0; }
 warned  -Wextra | typedef int f4(long); f4 *d; int g(int (*x)(int)) { d = (f4 *)x; return 0; }
@@ -2233,3 +2233,97 @@ silent  -Wimplicit-fallthrough | void f(const char *p, char *r) { for (;;) switc
 silent  -Wimplicit-fallthrough | void g(int); void f(int n) { switch (n) { case 1: if (n) goto there; else if (n > 2) return; else goto here; here: there: default: g(5); } }
 warned  -Wimplicit-fallthrough | void g(int); void f(int n) { switch (n) { case 1: if (n) goto there; else if (n > 2) g(3); else goto here; here: there: default: g(5); } }
 warned  -Wimplicit-fallthrough | void g(int); void f(int n) { switch (n) { case 1: if (n > 2) goto here; here: default: g(5); } }
+silent  -std=gnu17 | typedef void (*proc)(long, long *) __attribute__((noreturn)); __attribute__((noreturn)) void f(long *t) { long av[2]; ((proc)(void *)t[1])(4, av); }
+silent  -std=gnu17 | typedef void (*proc)(long, long *) __attribute__((noreturn)); __attribute__((noreturn)) void f(proc *p) { p[1](4, 0); }
+silent  -std=gnu17 | typedef void (*proc)(long, long *) __attribute__((noreturn)); __attribute__((noreturn)) void f(void *p) { ((proc *)p)[2](4, 0); }
+silent  -std=gnu17 | typedef void (*proc)(long, long *) __attribute__((noreturn)); struct s { proc v[2]; proc *w; }; __attribute__((noreturn)) void f(struct s *s) { s->v[1](4, 0); } __attribute__((noreturn)) void g(struct s *s) { s->w[1](4, 0); }
+silent  -std=gnu17 | typedef void (*proc)(long, long *) __attribute__((noreturn)); __attribute__((noreturn)) void f(void *x, int c) { (c ? (proc)x : *(proc *)x)(4, 0); }
+silent  -std=gnu17 | typedef void (*proc)(long, long *) __attribute__((noreturn)); typedef proc many[4]; __attribute__((noreturn)) void f(many q) { q[1](4, 0); }
+silent  -std=gnu17 | typedef void (*proc)(long, long *) __attribute__((noreturn)); __attribute__((noreturn)) void f(proc (*q)[3]) { (*q)[1](4, 0); }
+silent  -std=gnu17 | typedef void (*proc)(long, long *) __attribute__((noreturn)); __attribute__((noreturn)) void f(proc p) { ((proc)p)(4, 0); }
+warned  -std=gnu17 | typedef void (*proc)(long, long *) __attribute__((noreturn)); __attribute__((noreturn)) void f(proc p) { ((void (*)(long, long *))p)(4, 0); }
+warned  -std=gnu17 | typedef void (*proc)(long, long *) __attribute__((noreturn)); __attribute__((noreturn)) void f(void *p) { ((void (*)(long, long *))(proc)p)(4, 0); }
+silent  -std=c99 -Wall -Wextra | int execvp(char *cmd_path, char **args);
+warned  -std=gnu99 -Wall -Wextra | int execvp(char *cmd_path, char **args);
+silent  -std=c17 -Wall -Wextra | int posix_memalign(int a); int putc_unlocked(int a); double lgammaf_r(int a);
+warned  -std=c99 -Wall -Wextra | int imaxabs(int a);
+silent  -std=c89 -Wall -Wextra | int fegetround(char *a); int imaxabs(int a);
+warned  -std=c23 -Wall -Wextra | int strdup(int a);
+silent  -std=c17 -Wall -Wextra | int strdup(int a);
+silent  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); if (n > 0) p = calloc(n, 1); use(p); }
+silent  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); if (n > 0) p = calloc(n, 1); else p = NULL; use(p); }
+silent  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); switch (n) { case 1: case 2: p = NULL; break; default: break; } use(p); }
+warned  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); if (n > 0) use("a"); use(p); }
+warned  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); if (n > 0) use("a"); else use("b"); while (n--) use("c"); use(p); }
+warned  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); if (n > 0) { use(p); p = NULL; } }
+warned  -Wextra | #include <stdlib.h>⏎void *f(unsigned long n) { return calloc(sizeof(long), n); }
+warned  -Wextra | #include <stdlib.h>⏎void *f(unsigned long n) { return calloc((sizeof(long)), n); }
+silent  -Wextra | #include <stdlib.h>⏎#define MAX(a, b) ((a) > (b) ? (a) : (b))⏎void *f(unsigned long n) { return calloc(MAX(sizeof(int), sizeof(long)), n); }
+silent  -Wextra | #include <stdlib.h>⏎void *f(unsigned long n) { return calloc(1 ? sizeof(long) : n, n); }
+silent  -Wextra | #include <stdlib.h>⏎void *f(unsigned long n) { return calloc(+sizeof(long), n); }
+silent  -Wall | #define T ((long)22)⏎#define F ((long)6)⏎#define mk(x) ((x) ? T : F)⏎long f(int x) { return mk(x) ? 1 : 2; } int g(int x) { if (mk(x)) return 1; return 2; }
+warned  -Wall | #define id(x) x⏎int f(int x) { if (id(x ? 2 : 0)) return 1; return 2; }
+warned  -Wall | #define id(x) x⏎int f(int x) { if (id(x ? 2 : 3)) return 1; return 2; }
+warned  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); while (n--) use(p); }
+silent  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); while (n--) { p = malloc(2); use(p); } }
+silent  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { while (n--) { use(p); free(p); p = malloc(3); } }
+warned  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); do { if (n == 3) use(p); p = malloc(2); } while (n--); }
+warned  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); do { if (n == 3) use("a"); } while (n--); use(p); }
+silent  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); do { if (n == 3) p = malloc(2); } while (n--); use(p); }
+silent  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { if (n) goto end; free(p); use("a"); end: use(p); }
+warned  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); if (n) goto end; use("a"); end: use(p); }
+warned  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); for (; n--;) { use(p); p = malloc(2); } }
+warned  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); for (; n--;) { use(p); p = n > 3 ? malloc(2) : malloc(3); if (n == 7) use("a"); } }
+silent  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { free(p); do { use(p); p = malloc(2); } while (n--); }
+silent  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { for (; n--;) { use(p); free(p); p = malloc(2); } }
+silent  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { for (; n--;) { if (n == 3) { free(p); p = malloc(2); } use(p); } }
+warned  -Wall -Wextra | #include <stdlib.h>⏎void use(char *); void f(char *p, int n) { for (; n--;) { free(p); while (n--) { use(p); p = malloc(3); } p = malloc(2); } }
+silent  -Wall -Wextra | struct b { char *base, *top; };⏎#define pop(b, type) ((b)->top -= sizeof(type), (type *)(b)->top)⏎void f(struct b *p) { pop(p, long); }
+warned  -Wall -Wextra | struct b { char *base, *top; };⏎#define pop(b, type) ((b)->top -= sizeof(type), (b)->top)⏎void f(struct b *p) { pop(p, long); }
+warned  -Wall -Wextra | void f(int a) { a++, (int)a; }
+silent  -Wall -Wextra | int c(int); void foo(int); int f(const char *a, const char *s)⏎{ for (s--; s > a && c(*s); s--)⏎    ;⏎  return *s;⏎}
+silent  -Wall -Wextra | int c(int); void foo(int); void f(int x)⏎{⏎  while (c(x))⏎    ;⏎    foo(x);⏎}
+warned  -Wall -Wextra | int c(int); void foo(int); void f(int x)⏎{⏎  while (c(x))⏎    /* x */ ;⏎    foo(x);⏎}
+silent  -Wall -Wextra | int c(int); void foo(int); void f(int x)⏎{⏎  while (c(x))⏎    /* x */ ;⏎  foo(x);⏎}
+warned  -Wall -Wextra | int c(int); void foo(int); void f(int x)⏎{⏎  while (c(x));⏎    foo(x);⏎}
+warned  -Wall -Wextra | int c(int); void foo(int); void f(int x)⏎{⏎  while (c(x))⏎    ; foo(x);⏎}
+warned  -Wall -Wextra | int c(int); void foo(int); void f(int x)⏎{⏎  if (x) foo(1);⏎         foo(x);⏎}
+warned  -Wall -Wextra | int c(int); void foo(int); void f(int x)⏎{⏎  if (x);⏎#if 0⏎foo(3);⏎#endif⏎    foo(x);⏎}
+silent  -Wall -Wextra | int c(int); void foo(int); void f(int x)⏎{⏎  if (x)⏎    foo(1);⏎#if 0⏎foo(3);⏎#endif⏎    foo(x);⏎}
+warned  -std=gnu11 -Wextra | int (*f(void (*g)(void *)))() { return (int (*)())g; }
+warned  -std=gnu11 -Wextra | void (*f(int (*g)(void *)))() { return (void (*)())g; }
+silent  -std=gnu11 -Wextra | int (*f(int (*g)(void *)))() { return (int (*)())g; }
+warned  -std=gnu11 -Wextra | int (*f(void (*g)()))() { return (int (*)())g; }
+silent  -std=gnu11 -Wextra | char *(*f(int *(*g)(int)))() { return (char *(*)())g; }
+silent  -std=gnu11 -Wextra | int (*f(unsigned (*g)()))(int) { return (int (*)(int))g; }
+silent  -std=gnu11 -Wextra | int (*f(void (*g)(void)))() { return (int (*)())g; }
+warned  -std=gnu11 -Wextra | void (*f(int (*g)(int)))(int) { return (void (*)(int))g; }
+warned  -std=gnu11 -Wextra | _Bool (*f(int (*g)(int)))() { return (_Bool (*)())g; }
+silent  -std=gnu11 -Wextra | int (*f(int (*g)(int)))(int, ...) { return (int (*)(int, ...))g; }
+warned  -Wall -Wextra | int f(int a, int b, int c) { return a || b && c; }
+warned  -Wall -Wextra | int f(int a, int b, int c) { return a && b || c; }
+silent  -Wextra | int f(unsigned x) { return (long)(x & 16383) < -2147483647 - 1; }
+silent  -Wextra | int f(unsigned x) { return (long)(x & 255) > 4294967296; }
+silent  -Wextra | int f(unsigned x) { return (long)(int)(x & 15) < -6; }
+warned  -Wextra | int f(unsigned x, unsigned y) { return (long)(x & y) < -5; }
+warned  -Wextra | int f(unsigned x) { return (long)x < -2147483647 - 1; }
+warned  -Wextra | int f(unsigned x) { return (x & 15) < 0; }
+silent  -Wall -Wextra | int c(int); void foo(int); void f(int x)⏎{ while (c(x))⏎  foo(1);⏎  foo(x);⏎}
+warned  -Wall -Wextra | int c(int); void foo(int); void f(int x)⏎{ while (c(x))⏎    foo(1);⏎    foo(x);⏎}
+silent  -Wmisleading-indentation | int c(int); void foo(int); void f(int x)⏎{⏎  if (x)⏎/* a */ ;⏎foo(x);⏎}
+silent  -Wextra | int f(unsigned x) { return (long)(x ? x : 2) < -6; }
+warned  -Wextra | struct u { int a; union { int b; float c; }; union { int d; }; }; struct u x = { 1, { 2 } };
+silent  -Wextra | struct u { int a; union { int b; float c; }; union { int d; }; }; struct u x = { 1, { 2 }, { 3 } };
+warned  -Wextra | struct u { int a; struct { int b; }; int : 3; } x = { 1 };
+silent  -Wextra | struct u { int a; union { }; } x = { 1 };
+warned  -fno-builtin -Wextra | int abs(int); int f(int a, unsigned n) { return abs(a) <= n; }
+silent  -Wextra | int abs(int); int f(int a, unsigned n) { return abs(a) <= n; }
+silent  -Wextra | #include <string.h>⏎int f(long n) { const char s[] = "abc"; return strlen(s) != n; }
+silent  -Wextra | #include <string.h>⏎int f(long n) { return strlen("abc") != n; }
+warned  -Wextra | #include <string.h>⏎int f(long n) { return strlen("abc") < n; }
+warned  -O2 -Wextra | #include <string.h>⏎int f(long n) { char s[] = "abc"; return strlen(s) != n; }
+silent  -O2 -Wextra | #include <string.h>⏎int f(long n) { const char *const s = "abc"; return strlen(s) != n; }
+silent  -O2 -Wextra | int f(int n) { const unsigned k = 3; return k != n; }
+warned  -O2 -Wextra | int f(int n) { const unsigned k = 3; return k < n; }
+silent  -O2 -Wextra | int f(unsigned n) { const int k = 3; return k < n; }
+warned  -O2 -Wextra | int f(unsigned n) { const int k = -3; return k < n; }

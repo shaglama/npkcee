@@ -850,6 +850,13 @@ func:after_type = ExprId(Session->:s, Loc:loc) {
     }
     drop only_a_type(s, @p);
     ExprId:e = raw written_cast(s, ty, relay cast(s), loc);
+    bool:for_good = raw same_way(s, @p, ty);
+    if ((for_good || raw can_end(s, ty)) && !(raw is_bad_expr(s, e))) {
+        // A pointer that's of this type already is in no cast, but this says something else of it than where it was declared.
+        EOp:op = s.exprs[e.i].op;
+        if (is (op == EOp.Cast) : !for_good && s.exprs[e.i].n == 1i64 : for_good || op == EOp.Load) { e = raw add_expr(s, raw node(EOp.Cast, ty, e, NO_EXPR, loc)); }
+        if (for_good) { s.exprs[e.i].n = 1i64; }
+    }
     pass raw with_sizes(s, sizes, e, loc);
 };
 
@@ -1134,6 +1141,7 @@ pub func:conditional = ExprId(Session->:s) {
         s.aside = before[i].aside;
         e = raw choice(s, before[i].c, before[i].a, e, before[i].loc);
         s.exprs[e.i].written = EOp.Cond;
+        if (s.exprs[e.i].op == EOp.Int && s.exprs[e.i].n < 0i64) { s.exprs[e.i].n = 0i64; }         // no longer a sizeof, for what's said about one
     }
     s.aside = outer;
     if (asked) { s.exprs[e.i].loose = false; s.liberties = liberties; }

@@ -106,7 +106,7 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     v.written = d.written;
     v.loc = d.loc;
     drop tell_shunned(s, p, v);
-    v.noreturn = v.noreturn || raw same_way(p, ty);
+    v.noreturn = v.noreturn && raw can_end(s, ty) || raw same_way(s, p, ty);
     v.ty = raw with_calls(s, raw with_order(s, v.ty, a.order, d.loc), a.calls, d.loc);
     if (a.anywhere) { v.ty = raw qualified(s, v.ty, Q_ANYWHERE); }
     v.kind = is (raw is_function(s, v.ty)) : DKind.Func : DKind.Var;
@@ -350,6 +350,11 @@ func:static_initializer = NIL(Session->:s, DeclId:d, bool:is_constexpr, ExprId:r
 // A const with a number that's known now is as good as that number, for what lasts and is set from it.
 func:count_on = NIL(Session->:s, DeclId:d, int64:first) never fails {
     QT:ty = s.decls[d.i].ty;
+    if (first > 0i64 && raw has_q(is (raw is_array(s, ty)) : raw elem_of(s, ty) : ty, Q_CONST)) {
+        ExprId:text = s.items[first].e;
+        while (s.exprs[text.i].op == EOp.Cast || s.exprs[text.i].op == EOp.AddrOf) unbounded { text = s.exprs[text.i].a; }         // the tree ends
+        if (s.exprs[text.i].op == EOp.Str) { s.decls[d.i].text = s.exprs[text.i].n + 1i64; }
+    }
     if (s.decls[d.i].known || s.decls[d.i].weak || first <= 0i64 || !(raw has_q(ty, Q_CONST)) || raw has_q(ty, Q_VOLATILE) || !(raw is_scalar(s, ty))) { pass NIL; }
     ExprId:e = raw settled(s, s.items[first].e, true);
     if (raw is_constant(s, e) && s.exprs[e.i].op != EOp.Big) { s.decls[d.i].given = true; s.decls[d.i].v = s.exprs[e.i].v; }
