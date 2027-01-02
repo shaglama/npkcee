@@ -819,6 +819,8 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     }
     s.opt.no_x87 = machine.no_x87;
     s.opt.features = raw machine_features(@machine);
+    // At -O0 LLVM 20 loses count of what's been taken where it jumps by a table or to a label's address, and the program crashes. So it compares instead.
+    if (machine.guards_loads && !s.opt.optimize) { s.opt.features = s.opt.features + "+retpoline-indirect-branches,"; }
     // With GCC a call at a function's end is a jump from -O2 on.
     if (last_calls == 2i64 || last_calls == 0i64 && s.opt.optimize && !s.opt.goes_far) { asked = asked + ` "disable-tail-calls"="true"`; }
     asked = asked + estimates + (is (bare) : " noimplicitfloat" : "");

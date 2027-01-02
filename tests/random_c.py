@@ -7,6 +7,7 @@ Each program works on globals, locals, arrays, records with bit-fields, pointers
 every kind of number, in loops, switches, gotos and calls, and prints a sum of it all
 now and then. Nothing it does is undefined, or left to the compiler where Clang and GCC
 choose otherwise: when those two disagree, that's a mistake in this file, and it's said.
+(Or one of GCC 15's: it makes -0.0 of `0.0 - (double)i` where i is 0. One program in 1,500 has that.)
 A program is built by Clang at -O1, by GCC at -O0, and by npkcee at -O0 and -O2.
 """
 import argparse, concurrent.futures, os, random, shutil, subprocess, sys, tempfile

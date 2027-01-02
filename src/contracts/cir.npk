@@ -389,7 +389,7 @@ pub fixed Body:BLANK_BODY = Body{ at: 0i64, len: 0i64, notes: 0i64, notes_len: 0
 pub func:new_cir = Cir() never fails {
     pass Cir{
         at: NO_LOC, brace: NO_LOC, one_out: false, spots: raw list_init::<Loc>(0i64),
-        ins: raw list_init::<Ins>(1024i64), blocks: raw list_init::<Block>(128i64), slots: raw list_init::<Slot>(64i64),
+        ins: raw list_init::<Ins>(16384i64), blocks: raw list_init::<Block>(128i64), slots: raw list_init::<Slot>(64i64),
         args: raw list_init::<Pass>(64i64), params: raw list_init::<Pass>(16i64), arms: raw list_init::<Arm>(16i64),
         texts: raw list_init::<string>(4i64), order: raw list_init::<int64>(128i64), now: 0i64,
         ret: 0i64, ret2: 0i64, ret_ext: 0i64, leaves: raw list_init::<int64>(16i64), undo: raw list_init::<Undo>(4i64), undo_now: 0i64, gotos: raw list_init::<Goto>(4i64), shares: false, shared: raw list_init::<Shared>(1i64), flight: 0i64,
