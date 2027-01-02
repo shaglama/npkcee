@@ -192,22 +192,49 @@ fixed string[187]:NAMES = [
     " void-pointer-to-enum-cast void-pointer-to-int-cast void-ptr-dereference voiding volatile volatile-register-var wasm-exception-spec weak-template-vtables ",
     " weak-vtables writable-strings write-strings xor-used-as-pow zero-as-null-pointer-constant zero-length-array zero-length-bounds zerotrip " ];
 
-// Does somebody have a warning called `name`? What comes after a `=` is no part of that.
-pub func:is_warning = bool(string:name) never fails {
+// And those that are for another language than C.
+fixed string[14]:OF_OTHERS = [
+    " abi-tag aliasing align-commons aligned-new ampersand array-temporaries assign-intercept c++11-compat c++11-extensions c++14-compat c++14-extensions ",
+    " c++17-compat c++17-extensions c++20-compat c++20-extensions c++23-extensions c++26-extensions c-binding-type cast-result cast-user-defined catch-value ",
+    " changes-meaning character-truncation class-conversion class-memaccess comma-subscript compare-reals conditionally-supported conversion-extra conversion-null ",
+    " ctad-maybe-unsupported ctor-dtor-privacy dangling-reference defaulted-function-deleted delete-incomplete delete-non-virtual-dtor deprecated-copy ",
+    " deprecated-copy-dtor deprecated-enum-enum-conversion deprecated-enum-float-conversion deprecated-literal-operator deprecated-variadic-comma-omission ",
+    " do-subscript effc++ elaborated-enum-base exceptions extensions external-argument-mismatch extra-semi function-elimination global-module hidden-declarations ",
+    " implicit-interface implicit-procedure inaccessible-base inherited-variadic-ctor init-list-lifetime integer-division interference-size intrinsic-shadow ",
+    " intrinsics-std invalid-constexpr invalid-imported-macros invalid-offsetof line-truncation literal-suffix mismatched-new-delete mismatched-special-enum ",
+    " mismatched-tags missing-requires missing-template-keyword multiple-inheritance namespaces noexcept noexcept-type non-template-friend non-virtual-dtor nrvo ",
+    " objc-root-class old-style-cast overloaded-virtual overwrite-recursive pessimizing-move placement-new pmf-conversions property-assign-default protocol ",
+    " range-loop-construct real-q-constant realloc-lhs realloc-lhs-all redundant-move redundant-tags register reorder scope selector self-move shadow-ivar ",
+    " sign-promo sized-deallocation strict-null-sentinel strict-selector-match subobject-linkage suggest-override surprising synth tabs target-lifetime ",
+    " template-body template-id-cdtor template-names-tu-local templates terminate undeclared-selector undefined-do-loop underflow unused-dummy-argument ",
+    " use-without-only vexing-parse virtual-inheritance virtual-move-assign voiding volatile zerotrip " ];
+
+// Is `name` one of those in `list`? What comes after a `=` is no part of that.
+func:is_called = bool(string:list, string:name) never fails {
     int64:n = 0i64;
     while (n < name.len && name.ptr[n] != 61u8) decreases name.len - n { n += 1i64; }
     if (n == 0i64) { pass false; }
-    for (int64:i in 0i64...187i64) {
-        int64:from = 1i64;
-        for (int64:k in 1i64...NAMES[i].len) {
-            if (NAMES[i].ptr[k] != 32u8) { continue; }
-            if (k - from == n) {
-                bool:same = true;
-                for (int64:j in 0i64...n) { if (NAMES[i].ptr[from + j] != name.ptr[j]) { same = false; break; } }
-                if (same) { pass true; }
-            }
-            from = k + 1i64;
+    int64:from = 1i64;
+    for (int64:k in 1i64...list.len) {
+        if (list.ptr[k] != 32u8) { continue; }
+        if (k - from == n) {
+            bool:same = true;
+            for (int64:j in 0i64...n) { if (list.ptr[from + j] != name.ptr[j]) { same = false; break; } }
+            if (same) { pass true; }
         }
+        from = k + 1i64;
     }
+    pass false;
+};
+
+// Does somebody have a warning called `name`?
+pub func:is_warning = bool(string:name) never fails {
+    for (int64:i in 0i64...187i64) { if (raw is_called(NAMES[i], name)) { pass true; } }
+    pass false;
+};
+
+// Is it only for C++ or some other language?
+pub func:is_of_others = bool(string:name) never fails {
+    for (int64:i in 0i64...14i64) { if (raw is_called(OF_OTHERS[i], name)) { pass true; } }
     pass false;
 };

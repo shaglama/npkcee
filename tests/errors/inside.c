@@ -30,6 +30,6 @@ register long three asm("rsp") = 3; //~ warning SYN-062 error TYP-351
 void *f23(void) { return &sp; } //~ error TYP-019
 int f24(int n) { do n++; while (n < ({ if (n) break; 3; })); return n; } //~ error SYN-052 warning SYN-103
 int printf(const char *, ...);
-int f25(int n) { struct { char b[n]; } x; return printf("", x); } //~ warning TYP-061 error TYP-349 warning TYP-259 TYP-262
+int f25(int n) { struct { char b[n]; } x; return printf("", x); } //~ warning TYP-061 error TYP-349 warning TYP-259
 int f26(int n, ...) { struct s { char b[n]; }; __builtin_va_list l; __builtin_va_start(l, n); return __builtin_va_arg(l, struct s).b[0]; } //~ warning TYP-061 error TYP-349
 int last = ; //~ error SYN-032

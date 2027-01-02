@@ -79,7 +79,7 @@ func:is_same_as = bool(Session->:s, ExprId:e, ExprId:argument) never fails {
 
 // memset(p, 0, sizeof p) clears as much as a pointer has. `size` is which argument that is, and `from` where it's read, or -1.
 func:measured = NIL(Session->:s, string:name, Expr:call, int64:dest, int64:size, int64:from, bool:text) never fails {
-    if (size >= call.count) { pass NIL; }
+    if (size < 0i64 || size >= call.count) { pass NIL; }          // a function of the program's own can have that name
     Sized:z = raw sized_by(s, s.elist[call.n + size]);
     if (z.ty.t.i == 0i64 || !(raw is_asked(s, call.loc, MEASURED))) { pass NIL; }
     ExprId:to = s.elist[call.n + dest];

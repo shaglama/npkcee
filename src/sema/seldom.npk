@@ -190,6 +190,35 @@ pub func:doubt_alias = NIL(Session->:s, ExprId:e) never fails {
     pass raw warn_as(s, x.loc, ALIAS, TYP + 405i64, `there's a "&{raw type_text(s, raw unqual(from))}" here, and this takes it for a "&{raw type_text(s, raw unqual(to))}". Other compilers don't expect that. memcpy is sure to work`);
 };
 
+// What of a variable -fstack-protector goes by: an array of characters, 1 for one that it's too short for and 2 for one that it isn't.
+func:buffer_in = int64(Session->:s, QT:ty, int64:deep) never fails decreases deep {
+    if (deep <= 0i64) { pass 0i64; }
+    if (raw is_array(s, ty)) {
+        QT:one = raw elem_of(s, ty);
+        if (raw is_integer(s, one) && raw size_of(s, one) == 1i64) { pass is (raw is_complete(s, ty) && !(raw is_variable(s, ty)) && raw size_of(s, ty) < 8i64) : 1i64 : 2i64; }
+        pass raw buffer_in(s, one, deep - 1i64);
+    }
+    if (!(raw is_record(s, ty))) { pass 0i64; }
+    Record:r = s.records[(raw desc(s, ty)).rec.i];
+    int64:all = 0i64;
+    for (int64:i in 0i64...r.count) { all = all | raw buffer_in(s, s.members[r.first + i].ty, deep - 1i64); }
+    pass all;
+};
+
+pub func:note_buffer = NIL(Session->:s, QT:ty) never fails {
+    if (s.opt.protector.len == 0i64) { pass NIL; }
+    s.buffers = s.buffers | raw buffer_in(s, ty, 64i64) | (is (raw is_variable(s, ty)) : 4i64 : 0i64);
+    pass NIL;
+};
+
+// At a function's end: does -fstack-protector do less for it than it seems?
+pub func:doubt_protector = NIL(Session->:s, Decl:f) never fails {
+    if (s.opt.protector.len == 0i64 || s.buffers == 0i64 || f.unprotected || f.naked || !(raw is_asked(s, f.loc, " stack-protector "))) { pass NIL; }
+    if ((s.buffers & 4i64) != 0i64) { pass raw warn_as(s, f.loc, " stack-protector ", TYP + 458i64, "this function has something on the stack whose size isn't known before it runs, and -fstack-protector can't keep that away from its other variables"); }
+    if (s.buffers == 1i64 && raw s.opt.protector.eq(" ssp")) { pass raw warn_as(s, f.loc, " stack-protector ", TYP + 458i64, "all arrays of characters in this function are shorter than 8 bytes, so -fstack-protector does nothing for it"); }
+    pass NIL;
+};
+
 // Room on the stack, for -Walloca-larger-than= and -Wvla-larger-than=. A size that isn't known is only told of if it's a variable's that nothing has been
 // compared with, and where GCC looks at that as well.
 pub func:check_stack_room = NIL(Session->:s, ExprId:size, bool:vla, Loc:loc) never fails {

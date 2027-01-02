@@ -17,6 +17,7 @@ use "../source/warnings.npk".*;
 use "./changes.npk".*;
 use "./convert.npk".*;
 use "./library.npk".makes_room;
+use "./meant.npk".holds;
 use "./operators.npk".*;
 use "./slips.npk".*;
 use "./settled.npk".settled;
@@ -640,6 +641,18 @@ func:is_by_the_way = bool(Session->:s, QT:from, QT:to) never fails {
     pass raw number_kind(s, to) != TKind.Bool && (raw kind_of(s, to) == TKind.Enum || raw size_of(s, to) >= raw size_of(s, from));
 };
 
+// What of the library only gives something back, beside the functions for floating point.
+fixed string:JUST_GIVE = " abs labs llabs uabs ulabs ullabs ffs ffsl ffsll memcmp memchr bcmp index rindex strcmp strncmp strcasecmp strncasecmp strchr strrchr strcspn strspn strpbrk strstr strlen strnlen ";
+fixed string:JUST_GIVE_TOO = " isalnum isalpha isascii isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit toascii tolower toupper iswalnum iswalpha iswblank iswcntrl iswdigit iswgraph iswlower iswprint iswpunct iswspace iswupper iswxdigit towlower towupper ";
+fixed string:JUST_GIVE_NUMBERS = " creal crealf creall cimag cimagf cimagl conj conjf conjl isinf isinff isinfl isnan isnanf isnanl finite finitef finitel nan nanf nanl nanf16 nanf32 nanf64 nanf128 nanf32x nanf64x ";
+
+func:just_gives = bool(Session->:s, Decl:d) never fails {
+    if (s.opt.no_builtin || d.linkage != Linkage.External) { pass false; }
+    if (s.syms[d.name.i].math == 2i64) { pass true; }
+    string:name = " " + raw name_of(s, d.name) + " ";
+    pass name.len <= 13i64 && (raw holds(JUST_GIVE, name) || raw holds(JUST_GIVE_TOO, name) || raw holds(JUST_GIVE_NUMBERS, name));
+};
+
 pub func:use_of = Use(Session->:s, ExprId:e) never fails {
     Expr:x = s.exprs[e.i];
     if (raw is_void(s, x.ty) || raw is_bad(x.ty) || x.written == EOp.StmtExpr) { pass Use.Fine; }
@@ -648,7 +661,7 @@ pub func:use_of = Use(Session->:s, ExprId:e) never fails {
             // `const`, `pure` and the library's fabs only give something back.
             DeclId:f = raw called_by(s, e);
             Decl:d = s.decls[f.i];
-            bool:only_gives = (d.hints & (HINT_CONST | HINT_PURE)) != 0i64 || f.i != 0i64 && !s.opt.no_builtin && d.linkage == Linkage.External && (s.syms[d.name.i].math == 2i64 || raw sym_reads(s, d.name, "abs") || raw sym_reads(s, d.name, "labs") || raw sym_reads(s, d.name, "llabs"));
+            bool:only_gives = (d.hints & (HINT_CONST | HINT_PURE)) != 0i64 || f.i != 0i64 && raw just_gives(s, d);
             for (int64:i in 0i64...x.count) { if (raw does_something(s, s.elist[x.n + i])) { only_gives = false; } }
             pass is (only_gives) : Use.Idle : Use.Fine;
         },
@@ -753,6 +766,9 @@ func:doubt_left = NIL(Session->:s, ExprId:e) never fails {
         pass raw doubt_left(s, is (s.exprs[chosen.i].v != 0u128) : x.b : x.c);
     }
     if (x.op == EOp.StmtExpr && x.a.i != 0i64) { pass raw doubt_left(s, x.a); }
+    if (x.op == EOp.BuiltinCall && (x.bi == Builtin.Alloca || x.bi == Builtin.AllocaAligned)) {
+        pass raw warn_as(s, x.loc, " unused-result ", TYP + 266i64, `nobody looks at what "alloca" returns, and that's where its room is`);
+    }
     DeclId:d = raw told_by(s, e);
     if (x.op == EOp.Call && (raw is_record(s, x.ty) || raw kind_of(s, x.ty) == TKind.Enum)) {
         // The type can say it, for all functions that return one.

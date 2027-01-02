@@ -97,6 +97,13 @@ int f(long l, int i, unsigned u, char c, short sh, size_t z, ptrdiff_t pd, intma
   printf("%d %s\n" //~ warning TYP-251
     "%d\n", i, i, i);
   printf("%b %B", u, u); printf("%w32d", i); printf("%F %a", d, d); printf("%hf", d); printf("%ll", l); printf("%l", l); printf("%-", l); printf("%5", i); printf("%.", i); printf("%D", l); printf("%i", l); //~ warning TYP-256 TYP-254 TYP-254 TYP-254 TYP-254 TYP-254 TYP-255 TYP-262 TYP-251
+  // One of two that's empty, or shows less than there is, is fine if the other isn't.
+  printf(""); scanf("%d" + 2); strftime(buf, 9, "", localtime(&t)); printf("", i); //~ warning TYP-259 TYP-259 TYP-259 TYP-259
+  printf(i ? "" : "x"); printf(i ? "" : p); strftime(buf, 9, i ? "" : "%Y", localtime(&t)); printf(i ? i > 3 ? "" : "a" : ""); //~ warning TYP-263
+  printf(i ? "" : ""); strftime(buf, 9, i ? "" : "", localtime(&t)); //~ warning TYP-259 TYP-259
+  printf(i ? "%d" : "x", i); printf(i ? "" : "%d", i); printf(i ? "y" : p, i); //~ warning TYP-264
+  printf(i ? "y" : "x", i); //~ warning TYP-262
+  printf(i ? "" : "x", i); //~ warning TYP-259 TYP-262
   return 0;
 }
 int last = ; //~ error SYN-032

@@ -1676,12 +1676,16 @@ check("--version", run(folder, NPKCEE, "--version")[1].startswith("npkcee"))
 check("-dumpmachine", run(folder, NPKCEE, "-dumpmachine")[1] == "x86_64-linux-gnu\n")
 # What makefiles and configure scripts ask, wherever it stands among the other options.
 for words, wanted in ((["-w", "-dumpmachine", "-O2"], "x86_64-linux-gnu"), (["-O2", "-dumpversion"], "15"), (["-print-multiarch"], "x86_64-linux-gnu"), (["-print-multi-os-directory"], "../lib"),
-                      (["-print-file-name=libc.a"], "/usr/lib/x86_64-linux-gnu/libc.a"), (["-print-file-name=nothing.a"], "nothing.a"), (["-print-prog-name=nothing"], "nothing"), (["-print-sysroot"], "")):
+                      (["-print-file-name=libc.a"], "/usr/lib/x86_64-linux-gnu/libc.a"), (["-print-file-name=nothing.a"], "nothing.a"), (["-print-prog-name=nothing"], "nothing")):
     check(" ".join(words), run(folder, NPKCEE, *words)[:2] == (0, wanted + "\n"), str(run(folder, NPKCEE, *words)))
 check("-print-libgcc-file-name", os.path.exists(run(folder, NPKCEE, "-print-libgcc-file-name")[1].strip()))
+for words in (["-print-sysroot"], ["-m32", "-print-sysroot"]):
+    check(" ".join(words) + " without one", run(folder, NPKCEE, *words)[:2] == (0, ""))
+narrow = run(folder, NPKCEE, "-m32", "-print-libgcc-file-name")[1].strip()
+check("-m32 -print-libgcc-file-name", narrow == "libgcc.a" or os.path.exists(narrow), narrow)
 check("-print-prog-name=ld", "LLD 20" in run(folder, run(folder, NPKCEE, "-print-prog-name=ld")[1].strip(), "--version")[1])
 check("-print-anything", run(folder, NPKCEE, "-print-anything")[0] != 0)
-check("-v and no file", (lambda r: r[0] == 0 and "Target: x86_64-linux-gnu" in r[2])(run(folder, NPKCEE, "-v")))
+check("-v and no file", (lambda r: r[0] == 0 and "Target: x86_64-linux-gnu\nThread model: posix\n" in r[2])(run(folder, NPKCEE, "-v")))
 
 
 def says(what, wanted, *words):
@@ -3092,6 +3096,16 @@ for words in ("-O0", "-O2", "-O3 -march=x86-64-v3", "-Os", "-O1 -g"):
         code = run(folder, compiler, "-w", "-mabi=ms", *words.split(), "-o", "windows", "windows.c")
         if code[0] == 0: code = run(folder, "./windows")
         check(f"-mabi=ms {words} with {os.path.basename(compiler)}", code[0] == 42, str(code))
+
+# configure asks for a function of the C library with `char strndup(void);` and a call, and a program can have its own ones: what's known of the library's says nothing of those.
+with open(ROOT + "/src/parse/builtins.npk") as f:
+    library = sorted(set(re.findall(r'library\(s, "(\w+)"', f.read())) | {"malloc", "calloc", "free", "memcpy", "strlen", "printf", "abs", "qsort", "setjmp", "exit"})
+for kind, (shape, call) in enumerate((("char {0}(void);", "{0}()"), ("char {0}();", "{0}()"), ("double {0}(int);", "{0}(1)"), ("struct {{ long a[4]; }} {0}(int, int);", "{0}(1, 2).a[1]"), ("char *{0}(char *);", "*{0}(p)"),
+                                       ("static long {0}(long a) {{ return a * 3; }}", "{0}(7)"), ("int {0}(long a, char *b, int c, double d, int e) {{ return a + *b + c + d + e; }}", "{0}(1, p, 2, 3, 4)"))):
+    put(f"own{kind}.c", "".join(shape.format(n) + f"\nlong f{i}(char *p) {{ return {call.format(n)}; }}\n" for i, n in enumerate(library)))
+    for words in ("-O0 -Wall -Wextra", "-O2 -w", "-O2 -Wall -Wextra -ffreestanding"):
+        code = run(folder, NPKCEE, *words.split(), "-c", f"own{kind}.c")
+        check(f"{len(library)} functions named as the library's, such as {shape.format('strndup')}, with {words}", code[0] == 0, str(code)[-300:])
 
 # A large file needs more memory than a small one, but not by the square of its size.
 put("many.c", "".join(f"int f{i}(int a, int b) {{ return a + b * {i}; }} __attribute__((used)) static int v{i};\n" for i in range(6000)))

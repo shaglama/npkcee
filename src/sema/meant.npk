@@ -44,7 +44,7 @@ func:header_of = string(string:name) never fails {
     pass "";
 };
 
-func:holds = bool(string:all, string:word) never fails {
+pub func:holds = bool(string:all, string:word) never fails {
     for (int64:i in 0i64..all.len - word.len) {
         int64:k = 0i64;
         while (k < word.len && all.ptr[i + k] == word.ptr[k]) decreases word.len - k { k += 1i64; }

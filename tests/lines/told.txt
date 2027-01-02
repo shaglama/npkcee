@@ -1716,7 +1716,7 @@ silent  -std=gnu17 -pedantic | long double sqrtl(); double pow(); double ldexp()
 refused -Wall | #include <string.h>⏎void f(char *p) { strlen(p); strcmp(p, p); abs(1); }
 warned  -Wall | #include <stdlib.h>⏎void f(int p) { abs(p); }
 warned  -Wall | #include <math.h>⏎void f(double p) { sin(p); fabs(p); sqrt(p); floor(p); }
-warned  -Wall | #include <ctype.h>⏎void f(int p) { isalpha(p); toupper(p); }  //! glibc's header doesn't say that it does nothing else
+warned  -Wall | #include <ctype.h>⏎void f(int p) { isalpha(p); toupper(p); }
 silent  -Wall | extern int g(void) __attribute__((const)); void f(void) { (void)g(); }
 warned  -Wall | extern int g(void) __attribute__((const)); void f(void) { g(), g(); }
 warned  -Wall | extern int g(void) __attribute__((const)); int f(void) { return g(), g(); }

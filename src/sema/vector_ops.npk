@@ -12,6 +12,7 @@ use "../contracts/c_types.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
+use "../driver/processor.npk".*;
 use "../source/diag.npk".*;
 use "../source/warnings.npk".*;
 use "./convert.npk".*;
@@ -149,6 +150,25 @@ func:answer_type = QT(Session->:s, QT:ty) never fails {
     pass raw vector_of(s, raw plain(t), d.len);
 };
 
+// Has the processor nothing that does this for a whole vector of that type? `each` is whether each element is shifted by a number of its own.
+func:is_in_parts = bool(Session->:s, EOp:op, QT:ty, bool:each) never fails {
+    int64:size = raw size_of(s, ty);
+    bool:whole = raw is_integer(s, raw elem_of(s, ty));
+    bool:by_bits = op == EOp.BitAnd || op == EOp.BitOr || op == EOp.BitXor || op == EOp.BitNot;
+    if (size > 32i64 && (s.cpu_here & CPU_AVX512) == 0i64 || size > 16i64 && (s.cpu_here & (is (whole && !by_bits) : CPU_AVX2 : CPU_AVX)) == 0i64) { pass true; }
+    if (!whole || by_bits) { pass false; }
+    if (op == EOp.Div || op == EOp.Rem || each && (op == EOp.Shl || op == EOp.Shr) && (s.cpu_here & CPU_AVX2) == 0i64) { pass true; }
+    pass op == EOp.Mul && size == 8i64 && raw size_of(s, raw elem_of(s, ty)) == 4i64 && (s.cpu_here & CPU_SSE41) == 0i64;
+};
+
+// Says so, if that's asked for.
+pub func:doubt_parts = NIL(Session->:s, EOp:op, QT:ty, bool:each, Loc:loc) never fails {
+    if (raw is_asked(s, loc, " vector-operation-performance ") && raw is_in_parts(s, op, ty, each)) {
+        drop warn_as(s, loc, " vector-operation-performance ", TYP + 457i64, `nothing in the processor does this for a whole "&{raw type_text(s, ty)}", so it's done in parts`);
+    }
+    pass NIL;
+};
+
 // `a` op `b`, of which at least one is a vector.
 pub func:vector_binary = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
     QT:ty = raw type_of(s, a);
@@ -157,6 +177,7 @@ pub func:vector_binary = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc
     ExprId:x = raw vector_side(s, op, a, ty, loc);
     ExprId:y = is (x.i == 0i64) : NO_EXPR : raw vector_side(s, op, b, ty, loc);
     if (y.i == 0i64) { pass raw bad_expr(s, loc); }
+    drop doubt_parts(s, op, ty, raw is_vector(s, raw type_of(s, b)), loc);
     if ((op == EOp.Shl || op == EOp.Shr) && raw is_int(s, b) && s.aside == 0i64) {
         int64:by = raw small_value(s, b);
         int64:bits = raw bits_of(s, raw elem_of(s, ty));

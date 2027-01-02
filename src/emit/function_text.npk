@@ -27,6 +27,7 @@ use "../sema/type_keys.npk".*;
 use "../sema/types.npk".*;
 use "../source/intern.npk".*;
 use "../lower/kinds.npk".alias_word;
+use "../parse/attributes.npk".is_in;
 
 // The low 64 bits of a number.
 pub func:low_half = uint128(uint128:v) pure never fails { pass (v << 64u128) >> 64u128; };
@@ -846,10 +847,14 @@ pub func:builtin_words = string(Session->:s) never fails {
     pass s.opt.not_built_in + (is (!s.opt.keeps_blocks) : "" : ` "no-builtin-malloc" "no-builtin-calloc" "no-builtin-realloc" "no-builtin-aligned_alloc" "no-builtin-memalign" "no-builtin-posix_memalign" "no-builtin-valloc" "no-builtin-strdup" "no-builtin-strndup" "no-builtin-free"`);
 };
 
+fixed string:NOT_ITS_OWN = " abs labs llabs ffs ffsl ffsll strdup strndup malloc calloc realloc reallocf aligned_alloc memalign valloc free strlen wcslen strnlen atoi atol atoll ";
+
 // What's known of a function by its attributes, or asked for it. `here` is whether this is its body.
 pub func:hint_words = string(Session->:s, Decl:d, bool:here) never fails {
     string:t = is ((s.opt.no_plt || (d.hints & HINT_NO_PLT) != 0i64) && (!here || raw only_here_too(s, d))) : " nonlazybind" : "" + "";
     if (!here) { t = t + raw builtin_words(s); }
+    // LLVM works out `floor(2.5)`, and leaves out a `strdup(p);`, by the name alone. A static function with that name is the program's own.
+    if (here && d.linkage == Linkage.Internal && (s.syms[d.name.i].math > 0i64 || raw is_in(NOT_ITS_OWN, raw name_of(s, d.name)))) { t = t + " nobuiltin"; }
     bool:as_written = (d.hints & HINT_NO_OPT) != 0i64 && !d.inline_always;              // optimize(0): then it isn't made smaller either
     if (here && !as_written && s.opt.small > 0i64) { t = t + (is (s.opt.small == 2i64) : " minsize optsize" : " optsize"); }
     if ((d.hints & HINT_NO_CF) != 0i64 || here && s.opt.marked_by_hand && (d.hints & HINT_CF) == 0i64) { t = t + " nocf_check"; }
