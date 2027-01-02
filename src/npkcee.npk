@@ -1376,6 +1376,8 @@ func:back = NIL(Work->:w, string:from, string:to, bool:assembly, string:saved) {
     else {
         w.is_checked = true;
         drop list_push(@words, better + "");
+        // The order that each value's uses are in is nothing to llc at this level, and takes time to write.
+        if (words.count == 4i64 && raw words[0i64].eq("-O0")) { drop list_push(@words, "--preserve-bc-uselistorder=false"); drop list_push(@words, "--disable-auto-upgrade-debug-info"); }
         if (as_text) { drop list_push(@words, "-S"); }
         relay run(w, opt, @words, "");
     }

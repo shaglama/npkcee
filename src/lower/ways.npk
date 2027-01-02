@@ -26,7 +26,7 @@ fixed string:MAYBE_NONE = " maybe-uninitialized sometimes-uninitialized all extr
 fixed string:ENDLESS = " infinite-recursion all ";
 
 // Does anyone ask for what's told here?
-pub func:asks_of_ways = bool(Session->:s) never fails { pass s.opt.wishes.count > 0i64 || s.changes.count > 0i64; };
+pub func:asks_of_ways = bool(Session->:s) never fails { pass !s.opt.quiet && (s.opt.wishes.count > 0i64 || s.changes.count > 0i64); };
 
 // Copies of a function's tree are lowered once each, and what's wrong is wrong in all of them.
 pub func:told_already = bool(Session->:s, Loc:loc) never fails {

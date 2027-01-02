@@ -37,6 +37,11 @@ func:put_whole = NIL(List<uint8>->:to, int64:v) never fails {
 func:shared = NIL(Session->:s, int64:n, string:t) never fails { pass raw put_in(@s.dbg.shared, `!&{n} = &{t}` + "\n"); };
 func:own = NIL(Session->:s, int64:n, string:t) never fails { pass raw put_in(@s.dbg.own, `!&{n} = &{t}` + "\n"); };
 
+// What there's one of for every block and variable is written a piece at a time, without making strings.
+func:say = NIL(Session->:s, string:t) never fails { pass raw put_in(@s.dbg.own, t); };
+func:say_with = NIL(Session->:s, string:t, int64:n) never fails { drop put_in(@s.dbg.own, t); pass raw put_whole(@s.dbg.own, n); };
+func:code_with = NIL(Session->:s, string:t, int64:n) never fails { drop put_in(@s.code, t); pass raw put_whole(@s.code, n); };
+
 // A list of nodes, straight into the text: it can be a hundred thousand long.
 func:put_list = NIL(Session->:s, int64:n, List<int64>->:nodes, bool:shared_one) never fails {
     List<uint8>->:to = is (shared_one) : @s.dbg.shared : @s.dbg.own;
@@ -68,11 +73,15 @@ func:node = string(int64:n) never fails { pass is (n == 0i64) : "null" : `!&{n}`
 
 fixed string:DIGITS = "0123456789ABCDEF";
 
+// Can it stand between quotes as it is?
+func:is_plain_text = bool(string:t) never fails {
+    for (int64:i in 0i64...t.len) { uint8:c = t.ptr[i]; if (c < 32u8 || c >= 127u8 || c == 34u8 || c == 92u8) { pass false; } }
+    pass true;
+};
+
 // In quotes, as LLVM's text has it.
 pub func:in_quotes = string(string:t) never fails {
-    bool:plain = true;
-    for (int64:i in 0i64...t.len) { uint8:c = t.ptr[i]; if (c < 32u8 || c >= 127u8 || c == 34u8 || c == 92u8) { plain = false; break; } }
-    if (plain) { pass "\"" + t + "\""; }
+    if (raw is_plain_text(t)) { pass "\"" + t + "\""; }
     string:r = "\"";
     for (int64:i in 0i64...t.len) {
         uint8:c = t.ptr[i];
@@ -453,22 +462,40 @@ pub func:close_function = NIL(Session->:s) never fails { pass raw put_list(s, s.
 pub func:open_block = int64(Session->:s, Loc:loc, int64:outer) never fails {
     Place:p = raw place_for(s, loc);
     int64:n = raw new_node(s);
-    drop own(s, n, `distinct !DILexicalBlock(scope: !&{outer}, file: !&{raw file_node(s, p.name)}, line: &{p.line}, column: &{p.column})`);
+    int64:file = raw file_node(s, p.name);
+    drop say_with(s, "!", n);
+    drop say_with(s, " = distinct !DILexicalBlock(scope: !", outer);
+    drop say_with(s, ", file: !", file);
+    drop say_with(s, ", line: ", p.line);
+    drop say_with(s, ", column: ", p.column);
+    drop say(s, ")\n");
     pass n;
 };
 
-// The line that says that slot `slot` is where a variable is. `number` is a parameter's, from 1, or 0.
-pub func:variable_line = string(Session->:s, int64:d, int64:slot, int64:number, int64:function) never fails {
+// The line that says that slot `slot` is where a variable is, into the function's text. `number` is a parameter's, from 1, or 0.
+pub func:tell_variable = NIL(Session->:s, int64:d, int64:slot, int64:number, int64:function) never fails {
     Decl:v = s.decls[d];
-    if (v.name.i == 0i64) { pass ""; }
+    if (v.name.i == 0i64) { pass NIL; }
     int64:scope = is (v.scope != 0i64) : v.scope : function;
     int64:n = raw new_node(s);
-    string:arg = is (number > 0i64 && number <= 65535i64) : `arg: &{number}, ` : "";
-    drop own(s, n, `!DILocalVariable(&{raw name_word(s, v.name)}&{arg}scope: !&{scope}&{raw at_words(s, v.loc)}, type: &{raw node(raw written_node(s, v.written, v.ty))})`);
+    Place:p = raw place_of(s, v.loc);
+    int64:file = is (v.loc.v != 0i64) : raw file_node(s, p.name) : 0i64;
+    int64:ty = raw written_node(s, v.written, v.ty);
+    string:name = raw name_of(s, v.name);
+    drop say_with(s, "!", n);
+    drop say(s, " = !DILocalVariable(name: ");
+    if (raw is_plain_text(name)) { drop say(s, "\""); drop say(s, name); drop say(s, "\", "); } else { drop say(s, raw in_quotes(name)); drop say(s, ", "); }
+    if (number > 0i64 && number <= 65535i64) { drop say_with(s, "arg: ", number); drop say(s, ", "); }
+    drop say_with(s, "scope: !", scope);
+    if (file != 0i64) { drop say_with(s, ", file: !", file); drop say_with(s, ", line: ", p.line); }
+    if (ty == 0i64) { drop say(s, ", type: null)\n"); } else { drop say_with(s, ", type: !", ty); drop say(s, ")\n"); }
     if (s.opt.optimize) { drop list_push(@s.dbg.kept, n); }
     // An array of variable length is where the slot points.
-    string:words = is (raw is_variable(s, v.ty)) : "DW_OP_deref" : "";
-    pass `    #dbg_declare(ptr %s&{slot}, !&{n}, !DIExpression(&{words}), !&{raw here(s, v.loc, scope)})` + "\n";
+    int64:place = raw here(s, v.loc, scope);
+    drop code_with(s, "    #dbg_declare(ptr %s", slot);
+    drop code_with(s, ", !", n);
+    drop code_with(s, is (raw is_variable(s, v.ty)) : ", !DIExpression(DW_OP_deref), !" : ", !DIExpression(), !", place);
+    pass raw put_in(@s.code, ")\n");
 };
 
 // The same for what keeps the lengths of its arrays, once all the types are known.

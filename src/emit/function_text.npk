@@ -1096,7 +1096,12 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
         if (k == 0i64) {
             for (int64:i in 1i64...s.cir.slots.count) {
                 Slot:o = s.cir.slots[i];
-                drop put_code(s, `  %s&{i} = alloca &{raw slot_type(s, o)}, align &{o.align}`);
+                drop put_code(s, "  %s");
+                drop put_number(s, i =>! uint64);
+                drop put_code(s, " = alloca ");
+                drop put_code(s, raw slot_type(s, o));
+                drop put_code(s, ", align ");
+                drop put_number(s, o.align =>! uint64);
                 drop put_code(s, "\n");
             }
             int64:seen = 0i64;
@@ -1111,7 +1116,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
                         if (s.pdecls[s.first_param + q].i == v) { number = q + 1i64; seen = q + 1i64; break; }
                     }
                 }
-                drop put_code(s, raw variable_line(s, v, i, number, s.cir.function));
+                drop tell_variable(s, v, i, number, s.cir.function);
             }
             if (s.cir.one_out && s.cir.ret != M_NONE) { drop put_code(s, `  %answer = alloca &{raw pair_name(s.cir.ret, s.cir.ret2)}` + "\n"); }
             if (s.traces_here) { drop put_code(s, raw enters_once(s, f.i)); }

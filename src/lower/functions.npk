@@ -74,7 +74,8 @@ func:receive = NIL(Session->:s, DeclId:d, Left->:left, bool:old_style) never fai
         (Way.Nothing) { },
         (Way.Plain) {
             int64:v = raw new_param(s, h.t1);
-            s.cir.params[s.cir.params.count - 1i64].ext = h.ext;
+            // A call widens a narrow argument (`h.ext`), but not every caller does, such as one in assembly, so that it isn't said here: what LLVM is told of a
+            // parameter it relies on.
             s.cir.params[s.cir.params.count - 1i64].given = h.given;
             if (h.t1 != raw machine(s, arrives)) { v = raw same_bits(s, v, raw machine(s, arrives)); }
             drop store_m(s, at, raw converted_m(s, v, arrives, ty), align, false);

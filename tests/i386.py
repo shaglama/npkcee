@@ -15,7 +15,7 @@ import low, programs
 TORTURE = ROOT + "/build/suites/gcc-tests/gcc/testsuite/gcc.c-torture/execute"
 # The others of tests/run count on 64 bits, on an __int128, or on a library that isn't there for 32 bits everywhere.
 FROM_RUN = """blocks c23_more c23_storage c2y c89 c90_comments c99_inline complex composite embed fortified gcc_only gnu89_inline implicit_alloca in_front inferred
-    initializers inline_beside letters linker_names narrow_shifts nested_functions overrides own_intrinsics param_scope pointers pragma_pack preprocessor
+    initializers inline_beside letters linker_names narrow_arguments narrow_shifts nested_functions overrides own_intrinsics param_scope pointers pragma_pack preprocessor
     pure_structs raw_strings records round_four scopes small_things stack statement_values tgmath too_large unlikely variable_types varying_structs
     weakref wide_cases""".split()
 

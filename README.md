@@ -52,11 +52,11 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | 49 of Ubuntu's packages, among them PostgreSQL, OpenSSL, PHP, Perl, Ruby, bash, coreutils, util-linux, rsync, tar and GMP | build at `-O2`, and 39 pass their own tests, but for [a few](tests/packages_known.txt) that fail with GCC on the same machine too, or for a reason that isn't the compiler. The others were only built: curl, FreeType, HAProxy, less, musl, nginx, OCaml, strace and vim, and bash, whose tests don't say what fails |
 | 80 more, from their own sources: glib, binutils, LibreSSL, wolfSSL, GMP, MPFR, GSL, FFTW, dav1d, flac, Opus, libxml2, libarchive, libuv, jemalloc, mimalloc, MicroPython, mruby, NASM, tcpdump, wget and others, and newer versions of the 49 | build at `-O2`, and the 60 of them whose tests were run pass those, but for what fails with GCC as well |
 | Emacs, Erlang/OTP, FFmpeg, Mesa, SDL 3, OpenSSH, Tor, tmux, Unbound, AWS-LC, s2n, liboqs, libaom, libvpx, x264, SVT-AV1, OpenJPEG, ImageMagick, raylib, systemd, libgit2, nghttp2, zlib-ng, pixman, ACPICA, OpenBLAS, PARI/GP, FLINT, igraph, SUNDIALS, Gambit Scheme, LuaJIT, Duktape, BLAKE3, SIMDe, yyjson, cglm, HDF5, SWI-Prolog, Chez Scheme, CLAPACK, GLPK, libffi, Capstone | build at `-O2`, and pass their own tests but for those that fail with GCC on the same machine too |
-| Languages whose compilers write C: [Nim](https://nim-lang.org) 2.2, [V](https://vlang.io) 0.5, [Chicken Scheme](https://call-cc.org) 5.4, [ECL](https://ecl.common-lisp.dev) 24.5, GnuCOBOL 3.2 | Nim's and V's compilers build themselves, and Nim's is the same program each time. Chicken passes its tests, ECL its 18,974 and GnuCOBOL its 1,226 |
+| Languages whose compilers write C: [Nim](https://nim-lang.org) 2.2, [V](https://vlang.io) 0.5, [Chicken Scheme](https://call-cc.org) 5.4, [ECL](https://ecl.common-lisp.dev) 24.5, GnuCOBOL 3.2 | Nim's and V's compilers build themselves, and Nim's is the same program each time. Of the files of tests for V's library 578 of 583 pass; four need TinyCC, and one fails with GCC as well. Chicken passes its tests, ECL its 18,974 and GnuCOBOL its 1,226 |
 | Python's main branch of December 2026 | passes its 52,490 tests, with the interpreter that goes from instruction to instruction by `musttail` |
 | Firmware and what starts a computer: SeaBIOS, EDK2's OVMF, U-Boot, GRUB, iPXE, Xen | SeaBIOS and OVMF start Linux in QEMU, Xen starts with Linux on it, iPXE passes its 12,846 tests, and U-Boot the same of its own as with GCC |
 | [glibc](https://sourceware.org/glibc/) 2.43 | builds, all of it, programs run with that library, and of its 6,850 tests 11 more fail than with GCC: they count on calls that LLVM leaves out, since nobody uses what they do |
-| [Wine](https://www.winehq.org) 12.0 | builds, 588 libraries, and runs programs for Windows |
+| [Wine](https://www.winehq.org) 12.0 | builds, 588 libraries, and runs programs for Windows. Of its own tests 332 programs for 44 of the libraries were run, without a screen: 16.5 million checks, with the results that the Wine has that GCC builds, but for tests that go on with a variable nobody gave a value. Its `gdiplus` needs `-ftrapping-math` for that |
 | Valgrind | builds, and finds mistakes in programs |
 | With `-m32`: QOI, xxHash, LZ4, Lua, chibicc, SQLite, zlib, zstd, Brotli, Jansson, Expat, PCRE2, libpng, cJSON, LibTomMath, QuickJS, Tcl, Mbed TLS, Python, git and Redis | pass the same tests as 32-bit programs |
 | [DOOM](https://github.com/ozkl/doomgeneric), with [Freedoom](https://freedoom.github.io)'s data | five games of 3,000 pictures each, and [every picture](tests/doom.py) is the same as when Clang builds it |
@@ -152,6 +152,7 @@ Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed
 - Anything but Linux on x86 processors.
 - What GPUs and other devices could do for OpenMP and OpenACC: it's done by the processor.
 - Clang's `ext_vector_type` and `matrix_type`.
+- Counting on traps of floating point without being asked: `-ftrapping-math` does that, as with Clang. GCC has it on.
 - A few options of GCC, such as `-fgnu-tm` and `-fstrub=`. One that would change what a program does is refused, and not left out without a word.
 
 It says so when a program needs one of these: it doesn't guess.

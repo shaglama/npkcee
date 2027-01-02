@@ -6,7 +6,8 @@
 Makes COUNT random functions (10,000 if not said), 50 to a program: with records of
 every shape, bit-fields, packed and aligned ones, long doubles and __int128s, some of
 them variadic. Half of those are called through an inline function that passes its `...`
-on, except by Clang, which can't do that. Each program is in two halves, one with the
+on, except by Clang, which can't do that; and with GCC half of those with narrow arguments
+are called with something above these in their registers. Each program is in two halves, one with the
 functions and one that calls them, and every value that crosses is printed on both sides.
 It's built four ways, with npkcee and the other compiler on either side, and all four
 have to print the same. The sizes and offsets that each half sees are printed too. With --ms
@@ -349,6 +350,12 @@ class Maker:
                 caller.append("#ifdef __clang__\n#define by_f%d f%d\n#else\nstatic inline __attribute__((always_inline)) %s { %sf%d(%s, __builtin_va_arg_pack()); }\n#endif"
                               % (f, f, sig.replace("f%d(" % f, "by_f%d(" % f, 1), "return " if ret else "", f, named))
                 call = "by_" + call
+            # A call from assembly needn't widen a narrow argument: Clang's functions count on that, GCC's don't.
+            narrow = [i for i, t in enumerate(params) if isinstance(t, str) and t in NARROW] if self.gcc and rest is None else []
+            if narrow and r.random() < 0.5:
+                types = ", ".join("unsigned" if i in narrow else self.name(t) for i, t in enumerate(params))
+                body.append("%s = (void *)f%d;" % (sig[:sig.index(" f%d(" % f)] + " (*volatile wide)(%s)" % types, f))
+                call = "wide(%s)" % ", ".join("0x%xu | (%s)a%d" % (r.randrange(1 << 32) >> NARROW[params[i]] << NARROW[params[i]], ["unsigned char", "unsigned short"][NARROW[params[i]] == 16], i) if i in narrow else "a%d" % i for i in range(len(params)))
             if ret:
                 body.append('%s x = %s; printf("f%d returns"); show_%s(&x); puts("");' % (self.name(ret), call, f, self.tag(ret)))
             else:
@@ -358,6 +365,10 @@ class Maker:
         a = head + "void callee_layout(void) { layout(); }\n" + "\n".join(callee) + "\n"
         b = head + "void callee_layout(void);\n" + "\n".join(caller) + "\nint main(void) { layout(); callee_layout(); %s return 0; }\n" % " ".join("c%d();" % f for f in range(PER_FILE))
         return a, b
+
+
+# The widths of what's widened when it's passed.
+NARROW = {"char": 8, "signed char": 8, "unsigned char": 8, "short": 16, "unsigned short": 16}
 
 
 def check(seed, other, keep, avx, ms):
