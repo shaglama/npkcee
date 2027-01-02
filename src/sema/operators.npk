@@ -254,7 +254,7 @@ pub func:plus = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     if (!(raw is_number(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "+", a, loc); }
     if (s.exprs[a.i].op == EOp.Flt) { pass raw loosened(s, a, true); }          // `(int)+1.0` isn't the cast of a constant
     ExprId:e = raw promoted(s, a);
-    if (s.exprs[e.i].op == EOp.Int && s.exprs[e.i].n > 0i64) {                  // `+RED` is a number, and no longer one of an enum
+    if (s.exprs[e.i].op == EOp.Int && s.exprs[e.i].n != 0i64) {                 // `+RED` is a number, and no longer one of an enum, and `+sizeof x` is no sizeof
         Expr:number = s.exprs[e.i];
         number.n = 0i64;
         pass raw add_expr(s, number);

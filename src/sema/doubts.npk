@@ -106,7 +106,7 @@ func:is_small = bool(Session->:s, ExprId:e) never fails { pass raw is_unsigned(s
 // Is this a call of one of these functions, which have a space on each side? They're the library's.
 func:calls = bool(Session->:s, ExprId:e, string:names) never fails {
     Expr:x = s.exprs[e.i];
-    if (x.op != EOp.Call || s.exprs[x.a.i].op != EOp.AddrOf || s.exprs[s.exprs[x.a.i].a.i].op != EOp.Fun) { pass false; }
+    if (s.opt.no_builtin || x.op != EOp.Call || s.exprs[x.a.i].op != EOp.AddrOf || s.exprs[s.exprs[x.a.i].a.i].op != EOp.Fun) { pass false; }
     string:name = " " + raw name_of(s, s.decls[s.exprs[s.exprs[x.a.i].a.i].n].name) + " ";
     for (int64:i in 0i64..names.len - name.len) { if (raw name.eq(string_slice(names, i, i + name.len) ?| "")) { pass true; } }
     pass false;
@@ -166,20 +166,23 @@ func:goes_first = NIL(Session->:s, EOp:inner, EOp:outer, Loc:loc) never fails {
     pass raw warn_as(s, loc, BRACKETS, TYP + 210i64, `"&{raw op_text(inner)}" goes before "&{raw op_text(outer)}" here, and brackets would show that it's meant`);
 };
 
-// C says which operator goes first. Of some that isn't what people think.
-func:in_brackets = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
+// C says which operator goes first. Of some that isn't what people think. It's said where that one is: there the brackets go.
+func:in_brackets = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:here) never fails {
     EOp:p = raw bare_op(s, a);
     EOp:q = raw bare_op(s, b);
-    if (p == EOp.Bad && q == EOp.Bad || !(raw is_asked(s, loc, BRACKETS))) { pass NIL; }
+    if (p == EOp.Bad && q == EOp.Bad || !(raw is_asked(s, here, BRACKETS))) { pass NIL; }
+    Loc:at_left = is (s.exprs[a.i].loc.v != 0i64) : s.exprs[a.i].loc : here;
+    Loc:at_right = is (s.exprs[b.i].loc.v != 0i64) : s.exprs[b.i].loc : here;
+    Loc:loc = at_left;
     EOp:inner = EOp.Bad;
     pick (op) {
-        (EOp.Shl, EOp.Shr) { inner = is (raw is_sum(p)) : p : (is (raw is_sum(q)) : q : EOp.Bad); },
-        (EOp.LogOr) { if (p == EOp.LogAnd || q == EOp.LogAnd) { inner = EOp.LogAnd; } },
+        (EOp.Shl, EOp.Shr) { inner = is (raw is_sum(p)) : p : (is (raw is_sum(q)) : q : EOp.Bad); if (inner != p) { loc = at_right; } },
+        (EOp.LogOr) { if (p == EOp.LogAnd || q == EOp.LogAnd) { inner = EOp.LogAnd; if (inner != p) { loc = at_right; } } },
         (EOp.BitOr, EOp.BitXor, EOp.BitAnd) {
             EOp[2]:sides = [ q, p ];                // the left one counts
-            for (int64:i in 0i64...2i64) { if (raw is_compare(sides[i])) { inner = sides[i]; } }
+            for (int64:i in 0i64...2i64) { if (raw is_compare(sides[i])) { inner = sides[i]; loc = is (i == 0i64) : at_right : at_left; } }
             for (int64:i in 0i64...2i64) {
-                if (raw is_sum(sides[i]) || op != EOp.BitAnd && sides[i] == EOp.BitAnd || op == EOp.BitOr && sides[i] == EOp.BitXor) { inner = sides[i]; }
+                if (raw is_sum(sides[i]) || op != EOp.BitAnd && sides[i] == EOp.BitAnd || op == EOp.BitOr && sides[i] == EOp.BitXor) { inner = sides[i]; loc = is (i == 0i64) : at_right : at_left; }
             }
             if (inner == EOp.Bad && op != EOp.BitXor) {
                 if (p == EOp.LogNot && !(raw looks_true(s, b))) {
@@ -187,11 +190,11 @@ func:in_brackets = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never f
                 }
             }
         },
-        (EOp.Eq, EOp.Ne) { inner = is (raw is_compare(p)) : p : (is (raw is_compare(q)) : q : EOp.Bad); },
+        (EOp.Eq, EOp.Ne) { inner = is (raw is_compare(p)) : p : (is (raw is_compare(q)) : q : EOp.Bad); if (inner != p) { loc = at_right; } },
         (EOp.Lt, EOp.Le, EOp.Gt, EOp.Ge) {
             bool:left = raw is_compare(p) && p != EOp.Eq && p != EOp.Ne;
             bool:right = raw is_compare(q) && q != EOp.Eq && q != EOp.Ne;
-            if (left || right) { pass raw warn_as(s, loc, BRACKETS, TYP + 211i64, `"a &{raw op_text(is (left) : p : op)} b &{raw op_text(is (left) : op : q)} c" doesn't say that b is between the others: it compares c with 0 or 1`); }
+            if (left || right) { pass raw warn_as(s, is (left) : at_left : at_right, BRACKETS, TYP + 211i64, `"a &{raw op_text(is (left) : p : op)} b &{raw op_text(is (left) : op : q)} c" doesn't say that b is between the others: it compares c with 0 or 1`); }
         },
         (*) { }
     }
@@ -255,6 +258,9 @@ func:with_number = NIL(Session->:s, EOp:op, ExprId:e, ExprId:known, Loc:loc) nev
     }
     ExprId:narrow = raw before_widening(s, e);
     QT:ty = raw type_of(s, narrow);
+    // `(long)(x & 255) < 0`: the bits that are left say more than the type, and GCC has nothing to say of them.
+    bool:masked = s.exprs[narrow.i].op == EOp.BitAnd && (raw is_int(s, s.exprs[narrow.i].a) || raw is_int(s, s.exprs[narrow.i].b));
+    if ((masked || s.exprs[narrow.i].op == EOp.Cond) && raw bits_of(s, ty) < raw bits_of(s, both)) { pass NIL; }
     if (raw kind_of(s, ty) == TKind.Enum && v == 0i128 || raw number_kind(s, ty) == TKind.Bool) { pass NIL; }                   // whether it has a sign is up to the compiler
     int128:low = raw lowest_of(s, ty);
     int128:high = raw highest_of(s, ty);
@@ -277,6 +283,23 @@ func:with_number = NIL(Session->:s, EOp:op, ExprId:e, ExprId:known, Loc:loc) nev
     pass raw warn_as(s, loc, LIMITS, TYP + 215i64, `this is &{raw always(t == Truth.Yes)}: nothing in "&{raw type_text(s, ty)}" makes a difference to it`);
 };
 
+// The number that `e` is before the program starts, by what a const variable was given and how long a string is. Nobody takes a liberty by asking.
+func:known_early = ExprId(Session->:s, ExprId:e) never fails {
+    int64:liberties = s.liberties;
+    ExprId:k = raw settled(s, e, true);
+    s.liberties = liberties;
+    if (!(raw calls(s, k, " strlen ")) || s.exprs[k.i].count != 1i64) { pass k; }
+    // strlen of a function's own `const char s[] = "abc"`
+    Expr:p = s.exprs[s.elist[s.exprs[k.i].n].i];
+    while (p.op == EOp.Cast) unbounded { p = s.exprs[p.a.i]; }              // the tree ends
+    int64:text = is ((p.op == EOp.AddrOf || p.op == EOp.Load) && s.exprs[p.a.i].op == EOp.Var) : s.decls[s.exprs[p.a.i].n].text : 0i64;
+    if (text == 0i64) { pass k; }
+    StrLit:lit = s.strs[text - 1i64];
+    int64:len = 0i64;
+    while (len < lit.len && s.bytes[lit.at + len] != 0u8) decreases lit.len - len { len += 1i64; }
+    pass raw int_of(s, len, raw t_size(s), s.exprs[k.i].loc);
+};
+
 func:signs_differ = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
     QT:p = raw type_of(s, a);
     QT:q = raw type_of(s, b);
@@ -287,6 +310,12 @@ func:signs_differ = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never 
     // Whether two are the same shows all the same, where the other one is a number that fits.
     if ((op == EOp.Eq || op == EOp.Ne) && raw is_int(s, other) && (s.exprs[other.i].v =>! int128) <= raw highest_of(s, raw promoted_type(s, signed))) { pass NIL; }
     if (!(raw is_asked(s, loc, SIGNS))) { pass NIL; }
+    // So it is with a const variable's, but without -O GCC only knows how long a string is.
+    ExprId:k = raw known_early(s, other);
+    bool:fits = raw is_int(s, k) && (s.exprs[k.i].v =>! int128) >= 0i128 && (s.exprs[k.i].v =>! int128) <= raw highest_of(s, raw promoted_type(s, signed));
+    if ((op == EOp.Eq || op == EOp.Ne) && fits && (s.opt.optimize || raw calls(s, other, " strlen "))) { pass NIL; }
+    k = raw known_early(s, signed);
+    if (s.opt.optimize && raw is_int(s, k) && (s.exprs[k.i].v =>! int128) >= 0i128) { pass NIL; }
     pass raw warn_as(s, loc, SIGNS, TYP + 216i64, `this compares a "&{raw type_text(s, p)}" with a "&{raw type_text(s, q)}", and what's below 0 counts as a large number there`);
 };
 
@@ -579,8 +608,8 @@ func:doubt_number_as_truth = NIL(Session->:s, ExprId:given) never fails {
         (EOp.Cond) {
             uint128:b = is (raw is_int(s, e.b)) : s.exprs[e.b.i].v : 0u128;
             uint128:c = is (raw is_int(s, e.c)) : s.exprs[e.c.i].v : 0u128;
-            // A macro may be for more than this one use, as with GCC. But with two that aren't 0 there's nothing to ask.
-            bool:one = (b > 1u128 || c > 1u128) && (!(raw is_expansion(e.loc)) || b != 0u128 && c != 0u128);
+            // A macro that has the `?` is for other uses too, as with GCC.
+            bool:one = (b > 1u128 || c > 1u128) && !(raw is_expansion(e.loc));
             if (one && raw is_asked(s, e.loc, NUMBERS)) { drop warn_as(s, e.loc, NUMBERS, TYP + 222i64, "only whether this is 0 counts here, and not which number it is"); }
         },
         (EOp.BitNot) {
@@ -627,6 +656,9 @@ pub func:use_of = Use(Session->:s, ExprId:e) never fails {
         (EOp.Comma) {
             // The left side has had its turn.
             Use:u = raw use_of(s, x.b);
+            // `((s)->top -= sizeof(t), (t *)(s)->top)` in a macro is for those who want the value.
+            Expr:last = s.exprs[x.b.i];
+            if (last.op == EOp.Cast && raw is_expansion(x.loc) && !(raw same(raw unqual(last.ty), raw unqual(raw type_of(s, last.a)))) && raw does_something(s, x.a)) { pass Use.Fine; }
             pass is (u == Use.Idle) : is (raw does_something(s, x.a)) : Use.Lost : u : Use.Fine;
         },
         (EOp.Cond) { pass is (raw does_something(s, e) && (raw use_of(s, x.b) != Use.Idle || raw use_of(s, x.c) != Use.Idle)) : Use.Fine : Use.Idle; },
@@ -687,11 +719,27 @@ pub func:told_by = DeclId(Session->:s, ExprId:e) never fails {
 
 // The same for what's only known by an expression `x` itself: does the program say of the pointer that there's no way back?
 pub func:never_back = bool(Session->:s, Expr:x) never fails {
-    Expr:p = s.exprs[x.a.i];
-    if (p.op != EOp.Load) { pass false; }
-    Expr:from = s.exprs[p.a.i];
-    if (from.op == EOp.Var) { pass s.decls[from.n].noreturn; }
-    pass from.op == EOp.Member && s.decls[s.members[from.n].said.i].noreturn;
+    ExprId:p = x.a;
+    while (true) unbounded {                    // the tree ends
+        Expr:from = s.exprs[p.i];
+        pick (from.op) {
+            (EOp.Load, EOp.Deref, EOp.PtrAdd, EOp.AddrOf) { p = from.a; },                  // one of an array's, or what a pointer points at
+            (EOp.Cast) {
+                if (from.count == 0i64) { pass from.n == 1i64; }
+                p = from.a;
+            },
+            (EOp.Var) { pass s.decls[from.n].noreturn; },
+            (EOp.Member) { pass s.decls[s.members[from.n].said.i].noreturn; },
+            (EOp.Cond) {
+                Expr:other = x;
+                other.a = from.c;
+                if (!(raw never_back(s, other))) { pass false; }
+                p = from.b;
+            },
+            (*) { pass false; }
+        }
+    }
+    pass false;
 };
 
 // What some functions return isn't to be left lying, such as whether they worked.
@@ -805,16 +853,17 @@ func:aligned_enough = bool(Session->:s, ExprId:e, int64:align) never fails {
 
 fixed string:CALLED = " cast-function-type extra ";
 
-// A function that's called as another type gets what it doesn't expect. `void (*)(void)` is what stands for any of them.
+// A function that's called as another type gets what it doesn't expect. `void (*)(void)` is what stands for any of them, and of `int (*)()` only what it returns is known.
 func:doubt_functions = NIL(Session->:s, QT:p, QT:q, Loc:loc) never fails {
     TypeDesc:a = raw desc(s, p);
     TypeDesc:b = raw desc(s, q);
-    bool:for_all = raw is_void(s, a.elem) && a.count == 0i64 && a.proto != Proto.Variadic || raw is_void(s, b.elem) && b.count == 0i64 && b.proto != Proto.Variadic;
-    if (for_all || a.proto == Proto.Open || b.proto == Proto.Open || !(raw is_asked(s, loc, CALLED))) { pass NIL; }
-    bool:fine = raw is_void(s, b.elem) || raw passed_alike(s, a.elem, b.elem);
-    int64:many = is (a.count < b.count) : a.count : b.count;
+    bool:open = a.proto == Proto.Open || b.proto == Proto.Open;
+    bool:for_all = raw is_void(s, a.elem) && a.count == 0i64 && a.proto == Proto.Fixed || raw is_void(s, b.elem) && b.count == 0i64 && b.proto == Proto.Fixed;
+    if (for_all || !(raw is_asked(s, loc, CALLED))) { pass NIL; }
+    bool:fine = raw passed_alike(s, a.elem, b.elem);
+    int64:many = is (open) : 0i64 : (is (a.count < b.count) : a.count : b.count);
     for (int64:i in 0i64...many) { fine = fine && raw passed_alike(s, s.params[a.first + i], s.params[b.first + i]); }
-    fine = fine && (a.count == b.count && a.proto == b.proto || a.proto == Proto.Variadic && a.count <= b.count || b.proto == Proto.Variadic && b.count <= a.count);
+    fine = fine && (open || a.count == b.count && a.proto == b.proto || a.proto == Proto.Variadic && a.count <= b.count || b.proto == Proto.Variadic && b.count <= a.count);
     if (!fine) { drop warn_as(s, loc, CALLED, TYP + 297i64, `this makes a "&{raw type_text(s, raw pointer_to(s, q))}" of a function that's a "&{raw type_text(s, p)}"`); }
     pass NIL;
 };

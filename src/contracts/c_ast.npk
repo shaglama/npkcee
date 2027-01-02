@@ -33,7 +33,8 @@ pub enum:EOp = {
     // values
     AddrOf;             // of `a`. An array or a function that became a pointer is one of these
     Load;               // what's in `a`
-    Cast;               // `a`, as another type. `count` is 1 when it's what x[i] is worth, itself an array, and 2 when that was written as &x[i][0]
+    Cast;               // `a`, as another type. `count` is 1 when it's what x[i] is worth, itself an array, and 2 when that was written as &x[i][0].
+                        // `n` is 1 when the type's name says of the functions that the pointer points at that they never return
     Neg; BitNot; LogNot;
     Mul; Div;           // of complex numbers, `n` is the DeclId of the library's function for the hard cases
     Rem; Add; Sub; Shl; Shr; BitAnd; BitXor; BitOr;
@@ -450,6 +451,7 @@ pub struct:Decl = {
     bool:needed;        // something that's written refers to it
     bool:known;         // a constexpr: `v` is its value, or its bits
     bool:given;         // const, with a value that's known: `v` is that
+    int64:text;         // const, and it's this string, or points at it: its place in the session's list, and one more
     bool:is_constexpr;
     int64:ctor;         // a constructor's priority, or 0
     int64:dtor;
@@ -476,7 +478,7 @@ pub fixed Decl:BLANK_DECL = Decl{
     kind: DKind.None, name: NO_SYM, ty: NO_QT, whole: NO_QT, loc: NO_LOC, depth: 0i64, linkage: Linkage.None, lasting: false, ends: 0i64, defined: false,
     named: 0i64, returns_by: 0i64, jumps_by: 0i64, called_early: false, tentative: false, clones: NO_SYM, version: 0i64, version_of: 0i64, tls: false, param: false, compared: false, changed: false, is_register: false, in_rsp: false, in_reg: false, is_inline: false, is_extern: false, only_inline: false, gnu_inline: false, unavailable: false, deprecated: false, advice: NO_SYM, must_use: false, format: 0i64, format_arg: 0i64, nonnull: 0i64, no_string: false, was_array: false, ahead: false, sentinel: 0i64, inline_alone: false, by_gnu: false, acc: 0i64, copy_only: false, scope: 0i64, written: 0i64, owner: 0i64, home: 0i64, opens: NO_LOC, framed: 0i64, frame: 0i64, chained: 0i64, chosen: false, naked: false, symver: NO_SYM, not_called: NO_SYM, disliked: false, unprotected: false, guarded: false, unwatched: false, nothrow: false, cpu: 0i64, padded: 0i64, padded_before: 0i64, uncounted: false, unchecked: 0i64, says_signed: false, gives_place: false, gives_aligned: 0i64, hints: 0i64, tls_model: 0i64, evened: false, left_alone: false, clears: NO_SYM, weakref: false, strongly: false, beside: 0i64, same: 0i64, implied: false, old_style: false, verbatim: false,
     noreturn: false, inline_always: false, inline_never: false, used: false, seen: false, read: false, unused: false, weak: false, returns_twice: false, nocommon: false, common: false, transparent: false,
-    needed: false, known: false, given: false, is_constexpr: false, ctor: 0i64, dtor: 0i64, visibility: Visibility.Unsaid, align: 0i64, v: 0u128, link_name: NO_SYM, section: NO_SYM,
+    needed: false, known: false, given: false, text: 0i64, is_constexpr: false, ctor: 0i64, dtor: 0i64, visibility: Visibility.Unsaid, align: 0i64, v: 0u128, link_name: NO_SYM, section: NO_SYM,
     alias: NO_SYM, alias_loc: NO_LOC, cleanup: NO_DECL, slot: 0i64, slot_of: 0i64, room: 0i64, attrs: 0i64, attrs_too: 0i64, asks: 0i64, asks_for_all: false, asks_by: 0i64, alone: 0i64, promises: -1i64, deferred: false, placed_by: 0i64, threadprivate: false, region: 0i64, frees: false, room_by: 0i64, room_times: 0i64, measured: false, counts: false, in_all: 0i64, rooms: 0i64, counted: 0i64, asked: false, tree: 0i64, copy_of: 0i64, init: 0i64, image: 0i64, body: 0i64
 };
 

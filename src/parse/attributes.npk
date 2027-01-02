@@ -755,7 +755,7 @@ pub func:old_attributes = NIL(Session->:s, Attrs->:a) {
 fixed string:OF_TYPES = " unused may_alias aligned warn_if_not_aligned deprecated unavailable vector_size mode warn_unused copy ";
 fixed string:OF_FUNCTIONS = " warn_unused_result returns_nonnull ms_abi sysv_abi preserve_none preserve_most preserve_all interrupt no_caller_saved_registers unsequenced reproducible nocf_check force_align_arg_pointer indirect_return format format_arg nonnull sentinel assume_aligned alloc_size alloc_align access null_terminated_string_arg fd_arg fd_arg_read fd_arg_write transaction_safe stdcall fastcall thiscall cdecl regparm sseregparm ";
 
-func:is_in = bool(string:list, string:name) never fails {
+pub func:is_in = bool(string:list, string:name) never fails {
     int64:from = 1i64;
     for (int64:i in 1i64...list.len) {
         if (list.ptr[i] != 32u8) { continue; }

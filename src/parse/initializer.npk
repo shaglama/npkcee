@@ -509,8 +509,9 @@ func:tell_missing = NIL(Session->:s, List<Step>->:steps, bool:named, bool:zeros)
         while (next < p.count && (!(raw is_complete(s, s.members[r.first + next].ty)) || (raw size_of(s, s.members[r.first + next].ty)) == 0i64)) decreases p.count - next { next += 1i64; }
         if (next >= p.count) { continue; }
         Member:m = s.members[r.first + next];
-        if (r.is_union || m.name.i == 0i64) { continue; }
-        drop warn_as(s, s.tok.loc, NOT_ALL, TYP + 271i64, `there's no value here for "&{raw name_of(s, m.name)}" in "&{raw type_text(s, raw unqual(p.ty))}"`);
+        if (r.is_union || m.name.i == 0i64 && !(raw is_record(s, m.ty))) { continue; }
+        string:what = is (m.name.i == 0i64) : "a part without a name" + "" : `"&{raw name_of(s, m.name)}"`;
+        drop warn_as(s, s.tok.loc, NOT_ALL, TYP + 271i64, `there's no value here for &{what} in "&{raw type_text(s, raw unqual(p.ty))}"`);
     }
     pass NIL;
 };

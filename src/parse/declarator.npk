@@ -206,7 +206,7 @@ func:parameter = DeclId(Session->:s) {
     v.defined = true;
     v.is_register = p.storage == Storage.Register;
     v.unused = a.d.unused || p.at.d.unused;
-    v.noreturn = a.d.noreturn || p.at.d.noreturn || raw same_way(@p, d.ty);
+    v.noreturn = (a.d.noreturn || p.at.d.noreturn) && raw can_end(s, d.ty) || raw same_way(s, @p, d.ty);
     v.was_array = raw is_array(s, d.ty);
     if (v.was_array && raw is_complete(s, d.ty) && !(raw is_variable(s, d.ty))) { v.asks = raw size_of(s, d.ty); v.asks_for_all = full; }
     if (v.was_array && (raw desc(s, d.ty)).len == VLA_LEN && by.i != 0i64) {
