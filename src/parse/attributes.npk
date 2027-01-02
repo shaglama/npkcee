@@ -92,11 +92,14 @@ func:order_of = int64(Sort:sort) never fails {
 
 // What `a` has more than `attrs` and `attrs_too` stands where it's about the function that something points at. Only what's wrong there is still to be told of.
 pub func:only_misplaced = NIL(Attrs->:a, int64:attrs, int64:attrs_too) never fails {
+    // Mostly there's nothing more, and Linux has a thousand pointers to functions in its headers.
+    int64:more = a.d.attrs & ~attrs;
+    int64:more_too = a.d.attrs_too & ~attrs_too;
+    if (more == 0i64 && more_too == 0i64) { pass NIL; }
     for (int64:i in 0i64...ATTRIBUTES) {
         int64:bit = 1i64 << (is (i < 63i64) : i : i - 63i64);
-        if (!(raw is_in(OF_FUNCTIONS, CALLED[i]))) { continue; }
-        if (i < 63i64 && (attrs & bit) == 0i64) { a.d.attrs = a.d.attrs & ~bit; }
-        if (i >= 63i64 && (attrs_too & bit) == 0i64) { a.d.attrs_too = a.d.attrs_too & ~bit; }
+        if (((is (i < 63i64) : more : more_too) & bit) == 0i64 || !(raw is_in(OF_FUNCTIONS, CALLED[i]))) { continue; }
+        if (i < 63i64) { a.d.attrs = a.d.attrs & ~bit; } else { a.d.attrs_too = a.d.attrs_too & ~bit; }
     }
     pass NIL;
 };
@@ -150,9 +153,10 @@ pub func:check_conflicts = NIL(Session->:s, Attrs->:a, Decl->:v) never fails {
     if (a.d.attrs == 0i64 && a.d.attrs_too == 0i64) { pass NIL; }
     // What an earlier declaration has said counts too.
     DeclId:was = is (v.kind == DKind.Func || s.scope == 0i64) : s.syms[v.name.i].shared : NO_DECL;
+    if (s.opposed.count == 0i64) { for (int64:i in 0i64...OPPOSED) { drop list_push(@s.opposed, raw attribute_of(s, FIRST[i])); drop list_push(@s.opposed, raw attribute_of(s, SECOND[i])); } }
     for (int64:i in 0i64...OPPOSED) {
-        int64:one = raw attribute_of(s, FIRST[i]);
-        int64:other = raw attribute_of(s, SECOND[i]);
+        int64:one = s.opposed[2i64 * i];
+        int64:other = s.opposed[2i64 * i + 1i64];
         bool:has_one = raw has_it(a.d, one);
         bool:has_other = raw has_it(a.d, other);
         bool:had_one = raw has_it(s.decls[was.i], one);

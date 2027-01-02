@@ -101,6 +101,9 @@ func:is_added = bool(string:t) never fails {
     pass i > 0i64 && t.ptr[i - 1i64] == 43u8;
 };
 
+// $ % ( { | }
+func:may_mean = bool(uint8:c) never fails { pass c == 36u8 || c == 37u8 || c == 40u8 || c >= 123u8 && c <= 125u8; };
+
 func:template_text = string(Session->:s, AsmStmt:x, int64:before, List<int64>->:sizes, List<int64>->:shown, Loc:loc) never fails {
     string:t = "";
     int64:labels = x.outs + x.ins + raw twice(s, x);
@@ -115,7 +118,12 @@ func:template_text = string(Session->:s, AsmStmt:x, int64:before, List<int64>->:
             if (c == 123u8 && !x.basic) { t = t + "$("; }
             else if (c == 125u8 && !x.basic) { t = t + "$)"; }
             else if (c == 124u8 && !x.basic) { t = t + "$|"; }
-            else { t = t + raw one_byte(s, x.at + i - 1i64); }
+            else {
+                // All up to the next byte that could mean something
+                int64:from = i - 1i64;
+                while (i < x.len && !(raw may_mean(s.text[x.at + i]))) decreases x.len - i { i += 1i64; }
+                t = t + raw text_of(s, x.at + from, i - from);
+            }
             continue;
         }
         if (i >= x.len) { drop err(s, loc, SYN + 94i64, "there's a % at the end of this asm, and nothing after it"); break; }

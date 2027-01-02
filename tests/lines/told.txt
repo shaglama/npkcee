@@ -2227,3 +2227,9 @@ refused -fopenmp | void f(int *a, double d) {⏎#pragma omp task priority(d)⏎ 
 refused -fopenmp | void f(int *a, double d) {⏎#pragma omp taskloop grainsize(d)⏎ for (int i = 0; i < 9; i++) a[i] = i; }
 refused -fopenmp | void f(int *a, double d) {⏎#pragma omp teams num_teams(d)⏎ a[0] = 1; }
 silent  -fopenmp | enum e { TWO = 2 }; void f(int *a, enum e e, char c, int (*g)(void)) {⏎#pragma omp parallel num_threads(e)⏎ a[0] = 1;⏎#pragma omp parallel num_threads(g())⏎ a[0] = 1;⏎#pragma omp parallel for schedule(static, c)⏎ for (int i = 0; i < 9; i++) a[i] = i;⏎#pragma omp parallel for num_threads(a[3]) schedule(dynamic, a[2])⏎ for (int i = 0; i < 9; i++) a[i] = i; }
+silent  -fsyntax-only | void f(int x) { asm("# %0" :: "i"(x)); }
+refused -O0 | void f(int x) { asm("# %0" :: "i"(x)); }
+silent  -Wimplicit-fallthrough | void f(const char *p, char *r) { for (;;) switch (*++p) { case ',': goto out; case '\\': if (*++p != '\\') goto out; else goto append; append: default: if (r) r[0] = *p; break; case '"': return; } out: ; }
+silent  -Wimplicit-fallthrough | void g(int); void f(int n) { switch (n) { case 1: if (n) goto there; else if (n > 2) return; else goto here; here: there: default: g(5); } }
+warned  -Wimplicit-fallthrough | void g(int); void f(int n) { switch (n) { case 1: if (n) goto there; else if (n > 2) g(3); else goto here; here: there: default: g(5); } }
+warned  -Wimplicit-fallthrough | void g(int); void f(int n) { switch (n) { case 1: if (n > 2) goto here; here: default: g(5); } }

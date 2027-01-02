@@ -254,8 +254,8 @@ pub func:lower_function = NIL(Session->:s, DeclId:f, StmtId:body) never fails {
         drop end_with(s, raw step(IOp.Unreachable, M_NONE, 0i64, 0i64));
     }
     drop find_reached(s);
-    // `if (__builtin_constant_p(x)) asm("..." : : "i"(x));` is fine where that's a no.
-    for (int64:i in 0i64...s.misfits.count) { if (s.cir.blocks[s.misfits[i].block].reached) { drop err(s, s.misfits[i].loc, SYN + 93i64, s.misfits[i].text + ""); } }
+    // `if (__builtin_constant_p(x)) asm("..." : : "i"(x));` is fine where that's a no. And where no program is made, it may be one that's optimized.
+    for (int64:i in 0i64...s.misfits.count) { if (!s.opt.only_checked && s.cir.blocks[s.misfits[i].block].reached) { drop err(s, s.misfits[i].loc, SYN + 93i64, s.misfits[i].text + ""); } }
     if (!s.opt.quiet) {
         Trail:trail = raw new_trail(s);
         drop tell_overflows(s, @trail);

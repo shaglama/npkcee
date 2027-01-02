@@ -2,7 +2,7 @@
 
 ## About Nitpick
 
-npkcee is a test of the language it's written in: 52,000 lines in 157 files, and programs of a quarter of a million lines to read. The compiler is the pinned one in [WORKSPACE.md](WORKSPACE.md).
+npkcee is a test of the language it's written in: 57,000 lines in 166 files, and programs of a quarter of a million lines to read. The compiler is the pinned one in [WORKSPACE.md](WORKSPACE.md).
 
 **No wrong code has turned up.** Every wrong answer so far was npkcee's own mistake. When npkcee did go wrong inside, Nitpick's checks stopped it: 55,000 damaged C files ended in a message or a program, except for four, where the stack or the memory ran out, and there Nitpick's `failsafe` gave the exit code that says so.
 
@@ -17,6 +17,7 @@ npkcee is a test of the language it's written in: 52,000 lines in 157 files, and
 9. **`pass is (c) : NIL : raw f();` in a function that returns NIL** isn't refused, and `npkc` writes LLVM IR for it that LLVM refuses: `alloca void`. An `if` does the same work.
 10. **Two structs with one name in two modules, and a `List` of each.** Both can be there, as neither is `pub`. But `npkc` then writes two types called `List<Event>` into its LLVM IR, which LLVM refuses. Another name for one of them does.
 11. **Two imported functions with one name** are only a warning (`NITPICK-RESOLVE-008`): the one that comes first is taken. If that isn't the one that was meant, the message after it is about its arguments.
+12. **Giving a short string's memory back takes about 800 instructions**, by Valgrind's count for 5.3 million of them in one run of npkcee, more than it takes to get that memory. `npk_dalloc` looks for each address among the large blocks first, by halves (300 instructions), and then among the pieces for small ones (220), though nearly all are small. Asking in the other order, or remembering where the last one was, would save much of it. A program that makes a string of each character notices it: npkcee did in two places, and took twice the time for a file of Linux.
 
 What fitted well: `pick` over an enum that has to name every case, when a new kind of expression meant going through a list of errors rather than looking for the places; numbers that trap when they overflow, in a program that works out other programs' numbers; and the borrow checker, in code that grows lists while it reads them.
 

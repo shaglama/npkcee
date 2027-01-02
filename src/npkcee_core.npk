@@ -493,7 +493,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else if (raw a.eq("-C")) { keeps = true; }
         else if (raw a.eq("-funsigned-bitfields") || raw a.eq("-fno-signed-bitfields")) { s.opt.bits_unsigned = true; }
         else if (raw a.eq("-fsigned-bitfields") || raw a.eq("-fno-unsigned-bitfields")) { s.opt.bits_unsigned = false; }
-        else if (raw a.eq("-fsyntax-only")) { job.only_check = true; }
+        else if (raw a.eq("-fsyntax-only")) { job.only_check = true; s.opt.only_checked = true; }
         else if (raw a.eq("-w")) { s.opt.quiet = true; }
         else if (raw a.eq("-Werror")) { s.opt.strict = true; }
         else if (raw a.eq("-Wno-error")) { s.opt.strict = false; }

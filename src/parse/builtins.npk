@@ -540,7 +540,7 @@ pub func:doubt_library = NIL(Session->:s, Decl:v) never fails {
     if (s.opt.no_builtin || v.linkage == Linkage.Internal || v.link_name.i != 0i64 || s.scope > 0i64 && v.kind != DKind.Func || raw is_systems(s, v.loc)) { pass NIL; }
     string:name = raw name_of(s, v.name);
     string:kinds = "";
-    for (int64:i in 0i64...s.library.count) { if (raw name.eq(s.library[i].name)) { kinds = s.library[i].kinds + ""; break; } }
+    for (int64:i in 0i64...s.library.count) { if (s.library[i].name.len == name.len && raw name.eq(s.library[i].name)) { kinds = s.library[i].kinds + ""; break; } }
     if (kinds.len == 0i64) { kinds = raw kinds_as_well(s, name); }
     if (kinds.len == 0i64) { pass NIL; }
     if (!s.opt.gnu && raw is_gnus(name)) { pass NIL; }

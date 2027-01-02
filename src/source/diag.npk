@@ -34,12 +34,15 @@ func:line_text = string(Session->:s, Place:p) never fails {
     int64:at = s.files[p.file.i].at + p.line_start + skipped;
     int64:n = 0i64;
     while (n < 200i64 && s.text[at + n] != 10u8 && s.text[at + n] != 0u8) decreases 200i64 - n { n += 1i64; }
-    string:under = "";
+    List<uint8>:blanks = raw list_init::<uint8>(208i64);
     int64:i = 0i64;
     while (i < p.column - 1i64 - skipped && i < n) decreases n - i {
-        under = under + (is (s.text[at + i] == 9u8) : "\t" : " ");
+        drop list_push(@blanks, is (s.text[at + i] == 9u8) : 9u8 : 32u8);
         i += 1i64;
     }
+    uint8[]:view = blanks[0i64...blanks.count];
+    string:lent = string_from_bytes(view.ptr, view.len);
+    string:under = lent + "";
     pass `&{raw padded(p.line, 6i64)} | &{raw text_of(s, at, n)}` + "\n       | " + under + "^\n";
 };
 
