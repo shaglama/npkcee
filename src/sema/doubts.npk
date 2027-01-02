@@ -358,7 +358,7 @@ pub func:doubt_pair = NIL(Session->:s, EOp:op, ExprId:x, ExprId:y, ExprId:a, Exp
         drop warn_as(s, loc, SAME, TYP + 213i64, `both sides of this are the same, so it's &{raw always(raw comes_out(op, 0i64))}`);
     }
     ExprId:letter = is (raw is_pointer(s, p)) : y : (is (raw is_pointer(s, q)) : x : NO_EXPR);
-    if (equality && letter.i != 0i64 && letter.i == s.letter.i && raw is_int(s, letter) && s.exprs[letter.i].v == 0u128 && !(raw is_expansion(s.exprs[letter.i].loc))) {
+    if (equality && letter.i != 0i64 && letter.i == s.letter.i && raw is_int(s, letter) && s.exprs[letter.i].v == 0u128) {
         drop warn_as(s, loc, " pointer-compare ", TYP + 381i64, "this compares a pointer with '\\0', a character: what it points at may be meant");
     }
     else if (equality && (raw is_pointer(s, p) && raw is_null_letter(s, y) || raw is_pointer(s, q) && raw is_null_letter(s, x))) {
@@ -415,7 +415,9 @@ func:is_of_macro = bool(Session->:s, ExprId:e, bool:left) never fails {
 // The two sides of an && or an ||.
 func:doubt_logic = NIL(Session->:s, EOp:op, ExprId:a, ExprId:b, Loc:loc) never fails {
     if (raw is_constant(s, a) || !(raw is_asked(s, loc, LOGIC)) || raw is_of_macro(s, a, true) || raw is_of_macro(s, b, false)) { pass NIL; }
-    if (raw is_int(s, b) && s.exprs[b.i].v > 1u128 && !(raw is_truth(s, b))) { pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `what's right of this "&{raw op_text(op)}" is always true, so "&{is (op == EOp.LogAnd) : "&" : "|"}" may be meant`); }
+    // `a && b && 5` only Clang warns of, and not in a macro.
+    bool:by_macro = raw is_truth(s, a) && raw in_macro(s, loc) != 0i64;
+    if (raw is_int(s, b) && s.exprs[b.i].v > 1u128 && !(raw is_truth(s, b)) && !by_macro) { pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `what's right of this "&{raw op_text(op)}" is always true, so "&{is (op == EOp.LogAnd) : "&" : "|"}" may be meant`); }
     if (!(raw is_expansion(loc)) && raw same_expression(s, a, b)) { pass raw warn_as(s, loc, LOGIC, TYP + 322i64, `both sides of this "&{raw op_text(op)}" are the same`); }
     // a || !a, and a == 0 && !(a != 0), which is that turned round.
     bool:turned = (s.exprs[a.i].op == EOp.LogNot) != (s.exprs[b.i].op == EOp.LogNot);
@@ -526,14 +528,15 @@ func:sizes_divided = NIL(Session->:s, ExprId:x, ExprId:y, Loc:loc) never fails {
 
 // --- true or false ----------------------------------------------------------------------------------------------
 
-// `x` as it was written, and `a` its value, where only whether it's true counts.
-pub func:doubt_truth = NIL(Session->:s, ExprId:x, ExprId:a, Loc:loc) never fails {
+// `x` as it was written, and `a` its value, where only whether it's true counts. `loc` is what asks, or if it's the `whole` condition of an `if`, what's
+// before it.
+pub func:doubt_truth = NIL(Session->:s, ExprId:x, ExprId:a, bool:whole, Loc:loc) never fails {
     Expr:e = s.exprs[x.i];
     if (e.written == EOp.Assign && !e.paren && raw is_asked(s, e.loc, BRACKETS)) {
         drop warn_as(s, e.loc, BRACKETS, TYP + 221i64, `this is "=" and not "==". If that's meant, another pair of brackets shows it`);
     }
     // A macro that asks doesn't know what it's given. Only for a variable or a function GCC says it there too.
-    bool:by_macro = raw is_pointer(s, raw type_of(s, a)) && (raw is_systems(s, loc) || (raw in_macro(s, s.exprs[a.i].loc) != 0i64 || raw in_macro(s, loc) != 0i64) && (raw whose_address(s, a)).ptr[0i64] != 34u8);
+    bool:by_macro = raw is_pointer(s, raw type_of(s, a)) && (raw is_systems(s, loc) || (whole && raw in_macro(s, s.exprs[a.i].loc) != 0i64 || raw in_macro(s, loc) != 0i64) && (raw whose_address(s, a)).ptr[0i64] != 34u8);
     if (raw is_pointer(s, raw type_of(s, a)) && !by_macro && raw is_somewhere(s, a, true) && s.exprs[x.i].op != EOp.Str && raw is_asked(s, s.exprs[a.i].loc, PLACES)) {
         drop warn_as(s, s.exprs[a.i].loc, PLACES, TYP + 218i64, `&{raw whose_address(s, a)}, so this is always true`);
     }
@@ -574,7 +577,10 @@ func:doubt_number_as_truth = NIL(Session->:s, ExprId:given) never fails {
             if (!(raw is_unsigned(s, e.ty)) && raw is_asked(s, e.loc, NUMBERS)) { drop warn_as(s, e.loc, NUMBERS, TYP + 222i64, `only whether this is 0 counts here, so "<" may be meant and not "<<"`); }
         },
         (EOp.Cond) {
-            bool:one = raw is_int(s, e.b) && s.exprs[e.b.i].v > 1u128 || raw is_int(s, e.c) && s.exprs[e.c.i].v > 1u128;
+            uint128:b = is (raw is_int(s, e.b)) : s.exprs[e.b.i].v : 0u128;
+            uint128:c = is (raw is_int(s, e.c)) : s.exprs[e.c.i].v : 0u128;
+            // A macro may be for more than this one use, as with GCC. But with two that aren't 0 there's nothing to ask.
+            bool:one = (b > 1u128 || c > 1u128) && (!(raw is_expansion(e.loc)) || b != 0u128 && c != 0u128);
             if (one && raw is_asked(s, e.loc, NUMBERS)) { drop warn_as(s, e.loc, NUMBERS, TYP + 222i64, "only whether this is 0 counts here, and not which number it is"); }
         },
         (EOp.BitNot) {

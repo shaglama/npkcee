@@ -556,7 +556,7 @@ func:primary = ExprId(Session->:s) {
         (Tok.KwFalse) { drop advance(s); pass raw int_of(s, 0i64, T_BOOL, t.loc); },
         (Tok.KwNullptr) { drop tell_newer(s, 23i64, t.loc, SYN + 102i64, "nullptr"); drop advance(s); pass raw int_of(s, 0i64, T_NULLPTR, t.loc); },
         (Tok.KwFuncName) { drop advance(s); pass raw function_name(s, t); },
-        (Tok.KwGeneric) { drop advance(s); pass relay chosen(s, relay generic(s, t.loc), alone); },
+        (Tok.KwGeneric) { relay deeper(s); drop advance(s); ExprId:e = relay generic(s, t.loc); s.nest -= 1i64; pass relay chosen(s, e, alone); },
         (Tok.KwBuiltinHasAttribute) { drop advance(s); pass relay has_attribute(s, t.loc); },
         (Tok.KwBuiltinOffsetof) { drop advance(s); pass relay offset_of(s, t.loc); },
         (Tok.KwBuiltinChooseExpr) { drop advance(s); pass relay chosen(s, relay choose_expr(s), alone); },
@@ -786,8 +786,10 @@ func:postfix = ExprId(Session->:s, ExprId:first) {
         Token:t = s.tok;
         pick (t.kind) {
             (Tok.LBracket) {
+                relay deeper(s);
                 drop advance(s);
                 ExprId:i = relay expression(s);
+                s.nest -= 1i64;
                 relay expect(s, Tok.RBracket, `"]"`);
                 e = is (raw is_vector(s, raw type_of(s, e))) : raw element(s, e, i, t.loc) : raw indexed(s, e, i, t.loc);
                 if (raw is_function(s, raw type_of(s, e))) { drop err(s, t.loc, TYP + 114i64, `there are no elements behind a "&{raw type_text(s, raw pointer_to(s, raw type_of(s, e)))}"`); }
@@ -800,9 +802,11 @@ func:postfix = ExprId(Session->:s, ExprId:first) {
                     e = relay builtin_name(s, name);
                     continue suffixes;
                 }
+                relay deeper(s);
                 drop advance(s);
                 List<ExprId>:args = raw list_init::<ExprId>(8i64);
                 relay arguments(s, @args);
+                s.nest -= 1i64;
                 e = raw call_with(s, e, @args, t.loc);
             },
             (Tok.Dot, Tok.Arrow) {
@@ -1218,7 +1222,7 @@ pub func:case_constant = ExprId(Session->:s, QT:ty) {
     if (raw is_loose(s, e) || s.liberties != liberties) { drop tell_extension(s, s.exprs[e.i].loc, TYP + 360i64, "a case has to be what C calls a constant. This is only one because it can be worked out"); }
     if (!(raw is_integer(s, ty)) || !(raw is_big(s, e)) && raw bits_of(s, ty) <= 128i64) { pass e; }
     ExprId:c = raw cast_to(s, e, ty);
-    if (raw wide_order(raw wide_value(s, c), raw wide_value(s, e), false) != 0i64) { drop warn(s, s.exprs[e.i].loc, TYP + 130i64, `this doesn't fit in "&{raw type_text(s, ty)}", which the switch is about`); }
+    if (raw order_of(s, c, e, false) != 0i64) { drop warn(s, s.exprs[e.i].loc, TYP + 130i64, `this doesn't fit in "&{raw type_text(s, ty)}", which the switch is about`); }
     pass c;
 };
 

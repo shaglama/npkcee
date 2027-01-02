@@ -1,0 +1,18 @@
+// FINDINGS.md, about Nitpick, 13: each sum of strings in the second loop is one that nobody gives back, so this needs 1.6 GB and not 8 MB. With
+// `string:u = t + "y"; string:v = u + "z"; n += v.len;` it's 8 MB.
+mod:lost_sums;
+
+func:main = int32(cstring[]:argv) {
+    string:t = "";
+    for (int64:i in 0i64...100000i64) { t = t + "x"; }
+    int64:n = 0i64;
+    for (int64:i in 0i64...8000i64) { n += (t + "y" + "z").len; }
+    exit (is (n > 0i64) : 0i32 : 1i32);
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (OutOfBounds, DivByZero, DivOverflow, ShiftRange, Unreachable, HeapOom, HeapBadRequest, WildLeak, StackExhausted, MachineFault, IntOverflow, LimitViolated, DecreasesViolated) { exit 3i32; },
+        (*) { exit 3i32; }
+    }
+};

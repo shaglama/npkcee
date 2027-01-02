@@ -290,7 +290,7 @@ pub func:is_flexible = bool(Session->:s, QT:ty) never fails { pass raw is_record
 
 func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     List<Field>:fields = raw list_init::<Field>(16i64);
-    relay deeper(s);
+    relay deeper_by(s, 3i64);
     int64:around = s.members_here;
     s.member_turn += 1i64;
     s.members_here = s.member_turn;
@@ -304,7 +304,7 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
         s.lenient = lenient;
         if (line.is_error) { s.aside = aside; drop skip_statement(s, braces); }
     }
-    s.nest -= 1i64;
+    s.nest -= 3i64;
     s.members_here = around;
     int64:pack = s.pack;                // before the next token, which can be a #pragma's
     bool:swapped = s.swapped && !(raw is_later(s, s.records[r.i].loc));
@@ -1001,6 +1001,7 @@ pub func:nameless = NIL(Session->:s, Spec->:p) never fails {
 
 func:typeof_specifier = QT(Session->:s) {
     bool:without = raw at(s, Tok.KwTypeofUnqual);
+    relay deeper_by(s, 3i64);
     drop advance(s);
     relay expect(s, Tok.LParen, `"("`);
     QT:ty = NO_QT;
@@ -1018,6 +1019,7 @@ func:typeof_specifier = QT(Session->:s) {
         if (s.scope > 0i64 && raw is_modified(s, ty) && !(raw is_quiet(s, e))) { drop worked_out(s, raw value_of(s, e), s.exprs[e.i].loc); }
     }
     relay expect(s, Tok.RParen, `")"`);
+    s.nest -= 3i64;
     pass is (without) : raw stripped(s, ty) : ty;
 };
 

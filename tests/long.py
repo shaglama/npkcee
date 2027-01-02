@@ -14,6 +14,7 @@ def programs(n):
     out = {}
     few = min(n, 3900)                                  # what's a tree and not a list has a limit
     out["cases"] = 'int f(int x){switch(x){'+''.join(f'case {i}:\n' for i in range(n))+' return 1; default: return 0;}} int main(void){return f(%d)+f(-1)-1;}'%(n-1)
+    out["mixed"] = 'enum e{'+',\n'.join(f'E{i}' for i in range(n))+'}; int f(enum e x){switch(x){'+'\n'.join(f'case E{i}: return {i%99};' for i in random.Random(n).sample(range(n), n))+'} return 5;} int main(void){return f(7)-7;}'
     out["elseif"] = 'int f(int x){'+'else '.join(f'if(x=={i}) return {i%100};\n' for i in range(n))+' else return 5; return 9;} int main(void){return f(%d)-%d;}'%(n-1,(n-1)%100)
     out["sum"] = 'int f(int x){return '+'+'.join(f'(x^{i})\n' for i in range(few))+';} int main(void){return f(0)-%d;}'%(few*(few-1)//2)
     out["csum"] = 'int f(void){return '+'+'.join(f'{i}\n' for i in range(n))+';} int main(void){return f()-%d;}'%(n*(n-1)//2)
@@ -28,6 +29,7 @@ def programs(n):
     out["decls"] = '\n'.join(f'int v{i};' for i in range(n))+'\nint main(void){return v%d;}'%(n-1)
     out["members"] = 'struct S{'+'\n'.join(f'int v{i};' for i in range(n))+'} s;\nint main(void){return s.v%d;}'%(n-1)
     out["enum"] = 'enum E{'+',\n'.join(f'v{i}' for i in range(n))+'};\nint main(void){return v%d-%d;}'%(n-1,n-1)
+    out["oneline"] = 'enum E{'+','.join(f'v{i}' for i in range(n))+'}; int f(int x){switch(x){'+' '.join(f'case {i}:' for i in range(n))+' return 1; default: return 0;}} int main(void){return v%d-%d+f(-1);}'%(n-1,n-1)
     out["labels"] = 'int main(void){goto l0;'+'\n'.join(f'l{i}: ;' for i in range(n))+'\nreturn 0;}'
     out["args"] = 'int f(int n,...){return n;} int main(void){return f(0'+''.join(f',{i}\n' for i in range(n))+');}'
     out["macro"] = '#define A0 1\n'+'\n'.join(f'#define A{i+1} A{i}' for i in range(n))+f'\nint main(void){{return A{n}-1;}}'
@@ -45,6 +47,7 @@ def programs(n):
     out["prototypes"] = '\n'.join(f'struct t{i%99}; extern int f{i}(int,const char*,struct t{i%99}*);' for i in range(n))+'int main(void){return 0;}'
     out["funcs"] = '\n'.join(f'int f{i}(int x){{return x+{i};}}' for i in range(n))+'int main(void){return f3(1)-4;}'
     out["statics"] = '\n'.join(f'static int f{i}(int x){{return x+{i};}}' for i in range(n))+'int main(void){return f3(1)-4;}'
+    out["inner"] = '\n'.join(f'int f{i}(int x){{static int n={i%7}; int g(int y){{return x+y;}} return g(n);}}' for i in range(n))+'int main(void){return f3(1)-4;}'
     out["locals"] = 'int main(void){'+'\n'.join(f'int v{i}={i%5};' for i in range(n))+'return v5;}'
     out["macros"] = '\n'.join(f'#define M{i} {i}' for i in range(n))+'\nint a[]={'+',\n'.join(f'M{i}' for i in range(n))+'}; int main(void){return a[3]-M3;}'
     out["ifdefs"] = '\n'.join(f'#ifdef M{i}\nint x{i};\n#endif' for i in range(n))+'\nint main(void){return 0;}'

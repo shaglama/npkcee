@@ -9,6 +9,7 @@
 
 mod:coverage;
 
+use "../../.nitpick/lib/nio.npk".*;
 use "../contracts/c_ast.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/cir.npk".*;
@@ -457,28 +458,33 @@ pub func:notes_file = List<uint8>(Session->:s, List<int64>->:which, int64->:stam
 };
 
 // The tables for libgcov, for the functions in `which`.
-pub func:coverage_text = string(Session->:s, List<int64>->:which, int64:stamp) never fails {
-    string:t = "\n";
-    string:list = "";
+pub func:write_coverage = NIL(Session->:s, NioW->:out, List<int64>->:which, int64:stamp) {
+    relay nio_put(out, "\n");
     bool:judged = s.opt.conditions && raw kinds_of(s.opt.gcov) > 8i64;
     for (int64:i in 0i64...which.count) {
         Covered:c = s.covered[(<-which)[i]];
         string:name = raw counters_name(s, c.decl);
-        t = t + `&{name} = internal global [&{c.counters} x i64] zeroinitializer, align 8` + "\n";
+        relay nio_put(out, `&{name} = internal global [&{c.counters} x i64] zeroinitializer, align 8`);
+        relay nio_put(out, "\n");
         // Each kind of counters that the merging functions below are for has a place in here.
         string:judges = raw judges_name(s, c.decl);
-        if (c.judged > 0i64) { t = t + `&{judges} = internal global [&{c.judged} x i64] zeroinitializer, align 8` + "\n"; }
+        if (c.judged > 0i64) { relay nio_put(out, `&{judges} = internal global [&{c.judged} x i64] zeroinitializer, align 8` + "\n"); }
         string:more = is (!judged) : "" : ", { i32, ptr } { i32 " + `&{c.judged}, ptr &{is (c.judged > 0i64) : judges + "" : "null" + ""} }`;
-        t = t + `@.gcov.fun.&{i} = internal constant { ptr, i32, i32, i32, { i32, ptr }&{is (judged) : ", { i32, ptr }" : ""} } { ptr @.gcov.info, i32 &{c.ident}, i32 &{c.lines}, i32 &{c.shape}, { i32, ptr } { i32 &{c.counters}, ptr &{name} }&{more} }, align 8` + "\n";
-        list = list + (is (i > 0i64) : ", " : "") + `ptr @.gcov.fun.&{i}`;
+        relay nio_put(out, `@.gcov.fun.&{i} = internal constant { ptr, i32, i32, i32, { i32, ptr }&{is (judged) : ", { i32, ptr }" : ""} } { ptr @.gcov.info, i32 &{c.ident}, i32 &{c.lines}, i32 &{c.shape}, { i32, ptr } { i32 &{c.counters}, ptr &{name} }&{more} }, align 8`);
+        relay nio_put(out, "\n");
     }
     int64:kinds = raw kinds_of(s.opt.gcov);
     string:merge = "ptr @__gcov_merge_add";
     for (int64:i in 1i64...kinds) { merge = merge + (is (judged && i == 8i64) : ", ptr @__gcov_merge_ior" : ", ptr null"); }
-    t = t + `@.gcov.funs = internal constant [&{which.count} x ptr] [&{list}], align 8` + "\n";
-    t = t + `@.gcov.file = private unnamed_addr constant [&{s.opt.counts_to.len + 1i64} x i8] c"&{raw quoted(s.opt.counts_to)}\00", align 1` + "\n";
-    t = t + `@.gcov.info = internal global { i32, ptr, i32, i32, ptr, [&{kinds} x ptr], i32, ptr } { i32 &{raw version_word(s.opt.gcov)}, ptr null, i32 &{stamp}, i32 &{raw mix_text(stamp, s.opt.counts_to)}, ptr @.gcov.file, [&{kinds} x ptr] [&{merge}], i32 &{which.count}, ptr @.gcov.funs }, align 8` + "\n";
-    t = t + "\ndeclare void @__gcov_merge_add(ptr, i32)\ndeclare void @__gcov_merge_ior(ptr, i32)\ndeclare void @__gcov_init(ptr)\ndeclare void @__gcov_exit()\n";
-    t = t + "\ndefine internal void @.gcov.start() nounwind {\n  call void @__gcov_init(ptr @.gcov.info)\n  ret void\n}\n";
-    pass t + "\ndefine internal void @.gcov.stop() nounwind {\n  call void @__gcov_exit()\n  ret void\n}\n";
+    relay nio_put(out, `@.gcov.funs = internal constant [&{which.count} x ptr] [`);
+    for (int64:i in 0i64...which.count) { relay nio_put(out, `&{is (i > 0i64) : ", " : ""}ptr @.gcov.fun.&{i}`); }
+    relay nio_put(out, "], align 8\n");
+    relay nio_put(out, `@.gcov.file = private unnamed_addr constant [&{s.opt.counts_to.len + 1i64} x i8] c"&{raw quoted(s.opt.counts_to)}\00", align 1`);
+    relay nio_put(out, "\n");
+    relay nio_put(out, `@.gcov.info = internal global { i32, ptr, i32, i32, ptr, [&{kinds} x ptr], i32, ptr } { i32 &{raw version_word(s.opt.gcov)}, ptr null, i32 &{stamp}, i32 &{raw mix_text(stamp, s.opt.counts_to)}, ptr @.gcov.file, [&{kinds} x ptr] [&{merge}], i32 &{which.count}, ptr @.gcov.funs }, align 8`);
+    relay nio_put(out, "\n");
+    relay nio_put(out, "\ndeclare void @__gcov_merge_add(ptr, i32)\ndeclare void @__gcov_merge_ior(ptr, i32)\ndeclare void @__gcov_init(ptr)\ndeclare void @__gcov_exit()\n");
+    relay nio_put(out, "\ndefine internal void @.gcov.start() nounwind {\n  call void @__gcov_init(ptr @.gcov.info)\n  ret void\n}\n");
+    relay nio_put(out, "\ndefine internal void @.gcov.stop() nounwind {\n  call void @__gcov_exit()\n  ret void\n}\n");
+    pass NIL;
 };

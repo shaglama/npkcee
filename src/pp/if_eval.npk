@@ -30,7 +30,7 @@ struct:Num = { uint64:bits; bool:uns; };
 
 struct:Reading = { Token:t; int64:depth; };
 
-fixed int64:MAX_DEPTH = 200i64;
+fixed int64:MAX_DEPTH = 1000i64;
 
 func:of = Num(int64:v) pure never fails { pass Num{ bits: v =>! uint64, uns: false }; };
 func:truth = Num(bool:b) pure never fails { pass Num{ bits: is (b) : 1u64 : 0u64, uns: false }; };

@@ -26,6 +26,10 @@ pub enum:Said = { On; Off; Warning; Error; };
 #[derive(Copy)]
 pub struct:Wish = { Said:what; SymId:name; };
 
+// What `many` options say of a warning with these names: see said_by_options.
+#[derive(Copy)]
+pub struct:Verdict = { SymId:names; Said:usual; Said:says; int64:many; bool:strict; };
+
 // #pragma GCC diagnostic says so from a token on, by its number. After a pop it's again as the first `back` of these have it. With a
 // wish that's -1.
 #[derive(Copy)]
@@ -334,6 +338,7 @@ pub struct:Session = {
     List<string>:asserted;      // `machine(vax)` for `#assert machine(vax)`
     List<string>:idents;        // what each `#ident "..."` has
     bool:uses_heap;             // libgcc's functions for -ftrampoline-impl=heap are called
+    int64:windows_memory;       // with -mabi=ms, 1 when `memcpy` is called for what C writes as a copy, and 2 when `memset` is
     bool:runs_stack;            // instructions on the stack are run: see lower/nested.npk
     bool:unwinds;               // a function has something to undo when a call in it doesn't come back
     bool:inlines;               // a function has to become a part of others at -O0 too
@@ -458,6 +463,8 @@ pub struct:Session = {
     List<Loc>:omp_locs;         // and all of them
     bool:parsing;               // no token is being read, so what's wrong is with one that it has had
     List<Loc>:had;              // and where those were since the first of `changes`
+    List<int64>:had_last;       // the last of them in each of 65,536 lists, by its place
+    List<int64>:had_before;     // and for each the one before it in its list, or -1
     int64:nest;                 // how deep the parser is
     bool:no_string;             // the variable that's given a value now is only bytes: the attribute `nonstring`
     bool:has_else;              // the last statement ends with an `if` that has an `else`, and no brace after that
@@ -568,6 +575,7 @@ pub struct:Session = {
     List<Filler>:fillers;
     List<Filling>:fillings;     // calls of them in the function that's being lowered
     List<Misfit>:misfits;       // in that function
+    List<Verdict>:verdicts;     // those that were asked for last, each at the place that its names give
     List<int64>:opposed;        // pairs of attributes that can't both be there: see check_conflicts
     List<Loc>:told_order;       // in this expression, for sema/sequence.npk
     bool:only_named;            // a type's name is being read, and nothing is declared
@@ -635,7 +643,7 @@ pub func:blank_tree = Tree(int64:of, StmtId:body) never fails {
 
 pub func:new_session = Session(move Options:opt) never fails {
     Session:s = Session{
-        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, vectors_told: 0i64, stopped: false, cut_short: false, has_names: false, own_names: raw list_init::<int64>(1i64), alone: -1i64, endless: false, broken_output: false, defect: false, inlines: false, careful: false, big_atomics: false, unwinds: false, runs_stack: false, asserted: raw list_init::<string>(8i64), idents: raw list_init::<string>(1i64), uses_heap: false, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
+        opt: move(opt), err: raw nio_stderr(), errors: 0i64, strict_errors: 0i64, warnings: 0i64, said: false, vectors_told: 0i64, stopped: false, cut_short: false, has_names: false, own_names: raw list_init::<int64>(1i64), alone: -1i64, endless: false, broken_output: false, defect: false, inlines: false, careful: false, big_atomics: false, unwinds: false, runs_stack: false, asserted: raw list_init::<string>(8i64), idents: raw list_init::<string>(1i64), uses_heap: false, windows_memory: 0i64, extent: 0i64, dbg: raw blank_debug(), first_bad: NO_LOC,
         text: raw list_init::<uint8>(1048576i64), syms: raw list_init::<Symbol>(4096i64),
         sym_slots: raw list_init::<int32>(8192i64), files: raw list_init::<SourceFile>(64i64), embedded: raw list_init::<Embedded>(4i64),
         lines: raw list_init::<int64>(16384i64), trigraphs: raw list_init::<Trigraph>(4i64), roots: raw list_init::<Root>(8i64),
@@ -650,7 +658,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         outer_end: NO_LOC, counter: 0i64, blobs: raw list_init::<Blob>(4i64), blob_at: 0i64, blob_stop: 0i64, blob_comma: false, blob_loc: NO_LOC, digits: 0i64,
         beside_cpp: false, format_told: 0i64, braces: 0i64, member_turn: 0i64, members_here: 0i64, swapped: false, pack: 0i64, pack_stack: raw list_init::<PushedPack>(4i64), shown: Visibility.Unsaid, shown_stack: raw list_init::<Visibility>(4i64), rounds: false, rounds_somewhere: false, named: raw list_init::<SymId>(4i64), tags_here: 0i64, rounds_open: raw list_init::<Round>(4i64), rounds_from: 0i64, head_value: NO_EXPR, one_type: false, exact: false, beside: raw list_init::<int64>(4i64), fast_words: "", unfused_words: "", no_fusing: false, tens: false, no_fusing_here: false,
         changes: raw list_init::<Change>(4i64), signs: raw list_init::<Sign>(4i64), change_stack: raw list_init::<int64>(4i64), unheard: raw list_init::<SymId>(4i64),
-        ragged: false, tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), omp_tokens: raw list_init::<Token>(4i64), omp_out: raw list_init::<Token>(4i64), omp_rest: raw list_init::<Token>(4i64), omp_order: 0i64, omp_order_now: 0i64, omp_bodies: raw list_init::<OmpBody>(4i64), omp_open: raw list_init::<OmpOpen>(4i64), omp_rooms: raw list_init::<OmpRoom>(1i64), omp_marks: raw list_init::<OmpMark>(1i64), omp_variants: raw list_init::<Variant>(1i64), omp_pairs: raw list_init::<OmpPair>(1i64), omp_had: 0i64, omp_formed: NO_LOC, omp_waiting: 0i64, omp_heads: raw list_init::<OmpHead>(4i64), acc_next: 0i64, acc_next_loc: NO_LOC, acc_around: raw list_init::<AccAround>(4i64), acc_there: raw list_init::<AccName>(4i64), regions: raw list_init::<Region>(4i64), region_names: raw list_init::<Named>(4i64), caught: raw list_init::<Caught>(4i64), reducers: raw list_init::<Reducer>(4i64), omp_count: 0i64, omp_loops: -1i64, with_body: false, for_length: false, omp_dispatch: false, omp_between: false, omp_loc: NO_LOC, omp_locs: raw list_init::<Loc>(4i64), parsing: false, had: raw list_init::<Loc>(4i64), nest: 0i64, no_string: false, has_else: false, spares: false, literal: NO_EXPR, literal_before: NO_EXPR, letter: NO_EXPR, null_asked: raw list_init::<NullAsked>(1i64), has_pragma: false, falling: NO_LOC, stars: 0i64, slashed: NO_FILE, turned: false, lone: 0i64, lenient: 0i64, aside: 0i64,
+        ragged: false, tok: NO_TOKEN, ahead: raw list_init::<Token>(4i64), omp_tokens: raw list_init::<Token>(4i64), omp_out: raw list_init::<Token>(4i64), omp_rest: raw list_init::<Token>(4i64), omp_order: 0i64, omp_order_now: 0i64, omp_bodies: raw list_init::<OmpBody>(4i64), omp_open: raw list_init::<OmpOpen>(4i64), omp_rooms: raw list_init::<OmpRoom>(1i64), omp_marks: raw list_init::<OmpMark>(1i64), omp_variants: raw list_init::<Variant>(1i64), omp_pairs: raw list_init::<OmpPair>(1i64), omp_had: 0i64, omp_formed: NO_LOC, omp_waiting: 0i64, omp_heads: raw list_init::<OmpHead>(4i64), acc_next: 0i64, acc_next_loc: NO_LOC, acc_around: raw list_init::<AccAround>(4i64), acc_there: raw list_init::<AccName>(4i64), regions: raw list_init::<Region>(4i64), region_names: raw list_init::<Named>(4i64), caught: raw list_init::<Caught>(4i64), reducers: raw list_init::<Reducer>(4i64), omp_count: 0i64, omp_loops: -1i64, with_body: false, for_length: false, omp_dispatch: false, omp_between: false, omp_loc: NO_LOC, omp_locs: raw list_init::<Loc>(4i64), parsing: false, had: raw list_init::<Loc>(4i64), had_last: raw list_init::<int64>(0i64), had_before: raw list_init::<int64>(0i64), nest: 0i64, no_string: false, has_else: false, spares: false, literal: NO_EXPR, literal_before: NO_EXPR, letter: NO_EXPR, null_asked: raw list_init::<NullAsked>(1i64), has_pragma: false, falling: NO_LOC, stars: 0i64, slashed: NO_FILE, turned: false, lone: 0i64, lenient: 0i64, aside: 0i64,
         types: raw list_init::<TypeDesc>(512i64), type_slots: raw list_init::<int64>(1024i64), params: raw list_init::<QT>(512i64),
         records: raw list_init::<Record>(64i64), members: raw list_init::<Member>(256i64), decls: raw list_init::<Decl>(1024i64),
         bindings: raw list_init::<Binding>(64i64), narrowed: raw list_init::<Narrowed>(4i64), embed_roots: raw list_init::<string>(1i64), unexpanded: false, naming: NO_SYM, naming_in: 0i64, kept: raw list_init::<Binding>(4i64), foretold: raw list_init::<Foretold>(4i64), laters: raw list_init::<Later>(4i64), in_force: 0i64, only_ours: false, some_early: false, renamed: raw list_init::<Renamed>(4i64), scope: 0i64,
@@ -660,7 +668,7 @@ pub func:new_session = Session(move Options:opt) never fails {
         asm_labels: raw list_init::<LabelId>(4i64), fun: NO_DECL, fun_count: 0i64, first_param: 0i64, param_count: 0i64, tail_wanted: false, in_list: false, switches: 0i64, loops: 0i64, breaks: 0i64,
         dops: raw list_init::<DOp>(32i64), pdecls: raw list_init::<DeclId>(64i64), sizes: raw list_init::<StmtId>(4i64), param_sizes: raw list_init::<StmtId>(4i64),
         any_kind: false, passes_on: false, promises: raw list_init::<Promised>(4i64), packs: 0i64, pack_loc: NO_LOC, trees: raw list_init::<Tree>(16i64), copies: raw list_init::<TreeCopy>(16i64), known_args: raw list_init::<KnownArg>(16i64), copy_calls: raw list_init::<CopyCall>(8i64), copying: -1i64, asked_at: NO_LOC, limbs: raw list_init::<uint64>(8i64), base_cpu: 0i64, cpu_here: 0i64, lent: false, speed: 0i64, speed_before: raw list_init::<int64>(1i64), speed_ids: [ 0i64, 0i64 ], cpu_before: raw list_init::<int64>(2i64), cpu_ids: raw list_init::<int64>(24i64), judged_here: 0i64, asks_twice: false, enters_once: false, traces_here: false, traced: raw list_init::<int64>(1i64), graph: raw list_init::<string>(1i64), graph_has: raw list_init::<int64>(1i64), told_functions: raw list_init::<string>(1i64), cpu_groups: raw list_init::<int64>(2i64), jump_groups: raw list_init::<int64>(2i64), covered: raw list_init::<Covered>(4i64), notes: raw list_init::<uint8>(64i64), notes_file: raw list_init::<uint8>(64i64), tells: raw list_init::<Tell>(4i64), markers: 0i64,
-        fillers: raw list_init::<Filler>(64i64), fillings: raw list_init::<Filling>(8i64), misfits: raw list_init::<Misfit>(4i64), opposed: raw list_init::<int64>(0i64), told_order: raw list_init::<Loc>(4i64), only_named: false, breaks_rule: false, liberties: 0i64, lists: 0i64, odd_uses: raw list_init::<OddUse>(1i64), told_there: raw list_init::<Loc>(4i64), told: raw list_init::<Loc>(4i64),
+        fillers: raw list_init::<Filler>(64i64), fillings: raw list_init::<Filling>(8i64), misfits: raw list_init::<Misfit>(4i64), opposed: raw list_init::<int64>(0i64), verdicts: raw list_init::<Verdict>(0i64), told_order: raw list_init::<Loc>(4i64), only_named: false, breaks_rule: false, liberties: 0i64, lists: 0i64, odd_uses: raw list_init::<OddUse>(1i64), told_there: raw list_init::<Loc>(4i64), told: raw list_init::<Loc>(4i64),
         bytes: raw list_init::<uint8>(4096i64), str_pool: raw list_init::<Pooled>(0i64), str_slots: raw list_init::<int64>(0i64), str_same: raw list_init::<int64>(0i64), strs: raw list_init::<StrLit>(64i64), inits: raw list_init::<Init>(64i64),
         relocs: raw list_init::<Reloc>(64i64), globals: raw list_init::<DeclId>(256i64), labeled: raw list_init::<DeclId>(16i64), unnamed: 0i64,
         file_asm: raw list_init::<SymId>(4i64), library: raw list_init::<Library>(64i64), va_tag: NO_TYPE,

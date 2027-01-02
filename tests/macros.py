@@ -3,7 +3,8 @@
 
     tests/macros.py [--show]
 
-Each of 63 doubtful expressions as it stands, as an argument of the program's own macros and of `assert`: some warnings are silent there. Calls of
+Each of 63 doubtful expressions as it stands, as an argument of the program's own macros and of `assert`, and 93 as what a macro stands for: some
+warnings are silent there. Calls of
 `printf` and its like, where a #pragma turns off some of the warnings about formats or all of them. And functions with an alias of another type.
 A warning that neither GCC nor Clang has on that line is wrong, and so is none where both have it. About formats and aliases GCC alone decides.
 """
@@ -19,7 +20,14 @@ HEAD = """#include <assert.h>
 #define ASK(x) if (x) return 1
 #define GIVE(x) (x)
 #define TWO(x, y) ((x) + (y))
-struct r { int n; char f[10]; }; extern char arr0[10], arr1[10], arr2[10], arr3[10], arr4[10], arr5[10]; enum e { E1 }; enum g { G1 };
+struct r { int n; char f[10]; }; extern char arr0[10], arr1[10], arr2[10], arr3[10], arr4[10], arr5[10], arr6[10]; enum e { E1 }; enum g { G1 };
+#define B0 0
+#define B1 0
+#define B2 0
+#define B3 0
+#define B4 0
+#define B5 0
+#define B6 0
 """
 ABOUT = "(int a, int b, unsigned u, unsigned char c, char *p, char *q, struct r *r, double d, enum e e1, enum g e2v)"
 DOUBTFUL = ["a == a", "a != a", "a < a", "u >= 0", "c < 300", "c + 0 < 300", "p == '\\0'", "a ? b + 1 : b + 1", "2 ^ 16", "arr != 0", "arr", "r->f",
@@ -28,8 +36,12 @@ DOUBTFUL = ["a == a", "a != a", "a < a", "u >= 0", "c < 300", "c + 0 < 300", "p 
             'p == "abc"', "(a == b) == 5", "a || b && c", "a << 1 + b", "a & 1 == b", "sizeof(p) / sizeof(p[0])", "memset(p, 10, 0)", "abs(u)",
             "d == 1.5", "a / 0", "a << 40", "2147483647 + 1", "a == b", "e1 == e2v", "~(a == b)", "a = a", "-u < 0", "(c & 15) == 16",
             "(a | 1) == 0"]
+MORE = ["a ? 7 : 0", "a ? 4 : 5", "a ? 1 : 2", "a ? 1 : 0", "(a ? 7 : 0)", "a * 5", "a * b", "a << 2", "(a = b)", "(a << 2)", "a ? b ? 4 : 5 : 0", "(a && b || c)",
+        "sizeof(a) > -1", '"abc" == p', "arr == arr", "(a, b)", "-1 << 3", "1 << 32", "u < 0", "a == 1 && a == 2", "a ? a : a", "a - a", "a || 7", "a & 0",
+        "p + 1", "&r->n", "!a & b", "!a < b", "a == b == c", "(unsigned char)300"]
 NEVER_NULL = ["q", "q && p", "!q", "q != 0 && b", "b && q != 0", "!(q != 0)", "q == NULL", "q != 0"]
 USES = ["if (%s) return 1;", "ASK(%s);", "if (GIVE(%s)) return 1;", "int z = GIVE(%s); return z;", "return TWO(%s, 1);", "assert(%s);"]
+INSIDE = ["if (B%d) return 1;", "return B%d;", "if (GIVE(B%d)) return 1;", "int z = B%d; return z;", "while (B%d) return 2;", "return !B%d;", "return b && B%d;"]
 ASKED = ["-Wall", "-Wextra", "-Wlogical-op", "-Wduplicated-branches", "-Wfloat-equal", "-Wno-unused", "-Wno-unused-parameter", "-Wno-nonnull", "-Wno-int-conversion"]
 GNU_ONLY = ("-Wlogical-op", "-Wduplicated-branches")
 
@@ -49,6 +61,13 @@ def macros():
             # GCC warns of each variable's address once, so each function has its own.
             own = [re.sub(r"\barr\b", f"arr{i}", re.sub(r"\bf\b(?! *\.)(?<!->f)", f"f{i}", x)) for i in range(len(USES))]
             yield x, HEAD + "".join(f"{mark}int f{i}{ABOUT} {{ {use % own[i]} return 0; }}\n" for i, use in enumerate(USES)), ASKED
+
+
+def bodies():
+    for x in DOUBTFUL + MORE:
+        own = [re.sub(r"\barr\b", f"arr{i}", re.sub(r"\bf\b(?! *\.)(?<!->f)", f"f{i}", x)) for i in range(len(INSIDE))]
+        head = re.sub(r"(#define B(\d)) 0", lambda m: f"{m[1]} {own[int(m[2])]}", HEAD)
+        yield x, head + "".join(f"int f{i}{ABOUT} {{ {use % i} return 0; }}\n" for i, use in enumerate(INSIDE)), ASKED
 
 
 def formats():
@@ -87,10 +106,10 @@ def said(compiler, text, options, folder):
 
 def main():
     show = "--show" in sys.argv
-    tasks = [(what, text, options, kind) for kind, make in (("macros", macros), ("formats", formats), ("aliases", aliases)) for what, text, options in make()]
+    tasks = [(what, text, options, kind) for kind, make in (("macros", macros), ("bodies", bodies), ("formats", formats), ("aliases", aliases)) for what, text, options in make()]
     lines = wrong = told = 0
     with tempfile.TemporaryDirectory(prefix="npkcee-macros-") as folder, ThreadPoolExecutor(os.cpu_count()) as pool:
-        def one(t): return [said(c, t[1], t[2], folder) for c in (("gcc", "clang-20", NPKCEE) if t[3] == "macros" else ("gcc", "gcc", NPKCEE))]
+        def one(t): return [said(c, t[1], t[2], folder) for c in (("gcc", "clang-20", NPKCEE) if t[3] in ("macros", "bodies") else ("gcc", "gcc", NPKCEE))]
         for (what, text, options, kind), (a, b, c) in zip(tasks, pool.map(one, tasks)):
             source = text.split("\n")
             first = HEAD.count("\n") + 1
@@ -99,7 +118,7 @@ def main():
             for n in range(1, len(source) + 1):
                 if n in c and n not in a and n not in b or n not in c and n in a and n in b:
                     wrong += 1
-                    if wrong <= 20 or show: print(f"{kind}: {what}\n  {source[n - 1][:200]}\n  GCC {sorted(a.get(n, []))}, {'Clang ' + str(sorted(b.get(n, []))) + ', ' if kind == 'macros' else ''}npkcee {sorted(c.get(n, []))}")
+                    if wrong <= 20 or show: print(f"{kind}: {what}\n  {source[n - 1][:200]}\n  GCC {sorted(a.get(n, []))}, {'Clang ' + str(sorted(b.get(n, []))) + ', ' if kind in ('macros', 'bodies') else ''}npkcee {sorted(c.get(n, []))}")
     print(f"{lines} lines with a doubtful expression, call or alias: {told} warnings, {wrong} wrong")
     sys.exit(wrong > 0)
 

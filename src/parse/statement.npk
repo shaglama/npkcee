@@ -171,7 +171,7 @@ func:case_label = StmtId(Session->:s, bool:in_list) {
         drop doubt_case(s, s.stmts[of], h);
         if (raw is_integer(s, ty) && !wide) { drop doubt_number(s, h, ty, 0i64); c.high = raw fitted(s, s.exprs[h.i].v, ty); }
         if (wide) { c.last = h; }
-        bool:upside_down = is (wide) : raw wide_order(raw wide_value(s, h), raw wide_value(s, e), raw is_unsigned(s, ty)) < 0i64 : is (raw is_unsigned(s, ty)) : c.high < c.low : (c.high =>! int128) < (c.low =>! int128);
+        bool:upside_down = is (wide) : raw order_of(s, h, e, raw is_unsigned(s, ty)) < 0i64 : is (raw is_unsigned(s, ty)) : c.high < c.low : (c.high =>! int128) < (c.low =>! int128);
         if (upside_down) { drop warn(s, loc, TYP + 131i64, "this range has nothing in it"); counts = false; }
     }
     relay expect(s, Tok.Colon, `":"`);
@@ -192,7 +192,7 @@ func:check_wide_cases = NIL(Session->:s, int64:first, bool:uns) never fails {
         while (k != 0i64) unbounded {           // and so does what's left of it
             Case:d = s.cases[k];
             k = d.next;
-            bool:apart = raw wide_order(raw wide_value(s, c.last), raw wide_value(s, d.first), uns) < 0i64 || raw wide_order(raw wide_value(s, d.last), raw wide_value(s, c.first), uns) < 0i64;
+            bool:apart = raw order_of(s, c.last, d.first, uns) < 0i64 || raw order_of(s, d.last, c.first, uns) < 0i64;
             if (apart) { continue; }
             drop err(s, c.loc, TYP + 132i64, "this switch has the same case twice");
             drop note(s, d.loc, "the other is here");
@@ -205,24 +205,9 @@ func:check_wide_cases = NIL(Session->:s, int64:first, bool:uns) never fails {
 // No value may be there twice.
 func:check_cases = NIL(Session->:s, int64:first, bool:uns) never fails {
     if (s.cases[first].first.i != 0i64) { pass raw check_wide_cases(s, first, uns); }
-    List<Case>:sorted = raw list_init::<Case>(16i64);
-    int64:i = first;
-    while (i != 0i64) unbounded {               // the chain ends
-        drop list_push(@sorted, s.cases[i]);
-        i = s.cases[i].next;
-    }
-    // The last comes first in the chain, and most are written in order, so they're turned
-    // round before they're put in order.
     uint128:flip = is (uns) : 0u128 : 1u128 << 127u128;
-    int64:n = sorted.count;
-    for (int64:k in 0i64...n / 2i64) { Case:c = sorted[k]; Case:d = sorted[n - 1i64 - k]; sorted[k] = d; sorted[n - 1i64 - k] = c; }
-    for (int64:k in 1i64...n) {
-        Case:x = sorted[k];
-        int64:to = k;
-        while (to > 0i64 && (sorted[to - 1i64].low ^ flip) > (x.low ^ flip)) decreases to { Case:up = sorted[to - 1i64]; sorted[to] = up; to -= 1i64; }
-        sorted[to] = x;
-    }
-    for (int64:k in 1i64...n) {
+    List<Case>:sorted = raw cases_in_order(s, first, flip);
+    for (int64:k in 1i64...sorted.count) {
         if ((sorted[k].low ^ flip) <= (sorted[k - 1i64].high ^ flip)) {
             Loc:p = sorted[k - 1i64].loc;
             Loc:q = sorted[k].loc;
@@ -286,7 +271,7 @@ func:head = ExprId(Session->:s, Chain->:c, bool:truth) {
         s.head_value = NO_EXPR;
     }
     if (e.i == 0i64) { e = relay expression(s); }
-    e = is (truth) : raw condition(s, e, open) : raw value_of(s, e);
+    e = is (truth) : raw whole_condition(s, e, open) : raw value_of(s, e);
     drop doubt_order(s, e);
     relay expect(s, Tok.RParen, `")"`);
     pass e;
@@ -331,7 +316,7 @@ func:loop_body = StmtId(Session->:s, string:word, Loc:loc) {
 func:bracketed_condition = ExprId(Session->:s) {
     Loc:open = s.tok.loc;
     relay expect(s, Tok.LParen, `"("`);
-    ExprId:e = raw condition(s, relay expression(s), open);
+    ExprId:e = raw whole_condition(s, relay expression(s), open);
     drop doubt_order(s, e);
     relay expect(s, Tok.RParen, `")"`);
     pass e;
@@ -368,7 +353,7 @@ func:rest_of_for = StmtId(Session->:s, Loc:loc) {
         st.s1 = raw add_stmt(s, first);
         relay expect(s, Tok.Semi, `";"`);
     }
-    if (!(raw at(s, Tok.Semi))) { st.a = raw condition(s, relay expression(s), loc); drop doubt_order(s, st.a); }
+    if (!(raw at(s, Tok.Semi))) { st.a = raw whole_condition(s, relay expression(s), loc); drop doubt_order(s, st.a); }
     relay expect(s, Tok.Semi, `";"`);
     if (!(raw at(s, Tok.RParen))) { st.b = raw unread_value(s, relay expression(s)); drop doubt_statement(s, st.b, s.exprs[st.b.i].loc); drop doubt_order(s, st.b); }
     relay expect(s, Tok.RParen, `")"`);

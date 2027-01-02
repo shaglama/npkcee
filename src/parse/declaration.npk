@@ -651,10 +651,12 @@ pub func:read_later = NIL(Session->:s, SymId:name) never fails {
 func:inner_function = NIL(Session->:s, Spec->:p, Decl:v, DOp:op, int64:decls) {
     if (raw is_asked(s, v.loc, " pedantic ")) { drop warn_as(s, v.loc, " pedantic ", SYN + 61i64, "only GNU C has functions inside others"); }
     if (p.storage != Storage.None && p.storage != Storage.Auto || p.tls) { drop err(s, v.loc, SYN + 60i64, "that's no way to declare a function inside another: nobody else can know it"); }
+    relay deeper_by(s, 5i64);
     Waiting:w = raw made_to_wait(s);
     Result<NIL>:r = function_body(s, p, v, op, decls);
     drop goes_on(s, w);
     if (r.is_error) { fail Syntax; }
+    s.nest -= 5i64;
     pass NIL;
 };
 
