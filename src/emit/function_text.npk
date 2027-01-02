@@ -68,6 +68,10 @@ pub func:quoted = string(string:t) never fails {
 pub func:machine_name = string(int64:m) never fails {
     if (m > M_LANE) { pass `<&{raw lanes_m(m)} x &{raw machine_name(raw elem_m(m))}>`; }
     if (m == M_PTR) { pass "ptr"; }
+    if (m == M_I32) { pass "i32"; }
+    if (m == M_I64) { pass "i64"; }
+    if (m == M_I8) { pass "i8"; }
+    if (m == M_I1) { pass "i1"; }
     if (m == M_NONE) { pass "void"; }
     if (m == M_F32) { pass "float"; }
     if (m == M_F16) { pass "half"; }
@@ -255,6 +259,7 @@ pub func:ext_name = string(int64:ext) never fails {
 pub func:pass_text = string(Pass:p) never fails {
     if (p.byval > 0i64) { pass `ptr byval([&{p.byval} x i8]) align &{p.align}`; }
     if (p.chain) { pass "ptr nest"; }
+    if (!p.given && p.sret == 0i64 && p.ext == 0i64 && !p.solid && !p.alone) { pass raw machine_name(p.ty); }            // most of them
     string:t = is (p.given) : " inreg" + "" : "";
     if (p.sret > 0i64) { pass "ptr" + t + ` sret([&{p.sret} x i8]) align &{p.align}`; }
     if (p.ext != 0i64) { pass raw machine_name(p.ty) + t + (is (p.ext == 1i64) : " zeroext" : " signext"); }
@@ -287,26 +292,35 @@ func:put_arguments = NIL(Session->:s, Ins:x) never fails {
 
 // What can be long is written as it comes, and a string is made of the rest.
 func:call_text = string(Session->:s, Ins:x) never fails {
-    string:ret = (is (x.op == IOp.Call && x.ty2 == M_NONE && raw is_float_m(raw elem_m(x.ty))) : raw flags_here(s) : "" + "") + raw calls_word(s, x.sig.calls) + raw ext_name(x.sig.ext) + raw pair_name(x.ty, x.ty2);
-    string:t = is (x.op == IOp.Invoke) : "invoke " + ret + " " : (is (x.sig.tail) : "musttail call " : "call ") + ret + " ";
+    drop put_code(s, is (x.op == IOp.Invoke) : "invoke " : (is (x.sig.tail) : "musttail call " : "call "));
+    if (x.op == IOp.Call && x.ty2 == M_NONE && raw is_float_m(raw elem_m(x.ty))) { drop put_code(s, raw flags_here(s)); }
+    if (x.sig.calls != 0i64) { drop put_code(s, raw calls_word(s, x.sig.calls)); }
+    if (x.sig.ext != 0i64) { drop put_code(s, raw ext_name(x.sig.ext)); }
+    if (x.ty2 == M_NONE) { drop put_type(s, x.ty); }
+    else { drop put_code(s, raw pair_name(x.ty, x.ty2)); }
+    drop put_code(s, " ");
     if (x.sig.variadic) {
-        t = t + "(";
-        for (int64:i in 0i64...x.sig.fixed_count) { if (!(raw is_spare(s, x, s.cir.args[x.n + i]))) { t = t + raw machine_name(s.cir.args[x.n + i].ty) + ", "; } }
-        t = t + "...) ";
+        drop put_code(s, "(");
+        for (int64:i in 0i64...x.sig.fixed_count) {
+            if (raw is_spare(s, x, s.cir.args[x.n + i])) { continue; }
+            drop put_type(s, s.cir.args[x.n + i].ty);
+            drop put_code(s, ", ");
+        }
+        drop put_code(s, "...) ");
     }
     Ins:whom = s.cir.ins[x.a];
     if (whom.op == IOp.Global && whom.n != s.fun.i && s.decls[whom.n].beside != 0i64 && !x.sig.real) {
         drop names(s, false, whom.n);
-        drop put_code(s, t + raw beside_name(s, whom.n));
+        drop put_code(s, raw beside_name(s, whom.n));
     }
     else {
-        drop put_code(s, t + raw operand(s, x.a));
+        drop put_operand(s, x.a);
         // Its body can still come, and be the one that's meant. Then the blank tells write_code that this is a call.
         bool:early = whom.op == IOp.Global && whom.n != s.fun.i && !x.sig.real && s.decls[whom.n].kind == DKind.Func && s.decls[whom.n].body == 0i64 && s.decls[whom.n].linkage == Linkage.External;
         if (early) { s.decls[whom.n].called_early = true; drop put_code(s, " "); }
     }
     drop put_arguments(s, x);
-    t = "";
+    string:t = "";
     if (x.sig.noreturn) { t = t + " noreturn"; }
     if (x.sig.returns_twice) { t = t + " returns_twice"; }
     if (x.sig.merged) { t = t + " alwaysinline"; s.inlines = true; }
@@ -360,6 +374,25 @@ func:float_suffix = string(int64:m) never fails { pass `f&{m - 1000i64}`; };
 
 func:order_number = int64(Order:o) never fails {
     pick (o) { (Order.Relaxed) { pass 0i64; }, (Order.Consume) { pass 1i64; }, (Order.Acquire) { pass 2i64; }, (Order.Release) { pass 3i64; }, (Order.AcqRel) { pass 4i64; }, (*) { pass 5i64; } }
+};
+
+// With -mabi=ms the library's `memcpy` and `memset` are called as Windows' are, as with GCC, and LLVM's own steps would call them in Linux' way.
+fixed int64:BY_HAND = 128i64;           // so many bytes are copied without a call
+
+func:windows_copy = string(Session->:s, Ins:x) never fails {
+    if (x.n <= BY_HAND) {
+        pass `call void @llvm.memcpy.inline.p0.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, ptr align &{x.m} &{raw operand(s, x.b)}, i64 &{x.n}, i1 &{x.is_volatile})`;
+    }
+    s.windows_memory |= 1i64;
+    pass `call win64cc ptr @memcpy(ptr &{raw operand(s, x.a)}, ptr &{raw operand(s, x.b)}, i64 &{x.n})`;
+};
+
+func:windows_clear = string(Session->:s, Ins:x) never fails {
+    if (x.b == 0i64 && x.n <= BY_HAND) {
+        pass `call void @llvm.memset.inline.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, i8 &{raw constant_text(M_I8, x.v)}, i64 &{x.n}, i1 &{x.is_volatile})`;
+    }
+    s.windows_memory |= 2i64;
+    pass `call win64cc ptr @memset(ptr &{raw operand(s, x.a)}, i32 &{raw constant_text(M_I32, x.v)}, i64 &{is (x.b != 0i64) : raw operand(s, x.b) : `&{x.n}`})`;
 };
 
 // The last of the steps is what's given back.
@@ -619,8 +652,17 @@ func:before_it_goes = NIL(Session->:s) never fails {
     pass NIL;
 };
 
+// These are written where they're used.
+func:is_no_step = bool(IOp:op) never fails {
+    pick (op) {
+        (IOp.None, IOp.Const, IOp.BigConst, IOp.Null, IOp.Global, IOp.StrAddr, IOp.SlotAddr, IOp.Param, IOp.LabelAddr) { pass true; },
+        (*) { pass false; }
+    }
+};
+
 func:write_step = NIL(Session->:s, int64:n) never fails {
     Ins:x = s.cir.ins[n];
+    if (raw is_no_step(x.op)) { pass NIL; }
     x.is_volatile = x.is_volatile || s.cir.lands;            // whoever jumps here from another function finds the variables as they are
     bool:compares = s.opt.hardened != 0i64 && (x.op == IOp.ICmp || x.op == IOp.FCmp);
     if (x.op == IOp.Ret && s.cir.one_out && x.n == 0i64) { pass raw goes_out(s, n, x); }
@@ -636,7 +678,6 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
         pass raw put_code(s, "\n");
     }
     pick (x.op) {
-        (IOp.None, IOp.Const, IOp.BigConst, IOp.Null, IOp.Global, IOp.StrAddr, IOp.SlotAddr, IOp.Param, IOp.LabelAddr) { pass NIL; },
         (IOp.Load) {
             bool:shared = x.order != Order.None;
             t = "load " + (is (shared) : "atomic " : "") + vol + `&{raw machine_name(x.ty)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}` + (is (x.wraps) : ", !nontemporal !{i32 1}" : "") + raw alias_word(x.count);
@@ -645,10 +686,11 @@ func:write_step = NIL(Session->:s, int64:n) never fails {
             bool:shared = x.order != Order.None;
             t = "store " + (is (shared) : "atomic " : "") + vol + `&{raw typed(s, x.b)}, &{raw typed(s, x.a)}` + (is (shared) : " " + raw order_name(x.order) : "") + `, align &{x.n}` + (is (x.wraps) : ", !nontemporal !{i32 1}" : "") + raw alias_word(x.count);
         },
-        (IOp.Copy) { t = `call void @llvm.memcpy.&{raw space_name(s, x.a)}.&{raw space_name(s, x.b)}.i64(&{raw kind_word(s, x.a)} align &{x.m} &{raw operand(s, x.a)}, &{raw kind_word(s, x.b)} align &{x.m} &{raw operand(s, x.b)}, i64 &{x.n}, i1 &{x.is_volatile})`; },
+        (IOp.Copy) { t = is (s.opt.ms_calls && raw (raw space_name(s, x.a)).eq("p0") && raw (raw space_name(s, x.b)).eq("p0")) : raw windows_copy(s, x) : `call void @llvm.memcpy.&{raw space_name(s, x.a)}.&{raw space_name(s, x.b)}.i64(&{raw kind_word(s, x.a)} align &{x.m} &{raw operand(s, x.a)}, &{raw kind_word(s, x.b)} align &{x.m} &{raw operand(s, x.b)}, i64 &{x.n}, i1 &{x.is_volatile})`; },
         (IOp.Clear) { t = `call void @llvm.memset.p0.i64(ptr align &{x.m} &{raw operand(s, x.a)}, i8 &{raw constant_text(M_I8, x.v)}, i64 &{is (x.b != 0i64) : raw operand(s, x.b) : `&{x.n}`}, i1 &{x.is_volatile})`;
             // Without an optimizer that would be a call, for a few bytes.
             if (s.opt.direct && x.b == 0i64 && x.n <= 64i64 && !x.is_volatile) { t = raw clear_directly(s, n, x); }
+            else if (s.opt.ms_calls) { t = raw windows_clear(s, x); }
         },
         (IOp.LibCopy, IOp.LibMove) {
             t = `call void @llvm.&{is (x.op == IOp.LibCopy) : "memcpy" : "memmove"}.p0.p0.i64(&{raw typed(s, x.a)}, &{raw typed(s, x.b)}, &{raw typed(s, x.c)}, i1 &{x.is_volatile})`;
@@ -1054,7 +1096,8 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
         if (k == 0i64) {
             for (int64:i in 1i64...s.cir.slots.count) {
                 Slot:o = s.cir.slots[i];
-                drop put_code(s, `  %s&{i} = alloca &{raw slot_type(s, o)}, align &{o.align}` + "\n");
+                drop put_code(s, `  %s&{i} = alloca &{raw slot_type(s, o)}, align &{o.align}`);
+                drop put_code(s, "\n");
             }
             int64:seen = 0i64;
             for (int64:i in 1i64...s.cir.slots.count) {

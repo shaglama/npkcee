@@ -63,6 +63,27 @@ pub func:add_text = NIL(Session->:s, string:what) never fails {
     pass NIL;
 };
 
+// A long text that's put together: to add each piece to a string would copy all that's there, each time.
+pub func:add_piece = NIL(List<uint8>->:to, string:what) never fails {
+    for (int64:i in 0i64...what.len) { drop list_push(to, what.ptr[i]); }
+    pass NIL;
+};
+
+pub func:whole_text = string(List<uint8>->:of) never fails {
+    if (of.count == 0i64) { pass ""; }
+    uint8[]:view = (<-of)[0i64...of.count];
+    string:lent = string_from_bytes(view.ptr, view.len);
+    pass lent + "";
+};
+
+pub func:all_pieces = string(string:first, List<string>->:pieces, string:last) never fails {
+    List<uint8>:t = raw list_init::<uint8>(4096i64);
+    drop add_piece(@t, first);
+    for (int64:i in 0i64...pieces.count) { drop add_piece(@t, (<-pieces)[i]); }
+    drop add_piece(@t, last);
+    pass raw whole_text(@t);
+};
+
 // A file's name as a string in C has it, as with GCC.
 pub func:c_quoted = string(string:name) never fails {
     string:r = "\"";

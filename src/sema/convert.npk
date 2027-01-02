@@ -565,7 +565,7 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
         drop doubt_change(s, e, to, x.loc);
         drop doubt_enums(s, e, to);
         if (s.beside_cpp) { drop doubt_enum(s, raw enum_of(s, is (x.op == EOp.Cond && (raw enum_of(s, x.b)).t.i == (raw enum_of(s, x.c)).t.i) : x.b : e), to, x.loc); }
-        if (raw number_kind(s, to) == TKind.Bool && raw number_kind(s, x.ty) != TKind.Bool) { drop doubt_truth(s, e, e, s.exprs[e.i].loc); }
+        if (raw number_kind(s, to) == TKind.Bool && raw number_kind(s, x.ty) != TKind.Bool) { drop doubt_truth(s, e, e, true, s.exprs[e.i].loc); }
         pass raw cast_to(s, e, to);
     }
     if (t == TKind.Vector && raw is_vector(s, x.ty)) {
@@ -579,7 +579,7 @@ pub func:assign_to = ExprId(Session->:s, ExprId:e, QT:want, string:what) never f
         pass raw bad_expr(s, x.loc);
     }
     bool:from_pointer = raw is_pointer(s, x.ty);
-    if (raw number_kind(s, to) == TKind.Bool && (from_pointer || raw kind_of(s, x.ty) == TKind.Nullptr)) { drop doubt_truth(s, e, e, s.exprs[e.i].loc); pass raw cast_to(s, e, to); }
+    if (raw number_kind(s, to) == TKind.Bool && (from_pointer || raw kind_of(s, x.ty) == TKind.Nullptr)) { drop doubt_truth(s, e, e, true, s.exprs[e.i].loc); pass raw cast_to(s, e, to); }
     if (t == TKind.Pointer || t == TKind.Nullptr) {
         if (raw is_null(s, e)) { drop doubt_zero(s, e); pass raw cast_to(s, e, to); }
         if (t == TKind.Pointer && from_pointer) {

@@ -73,11 +73,11 @@ pub func:names_of = string(int64:code) never fails {
 
 // Where in `names` this one is, or -1.
 func:found_in = int64(string:names, string:name) never fails {
-    int64:from = 1i64;
-    for (int64:i in 1i64...names.len) {
-        if (names.ptr[i] != 32u8) { continue; }
-        if (raw name.eq(string_slice(names, from, i) ?| "")) { pass from; }
-        from = i + 1i64;
+    for (int64:i in 1i64...names.len - name.len) {
+        if (names.ptr[i - 1i64] != 32u8 || names.ptr[i + name.len] != 32u8) { continue; }
+        int64:k = 0i64;
+        while (k < name.len && names.ptr[i + k] == name.ptr[k]) decreases name.len - k { k += 1i64; }
+        if (k == name.len) { pass i; }
     }
     pass -1i64;
 };
@@ -101,14 +101,27 @@ pub func:wish_of = Wish(Session->:s, Said:what, string:name) never fails {
 
 // --- what's said of them ---------------------------------------------------------------------------------------
 
+func:list_of = int64(Loc:loc) never fails { pass (loc.v ^ (loc.v >> 16i64)) & 65535i64; };
+
+// The parser has had this token too.
+pub func:note_token = NIL(Session->:s, Loc:loc) never fails {
+    if (s.had_last.count == 0i64) { for (int64:i in 0i64...65536i64) { drop list_push(@s.had_last, -1i64); } }
+    int64:which = raw list_of(loc);
+    int64:before = s.had_last[which];
+    int64:here = s.had.count;
+    drop list_push(@s.had_before, before);
+    s.had_last[which] = here;
+    pass raw list_push(@s.had, loc);
+};
+
 // Which of the tokens that the parser has had since the first of the session's `changes` is this about? -1 for what came before that.
 func:token_at = int64(Session->:s, Loc:loc) never fails {
     // What the preprocessor finds is in what's being read now.
     if (!s.parsing || loc.v == 0i64) { pass s.had.count; }
-    int64:i = s.had.count;
-    while (i > 0i64) decreases i {
-        i -= 1i64;
+    int64:i = is (s.had_last.count == 0i64) : -1i64 : s.had_last[raw list_of(loc)];
+    while (i >= 0i64) unbounded {               // each is before the last
         if (s.had[i].v == loc.v) { pass i; }
+        i = s.had_before[i];
     }
     // It's no token's own place. Then it's about what comes before it in the file.
     Loc:l = raw in_file(s, loc);
@@ -126,6 +139,20 @@ func:token_at = int64(Session->:s, Loc:loc) never fails {
 // - a name counts for more than a group that the warning is in, whichever comes last;
 // - -Wno-error=NAME doesn't bring back what -Wno-NAME takes away, and -Werror=NAME does.
 pub func:said_by_options = Said(Session->:s, string:names, Said:usual) never fails {
+    if (names.len < 3i64) { pass raw asked_of_options(s, names, usual); }
+    // The answer stays the same, and the preprocessor asks at each macro: for a file of Linux, with its 44 options, that took 14 seconds.
+    if (s.verdicts.count == 0i64) { for (int64:i in 0i64...512i64) { drop list_push(@s.verdicts, Verdict{ names: NO_SYM, usual: usual, says: usual, many: 0i64, strict: false }); } }
+    int64:place = names.len * 31i64 + (names.ptr[1i64] => int64) * 7i64 + (names.ptr[names.len / 2i64] => int64) * 3i64 + (names.ptr[names.len - 2i64] => int64);
+    place = (place + (names.ptr[names.len / 4i64] => int64) * 11i64 + (names.ptr[names.len * 3i64 / 4i64] => int64) * 13i64) & 511i64;
+    Verdict:v = s.verdicts[place];
+    if (v.names.i != 0i64 && v.usual == usual && v.many == s.opt.wishes.count && v.strict == s.opt.strict && raw sym_reads(s, v.names, names)) { pass v.says; }
+    Said:says = raw asked_of_options(s, names, usual);
+    Verdict:now = Verdict{ names: raw intern(s, names), usual: usual, says: says, many: s.opt.wishes.count, strict: s.opt.strict };
+    s.verdicts[place] = now;
+    pass says;
+};
+
+func:asked_of_options = Said(Session->:s, string:names, Said:usual) never fails {
     bool:off = usual == Said.Off;
     Said:how = is (!off) : usual : (is (s.opt.strict) : Said.Error : Said.Warning);
     int64:best = names.len;                     // where the name is that `off` is from

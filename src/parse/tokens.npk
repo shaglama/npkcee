@@ -17,11 +17,14 @@ use "../pp/macro_expand.npk".*;
 use "../sema/beside_cpp.npk".doubt_word;
 use "../source/diag.npk".*;
 use "../source/intern.npk".*;
+use "../source/warnings.npk".note_token;
 use "./omp_brackets.npk".omp_brackets;
 
 pub error:Syntax;
 
-pub fixed int64:MAX_NEST = 400i64;
+// What's in brackets, braces or a statement of its own is a level. The stack has 4 KB for each, and still enough for the highest tree of an
+// expression (MAX_HEIGHT). What takes more of it counts as more than one.
+pub fixed int64:MAX_NEST = 1000i64;
 
 // The bytes of an #embed are numbers with commas between them. One of those.
 func:from_blob = Token(Session->:s) never fails {
@@ -52,7 +55,7 @@ pub func:fetch = Token(Session->:s) never fails {
     Token:t = raw pp_next(s);
     while (t.kind == Tok.Other && !s.stopped) unbounded { drop tell_stray(s, t); t = raw pp_next(s); }
     s.parsing = true;
-    if (s.changes.count > 0i64) { drop list_push(@s.had, t.loc); }
+    if (s.changes.count > 0i64) { drop note_token(s, t.loc); }
     if (t.kind == Tok.Blob) {
         s.blob_at = s.blobs[t.at].at;
         s.blob_stop = s.blob_at + s.blobs[t.at].len;
@@ -124,8 +127,10 @@ pub func:expect_name = SymId(Session->:s, string:what) {
 };
 
 // One level deeper. What nests has to end somewhere: the stack does.
-pub func:deeper = NIL(Session->:s) {
-    s.nest += 1i64;
+pub func:deeper = NIL(Session->:s) { pass relay deeper_by(s, 1i64); };
+
+pub func:deeper_by = NIL(Session->:s, int64:levels) {
+    s.nest += levels;
     if (s.nest > MAX_NEST) {
         drop fatal(s, s.tok.loc, SYN + 91i64, `this is more than &{MAX_NEST} levels deep`);
         fail Syntax;

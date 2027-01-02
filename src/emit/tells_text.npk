@@ -3,6 +3,7 @@
 
 mod:tells_text;
 
+use "../../.nitpick/lib/nio.npk".*;
 use "../contracts/c_tokens.npk".*;
 use "../contracts/c_types.npk".*;
 use "../contracts/cir.npk".*;
@@ -66,10 +67,11 @@ func:type_kind = string(Session->:s, QT:ty) never fails {
 };
 
 // All that's told, after the functions.
-pub func:tells_text = string(Session->:s) never fails {
+// A program can have tens of thousands, so none of it is kept to be put together.
+pub func:write_tells = NIL(Session->:s, NioW->:out) {
     List<SymId>:files = raw list_init::<SymId>(4i64);
     List<QT>:types = raw list_init::<QT>(8i64);
-    string:t = "\n";
+    relay nio_put(out, "\n");
     bool[64]:used = [];
     for (int64:i in 0i64...s.tells.count) {
         Tell:w = s.tells[i];
@@ -84,28 +86,33 @@ pub func:tells_text = string(Session->:s) never fails {
             (Check.Access) { data = data + `, &{raw type_place(s, w.t1, @types)}, i8 &{w.n1}, i8 &{w.n2}`; shape = shape + ", ptr, i8, i8"; },
             (Check.Argument) { data = data + `, { ptr, i32, i32 } &{raw file_place(s, w.other, @files)}, i32 &{w.n1}`; shape = shape + ", { ptr, i32, i32 }, i32"; },
             (Check.Answer) {
-                t = t + `@.tell.&{i}.at = private unnamed_addr global { ptr, i32, i32 } &{place}, align 8` + "\n";
+                relay nio_put(out, `@.tell.&{i}.at = private unnamed_addr global { ptr, i32, i32 } &{place}, align 8`);
+                relay nio_put(out, "\n");
                 data = `{ ptr, i32, i32 } &{raw file_place(s, w.other, @files)}`;
             },
             (Check.Builtin) { data = data + `, i8 &{w.n1}`; shape = shape + ", i8"; },
             (Check.Pointer, Check.Unreachable) { },
             (*) { data = data + `, &{raw type_place(s, w.t1, @types)}`; shape = shape + ", ptr"; }
         }
-        t = t + `@.tell.&{i} = private unnamed_addr global { &{shape} } { &{data} }, align 8` + "\n";
+        relay nio_put(out, `@.tell.&{i} = private unnamed_addr global { &{shape} } { &{data} }, align 8`);
+        relay nio_put(out, "\n");
     }
     for (int64:i in 0i64...types.count) {
         string:name = `'&{raw type_text(s, types[i])}'`;
-        t = t + `@.told.type.&{i} = private unnamed_addr constant { i16, i16, [&{name.len + 1i64} x i8] } { &{raw type_kind(s, types[i])}, [&{name.len + 1i64} x i8] c"&{raw quoted(name)}\00" }, align 2` + "\n";
+        relay nio_put(out, `@.told.type.&{i} = private unnamed_addr constant { i16, i16, [&{name.len + 1i64} x i8] } { &{raw type_kind(s, types[i])}, [&{name.len + 1i64} x i8] c"&{raw quoted(name)}\00" }, align 2`);
+        relay nio_put(out, "\n");
     }
     for (int64:i in 0i64...files.count) {
         string:name = raw name_of(s, files[i]) + "";
-        t = t + `@.told.file.&{i} = private unnamed_addr constant [&{name.len + 1i64} x i8] c"&{raw quoted(name)}\00", align 1` + "\n";
+        relay nio_put(out, `@.told.file.&{i} = private unnamed_addr constant [&{name.len + 1i64} x i8] c"&{raw quoted(name)}\00", align 1`);
+        relay nio_put(out, "\n");
     }
     for (int64:k in 0i64...64i64) {
         if (!used[k]) { continue; }
         int64:kind = k % 32i64;
         string:args = is (s.opt.minimal) : "" : (is (HANDLES[kind] == 2i64) : "ptr, i64, i64" : (is (HANDLES[kind] == 1i64) : (is (kind == 13i64) : "ptr, ptr" : "ptr, i64") : "ptr"));
-        t = t + `declare void @&{raw function_for(s, kind, k >= 32i64)}(&{args})` + "\n";
+        relay nio_put(out, `declare void @&{raw function_for(s, kind, k >= 32i64)}(&{args})`);
+        relay nio_put(out, "\n");
     }
-    pass t;
+    pass NIL;
 };

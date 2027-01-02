@@ -279,12 +279,15 @@ pub func:inverted = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
 
 // A value that an `if` can ask about.
 // `loc` is what asks: the `!`, or the bracket after `if`.
-pub func:condition = ExprId(Session->:s, ExprId:x, Loc:loc) never fails { pass raw asked_about(s, x, true, loc); };
+pub func:condition = ExprId(Session->:s, ExprId:x, Loc:loc) never fails { pass raw asked_about(s, x, true, false, loc); };
 
-func:asked_about = ExprId(Session->:s, ExprId:x, bool:only_truth, Loc:loc) never fails {
+// And one that's all that an `if` or a loop asks about.
+pub func:whole_condition = ExprId(Session->:s, ExprId:x, Loc:loc) never fails { pass raw asked_about(s, x, true, true, loc); };
+
+func:asked_about = ExprId(Session->:s, ExprId:x, bool:only_truth, bool:whole, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
     if (raw is_bad_expr(s, a) || raw is_scalar(s, raw type_of(s, a)) || raw is_complex(s, raw type_of(s, a))) {
-        if ((only_truth || raw is_pointer(s, raw type_of(s, a))) && (s.opt.wishes.count > 0i64 || s.changes.count > 0i64)) { drop doubt_truth(s, x, a, loc); }
+        if ((only_truth || raw is_pointer(s, raw type_of(s, a))) && (s.opt.wishes.count > 0i64 || s.changes.count > 0i64)) { drop doubt_truth(s, x, a, whole, loc); }
         pass a;
     }
     drop err(s, s.exprs[a.i].loc, TYP + 15i64, `a "&{raw type_text(s, raw type_of(s, a))}" is neither true nor false`);
@@ -627,7 +630,7 @@ func:pointer_choice = QT(Session->:s, ExprId:a, ExprId:b, Loc:loc) never fails {
 // `y` is none for GNU's `c ?: b`.
 pub func:choice = ExprId(Session->:s, ExprId:x, ExprId:y, ExprId:z, Loc:loc) never fails {
     // With `n * 2 ?: 1` the number counts as well, and not only whether it's 0.
-    ExprId:c = raw asked_about(s, x, y.i != 0i64, loc);
+    ExprId:c = raw asked_about(s, x, y.i != 0i64, false, loc);
     ExprId:a = NO_EXPR;
     if (y.i == 0i64) {
         drop doubt_left_out(s, x, loc);

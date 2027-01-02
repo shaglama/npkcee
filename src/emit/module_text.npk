@@ -275,14 +275,33 @@ func:keep_own = NIL(Session->:s, DeclId:d) never fails {
 
 // `int f(void) asm("g")` and `g` itself are one thing, which can be in the module once.
 func:join_names = NIL(Session->:s) never fails {
+    // The places among the globals that have each name for the linker, one after the other, and 1 more so that 0 is none.
+    List<int64>:first = raw list_init::<int64>(1i64);
+    List<int64>:next = raw list_init::<int64>(1i64);
     for (int64:i in 0i64...s.globals.count) {
         int64:n = s.globals[i].i;
         if (s.decls[n].link_name.i == s.decls[n].name.i) { continue; }
+        if (next.count == 0i64) {
+            for (int64:k in 0i64...s.syms.count) { drop list_push(@first, 0i64); }
+            for (int64:k in 0i64...s.globals.count) { drop list_push(@next, 0i64); }
+            int64:k = s.globals.count;
+            while (k > 0i64) decreases k {
+                k -= 1i64;
+                int64:name = s.decls[s.globals[k].i].link_name.i;
+                int64:before = first[name];
+                next[k] = before;
+                first[name] = k + 1i64;
+            }
+        }
         Decl:d = s.decls[n];
         if (d.same != 0i64 || d.copy_of != 0i64) { continue; }
         if (d.alias.i != 0i64) {
             // Two ways to say that one name stands for something are one. glibc says it twice of its own functions.
-            for (int64:k in 0i64...s.globals.count) {
+            int64:k = -1i64;
+            int64:later = first[d.link_name.i];
+            while (later > 0i64) unbounded {             // each is after the last
+                k = later - 1i64;
+                later = next[k];
                 int64:m = s.globals[k].i;
                 if (s.decls[m].link_name.i != d.link_name.i) { continue; }
                 Decl:o = s.decls[m];
@@ -295,9 +314,13 @@ func:join_names = NIL(Session->:s) never fails {
             continue;
         }
         if (raw stands_beside(s, d)) { continue; }
-        for (int64:k in 0i64...s.globals.count) {
+        int64:k = -1i64;
+        int64:later = first[d.link_name.i];
+        while (later > 0i64) unbounded {                 // each is after the last
+            k = later - 1i64;
+            later = next[k];
             int64:m = s.globals[k].i;
-            if (s.decls[m].link_name.i != d.link_name.i) { continue; }          // most of them
+            if (s.decls[m].link_name.i != d.link_name.i) { continue; }          // it has been given another
             Decl:o = s.decls[m];
             if (m == n || o.verbatim != d.verbatim || o.same != 0i64 || raw stands_beside(s, o)) { continue; }
             // A function that's put into each of its callers gives way to one that has its name for the linker. iPXE has a `memcpy` of its own so.
@@ -757,21 +780,23 @@ func:write_code = NIL(Session->:s, NioW->:out, Body:b) {
 // --- the lists that LLVM wants ------------------------------------------------------------------------------------
 
 func:write_callers = NIL(Session->:s, NioW->:out, string:name, bool:at_start) {
-    string:t = "";
+    List<uint8>:t = raw list_init::<uint8>(64i64);
     int64:count = 0i64;
     for (int64:i in 0i64...s.globals.count) {
         Decl:d = s.decls[s.globals[i].i];
         int64:turn = is (at_start) : d.ctor : d.dtor;
         if (turn == 0i64 || d.body == 0i64 || !d.needed || raw only_here_too(s, d)) { continue; }           // an inline one can be another file's to call
-        t = t + (is (count > 0i64) : ", " : "") + `{ i32, ptr, ptr } { i32 &{turn}, ptr &{raw global_name(s, s.globals[i].i)}, ptr null }`;
+        drop add_piece(@t, `&{is (count > 0i64) : ", " : ""}{ i32, ptr, ptr } { i32 &{turn}, ptr &{raw global_name(s, s.globals[i].i)}, ptr null }`);
         count += 1i64;
     }
     if (s.opt.counts_to.len > 0i64) {
-        t = t + (is (count > 0i64) : ", " : "") + `{ i32, ptr, ptr } { i32 100, ptr @.gcov.&{is (at_start) : "start" : "stop"}, ptr null }`;
+        drop add_piece(@t, `&{is (count > 0i64) : ", " : ""}{ i32, ptr, ptr } { i32 100, ptr @.gcov.&{is (at_start) : "start" : "stop"}, ptr null }`);
         count += 1i64;
     }
     if (count == 0i64) { pass NIL; }
-    pass relay nio_put(out, `@&{name} = appending global [&{count} x { i32, ptr, ptr }] [&{t}]` + "\n");
+    relay nio_put(out, `@&{name} = appending global [&{count} x { i32, ptr, ptr }] [`);
+    relay write_pool(out, @t, 0i64, t.count);
+    pass relay nio_put(out, "]\n");
 };
 
 func:write_used = NIL(Session->:s, NioW->:out) {
@@ -781,29 +806,35 @@ func:write_used = NIL(Session->:s, NioW->:out) {
 };
 
 func:write_kept = NIL(Session->:s, NioW->:out, string:name, int64:hint) {
-    string:t = "";
+    List<uint8>:t = raw list_init::<uint8>(64i64);
     int64:count = 0i64;
     for (int64:i in 0i64...s.globals.count) {
         Decl:d = s.decls[s.globals[i].i];
         if ((d.hints & HINT_RETAIN) != hint || !d.used && hint == 0i64 || !d.defined || !d.needed || d.kind == DKind.Func && !(raw has_text(s, d))) { continue; }
-        t = t + (is (count > 0i64) : ", " : "") + "ptr " + raw global_name(s, s.globals[i].i);
+        drop add_piece(@t, is (count > 0i64) : ", ptr " : "ptr ");
+        drop add_piece(@t, raw global_name(s, s.globals[i].i));
         count += 1i64;
     }
     if (count == 0i64) { pass NIL; }
-    pass relay nio_put(out, `@&{name} = appending global [&{count} x ptr] [&{t}], section "llvm.metadata"` + "\n");
+    relay nio_put(out, `@&{name} = appending global [&{count} x ptr] [`);
+    relay write_pool(out, @t, 0i64, t.count);
+    pass relay nio_put(out, "], section \"llvm.metadata\"\n");
 };
 
 // For -fstack-usage: each function's name for the linker, and what's said of it but for how many bytes it takes.
 pub func:frames_text = string(Session->:s) never fails {
-    string:t = "";
+    List<uint8>:t = raw list_init::<uint8>(256i64);
     for (int64:i in 0i64...s.globals.count) {
         Decl:d = s.decls[s.globals[i].i];
         if (!d.needed || d.kind != DKind.Func || d.alias.i != 0i64 || !(raw has_text(s, d))) { continue; }
         Place:p = raw place_of(s, d.loc);
         string:name = raw global_name(s, s.globals[i].i);
-        t = t + `&{string_slice(name, 2i64, name.len - 1i64) ?| ""}` + "\t" + `&{raw name_of(s, p.name)}:&{p.line}:&{p.column}:&{raw name_of(s, d.name)}` + "\t" + (is (s.bodies[d.body].grows) : "dynamic" : "static") + "\n";
+        drop add_piece(@t, string_slice(name, 2i64, name.len - 1i64) ?| "");
+        drop add_piece(@t, "\t");
+        drop add_piece(@t, `&{raw name_of(s, p.name)}:&{p.line}:&{p.column}:&{raw name_of(s, d.name)}`);
+        drop add_piece(@t, is (s.bodies[d.body].grows) : "\tdynamic\n" : "\tstatic\n");
     }
-    pass t;
+    pass raw whole_text(@t);
 };
 
 // The functions that are counted and get into the program, as places in the session's `covered`.
@@ -815,6 +846,18 @@ func:covered_functions = List<int64>(Session->:s) never fails {
         drop list_push(@r, s.bodies[d.body].covered);
     }
     pass move(r);
+};
+
+// Has the program's own text the function that the linker knows by this name, or a word of it?
+func:has_needed = bool(Session->:s, string:name) never fails {
+    SymId:n = raw intern(s, name);
+    DeclId:d = s.syms[n.i].shared;
+    if (d.i != 0i64 && s.decls[d.i].needed) { pass true; }
+    for (int64:i in 0i64...s.globals.count) {           // it can be this file's own
+        Decl:g = s.decls[s.globals[i].i];
+        if (g.needed && g.kind == DKind.Func && g.name.i == n.i) { pass true; }
+    }
+    pass false;
 };
 
 pub func:write_module = NIL(Session->:s, NioW->:out) {
@@ -930,17 +973,19 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
         int64:stamp = 0i64;
         List<uint8>:notes = raw notes_file(s, @covered, @stamp);
         s.notes_file = move(notes);
-        if (s.opt.counts_to.len > 0i64) { relay nio_put(out, raw coverage_text(s, @covered, stamp)); }
+        if (s.opt.counts_to.len > 0i64) { relay write_coverage(s, out, @covered, stamp); }
     }
-    if (s.tells.count > 0i64) { relay nio_put(out, raw tells_text(s)); }
+    if (s.tells.count > 0i64) { relay write_tells(s, out); }
     relay nio_put(out, raw harden_text(s));
     if (s.uses_heap) { relay nio_put(out, "\ndeclare void @__gcc_nested_func_ptr_created(ptr, ptr, ptr)\ndeclare void @__gcc_nested_func_ptr_deleted()\n"); }
+    if ((s.windows_memory & 1i64) != 0i64 && !(raw has_needed(s, "memcpy"))) { relay nio_put(out, "\ndeclare win64cc ptr @memcpy(ptr, ptr, i64)\n"); }
+    if ((s.windows_memory & 2i64) != 0i64 && !(raw has_needed(s, "memset"))) { relay nio_put(out, "\ndeclare win64cc ptr @memset(ptr, i32, i64)\n"); }
     if (s.unwinds) { relay nio_put(out, "\ndeclare i32 @__gcc_personality_v0(...)\n"); }
     string:asks = (is (s.opt.null_is_place) : " null_pointer_is_valid" : "");
     if (s.opt.realigns) { asks = asks + ` "stackrealign"`; }
     if (s.opt.no_x87) { asks = asks + ` "use-soft-float"="true"`; }
     asks = asks + s.opt.more_words;
-    asks = asks + raw builtin_words(s) + (is (s.opt.lone_loops) : ` "no-builtin-memset" "no-builtin-memcpy" "no-builtin-memmove"` : "") + (is (s.opt.probes) : ` "probe-stack"="inline-asm"` : "");
+    asks = asks + raw builtin_words(s) + (is (s.opt.lone_loops || s.opt.ms_calls) : ` "no-builtin-memset" "no-builtin-memcpy" "no-builtin-memmove"` : "") + (is (s.opt.probes) : ` "probe-stack"="inline-asm"` : "");
     asks = `&{is (raw s.opt.frames.eq("none")) : "" : ` "frame-pointer"="&{s.opt.frames}"`}&{asks} }` + "\n";
     string:same = `= {&{is (s.opt.exceptions) : "" : " nounwind"}&{is (s.opt.no_tables) : "" : " uwtable"}&{is (s.opt.no_red_zone) : " noredzone" : ""} `;
     for (int64:i in 0i64..s.cpu_groups.count) {

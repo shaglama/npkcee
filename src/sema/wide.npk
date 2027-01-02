@@ -288,6 +288,30 @@ func:wide_result = ExprId(Session->:s, Wide:w, QT:ty, Loc:loc) never fails {
     pass raw wide_expr(s, w, ty, loc);
 };
 
+// The 64 bits with the number `i` of a constant of any width.
+func:limb_of = uint64(Session->:s, Expr:x, bool:uns, int64:i) never fails {
+    if (x.op != EOp.Big) { pass is (i < 2i64) : (x.v >> ((i * 64i64) =>! uint128)) =>! uint64 : (is (!uns && (x.v >> 127u128) != 0u128) : ~0u64 : 0u64); }
+    pass is (i < x.count) : s.limbs[x.n + i] : (is (!uns && (s.limbs[x.n + x.count - 1i64] >> 63u64) != 0u64) : ~0u64 : 0u64);
+};
+
+// What `wide_order` says of two constants, without the many bytes of both on the stack: a `case` asks, and it can be in many others.
+pub func:order_of = int64(Session->:s, ExprId:a, ExprId:b, bool:uns) never fails {
+    Expr:x = s.exprs[a.i];
+    Expr:y = s.exprs[b.i];
+    bool:uns_x = raw is_unsigned(s, x.ty);
+    bool:uns_y = raw is_unsigned(s, y.ty);
+    int64:i = LIMBS;
+    while (i > 0i64) decreases i {
+        i -= 1i64;
+        uint64:p = raw limb_of(s, x, uns_x, i);
+        uint64:q = raw limb_of(s, y, uns_y, i);
+        if (p == q) { continue; }
+        // With a sign, the highest bit of all counts the other way round.
+        pass is ((p < q) != (!uns && i == LIMBS - 1i64 && (p ^ q) >> 63u64 != 0u64)) : -1i64 : 1i64;
+    }
+    pass 0i64;
+};
+
 // `a` op `b`, both of the type `ty` but for the count of a shift. None if that has no meaning.
 pub func:fold_wide = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:b, QT:ty, Loc:loc) never fails {
     Wide:x = raw wide_value(s, a);

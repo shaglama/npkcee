@@ -1971,6 +1971,13 @@ pub func:uncalled = ExprId(Session->:s, SymId:name, Loc:loc) {
 
 // A built-in function's name, which the parser has just gone past.
 pub func:builtin_name = ExprId(Session->:s, Token:t) {
+    relay deeper(s);
+    ExprId:e = relay builtin_named(s, t);
+    s.nest -= 1i64;
+    pass e;
+};
+
+func:builtin_named = ExprId(Session->:s, Token:t) {
     Builtin:b = s.syms[t.sym.i].builtin;
     if (b == Builtin.None) { b = Builtin.Alloca; }              // by its own name
     if (!(raw at(s, Tok.LParen))) {

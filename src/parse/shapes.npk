@@ -111,16 +111,57 @@ pub func:doubt_hanging = NIL(Session->:s, Loc:loc) never fails {
 
 fixed string:CASES = " switch all ";
 
-// Is the constant `v` in one of the cases from `first` on?
-func:has_case = bool(Session->:s, int64:first, uint128:v, bool:uns) never fails {
-    int64:i = first;
-    uint128:flip = is (uns) : 0u128 : 1u128 << 127u128;
-    while (i != 0i64) unbounded {               // the chain ends
-        Case:c = s.cases[i];
-        if ((v ^ flip) >= (c.low ^ flip) && (v ^ flip) <= (c.high ^ flip)) { pass true; }
-        i = c.next;
+// The cases by their lowest values, and those with the same in the order they had. `flip` is the sign's bit, if they have one. Programs write
+// switches with thousands.
+func:put_in_order = NIL(List<Case>->:cases, uint128:flip) never fails {
+    int64:n = cases.count;
+    bool:ordered = true;
+    for (int64:k in 1i64...n) { if (((<-cases)[k - 1i64].low ^ flip) > ((<-cases)[k].low ^ flip)) { ordered = false; break; } }
+    if (ordered) { pass NIL; }
+    List<Case>:merged = raw list_init::<Case>(n);
+    int64:width = 1i64;
+    while (width < n) unbounded {               // it doubles
+        drop list_clear(@merged);
+        while (merged.count < n) unbounded {    // each turn puts two runs of `width` together
+            int64:a = merged.count;
+            int64:middle = is (a + width < n) : a + width : n;
+            int64:stop = is (middle + width < n) : middle + width : n;
+            int64:b = middle;
+            while (a < middle || b < stop) unbounded {          // one of them goes on
+                if (b == stop || a < middle && ((<-cases)[a].low ^ flip) <= ((<-cases)[b].low ^ flip)) { drop list_push(@merged, (<-cases)[a]); a += 1i64; }
+                else { drop list_push(@merged, (<-cases)[b]); b += 1i64; }
+            }
+        }
+        for (int64:k in 0i64...n) { (<-cases)[k] = merged[k]; }
+        width *= 2i64;
     }
-    pass false;
+    pass NIL;
+};
+
+// The cases of a switch in order, from the chain that begins with `first`.
+pub func:cases_in_order = List<Case>(Session->:s, int64:first, uint128:flip) never fails {
+    List<Case>:sorted = raw list_init::<Case>(16i64);
+    int64:i = first;
+    while (i != 0i64) unbounded {               // the chain ends
+        drop list_push(@sorted, s.cases[i]);
+        i = s.cases[i].next;
+    }
+    // The last comes first in the chain, and most are written in order.
+    int64:n = sorted.count;
+    for (int64:k in 0i64...n / 2i64) { Case:c = sorted[k]; Case:d = sorted[n - 1i64 - k]; sorted[k] = d; sorted[n - 1i64 - k] = c; }
+    drop put_in_order(@sorted, flip);
+    pass sorted;
+};
+
+// Is `v` in one of the cases, which are in order and have nothing in common?
+func:has_case = bool(List<Case>->:sorted, uint128:v, uint128:flip) never fails {
+    int64:low = 0i64;
+    int64:high = sorted.count;
+    while (low < high) decreases high - low {
+        int64:middle = (low + high) / 2i64;
+        if (((<-sorted)[middle].high ^ flip) < (v ^ flip)) { low = middle + 1i64; } else { high = middle; }
+    }
+    pass low < sorted.count && ((<-sorted)[low].low ^ flip) <= (v ^ flip);
 };
 
 // The bits that an enum's constants have, for one that's for putting them together.
@@ -145,10 +186,16 @@ pub func:doubt_switch = NIL(Session->:s, StmtId:id, QT:written) never fails {
     if (!r.complete) { pass NIL; }
     bool:uns = raw is_unsigned(s, raw type_of(s, st.a));
     bool:by_name = raw kind_of(s, written) == TKind.Enum;
+    uint128:flip = is (uns) : 0u128 : 1u128 << 127u128;
+    List<Case>:sorted = raw cases_in_order(s, st.n, flip);
+    List<Case>:constants = raw list_init::<Case>(16i64);                // as if each were a case
     int64:missing = 0i64;
     for (int64:i in r.first...r.first + r.count) {
         Decl:d = s.decls[i];
-        if (d.kind != DKind.EnumConst || d.same != (raw desc(s, ty)).rec.i || raw has_case(s, st.n, raw fitted(s, d.v, raw type_of(s, st.a)), uns)) { continue; }
+        if (d.kind != DKind.EnumConst || d.same != (raw desc(s, ty)).rec.i) { continue; }
+        uint128:v = raw fitted(s, d.v, raw type_of(s, st.a));
+        if (by_name) { drop list_push(@constants, Case{ low: v, high: v, first: NO_EXPR, last: NO_EXPR, label: st.label, next: 0i64, loc: d.loc }); }
+        if (raw has_case(@sorted, v, flip)) { continue; }
         missing += 1i64;
         if (d.unused || !by_name) { continue; }
         string:names = is (!otherwise && raw is_asked(s, st.loc, CASES)) : CASES + "" : " switch-enum " + "";
@@ -156,17 +203,12 @@ pub func:doubt_switch = NIL(Session->:s, StmtId:id, QT:written) never fails {
     }
     if (missing == 0i64) { s.stmts[id.i].item = 1i64; }
     if (!by_name) { pass NIL; }
+    drop put_in_order(@constants, flip);
     int64:i = st.n;
     while (i != 0i64) unbounded {               // the chain ends
         Case:c = s.cases[i];
         i = c.next;
-        bool:known = false;
-        for (int64:k in r.first...r.first + r.count) {
-            if (s.decls[k].kind == DKind.EnumConst && s.decls[k].same == (raw desc(s, ty)).rec.i) {
-                uint128:v = raw fitted(s, s.decls[k].v, raw type_of(s, st.a));
-                if (v == c.low || c.low != c.high && v == c.high) { known = true; break; }
-            }
-        }
+        bool:known = raw has_case(@constants, c.low, flip) || c.low != c.high && raw has_case(@constants, c.high, flip);
         if (!known && (r.hints & HINT_FLAGS) != 0i64 && c.low == c.high && (c.low & ~(raw all_flags(s, r, raw type_of(s, st.a)))) == 0u128) { known = true; }
         if (!known && raw is_asked(s, c.loc, CASES)) { drop warn_as(s, c.loc, CASES, TYP + 241i64, `"&{raw type_text(s, raw unqual(ty))}" has no constant with the value of this case`); }
     }
@@ -254,7 +296,11 @@ pub func:follows_on = bool(Session->:s, Loc:loc) never fails {
     int64:base = s.files[(raw loc_file(loc)).i].at;
     int64:p = base + raw loc_offset(loc);
     while (p > base) unbounded {                // each turn goes back
-        while (p > base && (s.text[p - 1i64] == 32u8 || s.text[p - 1i64] == 9u8 || s.text[p - 1i64] == 10u8)) decreases p { p -= 1i64; }
+        bool:ends = false;
+        while (p > base && (s.text[p - 1i64] == 32u8 || s.text[p - 1i64] == 9u8 || s.text[p - 1i64] == 10u8)) decreases p {
+            if (s.text[p - 1i64] == 10u8) { ends = true; }
+            p -= 1i64;
+        }
         if (p - 2i64 < base) { pass false; }
         if (s.text[p - 1i64] == 47u8 && s.text[p - 2i64] == 42u8) {
             int64:stop = p - 2i64;
@@ -265,6 +311,7 @@ pub func:follows_on = bool(Session->:s, Loc:loc) never fails {
             p -= 2i64;
             continue;
         }
+        if (!ends) { pass false; }              // the other kind of comment goes up to the end of its line, and some lines are long
         int64:line = p;
         while (line > base && s.text[line - 1i64] != 10u8) decreases line { line -= 1i64; }
         int64:at = line;

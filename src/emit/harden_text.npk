@@ -9,7 +9,7 @@ use "../contracts/c_ast.npk".*;
 use "../contracts/cir.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
-use "../source/intern.npk".intern;
+use "../source/intern.npk".*;
 use "./function_text.npk".global_name;
 use "./function_text.npk".machine_name;
 use "./function_text.npk".operand;
@@ -67,13 +67,16 @@ pub func:harden_text = string(Session->:s) never fails {
             + "good:\n  ret void\n}\n";
     }
     if (!s.enters_once) { pass t; }
+    List<uint8>:flags = raw list_init::<uint8>(1024i64);
+    for (int64:i in 0i64...s.traced.count) { drop add_piece(@flags, `@.traced.&{s.traced[i]} = internal global i8 0`); drop add_piece(@flags, "\n"); }
+    t = t + "\n";
+    t = t + raw whole_text(@flags);
     string[2]:names = [ "__cyg_profile_func_enter", "__cyg_profile_func_exit" ];
     for (int64:k in 0i64...2i64) {
         // The program can have them itself, in this very file.
         DeclId:d = s.syms[(raw intern(s, names[k])).i].shared;
         if (d.i == 0i64 || !s.decls[d.i].needed) { t = t + "\n" + `declare void @&{names[k]}(ptr, ptr)`; }
     }
-    for (int64:i in 0i64...s.traced.count) { t = t + "\n" + `@.traced.&{s.traced[i]} = internal global i8 0`; }
     t = t + "\n\ndefine internal i1 @__npkcee_enter(ptr %flag, ptr %f, ptr %from) alwaysinline nounwind {\n  %v = load i8, ptr %flag\n  %c = icmp eq i8 %v, 0\n  br i1 %c, label %first, label %after\n"
         + "first:\n  store i8 1, ptr %flag\n  call void @__cyg_profile_func_enter(ptr %f, ptr %from)\n  ret i1 true\nafter:\n  ret i1 false\n}\n";
     pass t + "define internal void @__npkcee_leave(i1 %once, ptr %f, ptr %from) alwaysinline nounwind {\n  br i1 %once, label %last, label %after\nlast:\n  call void @__cyg_profile_func_exit(ptr %f, ptr %from)\n"

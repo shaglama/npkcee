@@ -148,7 +148,7 @@ for text in '#include "none.h"\n', "#error no\n" * 30 + '#include "none.h"\n':
         told = [left(compiler, options, text, [("wrong.d", "as it was")]) for compiler in (NPKCEE, "gcc")]
         check(f"{options} and no file", told[0] == told[1] == (1, {}, {"wrong.d": "as it was"}), f"\n  npkcee  {told[0]}\n  GCC     {told[1]}")
 # npkcee gives up on these brackets, and GCC doesn't. The rule is the same.
-told = [left(compiler, "-MMD -c", "int x = " + "(" * 500 + "1" + ")" * 500 + ';\n#include "b h.h"\n') for compiler in (NPKCEE, "gcc")]
+told = [left(compiler, "-MMD -c", "int x = " + "(" * 1500 + "1" + ")" * 1500 + ';\n#include "b h.h"\n') for compiler in (NPKCEE, "gcc")]
 check("the rule past a limit", told[0][0] == 1 and told[0][2].get("wrong.d") == told[1][2]["wrong.d"], str(told))
 # After a mistake there's nothing new where -o says: make would take it for finished.
 for options, there in ("-MM", []), ("-M -MF out", []), ("-MM -MMD", ["out.d"]), ("-E", []), ("-E -MMD", ["out.d"]), ("-E -dM", []), ("-MMD -c", ["out.d"]), ("-MMD -S", ["out.d"]):
@@ -3063,6 +3063,41 @@ void e(lone x, const lone y) { } void f(struct s x, int (*restrict y)[3]) { } vo
 def lonely(text): return {m[1]: [i for i, p in enumerate(m[2].split(", ")) if "noalias" in p] for m in re.finditer(r"^define [^@]*@(\w+)\((.*?)\)[^()]*\{$", text, re.M)}
 ours, theirs = (lonely(run(folder, c, "-w", "-O0", "-S", "-emit-llvm", "-std=gnu17", "-o", "-", "only.c")[1]) for c in (NPKCEE, "clang-20"))
 check("parameters with `restrict`", ours == theirs and ours["a"] == [0], f"{ours} and with Clang {theirs}")
+
+# With -mabi=ms the copies that C writes without a word call Windows' `memcpy`, which finds what it's given elsewhere.
+put("windows.c", """struct s { char b[20000]; }; struct t { char b[100]; };
+void *memcpy(void *to, const void *from, unsigned long n) { volatile char *a = to; const char *b = from; while (n--) *a++ = *b++; return to; }
+void *memset(void *to, int c, unsigned long n) { volatile char *a = to; while (n--) *a++ = c; return to; }
+__attribute__((noipa)) void copy(struct s *a, struct s *b) { *a = *b; }
+__attribute__((noipa)) void small(struct t *a, struct t *b) { *a = *b; }
+__attribute__((noipa)) void clear(struct s *a) { *a = (struct s){0}; }
+__attribute__((noipa)) struct s back(struct s a) { a.b[0]++; return a; }
+__attribute__((noipa)) void *by_name(void *a, const void *b, unsigned long n) { return __builtin_memcpy(a, b, n); }
+__attribute__((noipa)) int loops(char *a, char *b, int n) { int s = 0; for (int i = 0; i < n; i++) a[i] = 0; for (int i = 0; i < n; i++) a[i] = b[i]; for (int i = 0; i < n; i++) s += a[i]; return s; }
+__attribute__((noipa)) int varies(int n) { char a[n]; __builtin_memset(a, 2, n); return a[n - 1] + a[0]; }
+__attribute__((sysv_abi)) int main(void) {
+    static struct s x, y, z; static struct t v, w; w.b[99] = 7;
+    for (int i = 0; i < 20000; i++) y.b[i] = i % 100;
+    copy(&x, &y); if (x.b[19999] != 99 || x.b[17] != 17) return 1;
+    clear(&x); if (x.b[19999]) return 2;
+    small(&v, &w); if (v.b[99] != 7) return 3;
+    z = back(y); if (z.b[0] != 1 || z.b[19999] != 99 || y.b[0]) return 4;
+    if (by_name(&x, &z, 4000) != &x || x.b[0] != 1 || x.b[3999] != 99 || x.b[4000]) return 5;
+    if (loops(x.b, y.b, 300) != 3 * 4950 || varies(70) != 4) return 6;
+    return 42;
+}
+""")
+for words in ("-O0", "-O2", "-O3 -march=x86-64-v3", "-Os", "-O1 -g"):
+    for compiler in ("gcc", NPKCEE):
+        code = run(folder, compiler, "-w", "-mabi=ms", *words.split(), "-o", "windows", "windows.c")
+        if code[0] == 0: code = run(folder, "./windows")
+        check(f"-mabi=ms {words} with {os.path.basename(compiler)}", code[0] == 42, str(code))
+
+# A large file needs more memory than a small one, but not by the square of its size.
+put("many.c", "".join(f"int f{i}(int a, int b) {{ return a + b * {i}; }} __attribute__((used)) static int v{i};\n" for i in range(6000)))
+for words in ("-O0", "-O0 -fsanitize=undefined", "-O0 --coverage", "-O0 -finstrument-functions-once", "-O0 -g"):
+    code = run(folder, "bash", "-c", f"ulimit -v 1500000; {NPKCEE} {words} -S -emit-llvm -o many.ll many.c")
+    check(f"the memory for a large file with {words}", code[0] == 0, str(code)[:300])
 
 shutil.rmtree(folder)
 

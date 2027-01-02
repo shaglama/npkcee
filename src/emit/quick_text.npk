@@ -17,7 +17,7 @@ pub func:put_number = NIL(Session->:s, uint64:n) never fails {
 
 func:put_count = NIL(Session->:s, int64:n) never fails { pass raw put_number(s, n =>! uint64); };
 
-func:put_type = NIL(Session->:s, int64:m) never fails {
+pub func:put_type = NIL(Session->:s, int64:m) never fails {
     pick (m) {
         (M_PTR) { pass raw put_code(s, "ptr"); }, (M_I32) { pass raw put_code(s, "i32"); }, (M_I64) { pass raw put_code(s, "i64"); }, (M_I8) { pass raw put_code(s, "i8"); },
         (M_I1) { pass raw put_code(s, "i1"); }, (M_I16) { pass raw put_code(s, "i16"); }, (*) { pass raw put_code(s, raw machine_name(m)); }

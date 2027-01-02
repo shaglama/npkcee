@@ -24,7 +24,7 @@ use "./later.npk".*;
 use "./pp_lexer.npk".*;
 use "./pragmas.npk".*;
 
-fixed int64:MAX_ARGUMENT_DEPTH = 200i64;
+fixed int64:MAX_ARGUMENT_DEPTH = 1000i64;
 fixed int64:MAX_HELD = 4194304i64;          // the tokens that one macro and all in it can come to
 
 pub func:nothing_more = Token(Loc:loc) never fails {
@@ -154,6 +154,13 @@ func:wants = bool(Session->:s, MacroId:m, int64:n) never fails {
     pass false;
 };
 
+// Would `count` more be more than a macro can come to? Then the program has been told.
+func:is_too_much = bool(Session->:s, int64:count) never fails {
+    if (s.pool.count + s.out.count + count <= MAX_HELD) { pass false; }
+    if (!s.cut_short) { drop unreadable(s, s.outer_end, PP + 35i64, `this comes to more than &{MAX_HELD} tokens`); }
+    pass true;
+};
+
 // The arguments of a call, whose `(` has been read. They go in `args`, and what was
 // written in `pool`. False when it was wrong, which has been reported.
 func:collect = bool(Session->:s, MacroId:m, Token:name) never fails {
@@ -213,6 +220,7 @@ func:collect = bool(Session->:s, MacroId:m, Token:name) never fails {
         drop drop_call(s, args, out);
         pass false;
     }
+    if (raw is_too_much(s, 0i64)) { drop drop_call(s, args, out); pass false; }
     int64:first_in_pool = raw move_to_pool(s, out);
     for (int64:i in args...s.args.count) { s.args[i].first = s.args[i].first - out + first_in_pool; }
     pass true;
@@ -256,10 +264,7 @@ pub func:expand_argument = NIL(Session->:s, int64:i) never fails {
 func:arg_number = int64(Token:b) pure never fails { pass b.flags >> 8i64; };
 
 func:put_from_pool = NIL(Session->:s, int64:first, int64:count) never fails {
-    if (s.pool.count + s.out.count + count > MAX_HELD) {
-        if (!s.cut_short) { drop unreadable(s, s.outer_end, PP + 35i64, `this comes to more than &{MAX_HELD} tokens`); }
-        pass NIL;
-    }
+    if (raw is_too_much(s, count)) { pass NIL; }
     for (int64:i in first...first + count) { drop list_push(@s.out, s.pool[i]); }
     pass NIL;
 };

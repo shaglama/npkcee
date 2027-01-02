@@ -70,9 +70,7 @@ pub func:draw_function = NIL(Session->:s, DeclId:f) never fails {
 };
 
 pub func:graph_text = string(Session->:s) never fails {
-    string:t = `graph: { title: "&{raw name_of(s, s.files[s.main_file.i].name)}"` + "\n";
-    for (int64:i in 0i64...s.graph.count) { t = t + s.graph[i]; }
-    pass t + "}\n";
+    pass raw all_pieces(`graph: { title: "&{raw name_of(s, s.files[s.main_file.i].name)}"` + "\n", @s.graph, "}\n");
 };
 
 // `int f (int a, char *b)`, with names where there are any.
@@ -119,7 +117,5 @@ pub func:tell_prototype = NIL(Session->:s, DeclId:f, Loc:loc, bool:body, int64:f
 };
 
 pub func:prototypes_text = string(Session->:s) never fails {
-    string:t = "/* compiled from: . */\n";
-    for (int64:i in 0i64...s.told_functions.count) { t = t + s.told_functions[i]; }
-    pass t;
+    pass raw all_pieces("/* compiled from: . */\n", @s.told_functions, "");
 };
