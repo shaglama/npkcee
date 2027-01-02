@@ -32,6 +32,7 @@ use "./pp/directives.npk".*;
 use "./pp/emit_e.npk".*;
 use "./pp/macro_expand.npk".*;
 use "./driver/warning_names.npk".is_warning;
+use "./driver/warning_names.npk".is_of_others;
 use "./pp/pragmas.npk".show_cpu;
 use "./pp/pragmas.npk".show_speed;
 use "./pp/signs.npk".doubt_text;
@@ -289,6 +290,8 @@ func:read_wish = NIL(Session->:s, string:a) never fails {
     pass NIL;
 };
 
+fixed string:WRONG_ONE = " complain-wrong-lang ";
+
 // GCC has some warnings that need two options: of a parameter that nobody uses it speaks with -Wextra, if it does of variables, as with -Wall. That's
 // `unused-extra` here.
 func:join_wishes = NIL(Session->:s) never fails {
@@ -383,6 +386,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
     List<Root>:roots = raw list_init::<Root>(8i64);
     string:sysroot = "";
     List<PathMap>:files = raw list_init::<PathMap>(2i64);           // -ffile-prefix-map
+    List<string>:foreign = raw list_init::<string>(2i64);           // what's for another language
     DebugAsked:debug = raw no_debug();
     bool:hardened = false;
     Cpu:cpu = raw any_cpu();
@@ -765,7 +769,7 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
             s.opt.strings_named = raw part(a, 15i64, a.len);
             if (!(raw charset_called(s.opt.strings_named, @s.opt.strings_in))) { drop complain(s, `npkcee doesn't know the character set in "&{a}": it has UTF-8, ASCII, ISO-8859-1, ISO-8859-15 and Windows-1252`); }
         }
-        else if (raw is_for_others(a)) { if (!job.only_options && !s.opt.quiet) { drop warn(s, NO_LOC, 3i64, `"&{a}" is for another language, and does nothing for C`); } }
+        else if (raw is_for_others(a)) { drop list_push(@foreign, a + ""); }
         else if (raw a.eq("-pedantic")) { drop read_wish(s, "-Wpedantic"); }
         else if (raw a.eq("-pedantic-errors")) { drop read_wish(s, "-Wpedantic"); s.opt.pedantic_errors = true; }
         else if (raw is_harmless(a)) { }
@@ -775,6 +779,15 @@ func:read_options = NIL(Session->:s, Job->:job, cstring[]:argv) never fails {
         else { job.input = move(a); }
     }
     if (hardened && !job.only_options) { drop harden(s, job, argv); }
+    if (!job.only_options && !s.opt.quiet) {
+        for (int64:i in 0i64...foreign.count) { drop warn_as(s, NO_LOC, WRONG_ONE, 3i64, `"&{foreign[i]}" is for another language, and does nothing for C`); }
+        for (int64:i in 0i64...s.opt.wishes.count) {
+            Wish:w = s.opt.wishes[i];
+            string:name = raw name_of(s, w.name) + "";
+            string:how = is (w.what == Said.On) : "" + "" : (is (w.what == Said.Off) : "no-" + "" : (is (w.what == Said.Error) : "error=" : "no-error="));
+            if (raw is_of_others(name)) { drop warn_as(s, NO_LOC, WRONG_ONE, 3i64, `"-W&{how}&{name}" is for another language, and does nothing for C`); }
+        }
+    }
     drop join_wishes(s);
     // With -MD or -MMD beside -M or -MM every header has to be there, as with GCC.
     if (job.deps_missing && !job.deps_beside) { s.opt.missing = is (job.deps_own) : Missing.ToldIfOwn : Missing.Told; }

@@ -45,6 +45,7 @@ pub struct:Attrs = {
     ExprId:assumed;     // assume(...), which is a statement's too: this is so
     int64:layout;       // where a struct's bit-fields go: 1 for `gcc_struct` and 2 for `ms_struct`, or 0
     bool:anywhere;      // `may_alias`
+    int64:wanted;       // `warn_if_not_aligned`
     int64:order;        // scalar_storage_order: 1 for "little-endian" and 2 for "big-endian", or 0
     int64:calls;        // how the function is called: 1 more than its type has, so 1 for `sysv_abi` and `cdecl`, 2 for `ms_abi`, and so on; or 0
     SymId:standard;     // the first of C23's own that's here
@@ -58,7 +59,7 @@ pub struct:Attrs = {
 };
 
 pub func:no_attrs = Attrs() never fails {
-    pass Attrs{ functions_only: false, standard: NO_SYM, of_type: 0i64, old_way: false, mode_floats: false, mode_complex: false, d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, anywhere: false, order: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, ends: 0i64, loc: NO_LOC };
+    pass Attrs{ functions_only: false, standard: NO_SYM, of_type: 0i64, old_way: false, mode_floats: false, mode_complex: false, d: BLANK_DECL, packed: false, transparent: false, weakref: false, mode: 0i64, pointer_mode: false, vector: 0i64, calls: 0i64, layout: 0i64, anywhere: false, wanted: 0i64, order: 0i64, cleanup: NO_SYM, falls: false, tail: false, assumed: NO_EXPR, counted: NO_SYM, counted_at: NO_LOC, ends: 0i64, loc: NO_LOC };
 };
 
 // The sorts of things that attributes are given to, in the order of the bits in the table.
@@ -658,11 +659,10 @@ pub func:one_attribute = NIL(Session->:s, Attrs->:a, Token:name, bool:standard, 
         (Word.MayAlias) { a.anywhere = true; },
         (Word.Const, Word.Artificial, Word.KnownAttribute) {
             if (w == Word.Const) { a.d.hints = a.d.hints | HINT_CONST; }
-            // What these two ask for isn't done, but they can be wrong.
             if (raw sym_reads(s, name.sym, "warn_if_not_aligned") || raw sym_reads(s, name.sym, "__warn_if_not_aligned__")) {
                 Loc:loc = s.tok.loc;
                 int64:v = relay number_argument(s, 16i64);
-                discard(raw check_align(s, v, loc));
+                a.wanted = raw check_align(s, v, loc);
                 pass NIL;
             }
             if ((raw sym_reads(s, name.sym, "simd") || raw sym_reads(s, name.sym, "__simd__")) && raw at(s, Tok.LParen) && (raw peek(s)).kind == Tok.Str) {
@@ -804,6 +804,7 @@ pub func:merge_attrs = NIL(Session->:s, Attrs->:to, Attrs->:from, Loc:loc) never
     drop add_calls(s, to, from.calls, loc);
     if (to.order == 0i64) { to.order = from.order; }
     to.anywhere = to.anywhere || from.anywhere;
+    if (to.wanted == 0i64) { to.wanted = from.wanted; }
     to.d.noreturn = to.d.noreturn || from.d.noreturn;
     to.d.naked = to.d.naked || from.d.naked;
     if (from.d.not_called.i != 0i64) { to.d.not_called = from.d.not_called; to.d.disliked = from.d.disliked; }

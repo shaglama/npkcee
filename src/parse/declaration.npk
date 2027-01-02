@@ -111,6 +111,9 @@ func:draft = Decl(Session->:s, Spec->:p, Declared:d, Attrs->:a) never fails {
     if (a.anywhere) { v.ty = raw qualified(s, v.ty, Q_ANYWHERE); }
     v.kind = is (raw is_function(s, v.ty)) : DKind.Func : DKind.Var;
     if (p.storage == Storage.Typedef) { v.kind = DKind.Typedef; }
+    if (p.storage == Storage.Typedef && (a.wanted > 0i64 || p.wanted > 0i64)) {
+        drop list_push(@s.wanted, WantedPlace{ name: d.name, record: NO_RECORD, bytes: is (a.wanted > 0i64) : a.wanted : raw wanted_by(s, p, d.ty) });
+    }
     Sort:sort = raw sort_for(s, v.ty, Sort.Global, Sort.FuncPointer);
     if (v.kind == DKind.Func) { sort = Sort.Func; }
     else if (v.kind == DKind.Typedef) { sort = is (raw is_function(s, v.ty)) : Sort.FuncType : raw sort_for(s, v.ty, Sort.Typedef, Sort.FuncPointerType); }
@@ -488,6 +491,7 @@ func:local_variable = NIL(Session->:s, Spec->:p, Decl:given, Attrs->:a, Chain->:
     v.defined = true;
     drop doubt_shadow(s, v.name, s.syms[v.name.i].decl, v.ty, v.loc);
     if (raw is_variable(s, v.ty) || raw is_modified(s, v.ty) && !(raw is_modified(s, p.ty))) { drop tell_length(s, v); }
+    if (p.storage != Storage.Static && p.storage != Storage.Extern) { drop note_buffer(s, v.ty); }
     if (raw is_variable(s, v.ty) && s.opt.most_vla >= 0i64) { drop check_stack_room(s, raw size_expr(s, v.ty, v.loc), true, v.loc); }
     s.no_string = v.no_string;
     v.is_constexpr = p.is_constexpr;
@@ -1104,6 +1108,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     // What a parameter's length declares is this function's, and not of the one around it.
     for (int64:i in op.made...(is (inside) : op.made + op.made_count : op.made)) { if (s.decls[i].home == s.fun.i) { s.decls[i].home = f.i; } }
     s.fun = f;
+    s.buffers = 0i64;
     s.cpu_here = is (s.decls[f.i].cpu != 0i64) : s.decls[f.i].cpu - 1i64 : s.opt.cpu;
     s.decls[f.i].cpu = s.cpu_here + 1i64;
     s.fun_count += 1i64;
@@ -1153,7 +1158,7 @@ func:function_body = NIL(Session->:s, Spec->:p, Decl:given, DOp:op, int64:decls)
     s.tens = tens;
     s.no_fusing = no_fusing;
     drop close_scope(s, mark);
-    if (!r.is_error) { drop tell_unused_parameters(s); drop tell_unused_labels(s); drop tell_never_null(s, null_asked); }
+    if (!r.is_error) { drop doubt_protector(s, s.decls[f.i]); drop tell_unused_parameters(s); drop tell_unused_labels(s); drop tell_never_null(s, null_asked); }
     if (!r.is_error) {
         drop link(s, @c, r ?! Syntax);
         drop check_labels(s);

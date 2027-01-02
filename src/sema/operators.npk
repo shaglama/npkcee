@@ -243,7 +243,10 @@ pub func:minus = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     ExprId:a = raw value_of(s, x);
     if (raw is_bad_expr(s, a)) { pass a; }
     if (raw is_complex(s, raw type_of(s, a))) { pass raw complex_negative(s, a, false, loc); }
-    if (raw is_vector(s, raw type_of(s, a))) { pass raw add_expr(s, raw node(EOp.Neg, raw type_of(s, a), a, NO_EXPR, loc)); }
+    if (raw is_vector(s, raw type_of(s, a))) {
+        drop doubt_parts(s, EOp.Neg, raw type_of(s, a), false, loc);
+        pass raw add_expr(s, raw node(EOp.Neg, raw type_of(s, a), a, NO_EXPR, loc));
+    }
     if (!(raw is_number(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "-", a, loc); }
     pass raw negative(s, raw promoted(s, a), loc);
 };
@@ -267,7 +270,10 @@ pub func:inverted = ExprId(Session->:s, ExprId:x, Loc:loc) never fails {
     if (raw is_bad_expr(s, a)) { pass a; }
     if (raw is_complex(s, raw type_of(s, a))) { drop tell_extension(s, loc, TYP + 359i64, "only GNU C has `~` for a complex number, and gives its conjugate"); }
     if (raw is_complex(s, raw type_of(s, a))) { pass raw complex_negative(s, a, true, loc); }         // GNU's: its conjugate
-    if (raw is_vector(s, raw type_of(s, a)) && raw is_integer(s, raw elem_of(s, raw type_of(s, a)))) { pass raw add_expr(s, raw node(EOp.BitNot, raw type_of(s, a), a, NO_EXPR, loc)); }
+    if (raw is_vector(s, raw type_of(s, a)) && raw is_integer(s, raw elem_of(s, raw type_of(s, a)))) {
+        drop doubt_parts(s, EOp.BitNot, raw type_of(s, a), false, loc);
+        pass raw add_expr(s, raw node(EOp.BitNot, raw type_of(s, a), a, NO_EXPR, loc));
+    }
     if (!(raw is_integer(s, raw type_of(s, a)))) { pass raw wrong_operand(s, "~", a, loc); }
     drop doubt_inverted(s, a, loc);
     a = raw promoted(s, a);
@@ -763,6 +769,7 @@ pub func:update = ExprId(Session->:s, EOp:op, ExprId:a, ExprId:y, bool:post, Loc
         if (!(raw takes_vector(s, op, ty))) { pass raw wrong_pair(s, op, was, b, loc); }
         e.b = raw vector_side(s, op, b, ty, loc);
         if (e.b.i == 0i64) { pass raw bad_expr(s, loc); }
+        drop doubt_parts(s, op, ty, raw is_vector(s, raw type_of(s, b)), loc);
         e.ty2 = ty.t;
         pass raw add_expr(s, e);
     }

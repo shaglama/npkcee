@@ -52,6 +52,7 @@ pub struct:Spec = {
     bool:infer;         // __auto_type, or C23's `auto` with no type
     int64:written;      // how the type was written: a typedef's name
     bool:no_way_back;   // it's a typedef's name that stands for pointers to functions which never return
+    int64:wanted;       // or for something that's to be aligned to that
     DeclId:shunned;     // a typedef that nobody is to use any more, or a struct, union or enum
     TypeId:shunned_type;
     Loc:shunned_at;
@@ -60,11 +61,19 @@ pub struct:Spec = {
 };
 
 pub func:no_spec = Spec(Loc:loc) never fails {
-    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, bare: false, is_noreturn: false, is_constexpr: false, stated: 0i64, with_auto: false, no_way_back: false, unnamed: false, whole: false, infer: false, written: 0i64, shunned: NO_DECL, shunned_type: NO_TYPE, shunned_at: NO_LOC, at: raw no_attrs(), loc: loc };
+    pass Spec{ ty: NO_QT, storage: Storage.None, tls: false, is_inline: false, bare: false, is_noreturn: false, is_constexpr: false, stated: 0i64, with_auto: false, wanted: 0i64, no_way_back: false, unnamed: false, whole: false, infer: false, written: 0i64, shunned: NO_DECL, shunned_type: NO_TYPE, shunned_at: NO_LOC, at: raw no_attrs(), loc: loc };
 };
 
 // Can `noreturn` say something of a thing of this type? It's a function, or points at one.
 pub func:can_end = bool(Session->:s, QT:ty) never fails { pass raw is_function(s, ty) || raw is_pointer(s, ty) && raw is_function(s, raw elem_of(s, ty)); };
+
+// What `ty` is to be aligned to by the typedef's name that it was declared with. An array is what its elements are, and a pointer is something else.
+pub func:wanted_by = int64(Session->:s, Spec->:p, QT:ty) never fails {
+    if (p.wanted == 0i64) { pass 0i64; }
+    QT:t = ty;
+    while (t.t.i != p.ty.t.i && raw is_array(s, t)) unbounded { t = raw elem_of(s, t); }           // types end
+    pass is (t.t.i == p.ty.t.i) : p.wanted : 0i64;
+};
 
 // Is it said of `ty` as well that there's no way back from a call? With GCC, a typedef can only say so of a pointer. An array of those, or a pointer to
 // one, says it of what's in there.
@@ -203,7 +212,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
             if (p.unnamed) { drop tell_newer(s, 11i64, p.loc, SYN + 102i64, "a struct or union in another one, without a name,"); }
             Field:f = Field{
                 m: Member{ name: NO_SYM, ty: p.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: 0i64, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, no_string: false, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL, ends: 0i64 },
-                asked: p.at.d.align, packed: p.at.packed, lenient: s.lenient > 0i64, loc: p.loc };
+                asked: p.at.d.align, wanted: p.at.wanted, packed: p.at.packed, lenient: s.lenient > 0i64, loc: p.loc };
             drop check_member(s, @f, false);
             if (raw is_record(s, f.m.ty) && raw clashes(s, fields, f.m.ty)) { drop err(s, p.loc, TYP + 66i64, "one of these members has a name that's here already"); }
             drop list_push(fields, f);
@@ -221,7 +230,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         if (!(raw at(s, Tok.Colon))) { d = relay declarator(s, p.ty, p.written, true, @a); drop no_words(s, d.first_op, d.op_count); drop list_truncate(@s.dops, d.first_op); }
         Field:f = Field{
             m: Member{ name: d.name, ty: d.ty, offset: 0i64, is_bits: false, width: 0i64, bit: 0i64, align: 1i64, written: d.written, format: 0i64, shunned: 0i64, advice: NO_SYM, said: NO_DECL, no_string: false, counted: NO_SYM, counted_at: NO_LOC, at_in: NO_DECL, ends: 0i64 },
-            asked: 0i64, packed: false, lenient: s.lenient > 0i64, loc: d.loc };
+            asked: 0i64, wanted: 0i64, packed: false, lenient: s.lenient > 0i64, loc: d.loc };
         if (raw accept(s, Tok.Colon)) {
             relay bit_width(s, @f, p.at.d.says_signed);
             if (p.stated != 0i64) { drop err(s, d.loc, TYP + 55i64, "_Alignas is for variables and members, and not for a bit-field"); }
@@ -231,6 +240,7 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
         drop merge_attrs(s, @a, @p.at, d.loc);
         drop check_places(s, @a, raw sort_for(s, d.ty, Sort.Member, Sort.MemberFuncPointer), d.loc);
         f.asked = a.d.align;
+        f.wanted = is (a.wanted > 0i64) : a.wanted : raw wanted_by(s, @p, d.ty);
         f.m.format = a.d.format;
         f.m.shunned = is (a.d.unavailable) : 2i64 : (is (a.d.deprecated) : 1i64 : 0i64);
         f.m.advice = a.d.advice;
@@ -261,6 +271,31 @@ func:member_line = NIL(Session->:s, List<Field>->:fields) {
     // Everybody else only warns about the last one's.
     if (raw at(s, Tok.RBrace)) { pass raw warn_rule(s, s.tok.loc, SYN + 1i64, `there should be ";" before "}"`); }
     pass relay expect(s, Tok.Semi, `";"`);
+};
+
+// How many bytes what has that name, or that struct, is to be aligned to, or 0.
+func:wanted_of = int64(Session->:s, SymId:name, RecordId:record) never fails {
+    int64:bytes = 0i64;
+    for (int64:i in 0i64...s.wanted.count) { if (s.wanted[i].name.i == name.i && s.wanted[i].record.i == record.i) { bytes = s.wanted[i].bytes; } }
+    pass bytes;
+};
+
+// The members of `r` that are to be told of where they're not aligned.
+func:doubt_places = NIL(Session->:s, RecordId:r, List<Field>->:fields) never fails {
+    if (s.records[r.i].varies) { pass NIL; }
+    string:word = is (s.records[r.i].is_union) : "union" + "" : "struct";
+    for (int64:i in 0i64...fields.count) {
+        Field:f = (<-fields)[i];
+        int64:wanted = f.wanted;
+        if (wanted == 0i64 && s.wanted.count > 0i64 && raw is_record(s, f.m.ty)) { wanted = raw wanted_of(s, NO_SYM, (raw desc(s, f.m.ty)).rec); }
+        if (wanted == 0i64) { continue; }
+        string:name = is (f.m.name.i != 0i64) : `"&{raw name_of(s, f.m.name)}"` : "this member" + "";
+        int64:its = s.types[s.records[r.i].ty.i].align;
+        if (its % wanted != 0i64) { drop warn_as(s, s.records[r.i].loc, " if-not-aligned ", TYP + 456i64, `this &{word} is aligned to &{its}, and &{name} in it is to be aligned to &{wanted}`); }
+        int64:at = s.members[s.records[r.i].first + i].offset;
+        if (at % wanted != 0i64) { drop warn_as(s, f.loc, " if-not-aligned ", TYP + 456i64, `&{name} comes &{at} bytes after the start, and is to be aligned to &{wanted}`); }
+    }
+    pass NIL;
 };
 
 // What only GNU's structs can have in them, or not have.
@@ -339,6 +374,8 @@ func:members = NIL(Session->:s, RecordId:r, Attrs->:a) {
     s.records[r.i].inside = s.members_here != 0i64;
     drop doubt_sizeless(s, r);
     drop doubt_both(s, s.records[r.i].tag, s.records[r.i].loc);
+    if (a.wanted > 0i64) { drop list_push(@s.wanted, WantedPlace{ name: NO_SYM, record: r, bytes: a.wanted }); }
+    drop doubt_places(s, r, @fields);
     if (s.opt.wishes.count > 0i64 || s.changes.count > 0i64) {
         List<Loc>:locs = raw list_init::<Loc>(fields.count + 1i64);
         for (int64:i in 0i64...fields.count) { drop list_push(@locs, fields[i].loc); }
@@ -867,6 +904,7 @@ pub func:specifiers_after = Spec(Session->:s, Spec:before, bool:storage) {
                     continue;
                 }
                 s.decls[s.syms[t.sym.i].decl.i].seen = true;
+                if (s.wanted.count > 0i64) { p.wanted = raw wanted_of(s, t.sym, NO_RECORD); }
                 if (d.deprecated || d.unavailable) { p.shunned = s.syms[t.sym.i].decl; p.shunned_at = t.loc; }
                 // What a function's type says of its parameters goes with the typedef.
                 if (d.format != 0i64) { p.at.d.format = d.format; }
