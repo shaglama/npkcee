@@ -242,9 +242,27 @@ func:says_both = bool(Session->:s, int64:n, int64:m) never fails {
     pass false;
 };
 
-// Is `d` a function of this file's own, that was given the name of one from another file?
-func:has_a_name_of = bool(Decl:d, Decl:o) never fails {
-    pass d.defined && !o.defined && d.kind == DKind.Func && o.kind == DKind.Func && d.linkage == Linkage.Internal && o.linkage == Linkage.External && d.link_name.i != d.name.i;
+// Does an `asm` of the file say of this name, as in `.type foo, %gnu_indirect_function`, that it's a function which chooses another one?
+func:chooses_by_asm = bool(Session->:s, SymId:name) never fails {
+    string:who = raw name_of(s, name);
+    string:what = "gnu_indirect_function";
+    for (int64:k in 0i64...s.file_asm.count) {
+        string:t = raw name_of(s, s.file_asm[k]);
+        bool:chooses = false;
+        bool:named = false;
+        for (int64:i in 0i64...t.len) {
+            if (t.ptr[i] == 103u8 && i + what.len <= t.len && raw (string_slice(t, i, i + what.len) ?| "").eq(what)) { chooses = true; }
+            if (t.ptr[i] == 32u8 && i + 1i64 + who.len < t.len && t.ptr[i + 1i64 + who.len] == 44u8 && raw (string_slice(t, i + 1i64, i + 1i64 + who.len) ?| "").eq(who)) { named = true; }
+        }
+        if (chooses && named) { pass true; }
+    }
+    pass false;
+};
+
+// Is `d` a function of this file that was given the name of one from another file, and stays one of its own?
+func:has_a_name_of = bool(Session->:s, Decl:d, Decl:o) never fails {
+    if (!d.defined || o.defined || d.kind != DKind.Func || o.kind != DKind.Func || o.linkage != Linkage.External || d.link_name.i == d.name.i) { pass false; }
+    pass d.linkage == Linkage.Internal || raw chooses_by_asm(s, d.link_name);
 };
 
 // LLVM has two names for that one then, which are one to the assembler.
@@ -259,14 +277,16 @@ func:keep_own = NIL(Session->:s, DeclId:d) never fails {
 func:join_names = NIL(Session->:s) never fails {
     for (int64:i in 0i64...s.globals.count) {
         int64:n = s.globals[i].i;
+        if (s.decls[n].link_name.i == s.decls[n].name.i) { continue; }
         Decl:d = s.decls[n];
-        if (d.link_name.i == d.name.i || d.same != 0i64 || d.copy_of != 0i64) { continue; }
+        if (d.same != 0i64 || d.copy_of != 0i64) { continue; }
         if (d.alias.i != 0i64) {
             // Two ways to say that one name stands for something are one. glibc says it twice of its own functions.
             for (int64:k in 0i64...s.globals.count) {
                 int64:m = s.globals[k].i;
+                if (s.decls[m].link_name.i != d.link_name.i) { continue; }
                 Decl:o = s.decls[m];
-                if (m == n || o.link_name.i != d.link_name.i || o.same != 0i64 || o.alias.i == 0i64 || o.chosen != d.chosen || o.slot == 0i64 || d.slot == 0i64) { continue; }
+                if (m == n || o.same != 0i64 || o.alias.i == 0i64 || o.chosen != d.chosen || o.slot == 0i64 || d.slot == 0i64) { continue; }
                 if ((raw stands_for(s, o.slot, false)) != raw stands_for(s, d.slot, false)) { continue; }
                 s.decls[n].same = m;
                 if (d.visibility != Visibility.Unsaid) { s.decls[m].visibility = d.visibility; }
@@ -277,8 +297,9 @@ func:join_names = NIL(Session->:s) never fails {
         if (raw stands_beside(s, d)) { continue; }
         for (int64:k in 0i64...s.globals.count) {
             int64:m = s.globals[k].i;
+            if (s.decls[m].link_name.i != d.link_name.i) { continue; }          // most of them
             Decl:o = s.decls[m];
-            if (m == n || o.link_name.i != d.link_name.i || o.verbatim != d.verbatim || o.same != 0i64 || raw stands_beside(s, o)) { continue; }
+            if (m == n || o.verbatim != d.verbatim || o.same != 0i64 || raw stands_beside(s, o)) { continue; }
             // A function that's put into each of its callers gives way to one that has its name for the linker. iPXE has a `memcpy` of its own so.
             if (d.defined && o.defined && o.inline_always && d.linkage == Linkage.External && o.linkage == Linkage.Internal && o.link_name.i == o.name.i && !(raw says_both(s, n, m))) {
                 drop step_aside(s, s.globals[k], raw intern(s, `&{raw name_of(s, o.name)}.&{m}`));
@@ -286,8 +307,8 @@ func:join_names = NIL(Session->:s) never fails {
             }
             // A function of this file that has another's name for the linker stays one of its own: with `.type foo, %gnu_indirect_function` beside it,
             // it only says which function `foo` is, so LLVM mustn't take its address, or its body, for that of `foo`.
-            if (raw has_a_name_of(d, o)) { drop keep_own(s, s.globals[i]); d.verbatim = true; continue; }
-            if (raw has_a_name_of(o, d)) { drop keep_own(s, s.globals[k]); continue; }
+            if (raw has_a_name_of(s, d, o)) { drop keep_own(s, s.globals[i]); d.verbatim = true; continue; }
+            if (raw has_a_name_of(s, o, d)) { drop keep_own(s, s.globals[k]); continue; }
             // An inline body is only for where there's no other.
             if (!d.defined || o.defined && raw only_here_too(s, d) && !(raw only_here_too(s, o))) { s.decls[n].same = m; break; }
             if (!o.defined || raw only_here_too(s, o) && !(raw only_here_too(s, d))) { s.decls[m].same = n; }

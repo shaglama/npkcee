@@ -43,7 +43,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 
 | | |
 |---|---|
-| [Linux](https://kernel.org) 6.12 | the kernel with its usual settings for x86-64 (`x86_64_defconfig`), 2,900 files and every warning an error, starts and runs programs. So does one with all of the kernel's own tests, 1,398 of which pass; the only one that doesn't fails with GCC as well |
+| [Linux](https://kernel.org) 6.12 | the kernel with its usual settings for x86-64 (`x86_64_defconfig`), 2,900 files and every warning an error, starts and runs programs. So does one with all of the kernel's own tests: 1,688 pass, and the only one that doesn't fails with GCC as well |
 | Lua 5.4.7, LZ4, xxHash, QOI | pass their own tests |
 | SQLite 3.50.4 | gives the same answers as when Clang builds it, and passes its `fuzzcheck` |
 | [chibicc](https://github.com/rui314/chibicc), another C compiler | passes its tests, and builds itself: three generations of it are the same, byte for byte, and the same as when Clang builds the first |
@@ -51,6 +51,12 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Python 3.12, git 2.47, Mbed TLS 3.6 | pass [their own tests](tests/projects.sh) at `-O0` and `-O2`: the 29,420 of git's that run here, all 26,960 of Mbed TLS's, and 489 of Python's 490 files of tests. The last one, about sockets, fails on the machine that was used when GCC builds Python as well. At `-O0` nine of them need more than the usual stack, as they do with Clang |
 | 49 of Ubuntu's packages, among them PostgreSQL, OpenSSL, PHP, Perl, Ruby, bash, coreutils, util-linux, rsync, tar and GMP | build at `-O2`, and 39 pass their own tests, but for [a few](tests/packages_known.txt) that fail with GCC on the same machine too, or for a reason that isn't the compiler. The others were only built: curl, FreeType, HAProxy, less, musl, nginx, OCaml, strace and vim, and bash, whose tests don't say what fails |
 | 80 more, from their own sources: glib, binutils, LibreSSL, wolfSSL, GMP, MPFR, GSL, FFTW, dav1d, flac, Opus, libxml2, libarchive, libuv, jemalloc, mimalloc, MicroPython, mruby, NASM, tcpdump, wget and others, and newer versions of the 49 | build at `-O2`, and the 60 of them whose tests were run pass those, but for what fails with GCC as well |
+| Emacs, Erlang/OTP, FFmpeg, SDL 3, OpenSSH, Tor, tmux, Unbound, AWS-LC, s2n, liboqs, libaom, libvpx, x264, SVT-AV1, OpenJPEG, ImageMagick, raylib, systemd, libgit2, nghttp2, zlib-ng, pixman, ACPICA, OpenBLAS, PARI/GP, FLINT, igraph, SUNDIALS, Gambit Scheme, LuaJIT, Duktape, BLAKE3, SIMDe, yyjson, cglm | build at `-O2`, and pass their own tests but for those that fail with GCC on the same machine too |
+| Python's main branch of December 2026 | passes its 52,490 tests, with the interpreter that goes from instruction to instruction by `musttail` |
+| Firmware and what starts a computer: SeaBIOS, EDK2's OVMF, U-Boot, GRUB, iPXE, Xen | SeaBIOS and OVMF start Linux in QEMU, Xen starts with Linux on it, iPXE passes its 12,846 tests, and U-Boot the same of its own as with GCC |
+| [glibc](https://sourceware.org/glibc/) 2.43 | builds, all of it, programs run with that library, and of its 6,850 tests 11 more fail than with GCC: they count on calls that LLVM leaves out, since nobody uses what they do |
+| Valgrind | builds, and finds mistakes in programs |
+| With `-m32`: QOI, xxHash, LZ4, Lua, chibicc, SQLite, zlib, zstd, Brotli, Jansson, Expat, PCRE2, libpng, cJSON, LibTomMath, QuickJS, Tcl, Mbed TLS, Python, git and Redis | pass the same tests as 32-bit programs |
 | [DOOM](https://github.com/ozkl/doomgeneric), with [Freedoom](https://freedoom.github.io)'s data | five games of 3,000 pictures each, and [every picture](tests/doom.py) is the same as when Clang builds it |
 | Headers | Of the 3,070 on the machine that was used, there's none that Clang takes and npkcee doesn't |
 
@@ -59,7 +65,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | | |
 |---|---|
 | [c-testsuite](https://github.com/c-testsuite/c-testsuite) | 220 of 220, at `-O0` and `-O2` |
-| GCC 13's torture tests (the ones that run) | 1,673 of 1,695. [The rest, with the reason for each](tests/torture_known.txt): Clang 20 refuses or fails most of those as well |
+| GCC 13's torture tests (the ones that run) | 1,674 of 1,695. [The rest, with the reason for each](tests/torture_known.txt): Clang 20 refuses or fails most of those as well |
 | The programs that GCC's tests only compile | 1,898 of 1,927 at `-O0 -g` and `-O2`. [The rest](tests/compiles_known.txt) are mostly mistakes that Clang refuses too |
 | GCC's tests of what a compiler takes, refuses and says (`gcc.dg`) | 5,531 of 5,876 are taken or refused as they should be, and give what they should. Most of [the others](tests/diagnoses_known.txt) want something that Clang doesn't have either |
 | The tests of other C compilers | none of LLVM's 172 larger programs gives a wrong result, and those of Clang, TinyCC, lacc, cproc, 8cc, cake and slimcc (some 10,000 files) show no wrong result any more. What's refused is under "What it doesn't do" |
@@ -79,6 +85,9 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Ways out of a block | break, continue, goto and return in 1,200 random functions with cleanups and arrays of variable length do what Clang's and GCC's do, in the same order. With `-fexceptions` so do 300 that are left from within a call, as by an exception of C++ or a cancelled thread |
 | Structs, unions, arrays and pointers | 700 random programs about them do what Clang's and GCC's do, at `-O0` and `-O2` |
 | Where a struct's members are | 10,000 [random structs](tests/layouts.py) with bit-fields, `packed`, `aligned` and `#pragma pack` have every bit where GCC puts it. So have 10,000 with Windows' bit-fields, 10,000 made of each other, all of these with `-m32` too, 5,000 with [an array of variable size](tests/varying.py), and 3,000 whose numbers have [their highest byte first](tests/storage.py) |
+| Pointers that move | 1,000 [random programs](tests/steps.py), by every type of index, up and down, do what GCC's do, and with `-fwrapv-pointer` a pointer can leave what it points into |
+| Lengths and constants with declarations in them | 3,000 [random programs](tests/declaring.py) such as `int a[sizeof(({ char b[3]; b; }))];`, up to four deep, give what GCC's give |
+| Conditions that are settled early | Of 221 that GCC settles without optimization, such as `x + 1 == x`, npkcee does all but [three](tests/conditions.py), and 300,000 random ones have the right value |
 | Values for designators | 960 [random programs](tests/designators.py) give the same bytes as Clang's or GCC's, and so do 1,300 with [large tables](tests/tables.py) whose values are in any order, for ranges, or given twice |
 | The rarer parts of C inside each other | 4,300 [random programs](tests/together.py), 1,900 with `-m32` and 3,000 with functions inside others and OpenMP, with values of `({ })`, atomics, `_BitInt`, arrays of variable length, `goto *`, vectors, complex numbers, `cleanup` and more, each made of the others, give what GCC's or Clang's do at four levels of optimization. They found four mistakes in npkcee, now corrected, and seven in GCC, Clang and LLVM |
 | Random programs | 10,000 of npkcee's own and 1,400 by Csmith, each run as npkcee and Clang build it. They found one mistake in npkcee, now corrected |
@@ -86,7 +95,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Names in the object file | [4,092 mixes](tests/linkage.py) of `static`, `extern`, `inline`, attributes, aliases, `#pragma weak` and `redefine_extname`: the same names, bound in the same way, as in Clang's or GCC's file |
 | What an argument does | is done, and once, whether a function needs it or not: [2,000 calls](tests/effects.py) of every function that GCC or Clang has built in, of macros and of what can be worked out early, count what GCC's or Clang's do |
 | What the built-in functions give | [60,000 calls](tests/values.py) of 595 of them, with constants and with variables, give what GCC's or Clang's give |
-| Programs of one line | [93,000 of them](tests/takes.py) are made from lists: every operator with every two kinds of types, every two words of a declaration, every form of a first value, and constants where one is needed. Where GCC and Clang agree on whether that's C, so does npkcee, but for 900 where it's more lenient, mostly about what can be a constant. And [611 others](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for one that says why. Of [1,771 more](tests/lines/told.txt), each with its options, it refuses, warns of or says nothing about the same ones as GCC 15, but for 148 that say why |
+| Programs of one line | [93,000 of them](tests/takes.py) are made from lists: every operator with every two kinds of types, every two words of a declaration, every form of a first value, and constants where one is needed. Where GCC and Clang agree on whether that's C, so does npkcee, but for 900 where it's more lenient, mostly about what can be a constant. And [611 others](tests/lines), right ones and wrong ones: npkcee takes and refuses what Clang or GCC does, variables start with the same bytes and programs print the same, but for one that says why. Of [2,235 more](tests/lines/told.txt), each with its options, it refuses, warns of or says nothing about the same ones as GCC 15, but for 147 that say why |
 
 ### What goes beyond it
 
@@ -118,6 +127,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | | |
 |---|---|
 | Warnings | [48,000 random functions](tests/doubts.py) of one line: of npkcee's 36,863 warnings there are 24 on lines where neither GCC nor Clang has one, and it has all but 49 of the 24,226 that both have. On 917 files of real programs with `-Wall -Wextra` it has 3,483 of GCC's 3,579, and 26 that are only its own |
+| Warnings in macros | [913 uses](tests/macros.py) of 63 doubtful expressions as they stand, in macros, in `assert` and beside a `#pragma` have a warning where GCC or Clang has one |
 | Warnings of what's written past the end | Of [60,000 random calls](tests/overflows.py) to variables, members and by pointers, npkcee warns of all that GCC and Clang both warn of. Where only npkcee warns, the call is too long. Of as many random formats for `sprintf` it knows how much they make |
 | `-W` options and `#pragma GCC diagnostic` | in 3,000 [random programs](tests/diagnostics.py) with both, npkcee warns, refuses or says nothing on the same lines as GCC or Clang |
 
@@ -129,7 +139,7 @@ Mostly by comparing it with GCC and Clang, which are asked and not copied. Each 
 | Debugging | gdb says the same of npkcee's programs as of Clang's, word for word, in [four talks](tests/debug) about lines, scopes, variables and types, one of them with a program in assembly |
 | [NIKOS](https://github.com/alternative-intelligence-cp/nikos), a static analyser | reads npkcee's code. Its own 436 tests in C have the right answers, but for two where [npkcee's code says more or less than Clang's](tests/nikos.py) |
 | Being stopped | INT, TERM and HUP at any moment, to npkcee alone or to all that it runs: [no folder, no program and no half of a file](tests/stopping.py) is left |
-| Broken C | 2,845 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
+| Broken C | 2,871 [mistakes](tests/errors) get the right message on the right line. Of 55,000 files damaged at random, 4 made npkcee itself fail. Both causes are corrected, and none of another 100,000 did |
 | Date and time | `__TIMESTAMP__` is right at [278,000 times](tests/clock.py) from 1901 to 2242, in 1,198 time zones, by as many random rules and with as many made-up files: it's what the C library says |
 
 Programs built by npkcee run as fast as Clang's and GCC's at `-O2` ([tests/speed.py](tests/speed.py)): the optimizer is LLVM's in both of the first two. npkcee itself turns SQLite's 263,000 lines into LLVM IR in under 2 seconds, with 131 MB.

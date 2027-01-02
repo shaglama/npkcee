@@ -556,6 +556,7 @@ func:choice_of = NIL(Session->:s, Stmt:st) never fails {
         x = other;
     }
     if (goes_on.v != 0i64) { s.cir.did = goes_on; }
+    else if (s.cir.now == 0i64) { s.cir.did = NO_LOC; }         // every branch has left: what comes next is jumped to
     pass raw start_block(s, done);
 };
 

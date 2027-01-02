@@ -833,3 +833,6 @@ The documents in [research/](../research) are the plan as it was written, and st
 345. A function of a file's own that is called `foo` to the linker, with `.type foo, %gnu_indirect_function` beside it, isn't taken for the `foo` that it chooses: `foo` has the same address for all who ask, as with GCC.
 346. A file with its own `memcpy` that is put into each caller, and the C library's as `extern void *real_copy(void *, const void *, size_t) asm("memcpy");`, can be linked: the real one was looked for under a wrong name.
 347. OpenMP's clauses that say how many, such as `num_threads(x)` and `schedule(static, x)`, refuse anything but an integer, as with GCC. `1.5` was taken as 1 without a word.
+348. **npkcee's own part of a file of Linux takes 40% less time**: for each pointer to a function in a header, the names of all attributes were looked for in a list, and each character of an `asm` was a string of its own.
+349. `-fsyntax-only` doesn't complain of an `"i"` in an `asm` that's no constant unless the program is optimized: no program is made, so nobody knows that. GCC and Clang say nothing either.
+350. `-Wimplicit-fallthrough` says nothing where both branches of an `if` have left and the next case begins with a label of its own, `append: default:`. Bison writes that into its parsers, and Mesa couldn't be built for it.

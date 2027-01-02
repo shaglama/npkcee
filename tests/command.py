@@ -2609,9 +2609,12 @@ int (*there)(void) = foo;
 __attribute__((noinline)) int (*asked(void))(void) { return foo; }
 int main(void) { return !(asked() == there && there == foo && foo() == 30 && there() == 30 && asked()() == 30); }
 """)
+with open(folder + "/chosen.c") as f: text = f.read()
+with open(folder + "/chosen2.c", "w") as f: f.write(text.replace("static void *", "void *"))
 for words in ("-O2 -pie -fPIE", "-O0", "-O2 -no-pie", "-O2 -static"):
-    code, _, said = run(folder, NPKCEE, *words.split(), "-fuse-ld=bfd", "chosen.c", "-o", "chosen")
-    check("a function with a type from an asm, " + words, code == 0 and run(folder, "./chosen")[0] == 0, said)
+    for name in ("chosen", "chosen2"):
+        code, _, said = run(folder, NPKCEE, *words.split(), "-fuse-ld=bfd", name + ".c", "-o", name)
+        check(name + ", a function with a type from an asm, " + words, code == 0 and run(folder, "./" + name)[0] == 0, said)
 # A file that includes itself doesn't get what -include names again.
 with open(folder + "/once.h", "w") as f: f.write("#ifdef SEEN\n#error twice\n#endif\n#define SEEN\n")
 with open(folder + "/itself.c", "w") as f: f.write("""#ifndef AGAIN
