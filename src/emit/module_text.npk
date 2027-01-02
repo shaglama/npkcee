@@ -16,7 +16,7 @@ use "../contracts/cir.npk".*;
 use "../contracts/diag_catalog.npk".*;
 use "../contracts/handles.npk".*;
 use "../contracts/session.npk".*;
-use "../driver/machine.npk".jump_features;
+use "../driver/machine.npk".*;
 use "../driver/processor.npk".*;
 use "../sema/linker_names.npk".*;
 use "../sema/types.npk".*;
@@ -242,6 +242,19 @@ func:says_both = bool(Session->:s, int64:n, int64:m) never fails {
     pass false;
 };
 
+// Is `d` a function of this file's own, that was given the name of one from another file?
+func:has_a_name_of = bool(Decl:d, Decl:o) never fails {
+    pass d.defined && !o.defined && d.kind == DKind.Func && o.kind == DKind.Func && d.linkage == Linkage.Internal && o.linkage == Linkage.External && d.link_name.i != d.name.i;
+};
+
+// LLVM has two names for that one then, which are one to the assembler.
+func:keep_own = NIL(Session->:s, DeclId:d) never fails {
+    drop step_aside(s, d, s.decls[d.i].link_name);
+    s.decls[d.i].verbatim = true;
+    s.decls[d.i].used = true;
+    pass NIL;
+};
+
 // `int f(void) asm("g")` and `g` itself are one thing, which can be in the module once.
 func:join_names = NIL(Session->:s) never fails {
     for (int64:i in 0i64...s.globals.count) {
@@ -271,6 +284,10 @@ func:join_names = NIL(Session->:s) never fails {
                 drop step_aside(s, s.globals[k], raw intern(s, `&{raw name_of(s, o.name)}.&{m}`));
                 continue;
             }
+            // A function of this file that has another's name for the linker stays one of its own: with `.type foo, %gnu_indirect_function` beside it,
+            // it only says which function `foo` is, so LLVM mustn't take its address, or its body, for that of `foo`.
+            if (raw has_a_name_of(d, o)) { drop keep_own(s, s.globals[i]); d.verbatim = true; continue; }
+            if (raw has_a_name_of(o, d)) { drop keep_own(s, s.globals[k]); continue; }
             // An inline body is only for where there's no other.
             if (!d.defined || o.defined && raw only_here_too(s, d) && !(raw only_here_too(s, o))) { s.decls[n].same = m; break; }
             if (!o.defined || raw only_here_too(s, o) && !(raw only_here_too(s, d))) { s.decls[m].same = n; }
@@ -908,7 +925,8 @@ pub func:write_module = NIL(Session->:s, NioW->:out) {
     for (int64:i in 0i64..s.cpu_groups.count) {
         string:cpu = `"target-cpu"="&{s.opt.llvm_cpu}"&{raw cpu_words(is (i == 0i64) : s.base_cpu : s.cpu_groups[i - 1i64], raw jump_features(s.opt.features, is (i == 0i64) : 0i64 : s.jump_groups[i - 1i64]))}`;
         int64:n = is (i == 0i64) : 0i64 : 8i64 + 2i64 * i;
-        relay nio_put(out, "\n" + `attributes #&{n} &{same}"no-trapping-math"="true" &{cpu}&{asks}` + `attributes #&{n + 1i64} &{same}&{cpu}&{asks}`);
+        string:tables = is (i > 0i64 && s.jump_groups[i - 1i64] == NO_JUMPS) : ` "no-jump-tables"="true"` : "";
+        relay nio_put(out, "\n" + `attributes #&{n} &{same}"no-trapping-math"="true" &{cpu}&{tables}&{asks}` + `attributes #&{n + 1i64} &{same}&{cpu}&{tables}&{asks}`);
     }
     string:flags = `!0 = !{i32 1, !"wchar_size", i32 &{is (s.opt.short_wchar) : 2i64 : 4i64}}` + "\n" + `!1 = !{i32 7, !"uwtable", i32 2}` + "\n";
     string:list = is (s.opt.no_tables) : "!0" : "!0, !1";

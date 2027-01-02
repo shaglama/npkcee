@@ -169,9 +169,7 @@ pub func:put_team = NIL(Session->:s, Directive->:d, bool:parallel) {
         Clause:c = d.clauses[teams];
         int64:colon = raw next_of(s, c.first, c.first + c.count, Tok.Colon);
         int64:from = is (colon < c.first + c.count) : colon + 1i64 : c.first;
-        drop put(s, "(");
-        drop put_own(s, from, c.first + c.count - from);
-        drop put(s, ")");
+        drop put_amount(s, from, c.first + c.count - from);
     }
     drop put(s, ", ");
     drop put_clause(s, d, Of.ThreadLimit, "0");
@@ -387,7 +385,7 @@ pub func:put_taskloop = NIL(Session->:s, Directive->:d) {
     else {
         Clause:c = d.clauses[i];
         int64:from = is (raw is_strict(s, c)) : c.first + 2i64 : c.first;
-        drop put_range(s, from, c.first + c.count - from);
+        drop put_amount(s, from, c.first + c.count - from);
     }
     drop put(s, ", ");
     drop put_clause(s, d, Of.Priority, "0");

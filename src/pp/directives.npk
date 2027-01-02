@@ -88,6 +88,8 @@ func:note_passage = NIL(Session->:s, int64:which) never fails {
 pub func:enter_file = NIL(Session->:s, FileId:f) never fails {
     drop list_push(@s.outer, s.now);
     drop start_reading(s, f);
+    // The program's own file, which includes itself. What -include names, and the #line after that, come only once.
+    if (f.i == s.main_file.i && s.before > 0i64) { s.now.pos = s.now.pos + s.before + 8i64; s.now.start = s.now.pos; }
     drop note_passage(s, 1i64);
     pass raw with_names(s, f);
 };

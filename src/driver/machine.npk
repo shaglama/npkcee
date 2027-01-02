@@ -47,11 +47,17 @@ func:without = string(string:t, string:piece) never fails {
 // `t` with that piece in it once, or without it.
 func:turned = string(string:t, string:piece, bool:there) never fails { pass raw without(t, piece) + (is (there) : piece + "" : ""); };
 
+// What `jumps_by` is for a function that never jumps to an address that it reads.
+pub fixed int64:NO_JUMPS = 5i64;
+
+// Does -mindirect-branch= ask for other jumps than the usual ones?
+pub func:jumps_by_thunks = bool(string:features) never fails { pass (raw without(features, "+retpoline-indirect-calls,+retpoline-indirect-branches,")).len != features.len; };
+
 // What -mindirect-branch= and the attribute indirect_branch make of a processor's features: `by` is as in a Decl.
 pub func:jump_features = string(string:features, int64:by) never fails {
     if (by == 0i64) { pass features + ""; }
     string:rest = raw without(raw without(features, "+retpoline-indirect-calls,+retpoline-indirect-branches,"), "+retpoline-external-thunk,");
-    if (by == 1i64) { pass move(rest); }
+    if (by == 1i64 || by == NO_JUMPS) { pass move(rest); }
     pass rest + "+retpoline-indirect-calls,+retpoline-indirect-branches," + (is (by == 4i64) : "+retpoline-external-thunk," : "");
 };
 

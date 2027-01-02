@@ -87,7 +87,7 @@ pub func:global_name = string(Session->:s, int64:d) never fails {
         for (int64:i in 0i64...7i64) { if (raw own[i].eq(plain)) { pass `@"__gcov_&{plain}"`; } }
     }
     SymId:name = is (s.decls[d].link_name.i != 0i64) : s.decls[d].link_name : s.decls[d].name;
-    if (s.decls[d].verbatim) { pass `@"\\01&{raw quoted(raw name_of(s, name))}"`; }
+    if (s.decls[d].verbatim) { pass `@"\01&{raw quoted(raw name_of(s, name))}"`; }
     pass `@"&{raw quoted(raw name_of(s, name))}"`;
 };
 
@@ -843,6 +843,28 @@ pub func:group_of = string(Session->:s, Decl:d, bool:rounds) never fails {
     pass `#&{8i64 + 2i64 * s.cpu_groups.count + more}`;
 };
 
+// Does the function never jump to an address that it reads, nor what it calls of this file? Of those that came before it, that's known.
+func:has_fixed_ways = bool(Session->:s) never fails {
+    if (!(raw jumps_by_thunks(s.opt.features))) { pass false; }
+    for (int64:i in 0i64...s.cir.ins.count) {
+        Ins:x = s.cir.ins[i];
+        if (x.op == IOp.IndirectBr) { pass false; }
+        if (x.op != IOp.Call && x.op != IOp.Invoke) { continue; }
+        if (s.cir.ins[x.a].op != IOp.Global || x.ty2 != M_NONE) { pass false; }
+        Decl:f = s.decls[s.cir.ins[x.a].n];
+        if (is (f.body != 0i64) : !s.bodies[f.body].fixed_ways : f.linkage == Linkage.Internal || f.is_inline) { pass false; }
+    }
+    pass true;
+};
+
+// LLVM puts a function into another one only if that can do all that it can. With -mindirect-branch=thunk none would go into one with indirect_branch("keep"), which
+// jumps in the usual way: Linux has checks of its constants in those, by small functions. One that never jumps so doesn't need to be able to do it.
+func:ways_of = Decl(Session->:s, Decl:d) never fails {
+    Decl:r = d;
+    if (d.jumps_by == 0i64 && raw has_fixed_ways(s)) { r.jumps_by = NO_JUMPS; }
+    pass r;
+};
+
 // Which of LLVM's checks are for this function: see src/driver/sanitizers.npk.
 func:checked_words = string(Session->:s, Decl:d) never fails {
     int64:asked = s.opt.sanitize & ~d.unchecked;
@@ -1018,7 +1040,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
     if (s.cir.clears) { clears = "all-gpr"; }
     if (clears.len > 0i64 && !(raw clears.eq("skip"))) { drop put_code(s, ` "zero-call-used-regs"="&{clears}"`); }
     if (s.cir.flight != 0i64) { s.unwinds = true; }
-    drop put_code(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp" : "") + " " + raw group_of(s, d, s.rounds_somewhere) + raw place_words(s, d) + (is (s.cir.flight != 0i64) : " personality ptr @__gcc_personality_v0" : "") + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + raw key_words(s, d) + " {\n");
+    drop put_code(s, raw not_called_words(s, d) + (is (s.rounds_somewhere) : " strictfp" : "") + " " + raw group_of(s, raw ways_of(s, d), s.rounds_somewhere) + raw place_words(s, d) + (is (s.cir.flight != 0i64) : " personality ptr @__gcc_personality_v0" : "") + (is (s.opt.debug) : ` !dbg !&{s.cir.function}` : "") + raw key_words(s, d) + " {\n");
     drop count_uses(s);
     s.cir.one_out = s.opt.debug && !s.opt.optimize && !d.naked && raw has_returns(s);
     bool:joined = false;
@@ -1079,7 +1101,7 @@ pub func:write_function = NIL(Session->:s, DeclId:f, int64:notes) never fails {
         }
         r -= 1i64;
     }
-    drop list_push(@s.bodies, Body{ at: at, len: s.code.count - at, notes: notes, notes_len: s.dbg.own.count - notes, first: first, count: s.refs.count - first, decl: f.i, covered: covered, grows: s.cir.grows });
+    drop list_push(@s.bodies, Body{ at: at, len: s.code.count - at, notes: notes, notes_len: s.dbg.own.count - notes, first: first, count: s.refs.count - first, decl: f.i, covered: covered, grows: s.cir.grows, fixed_ways: raw has_fixed_ways(s) });
     s.decls[f.i].body = s.bodies.count - 1i64;
     pass NIL;
 };
